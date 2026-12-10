@@ -47,6 +47,7 @@ Issues = "https://github.com/johnnyh1975/aio-syslog-netflow/issues"
 [project.scripts]
 asnf-validate = "aio_syslog_netflow_tools.validate:main"
 asnf-verify-syslog = "aio_syslog_netflow_tools.verify_syslog:main"
+asnf-verify-netflow = "aio_syslog_netflow_tools.verify_netflow:main"
 
 [build-system]
 requires = ["setuptools>=68"]

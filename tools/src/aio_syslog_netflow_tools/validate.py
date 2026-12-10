@@ -1,7 +1,8 @@
 """asnf-validate: check the library on this machine, without any device.
 
 Start here. Everything runs on the loopback interface: the command sends
-syslog to itself over UDP and TCP and checks what arrives, what is
+syslog to itself over UDP and TCP, and NetFlow over UDP, and checks what
+arrives, what is
 counted, and what this machine allows (IPv6, receive buffers, port 514,
 whether the usual ports are free). It sends nothing into the network.
 
@@ -15,7 +16,9 @@ import argparse
 import asyncio
 import contextlib
 import socket
+import struct
 import sys
+import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC
 from pathlib import Path
@@ -36,6 +39,48 @@ LOAD_DATAGRAMS = 20_000
 SAMPLE_5424 = b'<165>1 2026-12-10T10:00:00.000Z host.example app 42 ID47 [ex@32473 a="1"] hello'
 SAMPLE_3164 = b"<34>Dec 10 10:00:00 host app[42]: hello"
 SAMPLE_NO_PRI = b"no priority at all"
+
+_V5_HEADER = struct.Struct("!HHIIIIBBH")
+_V5_RECORD = struct.Struct("!4s4s4sHHIIIIHHBBBBHHBBH")
+
+
+def netflow_v5(
+    sequence: int,
+    ports: list[int],
+    *,
+    uptime: int = 60_000,
+    src: str = "192.0.2.10",
+    version: int = 5,
+) -> bytes:
+    """A NetFlow v5 export with one TCP flow per destination port, from
+    documentation addresses, as a device would send it."""
+    now = int(time.time())
+    records = b"".join(
+        _V5_RECORD.pack(
+            socket.inet_aton(src),
+            socket.inet_aton("198.51.100.20"),
+            socket.inet_aton("203.0.113.1"),
+            1,
+            2,
+            10,
+            1500,
+            uptime - 2_000,
+            uptime - 500,
+            50_000,
+            port,
+            0,
+            0x18,
+            6,
+            0,
+            0,
+            0,
+            24,
+            24,
+            0,
+        )
+        for port in ports
+    )
+    return _V5_HEADER.pack(version, len(ports), uptime, now, 0, sequence, 0, 0, 0) + records
 
 
 class Collector:
@@ -141,6 +186,47 @@ async def check_tcp(report: Report) -> None:
         report.add(name, OK)
     else:
         report.add(name, FAILED, f"received {texts}")
+
+
+class FlowCollector:
+    """A NetFlow callback that keeps what it gets."""
+
+    def __init__(self) -> None:
+        self.flows: list[asnf.FlowRecord] = []
+        self.missing = 0
+
+    def __call__(self, batch: asnf.FlowBatch) -> None:
+        self.flows.extend(batch.flows)
+        self.missing += sum(batch.missing.values())
+
+
+async def check_netflow(report: Report) -> None:
+    name = "NetFlow v5: receive, decode and find missing flows"
+    port = free_port(socket.SOCK_DGRAM)
+    got = FlowCollector()
+    handle = await asnf.get_hub().subscribe(
+        asnf.ListenerSpec(asnf.Transport.UDP, port, asnf.Payload.NETFLOW, bind="127.0.0.1"),
+        asnf.Subscription(OWNER, ("127.0.0.1",), got),
+    )
+    try:
+        # Flows 0-1 and 4-5 arrive, 2-3 are "lost"; then a broken export.
+        _send_udp(port, netflow_v5(0, [443, 53]), netflow_v5(4, [80, 22]), b"\x00\x05\x00")
+        await until(lambda: len(got.flows) >= 4 and got.missing >= 2, 3)
+        await until(lambda: handle.stats()["listener"]["malformed"] >= 1, 1)
+    finally:
+        await handle.close()
+    listener = handle.stats()["listener"]
+    ports = [f.dst_port for f in got.flows]
+    clock_ok = all(f.end is not None and abs(time.time() - f.end) < 60 for f in got.flows)
+    if ports == [443, 53, 80, 22] and got.missing == 2 and listener["malformed"] == 1 and clock_ok:
+        report.add(name, OK, "4 flows decoded, 2 missing flows found, a broken export counted")
+    else:
+        report.add(
+            name,
+            FAILED,
+            f"ports {ports}, missing {got.missing}, malformed {listener['malformed']}, "
+            f"times plausible {clock_ok}",
+        )
 
 
 async def check_sharing(report: Report) -> None:
@@ -323,6 +409,7 @@ async def check_privileged(report: Report) -> None:
 CHECKS: tuple[Callable[[Report], Awaitable[None]], ...] = (
     check_udp,
     check_tcp,
+    check_netflow,
     check_sharing,
     check_conflict,
     check_ipv6,

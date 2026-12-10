@@ -16,11 +16,11 @@ Two questions come up whenever syslog or NetFlow does not arrive:
 2. What does my device actually send?
 
 `asnf-validate` answers the first without any device. `asnf-verify-syslog`
-answers the second with your own device. Both only receive: neither sends
-anything to a device or changes anything on it.
+and `asnf-verify-netflow` answer the second with your own device. They only
+receive: none sends anything to a device or changes anything on it.
 
-The anonymised captures `asnf-verify-syslog --dump` writes are also what the
-library's device parsers are tested against. Sharing one in an issue is the
+The anonymised captures `--dump` writes are also what the library's device
+parsers and NetFlow decoding are tested against. Sharing one in an issue is the
 most useful thing you can contribute.
 
 ## Install
@@ -48,11 +48,13 @@ asnf-validate
 ```
 
 Everything happens on the loopback interface. It sends syslog to itself over
-UDP and TCP and checks:
+UDP and TCP, and NetFlow over UDP, and checks:
 
 - that RFC 5424, RFC 3164 and lines without PRI are decoded, and that
   oversized and empty datagrams are counted;
 - TCP framing: line feed, octet counting, a last line without line feed;
+- NetFlow v5: flows decoded with plausible times, missing flows found from the
+  sequence numbers, a broken export counted;
 - that two subscriptions share a port and each gets only its senders, and that
   an unknown sender is rejected before anything is decoded;
 - that other settings on a port in use are refused;
@@ -85,6 +87,36 @@ sends from another interface's address than `--source`).
 
 Ctrl-C ends the listening early; the report still comes. `--duration 0` listens
 until Ctrl-C.
+
+### NetFlow
+
+```bash
+asnf-verify-netflow --source 192.0.2.1 --port 2055 --duration 300
+```
+
+Point the device's NetFlow export at this machine and port first (on Sophos
+Firewall: version 5, the only one it exports). `--source` is the address the
+device exports from.
+
+The report says how many exports and flows arrived and how fast, from which
+exporters, which protocols and destination ports, whether the device samples,
+whether every export decoded, whether flows went missing between the device
+and this machine (from the exports' sequence numbers), whether anything was
+lost here, and whether the device's clock agrees with this machine's.
+
+Some exporters number their datagrams instead of their flows. Missing flows
+cannot be counted for those; the report says so when it looks that way, and
+a capture of such a device is especially welcome.
+
+```bash
+asnf-verify-netflow --source 192.0.2.1 --dump netflow.jsonl
+```
+
+writes up to `--exports` (default 100) exports as JSON lines: every flow with
+its ports, protocol, counters, interfaces and times (relative to the export's
+arrival). Every IPv4 address, the exporter's, the flows' and the next hop's, is
+replaced by one from the documentation ranges, the same address the same way
+throughout.
 
 ### Sharing a capture
 

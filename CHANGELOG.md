@@ -44,6 +44,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   and can write an anonymised capture. The library registers no
   commands; the extra `[tools]` installs them. Both are released from
   one tag, and CI keeps their versions in step.
+- `asnf-verify-netflow`: what a device exports (exporters, flows, refused
+  exports, missing flows, sampling, clock), with an anonymised `--dump`; it
+  names exporters that number datagrams instead of flows. `asnf-validate`
+  checks NetFlow v5 on loopback too.
 - Public types so far: `SyslogMessage`, `FlowRecord`, `FlowBatch`,
   `NetFlowFilter`, `Format`, `Transport`, the error
   classes including `ParseError`. The parsers live in private modules.

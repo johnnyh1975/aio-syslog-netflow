@@ -134,10 +134,11 @@ nothing on the PATH of the Home Assistant installations it is used in:
 pip install aio-syslog-netflow-tools   # or: pip install "aio-syslog-netflow[tools]"
 asnf-validate                          # the library on this machine, no device needed
 asnf-verify-syslog --source 192.0.2.1  # what your device sends
+asnf-verify-netflow --source 192.0.2.1 # what your device exports
 ```
 
-Both only receive. `asnf-verify-syslog --dump` writes anonymised sample lines,
-which is what the device parsers are tested against.
+All of them only receive. `--dump` writes an anonymised capture, which is what
+the device parsers and NetFlow decoding are tested against.
 
 ## Development
 

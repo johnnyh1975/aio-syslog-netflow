@@ -6,10 +6,16 @@ from __future__ import annotations
 import asyncio
 import socket
 import sys
+import time
 from collections.abc import Callable, Coroutine
 from typing import Any
 
 import aio_syslog_netflow as asnf
+
+from ._report import Report
+
+#: Seconds between progress lines while a command listens.
+PROGRESS_EVERY = 10.0
 
 
 def explain_bind_error(err: asnf.BindError, port: int) -> str:
@@ -62,6 +68,25 @@ async def settled(read: Callable[[], int], quiet: float = 0.3, seconds: float = 
             last, since = now, loop.time()
         elif loop.time() - since >= quiet:
             return
+
+
+async def listen(
+    duration: float, count: Callable[[], int], unit: str, started: float, report: Report
+) -> None:
+    """Wait ``duration`` seconds (0: until Ctrl-C), showing how many
+    ``unit`` arrived. Ctrl-C ends the wait, not the command, so the report
+    still comes."""
+    try:
+        while not duration or time.monotonic() - started < duration:
+            left = duration - (time.monotonic() - started) if duration else PROGRESS_EVERY
+            await asyncio.sleep(min(PROGRESS_EVERY, max(left, 0)))
+            elapsed = time.monotonic() - started
+            report.out.write(f"      ... {count()} {unit} after {elapsed:.0f} s\n")
+            report.out.flush()
+    except asyncio.CancelledError:
+        task = asyncio.current_task()
+        if task is None or task.uncancel() > 0:  # cancelled by something else
+            raise
 
 
 def run(main: Callable[[], Coroutine[Any, Any, int]]) -> int:

@@ -56,6 +56,7 @@ from ._config import ListenerSpec, Payload, Subscription
 from ._kernel import read_drops, socket_inode
 from ._localtime import LOCAL_TIME
 from ._netflow.decoder import NetflowDecoder, Refusal
+from ._netflow.sequence import Numbering
 from ._syslog.framing import MAX_MESSAGE, TcpFramer, strip_datagram
 from ._syslog.message import SyslogMessage, decode_syslog
 from ._transport import Transport
@@ -106,8 +107,9 @@ LOSS_COUNTERS = (
 #: Messages lost that no current subscription was waiting for: their
 #: subscription had left, or the listener closed. Listener statistics only.
 UNATTRIBUTED_LOSSES = ("unrouted", "discarded_on_close")
-#: The same for a NetFlow listener. Flows an exporter's sequence numbers
-#: say are missing are per exporter, in :attr:`FlowBatch.missing`.
+#: The same for a NetFlow listener. What an exporter's sequence numbers
+#: say is missing is per exporter, in :attr:`FlowBatch.missing` (flows)
+#: and :attr:`FlowBatch.missing_exports` (exports).
 NETFLOW_LOSS_COUNTERS = (
     "oversize",
     "malformed",
@@ -155,9 +157,13 @@ _NETFLOW_COUNTERS = (
     "flows",
     "flows_missing",
     "flows_recovered",
+    "exports_missing",
+    "exports_recovered",
     "flows_discarded_on_close",
     "out_of_order",
     "exporter_restarts",
+    "trailing_bytes",
+    "exporter_clock_off",
     "unrouted",
     "portions",
     "portions_budget_exhausted",
@@ -204,8 +210,9 @@ class _Member:
     # Syslog messages or flow records, by the listener's payload.
     pending: list[Any] = field(default_factory=list)
     pending_bytes: int = 0
-    # NetFlow: flows missing per exporter since the last batch.
+    # NetFlow: flows, and exports, missing per exporter since the last batch.
     missing: dict[str, int] = field(default_factory=dict)
+    missing_exports: dict[str, int] = field(default_factory=dict)
     last_delivery: float = float("-inf")
     losses_seen: dict[str, int] = field(default_factory=dict)
     delivered: int = 0
@@ -560,10 +567,15 @@ class Listener:
         flows = export.records
         counters = self._counters
         counters["flows"] += len(flows)
-        counters["flows_missing"] += export.missing
-        counters["flows_recovered"] += export.recovered
+        # An exporter numbers flows or exports; the two are never added.
+        by_exports = export.numbering is Numbering.EXPORTS
+        unit = "exports" if by_exports else "flows"
+        counters[f"{unit}_missing"] += export.missing
+        counters[f"{unit}_recovered"] += export.recovered
         counters["out_of_order"] += export.out_of_order
         counters["exporter_restarts"] += export.restarted
+        counters["trailing_bytes"] += bool(export.trailing_bytes)
+        counters["exporter_clock_off"] += export.clock_off
         for member in self._targets(item):
             if export.version not in member.versions:
                 member.filtered += len(flows)
@@ -571,8 +583,10 @@ class Listener:
             member.pending.extend(flows)
             member.pending_bytes += len(flows) * FLOW_RECORD_BYTES
             if export.missing:
-                member.missing[exporter] = member.missing.get(exporter, 0) + export.missing
-        return len(flows)
+                missing = member.missing_exports if by_exports else member.missing
+                missing[exporter] = missing.get(exporter, 0) + export.missing
+        # An export of no flows still cost a decode and a sequence check.
+        return max(1, len(flows))
 
     def _route(self, item: _Pending) -> None:
         targets = self._targets(item)
@@ -609,7 +623,12 @@ class Listener:
         now = self._clock()
         due_next: float | None = None
         for member in list(self._members):
-            if not member.pending or not member.active:
+            # Missing flows alone are news too: an export of no flows can
+            # reveal a gap.
+            if (
+                not (member.pending or member.missing or member.missing_exports)
+                or not member.active
+            ):
                 continue
             due = member.last_delivery + DELIVERY_INTERVAL
             if not (
@@ -627,9 +646,12 @@ class Listener:
             batch: Batch | FlowBatch
             if self._netflow:
                 batch = FlowBatch(
-                    messages, self._losses_since(member), MappingProxyType(member.missing)
+                    messages,
+                    self._losses_since(member),
+                    MappingProxyType(member.missing),
+                    MappingProxyType(member.missing_exports),
                 )
-                member.missing = {}
+                member.missing, member.missing_exports = {}, {}
             else:
                 batch = Batch(messages, self._losses_since(member))
             on_batch = cast(Callable[[Batch | FlowBatch], object], member.subscription.on_batch)
@@ -786,6 +808,7 @@ class Listener:
         if self._decoder is not None:
             stats["exporters"] = len(self._decoder.tracker)
             stats["exporters_evicted"] = self._decoder.tracker.evicted
+            stats["exporters_learning"] = self._decoder.tracker.learning
         return stats
 
     def member_stats(self, member: _Member) -> dict[str, Any]:

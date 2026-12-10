@@ -7,8 +7,8 @@ from enum import StrEnum
 
 from ..errors import ParseError
 from .record import FlowRecord
-from .sequence import SequenceTracker
-from .v5 import parse_v5
+from .sequence import Numbering, SequenceTracker
+from .v5 import clock_is_off, parse_v5
 
 #: NetFlow versions this library decodes.
 SUPPORTED_VERSIONS = frozenset({5})
@@ -23,7 +23,8 @@ class Refusal(StrEnum):
 
 @dataclass(slots=True)
 class Export:
-    """The flows of one datagram and what its sequence number says."""
+    """The flows of one datagram and what its sequence number says;
+    ``missing`` and ``recovered`` are in ``numbering``'s unit."""
 
     version: int
     records: list[FlowRecord]
@@ -31,6 +32,9 @@ class Export:
     recovered: int = 0
     out_of_order: bool = False
     restarted: bool = False
+    numbering: Numbering | None = None
+    trailing_bytes: int = 0
+    clock_off: bool = False
 
 
 class NetflowDecoder:
@@ -57,4 +61,14 @@ class NetflowDecoder:
         gap = self._tracker.observe(
             exporter, header.observation_domain, header.flow_sequence, header.count
         )
-        return Export(version, records, gap.missing, gap.recovered, gap.out_of_order, gap.restarted)
+        return Export(
+            version,
+            records,
+            gap.missing,
+            gap.recovered,
+            gap.out_of_order,
+            gap.restarted,
+            gap.numbering,
+            header.trailing_bytes,
+            clock_is_off(header, received_at),
+        )

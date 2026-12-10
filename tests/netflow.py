@@ -87,3 +87,13 @@ def v5_export(
         sampling,
     )
     return header + b"".join(records)
+
+
+def teaching_exports(start: int = 0, *, by_exports: bool = False) -> tuple[list[bytes], int]:
+    """Four exports of 2 to 5 flows in step, enough for a listener to learn
+    how the exporter numbers; and the sequence number after them."""
+    exports, sequence = [], start
+    for count in (2, 3, 4, 5):
+        exports.append(v5_export([v5_record()] * count, sequence=sequence))
+        sequence += 1 if by_exports else count
+    return exports, sequence

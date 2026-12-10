@@ -1,9 +1,16 @@
 """NetFlow version 5 exports (Cisco's fixed format).
 
-A datagram is a 24-byte header and 1 to 30 records of 48 bytes. Only
-IPv4. Anything that does not have exactly that shape is refused as a
-whole: half a datagram of flows would look like less traffic, which is
-worse than a counted loss.
+A datagram is a 24-byte header and up to 30 records of 48 bytes. Only
+IPv4. A datagram shorter than its header says is refused as a whole:
+half a datagram of flows would look like less traffic, which is worse
+than a counted loss. Bytes after the last record are padding some
+exporters add; they are ignored and counted (``trailing_bytes``). An
+export of no records is valid and carries only its sequence number.
+
+Flow stamps are anchored to the exporter's clock. An exporter whose
+clock is more than :data:`CLOCK_TOLERANCE` away from the moment the
+export arrived (no NTP, a clock still at 1970) has its exports anchored
+to the arrival time instead, so its flows are not dated decades away.
 """
 
 from __future__ import annotations
@@ -24,6 +31,8 @@ MAX_RECORDS = 30
 #: The longest valid export, 1,464 bytes.
 MAX_LENGTH = HEADER.size + MAX_RECORDS * RECORD.size
 _NANOS = 1_000_000_000
+#: Seconds the exporter's clock may be off before arrival time replaces it.
+CLOCK_TOLERANCE = 86_400.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +46,7 @@ class V5Header:
     engine_type: int
     engine_id: int
     sampling_rate: int | None
+    trailing_bytes: int = 0
 
     @property
     def observation_domain(self) -> int:
@@ -53,10 +63,10 @@ def parse_v5_header(data: bytes) -> V5Header:
     )
     if version != VERSION:
         raise ParseError(f"NetFlow version {version} is not version 5")
-    if not 1 <= count <= MAX_RECORDS:
-        raise ParseError(f"NetFlow v5 export claims {count} records; 1 to 30 are possible")
+    if count > MAX_RECORDS:
+        raise ParseError(f"NetFlow v5 export claims {count} records; at most 30 are possible")
     expected = HEADER.size + count * RECORD.size
-    if len(data) != expected:
+    if len(data) < expected:
         raise ParseError(f"NetFlow v5 export of {len(data)} bytes; {count} records take {expected}")
     # Some exporters leave the nanoseconds undefined; whole seconds are
     # still right.
@@ -71,7 +81,13 @@ def parse_v5_header(data: bytes) -> V5Header:
         engine_type=engine_type,
         engine_id=engine_id,
         sampling_rate=interval or None,
+        trailing_bytes=len(data) - expected,
     )
+
+
+def clock_is_off(header: V5Header, received_at: float) -> bool:
+    """Whether the exporter's clock is too far off to date flows by."""
+    return abs(header.export_time - received_at) > CLOCK_TOLERANCE
 
 
 def parse_v5(
@@ -80,9 +96,11 @@ def parse_v5(
     """The header and records of one version 5 export. Raises :class:`ParseError`."""
     header = parse_v5_header(data)
     domain = header.observation_domain
-    uptime, export_time = header.sys_uptime, header.export_time
+    uptime = header.sys_uptime
+    export_time = received_at if clock_is_off(header, received_at) else header.export_time
     records = []
-    for offset in range(HEADER.size, len(data), RECORD.size):
+    end = HEADER.size + header.count * RECORD.size
+    for offset in range(HEADER.size, end, RECORD.size):
         (
             src,
             dst,

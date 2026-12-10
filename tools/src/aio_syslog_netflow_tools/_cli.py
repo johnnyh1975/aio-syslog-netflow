@@ -3,11 +3,14 @@ removes one piece of code that would otherwise be copied."""
 
 from __future__ import annotations
 
+import argparse
 import asyncio
+import os
 import socket
 import sys
 import time
 from collections.abc import Callable, Coroutine
+from pathlib import Path
 from typing import Any
 
 import aio_syslog_netflow as asnf
@@ -16,6 +19,20 @@ from ._report import Report
 
 #: Seconds between progress lines while a command listens.
 PROGRESS_EVERY = 10.0
+
+
+def check_writable(parser: argparse.ArgumentParser, *paths: Path | None) -> None:
+    """Stop before listening, not after, if an output file cannot be written."""
+    for path in paths:
+        if path is None:
+            continue
+        folder = path.parent if str(path.parent) else Path(".")
+        if path.is_dir():
+            parser.error(f"{path} is a folder, not a file")
+        if not folder.is_dir():
+            parser.error(f"folder {folder} does not exist")
+        if not os.access(folder, os.W_OK) or (path.exists() and not os.access(path, os.W_OK)):
+            parser.error(f"cannot write {path}")
 
 
 def explain_bind_error(err: asnf.BindError, port: int) -> str:

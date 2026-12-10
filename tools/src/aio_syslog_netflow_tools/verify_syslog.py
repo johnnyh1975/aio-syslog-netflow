@@ -31,7 +31,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import aio_syslog_netflow as asnf
 
 from ._anonymize import Anonymizer
-from ._cli import explain_bind_error, listen, run
+from ._cli import check_writable, explain_bind_error, listen, run
 from ._report import FAILED, OK, SKIPPED, WARN, Report
 
 OWNER = "asnf-verify-syslog"
@@ -44,6 +44,15 @@ SAMPLES_PER_KIND = 5
 
 SEVERITIES = ("emerg", "alert", "crit", "err", "warning", "notice", "info", "debug")
 _SOPHOS_KIND = re.compile(r'\blog_(?:type|component|subtype)="([^"]*)"')
+#: Sophos Firewall's two formats: "Device standard format (legacy)" starts
+#: with device="SFW"; the standard format (v19 and later) starts with
+#: device_name="<host name>" and names the log type and component.
+_SOPHOS_LEGACY = re.compile(r'(?:^|\s)device="SFW"')
+_SOPHOS_STANDARD = re.compile(r'^\s*device_name="[^"]*"\s.*\blog_component=')
+
+
+def _is_sophos(text: str) -> bool:
+    return bool(_SOPHOS_LEGACY.search(text) or _SOPHOS_STANDARD.search(text))
 
 
 class Capture:
@@ -77,7 +86,7 @@ class Capture:
         self.per_second[int(message.received_at)] += 1
         if message.timestamp is not None:
             self.skews.append(message.received_at - message.timestamp.timestamp())
-        if 'device="SFW"' in message.msg:
+        if _is_sophos(message.msg):
             self.sophos += 1
         if len(self.samples) < self.max_samples and message.msg not in self._seen:
             kind = (str(message.format), message.app_name or "", *_SOPHOS_KIND.findall(message.msg))
@@ -279,6 +288,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    check_writable(parser, args.dump, args.report)
     zone = None
     if args.timezone:
         try:

@@ -120,7 +120,19 @@ def test_empty_and_placeholder_values_stay() -> None:
         ("Device-Name", True),
         ("file.path", True),
         ("username", True),
-        ("device", False),
+        ("device", True),
+        ("suser", True),
+        ("dvchost", True),
+        ("devname", True),
+        ("filePath", True),
+        ("unauthuser", True),
+        ("override_authorizer", True),
+        ("ep_uuid", True),
+        ("user_gp", True),
+        ("sha1sum", True),
+        ("web_policy_profile", False),
+        ("app_name", False),
+        ("total_bytes", False),
         ("log_type", False),
         ("src_port", False),
         ("protocol", False),
@@ -156,3 +168,59 @@ def test_running_out_of_documentation_addresses_and_macs() -> None:
     macs = [anonymizer.mac(f"a4:83:e7:00:{i // 256:02x}:{i % 256:02x}") for i in range(257)]
     assert macs[255] == "02:00:00:00:00:ff"
     assert macs[256] == "[mac]"
+
+
+# --- found by the review of 0.1.0 --------------------------------------------
+
+PUBLIC = ".".join(("84", "153", "22", "7"))
+
+
+@pytest.mark.parametrize(
+    ("line", "gone"),
+    [
+        # Fortinet
+        (
+            'devname="FGT-Hamburg" devid="FG100FTK19000123" '
+            'srcname="LAPTOP-DAVE" unauthuser="dave"',
+            ("FGT-Hamburg", "FG100FTK19000123", "LAPTOP-DAVE", "dave"),
+        ),
+        # CEF
+        (
+            "suser=erin shost=ERIN-PC dhost=srv.corp.local request=https://corp.local/x "
+            "fname=salary.xlsx dvchost=gw01.corp.local",
+            ("erin", "ERIN-PC", "corp.local", "salary.xlsx", "gw01"),
+        ),
+        # Sophos SFOS, standard format
+        (
+            'device_name="fw-berlin" device_serial_id="X21012ABCDEF99" '
+            'override_authorizer="bob.admin" '
+            'ep_uuid="3f2504e0-4f89-11d3-9a0c-0305e82c3301" user_gp="Finance"',
+            ("fw-berlin", "X21012ABCDEF99", "bob.admin", "3f2504e0", "Finance"),
+        ),
+        # An escaped quote inside a quoted value
+        ('user_name="frank \\"the boss\\" miller" status="ok"', ("frank", "boss", "miller")),
+        # JSON
+        ('payload={"user":"gina","hostname":"GINA-PC"}', ("gina", "GINA-PC")),
+        # Addresses in spellings the patterns missed
+        (f"addr:2a01:4f8:1:2::5 ip 0{PUBLIC} host_{PUBLIC}", ("2a01:4f8", "153.22.7")),
+        ("mac 0011.2233.4455 src_mac=001122334455", ("0011.2233", "001122334455")),
+        # Sophos UTM header: the host follows date and time
+        ('2026:12:10-10:00:00 utm-hq-muenchen httpproxy[1234]: id="0001"', ("utm-hq",)),
+    ],
+)
+def test_common_log_formats_lose_what_identifies(line: str, gone: tuple[str, ...]) -> None:
+    out = Anonymizer().text(line)
+    for text in gone:
+        assert text not in out, out
+
+
+def test_the_sophos_product_marker_stays() -> None:
+    anonymizer = Anonymizer()
+    out = anonymizer.text('device="SFW" device_name="SFW" device_name="fw-home"')
+    assert out == 'device="SFW" device_name="SFW" device_name="device1"'
+    assert anonymizer.scrub("SFW fw-home") == "SFW device1"
+
+
+def test_an_escaped_quote_keeps_the_pair_whole() -> None:
+    out = Anonymizer().text('user_name="a \\"b\\" c" status="ok"')
+    assert out == 'user_name="user1" status="ok"'

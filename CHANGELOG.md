@@ -5,6 +5,20 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed (tools)
+
+- `--dump` anonymises much more: keys are matched by the stems they
+  contain (CEF `suser`/`dvchost`/`fname`, Fortinet `devname`/`unauthuser`,
+  Sophos `device_serial_id`/`ep_uuid`/`override_authorizer`/`user_gp`),
+  quoted values with escaped quotes, JSON pairs, the Sophos UTM header
+  host, IPv6 after a colon, zero-padded IPv4, IPv4 after a letter or
+  `_`, dotted and bare MACs. Sophos' `SFW` product marker stays.
+- `asnf-verify-syslog` recognises the Sophos Firewall standard format
+  (v19 and later, `device_name=` first) as Sophos.
+- The JSON report replaces addresses like a capture.
+- An unwritable `--dump` or `--report` path stops the command before it
+  listens, not after.
+
 ## [0.1.0] - 2026-12-10
 
 ### Added

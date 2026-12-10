@@ -14,9 +14,16 @@ What is replaced:
 - IPv6 addresses, by addresses from 2001:db8::/32.
 - MAC addresses, by 02:00:00:00:00:NN (locally administered).
 - E-mail addresses, by userN@example.com.
-- The values of ``key=value`` pairs whose key names a person, host,
-  device, place or file (see SENSITIVE_KEY), by ``<kind>N``.
-- The syslog header's host name.
+- The values of ``key=value`` and JSON ``"key": "value"`` pairs whose key
+  names a person, host, device, place, file or URL (see
+  :func:`is_sensitive_key`), by ``<kind>N``. Keys are matched by the
+  stems they contain, so ``suser``, ``dvchost``, ``devname`` or
+  ``filePath`` count as well as ``user_name``.
+- The syslog header's host name, and the host name in a Sophos UTM
+  header (``2026:12:10-10:00:00 <host> app[pid]:``).
+
+Product markers such as Sophos' ``SFW`` stay, so a dump still shows
+which device sent it.
 
 This is a best effort, not a guarantee: free text can name anything.
 Every command that writes a capture says so, and asks for a review
@@ -28,66 +35,92 @@ from __future__ import annotations
 import ipaddress
 import re
 
-_IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
+# Digits and dots around it would make it part of a longer number; a
+# letter or "_" before it does not (``host_192.0.2.7``).
+_IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
 # Candidates only: anything with two colons and hex digits; ipaddress
 # decides. A MAC (six pairs) is matched before this runs.
-_IPV6 = re.compile(r"(?<![\w:.])[0-9A-Fa-f:]*:[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*(?:%\w+)?(?![\w:])")
+# A colon right before it is allowed (``addr:2a01:4f8::5``): the earliest
+# start that ipaddress accepts wins, since a failed candidate is kept.
+_IPV6 = re.compile(r"(?<![\w.])[0-9A-Fa-f:]*:[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*(?:%\w+)?(?![\w:])")
 _MAC = re.compile(
-    r"(?i)(?<![0-9a-f:-])(?:[0-9a-f]{2}([:-]))(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}(?![0-9a-f:-])"
+    r"(?i)(?<![0-9a-f:.-])(?:(?:[0-9a-f]{2}([:-]))(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}"
+    r"|[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4})(?![0-9a-f:.-])"
 )
+#: Twelve hex digits without separators: a MAC only as a value of a key
+#: that says so, as elsewhere it may as well be a hash.
+_BARE_MAC = re.compile(r"(?i)[0-9a-f]{12}")
 _EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?![\w.-])")
 #: key="quoted value" or key=bare_value, as Sophos and many firewalls log.
-_PAIR = re.compile(r'(?P<key>[A-Za-z_][\w.-]*)=(?:"(?P<quoted>[^"]*)"|(?P<bare>[^\s"]+))')
+#: A quoted value may hold escaped quotes (``"frank \"the boss\" miller"``).
+_PAIR = re.compile(r'(?P<key>[A-Za-z_][\w.-]*)=(?:"(?P<quoted>(?:[^"\\]|\\.)*)"|(?P<bare>[^\s"]+))')
+#: "key": "value" in JSON payloads.
+_JSON_PAIR = re.compile(r'"(?P<key>[A-Za-z_][\w.-]*)"\s*:\s*"(?P<quoted>(?:[^"\\]|\\.)*)"')
+#: Sophos UTM's header after PRI: date and time joined by "-", then the
+#: host, then the program. The library reads no host name from it.
+_UTM_HEADER = re.compile(r"(?<=\d{4}:\d\d:\d\d-\d\d:\d\d:\d\d )(?P<host>[\w.-]+)(?= \S)")
+#: Values that name a product, not a device or a person.
+PRODUCT_VALUES = frozenset({"SFW"})
 
-#: Parts of a key name that mark its value as identifying. Matched as
-#: whole parts of the key, split at "_", "-" and ".".
-SENSITIVE_KEY_PARTS = frozenset(
-    {
-        "user",
-        "username",
-        "usr",
-        "login",
-        "account",
-        "email",
-        "mail",
-        "sender",
-        "recipient",
-        "from",
-        "to",
-        "domain",
-        "host",
-        "hostname",
-        "fqdn",
-        "url",
-        "uri",
-        "referer",
-        "referrer",
-        "name",
-        "device",
-        "serial",
-        "computer",
-        "client",
-        "ssid",
-        "subject",
-        "file",
-        "filename",
-        "path",
-        "comment",
-        "description",
-        "location",
-        "city",
-        "latitude",
-        "longitude",
-        "imei",
-        "imsi",
-        "phone",
-    }
+#: Stems that mark a key's value as identifying. A key is split into
+#: parts at "_", ".", "-" and camelCase; a part that starts or ends with a
+#: stem counts, so CEF's ``suser``/``dvchost``/``fname``, Fortinet's
+#: ``devname``/``unauthuser`` and Sophos' ``override_authorizer`` do.
+SENSITIVE_STEMS = (
+    "user",
+    "usr",
+    "login",
+    "account",
+    "mail",
+    "sender",
+    "recipient",
+    "host",
+    "fqdn",
+    "domain",
+    "url",
+    "uri",
+    "refer",
+    "name",
+    "dev",
+    "serial",
+    "uuid",
+    "guid",
+    "computer",
+    "client",
+    "ssid",
+    "subject",
+    "file",
+    "path",
+    "request",
+    "comment",
+    "descr",
+    "location",
+    "city",
+    "latitude",
+    "longitude",
+    "imei",
+    "imsi",
+    "phone",
+    "author",
+    "owner",
+    "mac",
+    "server",
+    "site",
+    "query",
+    "cookie",
+    "sess",
+    "sha",
+    "md5",
+    "hash",
 )
-#: Keys that contain a sensitive part but carry no identifying value.
-#: Only plain categories belong here: nothing a person names.
+#: Short words that count only as a whole part (``to``, not ``total``).
+SENSITIVE_WORDS = frozenset({"to", "from", "dst_user"})
+#: Parts that start or end with a stem but name nothing identifying.
+_HARMLESS_PARTS = frozenset({"profile", "profiles", "domains_count"})
+#: Keys that contain a stem but carry no identifying value. Only plain
+#: categories belong here: nothing a person names.
 SAFE_KEYS = frozenset(
     {
-        "device",  # Sophos: device="SFW", the product, not a device
         "log_type",
         "log_component",
         "log_subtype",
@@ -95,11 +128,11 @@ SAFE_KEYS = frozenset(
         "priority",
         "timezone",
         "device_model",
-        "user_gp",
-        "user_group",
         "src_country",
         "dst_country",
         "protocol",
+        "app_name",
+        "application",
         "app_category",
         "app_risk",
         "fw_rule_type",
@@ -124,12 +157,22 @@ _KEPT_V4 = (
 MIN_SCRUB = 3
 
 
+def _parts(key: str) -> list[str]:
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", key)
+    return [part for part in re.split(r"[_.-]", spaced.lower()) if part]
+
+
 def is_sensitive_key(key: str) -> bool:
-    lowered = key.lower()
-    if lowered in SAFE_KEYS:
+    if key.lower() in SAFE_KEYS:
         return False
-    parts = re.split(r"[_.-]", lowered)
-    return any(part in SENSITIVE_KEY_PARTS for part in parts)
+    for part in _parts(key):
+        if part in SENSITIVE_WORDS:
+            return True
+        if part in _HARMLESS_PARTS:
+            continue
+        if any(part.startswith(stem) or part.endswith(stem) for stem in SENSITIVE_STEMS):
+            return True
+    return False
 
 
 class Anonymizer:
@@ -151,7 +194,12 @@ class Anonymizer:
         try:
             address = ipaddress.IPv4Address(text)
         except ValueError:
-            return text
+            octets = text.split(".")
+            if len(octets) != 4 or not all(o.isdigit() and int(o) <= 255 for o in octets):
+                return text
+            # Zero-padded (010.001.002.003): the same address to a reader.
+            address = ipaddress.IPv4Address(".".join(str(int(o)) for o in octets))
+            text = str(address)
         if any(address in network for network in _KEPT_V4):
             return text
         if text not in self._v4:
@@ -177,7 +225,8 @@ class Anonymizer:
         return self._v6[bare]
 
     def mac(self, text: str) -> str:
-        key = text.lower().replace("-", ":")
+        digits = re.sub(r"[^0-9a-f]", "", text.lower())
+        key = ":".join(digits[i : i + 2] for i in range(0, 12, 2))
         if key in self._mac_out:  # already a stand-in
             return text
         if key not in self._mac:
@@ -197,6 +246,8 @@ class Anonymizer:
     def value(self, kind: str, text: str) -> str:
         """A stand-in for ``text`` named after ``kind``, e.g. ``host2``."""
         if not text or text in ("-", "N/A", "n/a") or text in self._value_out:
+            return text
+        if text in PRODUCT_VALUES:
             return text
         key = (kind, text)
         if key not in self._values:
@@ -230,10 +281,13 @@ class Anonymizer:
 
     def text(self, line: str) -> str:
         """``line`` with every identifying value replaced."""
+        line = _UTM_HEADER.sub(lambda m: self._sensitive("host", m.group("host")), line)
+        line = _JSON_PAIR.sub(self._json_pair, line)
         line = _PAIR.sub(self._pair, line)
-        return self._addresses(line)
+        return self.addresses(line)
 
-    def _addresses(self, line: str) -> str:
+    def addresses(self, line: str) -> str:
+        """``line`` with addresses (e-mail, MAC, IPv4, IPv6) replaced."""
         line = _EMAIL.sub(lambda m: self.email(m.group(0)), line)
         line = _MAC.sub(lambda m: self.mac(m.group(0)), line)
         line = _IPV4.sub(lambda m: self.ipv4(m.group(0)), line)
@@ -243,11 +297,20 @@ class Anonymizer:
         key = match.group("key")
         quoted = match.group("quoted")
         value = quoted if quoted is not None else match.group("bare")
-        if is_sensitive_key(key):
-            replaced = self._sensitive(key, value)
-        else:
-            replaced = value  # addresses inside are handled with the whole line
+        replaced = self._key_value(key, value)
         return f'{key}="{replaced}"' if quoted is not None else f"{key}={replaced}"
+
+    def _json_pair(self, match: re.Match[str]) -> str:
+        key = match.group("key")
+        replaced = self._key_value(key, match.group("quoted"))
+        return match.group(0)[: match.start("quoted") - match.start()] + replaced + '"'
+
+    def _key_value(self, key: str, value: str) -> str:
+        if "mac" in key.lower() and _BARE_MAC.fullmatch(value):
+            return self.mac(value)
+        if is_sensitive_key(key):
+            return self._sensitive(key, value)
+        return value  # addresses inside are handled with the whole line
 
     def _sensitive(self, key: str, value: str) -> str:
         """An address keeps looking like an address; anything else becomes
@@ -270,15 +333,15 @@ class Anonymizer:
 
 def _kind(key: str) -> str:
     """A short, readable name for what a key holds."""
-    parts = re.split(r"[_.-]", key.lower())
-    for kind, words in (
-        ("user", {"user", "username", "usr", "login", "account"}),
-        ("host", {"host", "hostname", "fqdn", "domain", "computer", "client"}),
-        ("url", {"url", "uri", "referer", "referrer"}),
-        ("device", {"device", "serial", "imei", "imsi"}),
-        ("file", {"file", "filename", "path"}),
-        ("place", {"location", "city", "latitude", "longitude"}),
+    parts = _parts(key)
+    for kind, stems in (
+        ("user", ("user", "usr", "login", "account", "author", "owner")),
+        ("host", ("host", "fqdn", "domain", "computer", "client")),
+        ("url", ("url", "uri", "refer", "request")),
+        ("device", ("dev", "serial", "imei", "imsi", "uuid", "guid")),
+        ("file", ("file", "path")),
+        ("place", ("location", "city", "latitude", "longitude")),
     ):
-        if words.intersection(parts):
+        if any(part.startswith(stems) or part.endswith(stems) for part in parts):
             return kind
     return "value"

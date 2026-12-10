@@ -575,7 +575,8 @@ class Listener:
             member.pending_bytes += len(flows) * FLOW_RECORD_BYTES
             if export.missing:
                 member.missing[exporter] = member.missing.get(exporter, 0) + export.missing
-        return len(flows)
+        # An export of no flows still cost a decode and a sequence check.
+        return max(1, len(flows))
 
     def _route(self, item: _Pending) -> None:
         targets = self._targets(item)
@@ -611,7 +612,9 @@ class Listener:
         now = self._clock()
         due_next: float | None = None
         for member in list(self._members):
-            if not member.pending or not member.active:
+            # Missing flows alone are news too: an export of no flows can
+            # reveal a gap.
+            if not (member.pending or member.missing) or not member.active:
                 continue
             due = member.last_delivery + DELIVERY_INTERVAL
             if not (

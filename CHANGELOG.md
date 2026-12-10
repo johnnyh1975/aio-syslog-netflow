@@ -51,6 +51,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - UDP listeners read up to 64 further datagrams per wake-up instead of
   one per event-loop turn, which doubles what a listener takes without
   loss.
+- RFC 5424 structured data is parsed about twice as fast (precompiled
+  patterns instead of a loop per character); results and error messages
+  are unchanged.
 - NetFlow v5 decodes about twice as fast (records written without the
   frozen dataclass's per-field `__setattr__`, addresses converted once per
   export); records are unchanged.

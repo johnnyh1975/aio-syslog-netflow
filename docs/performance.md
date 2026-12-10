@@ -49,6 +49,14 @@ ceiling, and garbage collection of the decoded records causes the
 longest loop stalls (up to about 25 ms; about 7 ms with the collector
 off). Faster record construction is the next step.
 
+## Faster RFC 5424 structured data
+
+Structured data is read with precompiled patterns and `str.find`
+instead of one Python step per character; error messages stay the same.
+`scripts/bench.py` (decoding alone): 22.6 µs to 10.1 µs per RFC 5424
+message. End to end, the loopback runs on the shared container were
+too noisy to put a number on the gain over burst reading alone.
+
 ## Cheaper NetFlow v5 records
 
 The generated `__init__` of the frozen `FlowRecord` sets every field

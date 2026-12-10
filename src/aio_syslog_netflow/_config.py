@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 
 from ._allowlist import Allowlist
 from ._netflow.decoder import SUPPORTED_VERSIONS
+from ._tls import TlsSettings
 from ._transport import Transport
 from .errors import ConfigError
 
@@ -50,13 +51,15 @@ class ListenerSpec:
     """How a port is bound. Equal specs share one listener.
 
     ``bind`` is the local address; ``None`` binds every address, IPv6 and
-    IPv4 alike where the host has IPv6.
+    IPv4 alike where the host has IPv6. ``tls`` is required for
+    :attr:`Transport.TLS` and refused for the others.
     """
 
     transport: Transport
     port: int
     payload: Payload = Payload.SYSLOG
     bind: str | None = None
+    tls: TlsSettings | None = None
 
     def __post_init__(self) -> None:
         # Config entries store strings: "udp" is taken for Transport.UDP.
@@ -77,11 +80,19 @@ class ListenerSpec:
     def validate(self) -> None:
         """Raise :class:`ConfigError` naming the first invalid field."""
         if not isinstance(self.transport, Transport):
-            raise ConfigError("transport", f"{self.transport!r} is not one of udp, tcp")
+            raise ConfigError("transport", f"{self.transport!r} is not one of udp, tcp, tls")
         if not isinstance(self.payload, Payload):
             raise ConfigError("payload", f"{self.payload!r} is not one of syslog, netflow")
         if self.payload is Payload.NETFLOW and self.transport is not Transport.UDP:
             raise ConfigError("transport", "NetFlow is received over UDP only")
+        if self.transport is Transport.TLS:
+            if not isinstance(self.tls, TlsSettings):
+                raise ConfigError("tls", "a TLS port needs TlsSettings (certificate and key)")
+            self.tls.validate()
+        elif self.tls is not None:
+            raise ConfigError(
+                "tls", f"TLS settings are for TLS ports, not {self.transport.upper()}"
+            )
         if isinstance(self.port, bool) or not isinstance(self.port, int):
             raise ConfigError("port", f"{self.port!r} is not a port number")
         if not 1 <= self.port <= 65535:

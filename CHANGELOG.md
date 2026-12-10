@@ -62,6 +62,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   at 300,000 flows/s full collections stop and collector time drops by
   about 85 %. Records can now be copied and
   pickled.
+- Syslog over TLS (RFC 5425): `Transport.TLS` with `ListenerSpec(tls=TlsSettings(...))`.
+  The allowlist is checked before the handshake, mutual TLS is optional
+  (`client_ca`), TLS 1.2 is the minimum, the handshake times out after
+  10 s, and a renewed certificate is loaded without rebinding. New
+  counters `tls_handshake_failures`, `tls_reloads`, `tls_reload_failures`.
 - TCP: a NUL ends a line-framed message like a line feed, for Sophos
   firmware that ended messages with NUL (19.5 MR-3, 20.0 GA; Sophos
   NC-120503).

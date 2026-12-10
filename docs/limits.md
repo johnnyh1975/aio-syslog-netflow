@@ -27,6 +27,8 @@ an issue.
 | `_listener.RING_BYTES // 2` | 2 MiB | ring use at which TCP stops reading | all TCP connections pause (`paused_reading`) until it drains |
 | `_listener.MAX_CONNECTIONS` | 32 | open TCP connections | the new connection is closed, `connections_rejected` |
 | `_listener.MAX_CONNECTIONS_PER_SOURCE` | 4 | TCP connections from one sender | as above |
+| `_tls.HANDSHAKE_TIMEOUT` | 10 s | a TLS sender that connects but does not finish the handshake | the connection is closed, `tls_handshake_failures` |
+| `_listener.MAINTENANCE_INTERVAL` | 30 s | how soon a renewed TLS certificate is loaded (also idle checks and kernel drops) | until then new connections get the previous certificate |
 | `_listener.IDLE_TIMEOUT` | 1 hour | a TCP connection that sends nothing | closed, `connections_idle_closed` |
 | `_budget.WorkBudget` | 2,000 units or 5 ms | work in one event-loop turn (one unit per message or flow, at least one per datagram) | the rest waits for the next turn, `portions_budget_exhausted` |
 | `_listener.LOG_INTERVAL` | 60 s | log lines per kind of problem | further ones are not logged; the counters still count |

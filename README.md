@@ -4,12 +4,12 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 An async Python library that receives **Syslog** (RFC 5424 and RFC 3164,
-over UDP and TCP) and **NetFlow** (v5, v9 and IPFIX), made to be shared
+over UDP, TCP and TLS) and **NetFlow** (v5, v9 and IPFIX), made to be shared
 by several consumers in one process, such as several Home Assistant
 integrations.
 
-> **Status: in development.** Nothing is released yet. Syslog over UDP
-> and TCP and NetFlow v5 work; device parsers and NetFlow v9/IPFIX follow.
+> **Status: in development.** Nothing is released yet. Syslog over UDP,
+> TCP and TLS and NetFlow v5 work; device parsers and NetFlow v9/IPFIX follow.
 
 ## Why another receiver
 
@@ -97,6 +97,46 @@ port) and `subscription` (`delivered`, `filtered`, `pending`, `batches`,
 `close(flush=False)`, or a close that is cancelled, counts it as
 `discarded_on_close` instead. Close every handle before the event loop
 ends: an open one keeps its port bound until the process exits.
+
+### Syslog over TLS
+
+A TLS port (RFC 5425, usually 6514) is a TCP port with a certificate:
+
+```python
+handle = await hub.subscribe(
+    asnf.ListenerSpec(
+        asnf.Transport.TLS,
+        6514,
+        tls=asnf.TlsSettings(
+            certfile="/ssl/fullchain.pem",
+            keyfile="/ssl/privkey.pem",
+            client_ca="/ssl/sender-ca.pem",  # optional: mutual TLS
+        ),
+    ),
+    asnf.Subscription("my_integration", ["192.0.2.1"], on_batch),
+)
+```
+
+Senders are checked against the subscriptions before the handshake, so a
+sender nobody wants costs no TLS work. With `client_ca`, a sender must
+present a certificate issued by one of those CAs. TLS 1.2 is the oldest
+version accepted (`min_version=asnf.TlsVersion.TLS_1_3` raises it). A
+certificate or key that cannot be loaded, or a key with a password,
+raises `ConfigError` naming the field before the port is bound. A
+renewed certificate (for example from Let's Encrypt) is loaded within
+30 seconds without rebinding; connections already open keep theirs, and
+a renewal that cannot be loaded keeps the old one (`tls_reload_failures`).
+Failed handshakes are counted as `tls_handshake_failures`. Framing is as
+for TCP: octet counting or a line feed, and a NUL ends a message too,
+for Sophos firmware that sent one instead of a line feed.
+
+To try it, make a self-signed certificate:
+
+```bash
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+  -keyout privkey.pem -out fullchain.pem -days 825 \
+  -subj "/CN=syslog.example.org" -addext "subjectAltName=DNS:syslog.example.org"
+```
 
 ### NetFlow
 

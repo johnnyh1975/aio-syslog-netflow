@@ -1,0 +1,139 @@
+"""Syslog over TLS (RFC 5425): the settings of a TLS port and its context.
+
+The settings say where the certificate, its key and, for mutual TLS, the
+CA of the senders' certificates are. They are part of the
+:class:`~aio_syslog_netflow.ListenerSpec`, so consumers that agree on
+them share the port. Loading reads files and is done off the event loop.
+"""
+
+from __future__ import annotations
+
+import os
+import ssl
+from dataclasses import dataclass
+from enum import StrEnum
+
+from .errors import ConfigError
+
+#: Seconds a sender has to finish the TLS handshake after connecting.
+HANDSHAKE_TIMEOUT = 10.0
+
+
+class TlsVersion(StrEnum):
+    """The oldest TLS version a TLS port accepts."""
+
+    TLS_1_2 = "1.2"
+    TLS_1_3 = "1.3"
+
+
+_VERSIONS = {
+    TlsVersion.TLS_1_2: ssl.TLSVersion.TLSv1_2,
+    TlsVersion.TLS_1_3: ssl.TLSVersion.TLSv1_3,
+}
+
+
+@dataclass(frozen=True, slots=True)
+class TlsSettings:
+    """The certificate a TLS port presents, and whom it lets in.
+
+    ``certfile`` holds the server certificate and its chain in PEM;
+    ``keyfile`` its private key, unless that is in ``certfile`` too.
+    With ``client_ca`` set, a sender must present a certificate issued by
+    one of the CAs in that PEM file (mutual TLS); without, any sender the
+    subscriptions allow may connect. A renewed certificate is picked up
+    without rebinding, within the listener's maintenance interval.
+    """
+
+    certfile: str
+    keyfile: str | None = None
+    client_ca: str | None = None
+    min_version: TlsVersion = TlsVersion.TLS_1_2
+
+    def __post_init__(self) -> None:
+        # Config entries store strings: "1.3" is taken for TlsVersion.TLS_1_3.
+        value: object = self.min_version
+        if isinstance(value, str) and not isinstance(value, TlsVersion):
+            try:
+                object.__setattr__(self, "min_version", TlsVersion(value))
+            except ValueError:
+                pass  # validate() names the field
+
+    def validate(self) -> None:
+        """Raise :class:`ConfigError` naming the first invalid field.
+
+        Checks the values only; whether the files exist and fit together
+        is found out when the port is opened.
+        """
+        for name in ("certfile", "keyfile", "client_ca"):
+            value = getattr(self, name)
+            if value is None and name != "certfile":
+                continue
+            if not isinstance(value, str) or not value:
+                raise ConfigError(f"tls.{name}", f"{value!r} is not a file path")
+        if not isinstance(self.min_version, TlsVersion):
+            raise ConfigError("tls.min_version", f"{self.min_version!r} is not one of 1.2, 1.3")
+
+    def files(self) -> tuple[str, ...]:
+        """The files the context is made from, for noticing a renewal."""
+        return tuple(
+            path for path in (self.certfile, self.keyfile, self.client_ca) if path is not None
+        )
+
+
+def file_stamps(settings: TlsSettings) -> tuple[tuple[int, int, int] | None, ...]:
+    """Modification time, size and inode of each file; ``None`` if missing.
+
+    Blocking (it stats files): call it off the event loop.
+    """
+    stamps: list[tuple[int, int, int] | None] = []
+    for path in settings.files():
+        try:
+            stat = os.stat(path)
+        except OSError:
+            stamps.append(None)
+        else:
+            stamps.append((stat.st_mtime_ns, stat.st_size, stat.st_ino))
+    return tuple(stamps)
+
+
+def load_context(settings: TlsSettings) -> ssl.SSLContext:
+    """The server context for ``settings``. Raises :class:`ConfigError`.
+
+    Blocking (it reads files): call it off the event loop.
+    """
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = _VERSIONS[settings.min_version]
+    asked: list[bool] = []
+
+    def no_password() -> bytes:
+        # Without this OpenSSL would ask on the terminal and block.
+        asked.append(True)
+        return b""
+
+    try:
+        context.load_cert_chain(settings.certfile, settings.keyfile, no_password)
+    except FileNotFoundError as error:
+        raise ConfigError(
+            "tls.certfile", f"{error.filename or settings.certfile} does not exist"
+        ) from None
+    except ssl.SSLError as error:
+        if asked:
+            raise ConfigError(
+                "tls.keyfile", "the key is encrypted; give it without a password"
+            ) from None
+        raise ConfigError(
+            "tls.certfile", f"certificate or key cannot be used: {error.reason or error}"
+        ) from None
+    except OSError as error:
+        raise ConfigError(
+            "tls.certfile", f"cannot read the certificate: {error.strerror}"
+        ) from None
+    if settings.client_ca is not None:
+        try:
+            context.load_verify_locations(cafile=settings.client_ca)
+        except FileNotFoundError:
+            raise ConfigError("tls.client_ca", f"{settings.client_ca} does not exist") from None
+        except (ssl.SSLError, OSError) as error:
+            raise ConfigError("tls.client_ca", f"CA file cannot be used: {error}") from None
+        context.verify_mode = ssl.CERT_REQUIRED
+    return context

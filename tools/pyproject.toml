@@ -1,6 +1,6 @@
 [project]
 name = "aio-syslog-netflow-tools"
-version = "0.0.0"
+version = "0.1.0"
 description = "Self-test and field-test commands for aio-syslog-netflow: check the library on your machine and against your own devices"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -8,7 +8,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Jean-Christoph" }]
 classifiers = [
-    "Development Status :: 1 - Planning",
+    "Development Status :: 3 - Alpha",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
@@ -26,7 +26,7 @@ classifiers = [
 # scripts/check_version_pin.py keeps this pin and the library's own
 # version in step. A bare pin, not a git URL: PyPI rejects a
 # distribution with a direct-URL dependency.
-dependencies = ["aio-syslog-netflow==0.0.0"]
+dependencies = ["aio-syslog-netflow==0.1.0"]
 
 [project.optional-dependencies]
 test = [

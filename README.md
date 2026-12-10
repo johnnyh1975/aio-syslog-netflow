@@ -8,8 +8,9 @@ over UDP, TCP and TLS) and **NetFlow** (v5, v9 and IPFIX), made to be shared
 by several consumers in one process, such as several Home Assistant
 integrations.
 
-> **Status: in development.** Nothing is released yet. Syslog over UDP,
-> TCP and TLS and NetFlow v5, v9 and IPFIX work; device parsers follow.
+> **Status: alpha (0.x).** Syslog over UDP, TCP and TLS and NetFlow v5,
+> v9 and IPFIX work; device parsers follow. The API may still change
+> between 0.x releases; pin the exact version.
 
 ## Why another receiver
 

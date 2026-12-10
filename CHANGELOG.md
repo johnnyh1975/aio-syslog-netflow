@@ -109,6 +109,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   other, collector left out, patches applied, upstream tests run with
   ours). CI remakes the copy and fails on a difference; a weekly
   workflow opens an issue for a new netflume release or advisory.
+  Patched: the template store takes bounds per exporter (templates,
+  observation domains) and per template (fields, shortest data record),
+  counts refused and redefined templates, and logs nothing.
 - Public types so far: `SyslogMessage`, `FlowRecord`, `FlowBatch`,
   `NetFlowFilter`, `Format`, `Transport`, the error
   classes including `ParseError`. The parsers live in private modules.

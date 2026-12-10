@@ -8,7 +8,7 @@ from enum import StrEnum
 from ..errors import ParseError
 from .record import FlowRecord
 from .sequence import Numbering, SequenceTracker
-from .v5 import parse_v5
+from .v5 import clock_is_off, parse_v5
 
 #: NetFlow versions this library decodes.
 SUPPORTED_VERSIONS = frozenset({5})
@@ -33,6 +33,8 @@ class Export:
     out_of_order: bool = False
     restarted: bool = False
     numbering: Numbering | None = None
+    trailing_bytes: int = 0
+    clock_off: bool = False
 
 
 class NetflowDecoder:
@@ -67,4 +69,6 @@ class NetflowDecoder:
             gap.out_of_order,
             gap.restarted,
             gap.numbering,
+            header.trailing_bytes,
+            clock_is_off(header, received_at),
         )

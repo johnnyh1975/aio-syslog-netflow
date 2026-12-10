@@ -52,6 +52,10 @@ class FlowBatch:
     until it knows. Losses from an exporter that numbers datagrams are in
     ``missing_exports``, as datagrams; they are never converted into
     flows, since nobody knows how many flows a lost datagram carried.
+
+    A batch may hold no flows and only ``missing`` or
+    ``missing_exports``; it is true all the same, so test ``batch.flows``
+    for traffic.
     """
 
     flows: tuple[FlowRecord, ...]
@@ -64,3 +68,8 @@ class FlowBatch:
 
     def __len__(self) -> int:
         return len(self.flows)
+
+    def __bool__(self) -> bool:
+        # Always true: a batch can carry only ``missing``, which an export
+        # of no flows can reveal, and ``if batch:`` must not drop that.
+        return True

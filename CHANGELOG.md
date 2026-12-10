@@ -50,6 +50,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `scripts/bench.py` and a Benchmark workflow: decoding speed of a pull
   request against its base, back to back on one runner, failing above
   20 % slower (idea from netflume).
+- NetFlow v5 tolerates what real exporters send (ideas from netflume):
+  padding after the last record is ignored and counted
+  (`trailing_bytes`), an export of no records is valid, and an exporter
+  clock more than a day off is replaced by the arrival time
+  (`exporter_clock_off`).
 - Tools as a separate distribution, `aio-syslog-netflow-tools`, as in
   roombapy-prime: `asnf-validate` checks the library on the machine
   without any device; `asnf-verify-syslog` reports what a device sends

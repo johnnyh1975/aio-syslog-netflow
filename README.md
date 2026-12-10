@@ -122,7 +122,12 @@ handle = await hub.subscribe(
 
 A NetFlow datagram is accepted whole or refused whole and counted
 (`malformed`, `unsupported_version`, in `batch.losses` with
-`ring_overflow`, `kernel_drops` and `internal_errors`). Exporters number
+`ring_overflow`, `kernel_drops` and `internal_errors`). A datagram
+shorter than its header says is refused; bytes after the last record
+are padding some exporters add and are ignored (`trailing_bytes` counts
+such datagrams), and an export of no records is valid. An exporter whose
+clock is more than a day away from the arrival time (no NTP) has its
+flows dated from the arrival time instead (`exporter_clock_off`). Exporters number
 their flows, as v5 specifies, or some their export datagrams instead; the
 listener learns which per exporter from the first exports whose numbers
 fit only one rule, learns again after a restart or when the other rule

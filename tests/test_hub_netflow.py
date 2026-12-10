@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import UTC
 from typing import Any
 
@@ -123,6 +124,43 @@ async def test_exporters_numbering_datagrams_report_missing_exports(udp_port: in
         await handle.close()
 
 
+async def test_padding_and_an_exporter_clock_far_off_are_counted(udp_port: int) -> None:
+    got = Flows()
+    handle = await asnf.get_hub().subscribe(netflow(udp_port), sub(got))
+    try:
+        now = int(time.time())
+        send_udp(
+            udp_port,
+            v5_export(secs=now, sequence=0) + bytes(4),
+            v5_export(secs=0, sequence=1),
+            v5_export([], count=0, secs=now, sequence=2),
+        )
+        await until(lambda: len(got.flows) == 2)
+        await until(lambda: stats(handle)["rx_datagrams"] == 3)
+        counters = stats(handle)
+        assert (counters["trailing_bytes"], counters["exporter_clock_off"]) == (1, 1)
+        assert counters["malformed"] == 0
+        # Dated by its arrival, not by a clock at 1970.
+        assert got.flows[1].start == pytest.approx(time.time() - 3.0, abs=60)
+    finally:
+        await handle.close()
+
+
+async def test_a_gap_revealed_by_an_empty_export_is_delivered_at_once(udp_port: int) -> None:
+    got = Flows()
+    handle = await asnf.get_hub().subscribe(netflow(udp_port), sub(got))
+    try:
+        teaching, sequence = teaching_exports()
+        send_udp(udp_port, *teaching)
+        await until(lambda: len(got.flows) == 14)
+        send_udp(udp_port, v5_export([], count=0, sequence=sequence + 7))
+        await until(lambda: got.missing() == {"127.0.0.1": 7})
+        last = got.batches[-1]
+        assert (len(last), bool(last), dict(last.missing)) == (0, True, {"127.0.0.1": 7})
+    finally:
+        await handle.close()
+
+
 async def test_bad_datagrams_are_losses_for_every_subscription(udp_port: int) -> None:
     got = Flows()
     handle = await asnf.get_hub().subscribe(netflow(udp_port), sub(got))
@@ -227,6 +265,13 @@ async def test_budget_units_are_flows(udp_port: int) -> None:
             )
         await until(lambda: len(got.flows) == 120)
         assert listener.stats()["portions"] >= 4
+        # An empty export still costs a unit: 3 of them fill a budget of 3.
+        listener._budget = WorkBudget(max_units=3, max_seconds=1.0)
+        before = listener.stats()["portions"]
+        for sequence in range(120, 126):
+            listener.enqueue(v5_export([], count=0, sequence=sequence), source, asnf.Transport.UDP)
+        await until(lambda: listener.stats()["rx_datagrams"] == 0 and not listener.ring_used)
+        assert listener.stats()["portions"] - before >= 2
     finally:
         await listener.close()
 

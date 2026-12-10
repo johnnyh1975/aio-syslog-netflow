@@ -162,6 +162,8 @@ _NETFLOW_COUNTERS = (
     "flows_discarded_on_close",
     "out_of_order",
     "exporter_restarts",
+    "trailing_bytes",
+    "exporter_clock_off",
     "unrouted",
     "portions",
     "portions_budget_exhausted",
@@ -572,6 +574,8 @@ class Listener:
         counters[f"{unit}_recovered"] += export.recovered
         counters["out_of_order"] += export.out_of_order
         counters["exporter_restarts"] += export.restarted
+        counters["trailing_bytes"] += bool(export.trailing_bytes)
+        counters["exporter_clock_off"] += export.clock_off
         for member in self._targets(item):
             if export.version not in member.versions:
                 member.filtered += len(flows)
@@ -581,7 +585,8 @@ class Listener:
             if export.missing:
                 missing = member.missing_exports if by_exports else member.missing
                 missing[exporter] = missing.get(exporter, 0) + export.missing
-        return len(flows)
+        # An export of no flows still cost a decode and a sequence check.
+        return max(1, len(flows))
 
     def _route(self, item: _Pending) -> None:
         targets = self._targets(item)
@@ -618,7 +623,12 @@ class Listener:
         now = self._clock()
         due_next: float | None = None
         for member in list(self._members):
-            if not member.pending or not member.active:
+            # Missing flows alone are news too: an export of no flows can
+            # reveal a gap.
+            if (
+                not (member.pending or member.missing or member.missing_exports)
+                or not member.active
+            ):
                 continue
             due = member.last_delivery + DELIVERY_INTERVAL
             if not (

@@ -111,3 +111,32 @@ the 46 survivors on recheck against the full suite. Of the 6 left:
 | `ListenerSpec.__post_init__` `and` → `or` | Equivalent: a value that is not a string is either refused by the enum or is already the enum member. |
 
 The NetFlow modules themselves have no surviving mutant.
+
+### M3b, NetFlow v9 and IPFIX (December 2026)
+
+919 mutants in `_netflow/ipfix.py` and `_netflow/decoder.py`, after the
+review fixes; the other modules left out via `do_not_mutate` (and
+`also_copy = ["scripts/", "tools/"]`, which the benchmark test needs).
+The embedded netflume and the element table were not mutated. 867 killed
+in the first run; all 52 survivors also survived the full suite. Tests
+were added for the real gaps (`tests/test_netflow_ipfix_details.py`):
+an IPFIX message of only its header, an empty set at the end, padding in
+the export, two-byte datagrams, the clock tolerance exactly, v9 numbering
+by exports, a sequence per observation domain and per v5 engine, options
+records counted in IPFIX sequence numbers, uptime times moved for a
+clock that is off, sampling rates as whole numbers and an interval of an
+unusual length, `selectorId` as the sampler, and the template import:
+an entry left out does not stop the rest, a template exactly a day old,
+the time a template was sent kept, a full store, a known domain when all
+domains are used, element 0 and 0x7FFF, and 64 fields.
+
+After that, 898 killed (98 %). The 21 that survive are equivalent:
+
+| Where | Why no test can tell |
+|---|---|
+| `cast(...)` with another type (11) | `cast` does nothing at run time. |
+| `_Store.now` initial `0.0` → `None`/`1.0` | Every path that stores a template sets it first. |
+| `seen.pop(key, None)` → `seen.pop(key)`; `seen.get(key, now)` → no or `None` default | Every stored template has an entry in `seen`. |
+| `popitem(last=False)` → `last=None` | `None` is false as well. |
+| Import refuses no fields with `0 <=`; a field of length 0 with bound 1 | The store refuses both anyway. |
+| Version read from one byte (`or True`), version `0` → `1` for short data | Both versions are unsupported, and short data is refused as malformed either way. |

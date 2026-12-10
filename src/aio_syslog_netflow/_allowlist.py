@@ -1,0 +1,84 @@
+"""Which senders a consumer accepts.
+
+Checked before anything a sender sent is decoded, so a stranger costs one
+set lookup. Addresses are normalised first: a dual-stack socket reports
+IPv4 senders as ``::ffff:a.b.c.d``, and a link-local IPv6 sender may carry
+a scope (``fe80::1%eth0``).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_address, ip_network
+
+from .errors import ConfigError
+
+type IPAddress = IPv4Address | IPv6Address
+type IPNetwork = IPv4Network | IPv6Network
+
+
+def normalise_address(host: str) -> IPAddress:
+    """The address a sender is known by. Raises ``ValueError`` for anything else."""
+    address = ip_address(host.split("%", 1)[0])
+    if isinstance(address, IPv6Address) and address.ipv4_mapped is not None:
+        return address.ipv4_mapped
+    return address
+
+
+def _normalise_network(entry: str, field: str) -> IPNetwork:
+    try:
+        network = ip_network(entry.strip().split("%", 1)[0], strict=False)
+    except ValueError:
+        raise ConfigError(field, f"{entry!r} is not an IP address or network") from None
+    if isinstance(network, IPv6Network) and network.prefixlen >= 96:
+        mapped = network.network_address.ipv4_mapped
+        if mapped is not None:
+            network = IPv4Network(f"{mapped}/{network.prefixlen - 96}", strict=False)
+    if network.prefixlen == 0:
+        raise ConfigError(field, f"{entry!r} would accept every sender")
+    return network
+
+
+class Allowlist:
+    """Addresses and networks a consumer accepts. Never empty, never everything."""
+
+    __slots__ = ("_hosts", "_networks", "entries")
+
+    def __init__(self, entries: Iterable[str], *, field: str = "sources") -> None:
+        self.entries: tuple[str, ...] = tuple(entries)
+        if not self.entries:
+            raise ConfigError(field, "at least one address or network is required")
+        hosts: set[IPAddress] = set()
+        networks: list[IPNetwork] = []
+        for entry in self.entries:
+            network = _normalise_network(entry, field)
+            if network.num_addresses == 1:
+                hosts.add(network.network_address)
+            elif network not in networks:
+                networks.append(network)
+        self._hosts = frozenset(hosts)
+        self._networks = tuple(networks)
+
+    def __contains__(self, address: object) -> bool:
+        if address in self._hosts:
+            return True
+        if not isinstance(address, IPv4Address | IPv6Address):
+            return False
+        return any(address in network for network in self._networks)
+
+    def accepts(self, host: str) -> IPAddress | None:
+        """The normalised sender if this list accepts it, else ``None``."""
+        try:
+            address = normalise_address(host)
+        except ValueError:
+            return None
+        return address if address in self else None
+
+    @classmethod
+    def union(cls, lists: Iterable[Allowlist]) -> Allowlist:
+        """One list accepting what any of ``lists`` accepts."""
+        entries = [entry for allowlist in lists for entry in allowlist.entries]
+        return cls(dict.fromkeys(entries))
+
+    def __repr__(self) -> str:
+        return f"Allowlist({list(self.entries)!r})"

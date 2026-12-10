@@ -1,0 +1,133 @@
+"""One received syslog message, and how bytes become one."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, tzinfo
+from enum import StrEnum
+from types import MappingProxyType
+from typing import Final
+
+from ..errors import ParseError
+from .pri import split_pri
+from .rfc3164 import parse_rfc3164
+from .rfc5424 import parse_rfc5424
+
+_EMPTY: Final[Mapping[str, str]] = MappingProxyType({})
+_EMPTY_SD: Final[Mapping[str, Mapping[str, str]]] = MappingProxyType({})
+_BOM = "﻿"
+
+#: Longest ``raw`` kept when a consumer asks for it.
+RAW_LIMIT = 1024
+
+
+class Envelope(StrEnum):
+    """Which header a message carried."""
+
+    RFC5424 = "rfc5424"
+    RFC3164 = "rfc3164"
+    NONE = "none"
+
+
+class Problem(StrEnum):
+    """Something wrong with a message that did not stop it from being delivered."""
+
+    NO_PRI = "no_pri"
+    RFC5424_INVALID = "rfc5424_invalid"
+
+
+@dataclass(frozen=True, slots=True)
+class SyslogMessage:
+    """A syslog message as received.
+
+    ``received_at`` is when it arrived and is the time to rely on;
+    ``timestamp`` is what the sender claims. ``None`` means the sender did
+    not send the value, never zero or empty.
+    """
+
+    received_at: float
+    source: str
+    transport: str
+    facility: int | None
+    severity: int | None
+    envelope: Envelope
+    timestamp: datetime | None
+    hostname: str | None
+    app_name: str | None
+    procid: str | None
+    msgid: str | None
+    structured_data: Mapping[str, Mapping[str, str]]
+    msg: str
+    fields: Mapping[str, str] = _EMPTY
+    parser: str | None = None
+    raw: str | None = None
+
+
+def decode_syslog(
+    data: bytes,
+    *,
+    source: str,
+    transport: str,
+    received_at: float,
+    zone: tzinfo,
+    keep_raw: bool = False,
+) -> tuple[SyslogMessage, list[Problem]]:
+    """Decode one message. Never raises for bad input: problems are returned instead.
+
+    ``data`` is one message as framing produced it. ``zone`` is the time
+    zone RFC 3164 timestamps are read in.
+    """
+    problems: list[Problem] = []
+    pri = split_pri(data)
+    if pri is None:
+        problems.append(Problem.NO_PRI)
+        facility = severity = None
+        body = data
+    else:
+        facility, severity, offset = pri
+        body = data[offset:]
+    text = body.decode("utf-8", errors="replace")
+    raw = text[:RAW_LIMIT] if keep_raw else None
+
+    if pri is not None and text.startswith("1 "):
+        try:
+            modern = parse_rfc5424(text)
+        except ParseError:
+            problems.append(Problem.RFC5424_INVALID)
+        else:
+            return SyslogMessage(
+                received_at=received_at,
+                source=source,
+                transport=transport,
+                facility=facility,
+                severity=severity,
+                envelope=Envelope.RFC5424,
+                timestamp=modern.timestamp,
+                hostname=modern.hostname,
+                app_name=modern.app_name,
+                procid=modern.procid,
+                msgid=modern.msgid,
+                structured_data=modern.structured_data,
+                msg=modern.msg,
+                raw=raw,
+            ), problems
+
+    text = text.removeprefix(_BOM)
+    legacy = parse_rfc3164(text, received=datetime.fromtimestamp(received_at, UTC), zone=zone)
+    return SyslogMessage(
+        received_at=received_at,
+        source=source,
+        transport=transport,
+        facility=facility,
+        severity=severity,
+        envelope=Envelope.NONE if legacy is None else Envelope.RFC3164,
+        timestamp=None if legacy is None else legacy.timestamp,
+        hostname=None if legacy is None else legacy.hostname,
+        app_name=None if legacy is None else legacy.app_name,
+        procid=None if legacy is None else legacy.procid,
+        msgid=None,
+        structured_data=_EMPTY_SD,
+        msg=text if legacy is None else legacy.msg,
+        raw=raw,
+    ), problems

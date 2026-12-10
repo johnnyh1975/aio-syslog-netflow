@@ -22,10 +22,13 @@ an issue.
 | `_bind.DEFAULT_RCVBUF` | 1 MiB (requested) | the kernel receive buffer | the kernel drops datagrams, `kernel_drops` (Linux) |
 | `_syslog.framing.MAX_MESSAGE` | 8,192 bytes | one syslog message | UDP: `oversize`. TCP: `framing_errors`; messages before it are delivered, then the connection is closed |
 | `_listener.MAX_NETFLOW_DATAGRAM` | 65,535 bytes | one NetFlow datagram | `oversize` |
+| TCP backlog per connection | one read (asyncio reads at most 256 KiB) | messages framed from one read that do not fit into the ring yet | reading from that connection stops until the ring has room |
+| `_listener.RING_BYTES // 2` | 2 MiB | ring use at which TCP stops reading | all TCP connections pause (`paused_reading`) until it drains |
 | `_listener.MAX_CONNECTIONS` | 32 | open TCP connections | the new connection is closed, `connections_rejected` |
 | `_listener.MAX_CONNECTIONS_PER_SOURCE` | 4 | TCP connections from one sender | as above |
 | `_listener.IDLE_TIMEOUT` | 1 hour | a TCP connection that sends nothing | closed, `connections_idle_closed` |
-| `_budget.WorkBudget` | 2,000 units or 5 ms | work in one event-loop turn (one unit per message or flow) | the rest waits for the next turn, `portions_budget_exhausted` |
+| `_budget.WorkBudget` | 2,000 units or 5 ms | work in one event-loop turn (one unit per message or flow, at least one per datagram) | the rest waits for the next turn, `portions_budget_exhausted` |
+| `_listener.LOG_INTERVAL` | 60 s | log lines per kind of problem | further ones are not logged; the counters still count |
 
 ## Per subscription
 
@@ -50,9 +53,12 @@ an issue.
 | --- | --- | --- | --- |
 | `_netflow.sequence.MAX_EXPORTERS` | 256 | exporting processes tracked per port | the one heard from least recently is forgotten, `exporters_evicted`; it is learned again when it sends |
 | `_netflow.sequence.MAX_DOMAINS_PER_ADDRESS` | 16 | observation domains per sender address | the oldest domain of that address is forgotten, so one address cannot push others out |
-| `_netflow.sequence.OPEN_GAPS` | 4 | gaps per exporter that late exports may still fill | older gaps stay counted as missing |
-| `_netflow.sequence.MAX_GAP` | 2^20 | a forward jump still counted as loss | larger jumps are a restart, `exporter_restarts` |
-| `_netflow.sequence.REORDER_WINDOW` | 4,096 | how far behind a late export may be | further behind is a restart |
+| `_netflow.sequence.OPEN_GAPS` | 4 | gaps per exporter that late exports may still fill, also after a late export splits one | older gaps stay counted as missing |
+| `_netflow.sequence.MAX_GAP` | 2^20 | a forward jump still counted as loss, in the exporter's unit (flows or exports) | larger jumps are a restart, `exporter_restarts` |
+| `_netflow.sequence.REORDER_WINDOW` | 4,096 | how far behind a late export may be, in the exporter's unit | further behind is a restart |
+| `_netflow.sequence.RESTART_STREAK` | 3 | late exports in a row | the third is a restart; the exporter's numbering is learned again |
+| `_netflow.sequence.LEARN_AFTER`, `LEARN_AFTER_SAME_COUNT` | 3, 8 | exports in a row that must fit one numbering rule, of differing sizes or all the same size | the rule is learned; until then no gap is reported (`exporters_learning`) |
+| `_netflow.sequence.RELEARN_AFTER` | 3 | exports in a row that fit the other rule exactly | the rule is replaced |
 | `_netflow.v5.CLOCK_TOLERANCE` | 1 day | how far the exporter's clock may be off | flows are dated from the arrival time, `exporter_clock_off` |
 
 `exporters_evicted` should stay at zero. If it grows, something is sending

@@ -45,6 +45,7 @@ ROUNDS = 5
 REPEATS = 5
 #: Seconds one repeat of one workload should take, roughly.
 TARGET = 0.2
+WORKLOADS = ("netflow_v5", "syslog_rfc5424", "syslog_rfc3164", "tcp_framing")
 
 _RECEIVED = 1_796_889_601.5
 _HEADER = struct.Struct("!HHIIIIBBH")
@@ -142,10 +143,23 @@ def _time(call: Callable[[], object], loops: int) -> float:
     return time.perf_counter() - start
 
 
-def measure(target: float = TARGET, repeats: int = REPEATS) -> dict[str, float]:
-    """Nanoseconds per unit for each workload, the fastest of ``repeats``."""
-    results = {}
-    for name, (units, call) in _workloads().items():
+def measure(target: float = TARGET, repeats: int = REPEATS) -> dict[str, float | None]:
+    """Nanoseconds per unit for each workload, the fastest of ``repeats``;
+    None for a workload this tree cannot run (an older base whose
+    internals differ), which is reported rather than judged."""
+    results: dict[str, float | None] = {}
+    try:
+        workloads = _workloads()
+    except (ImportError, TypeError, AttributeError) as error:
+        print(f"cannot set up the workloads: {error!r}", file=sys.stderr)
+        return dict.fromkeys(WORKLOADS)
+    for name, (units, call) in workloads.items():
+        try:
+            call()
+        except (TypeError, AttributeError) as error:
+            print(f"{name}: {error!r}", file=sys.stderr)
+            results[name] = None
+            continue
         loops = 1
         while (elapsed := _time(call, loops)) < target / 10:
             loops *= 10
@@ -155,9 +169,9 @@ def measure(target: float = TARGET, repeats: int = REPEATS) -> dict[str, float]:
     return results
 
 
-def _run_tree(src: Path, target: float, repeats: int) -> dict[str, float]:
+def _run_tree(src: Path, target: float, repeats: int) -> dict[str, float | None]:
     """One measurement of the tree under ``src``, in a fresh interpreter."""
-    output = subprocess.run(  # noqa: S603 -- our own script, our own interpreter
+    process = subprocess.run(  # noqa: S603 -- our own script, our own interpreter
         [
             sys.executable,
             "-I",
@@ -171,27 +185,39 @@ def _run_tree(src: Path, target: float, repeats: int) -> dict[str, float]:
             "--repeats",
             str(repeats),
         ],
-        check=True,
+        check=False,
         capture_output=True,
         text=True,
-    ).stdout
-    result: dict[str, float] = json.loads(output)
+    )
+    sys.stderr.write(process.stderr)
+    process.check_returncode()
+    result: dict[str, float | None] = json.loads(process.stdout)
     return result
 
 
+def _median(runs: list[dict[str, float | None]], name: str) -> float | None:
+    values = [value for run in runs if (value := run.get(name)) is not None]
+    return statistics.median(values) if values else None
+
+
 def compare(
-    base: list[dict[str, float]], head: list[dict[str, float]], tolerance: float
+    base: list[dict[str, float | None]], head: list[dict[str, float | None]], tolerance: float
 ) -> tuple[list[str], bool]:
     """A table of medians and ratios, and whether every workload is within
-    ``tolerance`` of the base. A workload the base lacks is reported, not judged."""
+    ``tolerance`` of the base. A workload the base lacks or cannot run is
+    reported, not judged; one the head cannot run is a failure."""
     lines = [f"{'workload':<16} {'base ns':>10} {'head ns':>10} {'head/base':>10}"]
     within = True
     for name in head[0]:
-        now = statistics.median(run[name] for run in head)
-        if name not in base[0]:
-            lines.append(f"{name:<16} {'-':>10} {now:>10.0f} {'new':>10}")
+        now = _median(head, name)
+        if now is None:
+            within = False
+            lines.append(f"{name:<16} {'':>10} {'failed':>10}")
             continue
-        before = statistics.median(run[name] for run in base)
+        before = _median(base, name)
+        if before is None:
+            lines.append(f"{name:<16} {'-':>10} {now:>10.0f} {'n/a':>10}")
+            continue
         ratio = now / before
         mark = ""
         if ratio > 1 + tolerance:
@@ -218,22 +244,30 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "run":
-        sys.path.insert(0, str(args.src.resolve()))
+        src = args.src.resolve()
+        sys.path.insert(0, str(src))
+        import aio_syslog_netflow  # noqa: PLC0415 -- from --src, which is only now on the path
+
+        if not Path(aio_syslog_netflow.__file__).resolve().is_relative_to(src):
+            print(f"imported {aio_syslog_netflow.__file__}, not from {src}", file=sys.stderr)
+            return 2
         results = measure(args.target, args.repeats)
         if args.json:
             print(json.dumps(results))
         else:
             for name, nanoseconds in results.items():
-                print(f"{name:<16} {nanoseconds:>8.0f} ns per unit")
+                shown = "cannot run" if nanoseconds is None else f"{nanoseconds:>8.0f} ns per unit"
+                print(f"{name:<16} {shown}")
         return 0
 
-    base: list[dict[str, float]] = []
-    head: list[dict[str, float]] = []
+    base: list[dict[str, float | None]] = []
+    head: list[dict[str, float | None]] = []
     for _ in range(args.rounds):
         base.append(_run_tree(args.base, args.target, args.repeats))
         head.append(_run_tree(args.head, args.target, args.repeats))
     lines, within = compare(base, head, args.tolerance)
-    print("\n".join(lines))
+    # A code fence, so that the job summary keeps the columns.
+    print("\n".join(["```", *lines, "```"]))
     return 0 if within else 1
 
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import codecs
 import inspect
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import tzinfo
@@ -118,21 +119,40 @@ class NetFlowFilter:
                 raise ConfigError("netflow", f"NetFlow version {version!r} is not supported")
 
 
-_ASCII = bytes(range(128))
+#: What a legacy codec must read as itself: every ASCII byte alone, and
+#: the escapes that stateful or escaping codecs (unicode_escape, ISO-2022,
+#: HZ, UTF-7) would turn into something else.
+_ASCII_PROBES = (
+    *(bytes([byte]) for byte in range(128)),
+    b"\\x41\\u0041\\N{BEL}\\n",
+    b"\x1b$B\x1b(B\x1b$)C",
+    b"~{~}+-+AGE-",
+)
+_SURROGATE = re.compile("[\ud800-\udfff]")
+#: What a legacy codec must decode with U+FFFD and without raising.
+_NON_ASCII_PROBE = bytes(range(128, 256)) + b"\xff\xfe\x80"
 
 
 def _check_encoding(name: object) -> None:
-    """Raise :class:`ConfigError` unless ``name`` is an ASCII-compatible codec."""
+    """Raise :class:`ConfigError` unless ``name`` is a codec that reads
+    ASCII as ASCII, never raises with ``errors="replace"`` and never
+    produces lone surrogates: decoding must keep decode_syslog's promise
+    never to raise for bad input, and its result must be storable text."""
     if not isinstance(name, str):
         raise ConfigError("legacy_encoding", f"{name!r} is not the name of a codec")
     try:
         codec = codecs.lookup(name)
-        compatible = codec.decode(_ASCII)[0] == _ASCII.decode("ascii")
     except LookupError:
         raise ConfigError("legacy_encoding", f"{name!r} is not a known codec") from None
-    except (ValueError, TypeError):  # bytes-to-bytes codecs such as hex
+    try:
+        compatible = (
+            codec._is_text_encoding  # bytes-to-bytes codecs (hex, zlib) are not
+            and all(codec.decode(probe)[0] == probe.decode("ascii") for probe in _ASCII_PROBES)
+            and not _SURROGATE.search(codec.decode(_NON_ASCII_PROBE, "replace")[0])
+        )
+    except Exception:  # noqa: BLE001 -- any failure means unusable, whatever the codec raised
         compatible = False
-    if not compatible or not codec._is_text_encoding:
+    if not compatible:
         raise ConfigError("legacy_encoding", f"{name!r} is not an ASCII-compatible text codec")
 
 

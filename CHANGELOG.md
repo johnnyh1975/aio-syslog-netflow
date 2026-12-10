@@ -45,8 +45,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   (idea from netflume's `SequenceWatch`).
 - `Subscription(legacy_encoding=...)`: messages that are not valid
   UTF-8 are decoded in that ASCII-compatible codec, e.g. `cp1252` for
-  older devices; counted as `not_utf8` (idea from
-  homeassistant-syslog-receiver).
+  older devices (idea from homeassistant-syslog-receiver). Messages that
+  are not valid UTF-8 are now counted as `not_utf8` and reported as
+  `Problem.NOT_UTF8` by `decode_syslog`, with or without a legacy codec.
 - `scripts/bench_listener.py`: end-to-end UDP throughput of a listener at
   fixed rates, with a baseline in `docs/performance.md`.
 - `scripts/bench.py` and a Benchmark workflow: decoding speed of a pull

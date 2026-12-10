@@ -48,6 +48,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   older devices (idea from homeassistant-syslog-receiver). Messages that
   are not valid UTF-8 are now counted as `not_utf8` and reported as
   `Problem.NOT_UTF8` by `decode_syslog`, with or without a legacy codec.
+- RFC 5424 structured data is parsed about twice as fast (precompiled
+  patterns instead of a loop per character); results and error messages
+  are unchanged.
 - `scripts/bench_listener.py`: end-to-end UDP throughput of a listener at
   fixed rates, with a baseline in `docs/performance.md`.
 - `scripts/bench.py` and a Benchmark workflow: decoding speed of a pull

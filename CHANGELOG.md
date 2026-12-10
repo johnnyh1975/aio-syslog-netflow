@@ -51,6 +51,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - UDP listeners read up to 64 further datagrams per wake-up instead of
   one per event-loop turn, which doubles what a listener takes without
   loss.
+- RFC 5424 structured data is parsed about twice as fast (precompiled
+  patterns instead of a loop per character); results and error messages
+  are unchanged.
 - `scripts/bench_listener.py`: end-to-end UDP throughput of a listener at
   fixed rates, with a baseline in `docs/performance.md`.
 - `scripts/bench.py` and a Benchmark workflow: decoding speed of a pull

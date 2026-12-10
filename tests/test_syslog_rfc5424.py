@@ -76,6 +76,9 @@ def test_result_is_read_only() -> None:
         ("1 - - - - - -x", "expected ' '"),
         ("1 - - - - - [a@1", "expected ']'"),
         ('1 - - - - - [a@1 x="1]', "unterminated"),
+        ('1 - - - - - [a@1 x="a\\"b]', "unterminated"),
+        ('1 - - - - - [a@1 x="1"y]', "expected ']'"),
+        ("1 - - - - - [a@1 x", "expected '='"),
         ("1 - - - - - [a@1 x=1]", "expected '\"'"),
         ("1 - - - - - [ ]", "SD-ID"),
         ('1 - - - - - [a@1 ="1"]', "PARAM-NAME"),
@@ -198,3 +201,10 @@ def test_repeated_param_keeps_every_value_in_order() -> None:
     assert env.structured_data == {
         "origin": {"ip": ("192.0.2.1", "2001:db8::1"), "software": ("x",)}
     }
+
+
+def test_many_escaped_quotes_are_read_in_linear_time() -> None:
+    # Each escape re-searches for the next quote only after passing it.
+    value = '\\"' * 4000
+    parsed = parse_rfc5424(f'1 - - - - - [id a="{value}"]')
+    assert parsed.structured_data["id"]["a"] == ('"' * 4000,)

@@ -56,3 +56,18 @@ After that, 718 killed (96 %). The 30 that survive are equivalent:
 | Escape check `pos + 1` → `pos + 2` | Well-formed structured data always has `"]` after an escape. |
 | TIMESTAMP limit 32 → 33 | A 33-character value fails the timestamp pattern anyway. |
 | `WorkBudget._deadline` initial `0.0` → `1.0` | Either way the budget is exhausted until `start()`. |
+
+### M3a, NetFlow v5 (December 2026)
+
+585 mutants in `_netflow/` (parser, uptime clock, sequence tracking,
+decoder) and `_config.py` (NetFlow filter and payload checks); the other
+modules left out via `do_not_mutate`. 539 killed in the first run, 40 of
+the 46 survivors on recheck against the full suite. Of the 6 left:
+
+| Where | Outcome |
+|---|---|
+| `NetFlowFilter.validate` sorts with `key=None` | Killed by a new test: versions of mixed types. |
+| Port bounds 1 and 65535, field of the single-string `sources` error (4) | Killed by `tests/test_config_details.py` from the M1 part 2 mutation PR, not yet on this branch. |
+| `ListenerSpec.__post_init__` `and` → `or` | Equivalent: a value that is not a string is either refused by the enum or is already the enum member. |
+
+The NetFlow modules themselves have no surviving mutant.

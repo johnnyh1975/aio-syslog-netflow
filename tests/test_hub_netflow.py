@@ -338,6 +338,8 @@ async def test_an_update_must_fit_the_payload(udp_port: int) -> None:
         (asnf.NetFlowFilter(["5"]), "NetFlow version '5' is not supported"),  # type: ignore[list-item]
         (asnf.NetFlowFilter([5.0]), "NetFlow version 5.0 is not supported"),  # type: ignore[list-item]
         (asnf.NetFlowFilter([True]), "NetFlow version True is not supported"),
+        # Mixed types cannot be sorted by value; the message still names one.
+        (asnf.NetFlowFilter([5, "9"]), "NetFlow version '9' is not supported"),  # type: ignore[list-item]
         ({5}, "{5} is not a NetFlowFilter"),
     ],
 )

@@ -13,6 +13,7 @@ a config flow can check user input before anything is bound.
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import tzinfo
@@ -60,6 +61,12 @@ class ListenerSpec:
                     object.__setattr__(self, name, kind(value))
                 except ValueError:
                     pass  # validate() names the field
+        # "0::1" and "::1" are one address and must share one listener.
+        if isinstance(self.bind, str):
+            try:
+                object.__setattr__(self, "bind", str(ip_address(self.bind)))
+            except ValueError:
+                pass  # validate() names the field
 
     def validate(self) -> None:
         """Raise :class:`ConfigError` naming the first invalid field."""
@@ -143,6 +150,13 @@ class Subscription:
         allowlist = Allowlist(self.sources, field="sources")
         if not callable(self.on_batch):
             raise ConfigError("on_batch", "a callable is required")
+        if inspect.iscoroutinefunction(self.on_batch) or inspect.iscoroutinefunction(
+            getattr(self.on_batch, "__call__", None)  # noqa: B004 -- a class with async __call__
+        ):
+            raise ConfigError(
+                "on_batch",
+                "must be a plain function: it runs in the event loop and is never awaited",
+            )
         if self.max_severity is not None and (
             isinstance(self.max_severity, bool)
             or not isinstance(self.max_severity, int)

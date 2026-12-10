@@ -19,6 +19,7 @@ from aio_syslog_netflow._listener import SyslogListener
 from aio_syslog_netflow._localtime import LOCAL_TIME, LocalTime
 
 from .test_hub_udp import Collector, until
+from .test_hub_udp import sub as hub_sub
 
 linux_only = pytest.mark.skipif(sys.platform != "linux", reason="/proc/net/udp is Linux")
 
@@ -317,7 +318,7 @@ async def test_any_exception_from_a_callback_is_counted_and_the_listener_goes_on
         await handle.close()
 
 
-async def test_a_bug_while_routing_does_not_stop_the_listener(
+async def test_a_bug_while_routing_loses_one_message_counted(
     udp_port: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     got = Collector()
@@ -337,11 +338,11 @@ async def test_a_bug_while_routing_does_not_stop_the_listener(
         monkeypatch.setattr(listener, "_route", route_once_broken)
         listener.enqueue(b"<14>lost to the bug", source, asnf.Transport.UDP)
         listener.enqueue(b"<14>still delivered", source, asnf.Transport.UDP)
-        with pytest.raises(RuntimeError):
-            listener._process()
-        assert listener._scheduled  # the rest is scheduled again
-        await until(lambda: len(got.messages) == 1)
-        assert got.messages[0].msg == "still delivered"
+        listener.flush()
+        assert [m.msg for m in got.messages] == ["still delivered"]
+        # The lost message is counted, and every subscription is told.
+        assert listener.stats()["internal_errors"] == 1
+        assert dict(got.batches[0].losses) == {"internal_errors": 1}
     finally:
         await listener.close()
 
@@ -394,18 +395,26 @@ async def test_close_without_flush_counts_what_it_discards(udp_port: int) -> Non
     assert listener.stats()["discarded_on_close"] == 2
 
 
-def test_hubs_of_finished_loops_are_released() -> None:
+def test_hubs_of_finished_loops_are_released(udp_port: int) -> None:
     import gc
+    import weakref
 
-    from aio_syslog_netflow import _hub
+    hubs: list[weakref.ref[asnf.Hub]] = []
 
-    async def touch() -> None:
-        asnf.get_hub()
+    async def use() -> None:
+        # Contended, so that the port's lock has been waited on.
+        hub = asnf.get_hub()
+        hubs.append(weakref.ref(hub))
+        handles = await asyncio.gather(
+            *(hub.subscribe(udp(udp_port), hub_sub(Collector(), owner=f"o{i}")) for i in range(3))
+        )
+        for handle in handles:
+            await handle.close()
 
-    for _ in range(5):
-        asyncio.run(touch())
+    for _ in range(3):
+        asyncio.run(use())
     gc.collect()
-    assert len(_hub._HUBS) <= 1
+    assert [ref() for ref in hubs] == [None, None, None]
 
 
 @pytest.mark.usefixtures("berlin")

@@ -20,12 +20,17 @@ The path of a datagram or TCP chunk, cheapest step first:
    of messages, and its time is measured per subscription.
 
 Every message that is not delivered is counted under the reason it was
-lost (see :data:`LOSS_COUNTERS`).
+lost. :data:`LOSS_COUNTERS` are losses before routing, when nobody can
+tell whose message it was; every subscription on the port sees them in
+:attr:`Batch.losses`. Losses that concern no current subscription
+(``unrouted``, ``discarded_on_close``) appear only in the listener's
+statistics.
 """
 
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import socket
 import time
@@ -74,17 +79,19 @@ SLOW_CALLBACK = 0.020
 #: The same kind of problem is logged at most this often.
 LOG_INTERVAL = 60.0
 
-#: Counters that are messages or connections lost, as reported in
-#: :attr:`Batch.losses`.
+#: Messages lost before routing, reported to every subscription on the
+#: port in :attr:`Batch.losses`.
 LOSS_COUNTERS = (
     "oversize",
     "framing_errors",
     "truncated",
     "ring_overflow",
     "kernel_drops",
-    "unrouted",
-    "discarded_on_close",
+    "internal_errors",
 )
+#: Messages lost that no current subscription was waiting for: their
+#: subscription had left, or the listener closed. Listener statistics only.
+UNATTRIBUTED_LOSSES = ("unrouted", "discarded_on_close")
 
 _COUNTERS = (
     "rx_datagrams",
@@ -107,6 +114,7 @@ _COUNTERS = (
     "portions",
     "portions_budget_exhausted",
     "socket_errors",
+    "internal_errors",
 )
 
 
@@ -152,6 +160,7 @@ class _Member:
     filtered: int = 0
     batches: int = 0
     callback_errors: int = 0
+    discarded: int = 0
     callback_seconds_max: float = 0.0
     callback_seconds_total: float = 0.0
     active: bool = True
@@ -195,6 +204,7 @@ class SyslogListener:
         self._paused = False
         self._maintenance: asyncio.TimerHandle | None = None
         self._delivery_timer: asyncio.TimerHandle | None = None
+        self._delivery_at = 0.0
         self._maintenance_task: asyncio.Task[None] | None = None
         self._high_water = ring_bytes // 2
         self._low_water = ring_bytes // 4
@@ -313,6 +323,7 @@ class SyslogListener:
 
     def remove(self, member: _Member) -> None:
         member.active = False
+        member.discarded += len(member.pending)
         self._counters["discarded_on_close"] += len(member.pending)
         member.pending.clear()
         if member in self._members:
@@ -381,7 +392,7 @@ class SyslogListener:
         self._counters["portions"] += 1
         try:
             while self._ring and not budget.exhausted:
-                self._route(self._ring.pop())
+                self._route_safely(self._ring.pop())
                 budget.spend(1)
             self._deliver()
         finally:
@@ -401,18 +412,27 @@ class SyslogListener:
             if not self._ring:
                 break
             while self._ring:
-                self._route(self._ring.pop())
+                self._route_safely(self._ring.pop())
         self._deliver(force=True)
 
     async def drain(self) -> None:
-        """Process and deliver everything queued, one budgeted portion per
-        loop turn, so that a full ring does not block the loop on close."""
-        while not self._closed and (self._ring or self._backlogged):
+        """Process and deliver what is queued now, one budgeted portion per
+        loop turn, so that a full ring does not block the loop on close.
+
+        Only messages received before the call count: while other
+        subscriptions keep the port busy, new messages would otherwise
+        keep a closing subscription waiting for ever.
+        """
+        if self._kernel_inode is not None:
+            await self.update_kernel_drops()
+        owed = len(self._ring) + sum(c.held for c in self._backlogged)
+        while not self._closed and owed > 0 and (self._ring or self._backlogged):
             self._drain_backlogs()
             budget = self._budget
             budget.start()
-            while self._ring and not budget.exhausted:
-                self._route(self._ring.pop())
+            while self._ring and owed > 0 and not budget.exhausted:
+                self._route_safely(self._ring.pop())
+                owed -= 1
                 budget.spend(1)
             await asyncio.sleep(0)
         self._deliver(force=True)
@@ -427,6 +447,15 @@ class SyslogListener:
         for connection in list(self._backlogged):
             if connection.drain():
                 self._backlogged.remove(connection)
+
+    def _route_safely(self, item: _Pending) -> None:
+        """Route one message; a bug loses that message, counted, not the rest."""
+        try:
+            self._route(item)
+        except Exception:
+            self._counters["internal_errors"] += 1
+            if self._throttle.allow("internal_errors"):
+                _LOGGER.exception("Syslog message on port %s could not be routed", self.spec.port)
 
     def _route(self, item: _Pending) -> None:
         targets = [m for m in self._members if item.address in m.allowlist]
@@ -482,7 +511,12 @@ class SyslogListener:
             batch = Batch(messages, self._losses_since(member))
             started = self._clock()
             try:
-                member.subscription.on_batch(batch)
+                result = member.subscription.on_batch(batch)
+                if inspect.iscoroutine(result):
+                    # validate() refuses coroutine functions; an object
+                    # whose __call__ hides one is caught here.
+                    result.close()
+                    raise TypeError("on_batch returned a coroutine; it must be synchronous")
             except (KeyboardInterrupt, SystemExit):
                 raise
             except BaseException:  # a consumer's bug must not stop the listener;
@@ -503,10 +537,15 @@ class SyslogListener:
                     member.subscription.owner,
                     elapsed * 1000,
                 )
-        if due_next is not None and self._delivery_timer is None and not self._closed:
-            self._delivery_timer = self._loop.call_at(
-                self._loop.time() + max(0.0, due_next - self._clock()), self._delivery_due
-            )
+        if due_next is not None and not self._closed:
+            at = self._loop.time() + max(0.0, due_next - self._clock())
+            if self._delivery_timer is not None and at < self._delivery_at:
+                # A batch became due before the one the timer waits for.
+                self._delivery_timer.cancel()
+                self._delivery_timer = None
+            if self._delivery_timer is None:
+                self._delivery_at = at
+                self._delivery_timer = self._loop.call_at(at, self._delivery_due)
 
     def _delivery_due(self) -> None:
         self._delivery_timer = None
@@ -626,6 +665,7 @@ class SyslogListener:
             "pending": len(member.pending),
             "batches": member.batches,
             "callback_errors": member.callback_errors,
+            "discarded_on_close": member.discarded,
             "callback_ms_max": round(member.callback_seconds_max * 1000, 3),
             "callback_ms_total": round(member.callback_seconds_total * 1000, 3),
         }
@@ -732,6 +772,9 @@ class _TcpConnection(asyncio.Protocol):
 
     def connection_lost(self, exc: Exception | None) -> None:
         self._take_partial()
+        if self._listener.closed:
+            # Aborted after the listener cleared its queues.
+            self._listener.count("discarded_on_close", self.discard())
         self._listener.connection_closed(self)
 
     def _take_partial(self) -> None:
@@ -743,10 +786,17 @@ class _TcpConnection(asyncio.Protocol):
         partial, truncated = self._framer.finish()
         if truncated:
             self._listener.count("truncated")
-        if partial:
+        if partial and self._listener.closed:
+            self._listener.count("discarded_on_close")
+        elif partial:
             self._backlog.append(partial)
             if not self.drain():
                 self._listener.backlogged(self)
+
+    @property
+    def held(self) -> int:
+        """Messages waiting for room in the ring."""
+        return len(self._backlog)
 
     def discard(self) -> int:
         """Drop held messages; returns how many."""

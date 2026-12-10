@@ -8,6 +8,8 @@ binds the port, the last one to close releases it.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 from weakref import WeakKeyDictionary
 
@@ -33,19 +35,33 @@ class Hub:
     """Listeners of one event loop, keyed by transport and port.
 
     Get it from :func:`get_hub`; a second hub in the same process would
-    find its ports taken by the first. It holds no reference to its loop,
-    so a loop that ends is released with its hub.
+    find its ports taken by the first. Once every subscription is closed it
+    holds no reference to its loop, so a loop that ends is released with
+    its hub. A subscription still open when its loop ends keeps the port
+    bound until the process exits: close every handle before that.
     """
 
     def __init__(self) -> None:
         self._listeners: dict[tuple[Transport, int], SyslogListener] = {}
-        self._locks: dict[tuple[Transport, int], asyncio.Lock] = {}
+        # A lock remembers its loop once someone waited on it, so it is
+        # kept only while in use.
+        self._locks: dict[tuple[Transport, int], tuple[asyncio.Lock, list[int]]] = {}
+        self._releasing: set[asyncio.Task[None]] = set()
 
-    def _lock(self, key: tuple[Transport, int]) -> asyncio.Lock:
-        lock = self._locks.get(key)
-        if lock is None:
-            lock = self._locks[key] = asyncio.Lock()
-        return lock
+    @asynccontextmanager
+    async def _locked(self, key: tuple[Transport, int]) -> AsyncIterator[None]:
+        entry = self._locks.get(key)
+        if entry is None:
+            entry = self._locks[key] = (asyncio.Lock(), [0])
+        lock, users = entry
+        users[0] += 1
+        try:
+            async with lock:
+                yield
+        finally:
+            users[0] -= 1
+            if users[0] == 0 and self._locks.get(key) is entry:
+                del self._locks[key]
 
     async def subscribe(self, spec: ListenerSpec, subscription: Subscription) -> SubscriptionHandle:
         """Receive what ``spec``'s port gets from ``subscription``'s senders.
@@ -58,7 +74,7 @@ class Hub:
         spec.validate()
         allowlist = subscription.validate()
         key = (spec.transport, spec.port)
-        async with self._lock(key):
+        async with self._locked(key):
             listener = self._listeners.get(key)
             if listener is not None and listener.spec != spec:
                 raise ListenerConflictError(
@@ -74,9 +90,18 @@ class Hub:
         return SubscriptionHandle(self, listener, member)
 
     async def _release(self, listener: SyslogListener, member: _Member) -> None:
+        """Take ``member`` off ``listener`` now, and close the listener if
+        it was the last one. A cancelled caller does not stop the release:
+        it runs to the end in a task of its own."""
+        listener.remove(member)
+        task = asyncio.get_running_loop().create_task(self._close_if_unused(listener))
+        self._releasing.add(task)
+        task.add_done_callback(self._releasing.discard)
+        await asyncio.shield(task)
+
+    async def _close_if_unused(self, listener: SyslogListener) -> None:
         key = (listener.spec.transport, listener.spec.port)
-        async with self._lock(key):
-            listener.remove(member)
+        async with self._locked(key):
             if len(listener) == 0 and self._listeners.get(key) is listener:
                 del self._listeners[key]
                 await listener.close()
@@ -147,11 +172,15 @@ class SubscriptionHandle:
         """Stop receiving. With ``flush``, deliver what is already queued first.
 
         Closing twice does nothing. The last subscription of a port
-        releases it.
+        releases it. Cancelled while flushing, the subscription is closed
+        all the same; what it had not received yet is counted as
+        ``discarded_on_close``.
         """
         if self._closed:
             return
         self._closed = True
-        if flush:
-            await self._listener.drain()
-        await self._hub._release(self._listener, self._member)
+        try:
+            if flush:
+                await self._listener.drain()
+        finally:
+            await self._hub._release(self._listener, self._member)

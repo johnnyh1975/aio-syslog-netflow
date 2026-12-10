@@ -40,7 +40,7 @@ import re
 _IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
 # Candidates only: anything with two colons and hex digits; ipaddress
 # decides. A MAC (six pairs) is matched before this runs.
-# A colon right before it is allowed (``addr:2a01:4f8::5``): the earliest
+# A colon right before it is allowed (``addr:2001:db8::5``): the earliest
 # start that ipaddress accepts wins, since a failed candidate is kept.
 _IPV6 = re.compile(r"(?<![\w.])[0-9A-Fa-f:]*:[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*(?:%\w+)?(?![\w:])")
 _MAC = re.compile(

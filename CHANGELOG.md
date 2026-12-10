@@ -19,6 +19,18 @@ versions follow [Semantic Versioning](https://semver.org/).
   before it along), strict RFC 5424 with repeated SD parameters kept,
   well-formed RFC 3164, and `decode_syslog`, which never raises for bad
   input.
+- Hub with one listener per transport and port, shared by every
+  subscription in the event loop: `get_hub`, `ListenerSpec`,
+  `Subscription`, `SubscriptionHandle` (`update`, `stats`, `close`),
+  `Batch`. UDP and TCP listeners admit senders before decoding, bound
+  memory in bytes (ring with realistic per-entry cost) and work per
+  loop turn, gather batches per subscription (at most ten a second),
+  stop reading TCP instead of dropping, limit TCP connections (32, 4 per
+  sender), close idle ones after an hour, and count every loss,
+  including kernel drops on Linux. `stats()` reports the shared port and
+  the subscription separately; `close()` delivers what was queued when
+  it was called unless `flush=False`, and still releases the port when
+  it is cancelled. Coroutine callbacks are refused.
 - Public types so far: `SyslogMessage`, `Format`, `Transport`, the error
   classes including `ParseError`. The parsers live in private modules.
 - Test rigour: 100 % line and branch coverage required for every module

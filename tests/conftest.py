@@ -53,9 +53,26 @@ def udp_port() -> int:
     return port
 
 
-def send_udp(port: int, *datagrams: bytes, host: str = "127.0.0.1") -> None:
-    """Send datagrams from a fresh socket on the same address family."""
+@pytest.fixture
+def tcp_port() -> int:
+    """A TCP port that was free a moment ago on 127.0.0.1."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        port: int = sock.getsockname()[1]
+    return port
+
+
+def send_udp(
+    port: int, *datagrams: bytes, host: str = "127.0.0.1", source: str | None = None
+) -> None:
+    """Send datagrams from a fresh socket on the same address family.
+
+    ``source`` binds the sending socket first; on Linux every address in
+    127.0.0.0/8 is local, so tests can play several senders.
+    """
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     with socket.socket(family, socket.SOCK_DGRAM) as sock:
+        if source is not None:
+            sock.bind((source, 0))
         for datagram in datagrams:
             sock.sendto(datagram, (host, port))

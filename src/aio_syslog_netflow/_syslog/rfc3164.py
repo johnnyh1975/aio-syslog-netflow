@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta, tzinfo
+from datetime import datetime, timedelta, timezone, tzinfo
+from zoneinfo import ZoneInfo
 
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
@@ -58,9 +59,19 @@ def _closest_year(
                 continue
             if distance <= _MAX_DISTANCE and (best is None or distance < best[0]):
                 best = (distance, candidate)
-    except OverflowError:  # an arrival time at the very end of the datetime range
+    except (OverflowError, ValueError):  # the ends of the datetime or time_t range
         return None
-    return None if best is None else best[1]
+    if best is None:
+        return None
+    stamp = best[1]
+    if not isinstance(zone, ZoneInfo | timezone):
+        # A tzinfo that is not a fixed rule (the host's local time) could
+        # mean another instant tomorrow; pin the offset it has now.
+        offset = stamp.utcoffset()
+        if offset is None:  # pragma: no cover - a tzinfo that knows no offset
+            return None
+        stamp = stamp.replace(tzinfo=timezone(offset))
+    return stamp
 
 
 def parse_rfc3164(text: str, *, received: datetime, zone: tzinfo) -> Envelope3164 | None:

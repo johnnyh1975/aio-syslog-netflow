@@ -11,9 +11,11 @@ import time
 from collections import deque
 from collections.abc import Callable
 
-#: Bookkeeping per ring entry on top of its payload, so that a flood of
-#: empty datagrams is bounded too.
-ENTRY_OVERHEAD = 64
+#: Memory per ring entry on top of its payload: the entry object, the
+#: sender's address, the arrival time and the queue slot, 240 to 270 bytes
+#: on CPython 3.13 as measured by tests/test_load.py. Counting it keeps
+#: the ring's byte limit true for a flood of tiny datagrams too.
+ENTRY_OVERHEAD = 288
 
 
 class ByteRing[T]:

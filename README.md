@@ -112,14 +112,19 @@ handle = await hub.subscribe(
 A NetFlow datagram is accepted whole or refused whole and counted
 (`malformed`, `unsupported_version`, in `batch.losses` with
 `ring_overflow`, `kernel_drops` and `internal_errors`). Exporters number
-their flows; a gap becomes `batch.missing` for the subscriptions that
-accept that exporter, and `flows_missing` in the statistics. It is an
-estimate: an export that arrives late was counted missing first and is
-then counted in `flows_recovered`; `out_of_order` and
+their flows, as v5 specifies, or some their export datagrams instead; the
+listener learns which per exporter from the first exports whose numbers
+fit only one rule (an export of a single flow fits both) and reports no
+gap before it knows (`exporters_learning` in the statistics). A gap
+becomes `batch.missing` (flows) or `batch.missing_exports` (datagrams,
+never converted into flows) for the subscriptions that accept that
+exporter, and `flows_missing` or `exports_missing` in the statistics. It
+is an estimate: an export that arrives late was counted missing first and is
+then counted in `flows_recovered` (`exports_recovered`); `out_of_order` and
 `exporter_restarts` (a large jump, or three exports in a row behind)
 count the rest. Up to 256 exporting processes are tracked per port, 16
 per sender address. The listener's counters count datagrams, except
-those named `flows…`; a subscription's `delivered`, `filtered` and
+those named `flows…` and `exports_…`; a subscription's `delivered`, `filtered` and
 `discarded_on_close` count flows. Syslog options (`max_severity`, `include_no_pri`,
 `timezone`, `keep_raw`) are refused on a NetFlow port, and a
 `NetFlowFilter` on a syslog port, with `ConfigError`.

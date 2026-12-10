@@ -62,7 +62,13 @@ an issue.
 | `_netflow.sequence.RESTART_STREAK` | 3 | late exports in a row | the third is a restart; the exporter's numbering is learned again |
 | `_netflow.sequence.LEARN_AFTER`, `LEARN_AFTER_SAME_COUNT` | 3, 8 | exports in a row that must fit one numbering rule, of differing sizes or all the same size | the rule is learned; until then no gap is reported (`exporters_learning`) |
 | `_netflow.sequence.RELEARN_AFTER` | 3 | exports in a row that fit the other rule exactly | the rule is replaced |
-| `_netflow.v5.CLOCK_TOLERANCE` | 1 day | how far the exporter's clock may be off | flows are dated from the arrival time, `exporter_clock_off` |
+| `_netflow.v5.CLOCK_TOLERANCE` | 1 day | how far the exporter's clock may be off | flows are dated from the arrival time, `exporter_clock_off` (v9 and IPFIX: flow times are moved by the clock's error) |
+| `_netflow.ipfix.MAX_TEMPLATES` | 256 | v9 and IPFIX templates per port | the template used least recently goes, `templates_evicted`; its data is `missing_template` until it is sent again |
+| `_netflow.ipfix.MAX_TEMPLATES_PER_EXPORTER` | 32 | templates per sender address | that address's own least recently used template goes, so one address cannot push others out |
+| `_netflow.ipfix.MAX_DOMAINS_PER_EXPORTER` | 4 | observation domains with templates per sender address | as above, by domain |
+| `_netflow.ipfix.MAX_TEMPLATE_FIELDS` | 64 | fields in one template | the template is refused, `templates_rejected` |
+| `_netflow.ipfix.MIN_DATA_RECORD` | 8 bytes | the shortest data record a template may describe (one datagram is at most about 8,000 flows) | as above; options templates may be shorter |
+| `_netflow.ipfix.MAX_CONTEXTS`, `MAX_SAMPLERS` | 256, 16 | exporting processes whose options (sampling rate, start time) are kept, samplers per process | the one heard from least recently is forgotten; a further sampler gets the process's last rate |
 
 `exporters_evicted` should stay at zero. If it grows, something is sending
 from many addresses, or forging them.

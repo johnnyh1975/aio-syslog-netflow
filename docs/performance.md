@@ -128,3 +128,15 @@ reset, and the kernel here discarded what the listener had not read
 yet. The listener sends no tickets now (senders do not resume sessions
 anyway), and such a close loses nothing; a test sends 6,000 lines that
 way. The benchmark's sender still closes properly.
+
+## NetFlow v9 and IPFIX
+
+A record of thirteen fields (addresses, ports, protocol, counts,
+interfaces, flags, ToS, start and end in milliseconds) takes about
+7.3 µs to decode, against 1.5 µs for a v5 record: about half of it is
+netflume reading the fields by template, the other half the adapter
+picking the record's fields out of netflume's dictionary and checking
+their types. That is about 135,000 flows a second on one core, far
+above what a home or small office network exports. A cheaper adapter is
+possible (deciding per template instead of per record what to take) and
+is left for when a measurement asks for it.

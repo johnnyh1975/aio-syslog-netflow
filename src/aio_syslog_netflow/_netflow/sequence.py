@@ -34,6 +34,11 @@ all behind: a few late exports in a row are rare, a restart is not.
 The windows for both are in the exporter's own unit: for an exporter
 that numbers exports they span about thirty times as many flows.
 
+An export whose flows could not all be counted (NetFlow v9 or IPFIX
+data before its template arrived) still says what went missing before
+it, but not where the next export starts: for an exporter that numbers
+flows, the next export's number is taken as it comes, without a gap.
+
 Each exporting process (sender address and observation domain) is
 tracked on its own. Their number is bounded, per address and in all, so
 that forged senders cannot grow the table or push real exporters out of
@@ -103,6 +108,7 @@ class _State:
     counts: tuple[int, ...] = ()  # while learning: up to two flow counts behind ``agreed``
     behind: int = 0  # exports in a row behind ``expected``
     gaps: list[tuple[int, int]] = field(default_factory=list)  # (start, length)
+    unsure: bool = False  # the last export's flows were not all counted
 
 
 def _span(numbering: Numbering, count: int) -> int:
@@ -137,18 +143,27 @@ class SequenceTracker:
         state = self._states.get((exporter, domain))
         return None if state is None else state.numbering
 
-    def observe(self, exporter: str, domain: int, sequence: int, count: int) -> Gap:
-        """Record an export of ``count`` flows starting at ``sequence``."""
+    def observe(
+        self, exporter: str, domain: int, sequence: int, count: int, *, complete: bool = True
+    ) -> Gap:
+        """Record an export of ``count`` flows starting at ``sequence``;
+        ``complete=False`` if it held more flows than ``count`` says."""
         key = (exporter, domain)
         state = self._states.get(key)
         if state is None:
+            gap = Gap(numbering=self._fixed)
             self._remember(key, self._fresh(sequence, count))
-            return Gap(numbering=self._fixed)
-        self._states.move_to_end(key)
-        try:
-            return self._judge(key, state, sequence, count)
-        finally:
-            state.last, state.count = sequence, count
+        else:
+            self._states.move_to_end(key)
+            try:
+                gap = self._judge(key, state, sequence, count)
+            finally:
+                state.last, state.count = sequence, count
+        if not complete:
+            # The state judged may have been replaced by a fresh one.
+            state = self._states[key]
+            state.unsure, state.count = True, 0
+        return gap
 
     def _fresh(self, sequence: int, count: int) -> _State:
         state = _State(sequence, count, self._fixed)
@@ -158,6 +173,10 @@ class SequenceTracker:
 
     def _judge(self, key: tuple[str, int], state: _State, sequence: int, count: int) -> Gap:
         numbering = state.numbering
+        if state.unsure:
+            state.unsure = False
+            if numbering is Numbering.FLOWS:
+                state.expected = sequence
         if numbering is None:
             _learn(state, sequence, count)
             return Gap(numbering=state.numbering)

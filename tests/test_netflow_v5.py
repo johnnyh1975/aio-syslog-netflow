@@ -194,8 +194,10 @@ def decode(decoder: NetflowDecoder, data: bytes) -> object:
     [
         (b"", Refusal.MALFORMED),
         (b"\x00", Refusal.MALFORMED),
-        (b"\x00\x09" + bytes(30), Refusal.UNSUPPORTED_VERSION),
-        (b"\x00\x0a" + bytes(30), Refusal.UNSUPPORTED_VERSION),
+        (b"\x00\x07" + bytes(30), Refusal.UNSUPPORTED_VERSION),
+        (b"\x00\x01" + bytes(30), Refusal.UNSUPPORTED_VERSION),
+        # An IPFIX header that says the message has no length.
+        (b"\x00\x0a" + bytes(30), Refusal.MALFORMED),
         (v5_export()[:-1], Refusal.MALFORMED),
     ],
 )

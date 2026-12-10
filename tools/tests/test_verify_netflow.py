@@ -98,10 +98,10 @@ async def test_missing_flows_are_reported(udp_port: int, tmp_path: Path) -> None
 
 
 async def test_verify_without_flows_names_the_likely_cause(udp_port: int, tmp_path: Path) -> None:
-    report, dump = await _receive_while_sending(udp_port, tmp_path, netflow_v5(0, [443], version=9))
+    report, dump = await _receive_while_sending(udp_port, tmp_path, netflow_v5(0, [443], version=7))
     result = next(r for r in report.results if r.name == "Flows from the device")
     assert result.status == FAILED
-    assert "only version 5 so far" in result.detail
+    assert "only 5, 9 and IPFIX" in result.detail
     assert not dump.exists()
 
 

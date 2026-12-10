@@ -48,3 +48,21 @@ moved from the kernel into the ring: decoding 300,000 flows/s is the
 ceiling, and garbage collection of the decoded records causes the
 longest loop stalls (up to about 25 ms; about 7 ms with the collector
 off). Faster record construction is the next step.
+
+## Cheaper NetFlow v5 records
+
+The generated `__init__` of the frozen `FlowRecord` sets every field
+through `object.__setattr__`, which cost as much as decoding the record.
+The v5 decoder now writes the slots directly (`make_record`), unpacks
+with `iter_unpack`, converts each address of an export once and
+computes flow times inline. `scripts/bench.py`: 2.9 µs to about 1.5 µs
+per flow. End to end the listener now takes 10,000 exports/s (300,000
+flows/s) without loss, where it lost 13 % before.
+
+Loop stalls of 10 to 20 ms remain at that rate. They are full garbage
+collections: each flow leaves two objects the collector tracks (the
+record and its `extra` mapping), and a full collection walks the whole
+process heap. With the collector off the stalls stay below 7 ms. In a
+Home Assistant process those collections happen anyway; making `extra`
+a plain dict would halve the tracked objects but let one subscriber
+change what another sees, so it stays read-only.

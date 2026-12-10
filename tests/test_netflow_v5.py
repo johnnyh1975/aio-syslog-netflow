@@ -297,6 +297,7 @@ def test_records_come_back_field_by_field(
             record["tcp_flags"],
             record["tos"],
         )
-        # Every stamp lands within 2**31 ms (24.8 days) of the export.
+        # Every stamp lands within 2**31 ms (24.8 days) of the export; a
+        # float this large near 1.8e9 seconds is exact only to about 1e-6.
         assert flow.start is not None
-        assert abs(flow.start - EXPORT_SECS) <= 2**31 / 1000
+        assert abs(flow.start - EXPORT_SECS) <= 2**31 / 1000 + 1e-3

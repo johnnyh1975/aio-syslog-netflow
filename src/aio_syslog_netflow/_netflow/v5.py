@@ -15,14 +15,14 @@ to the arrival time instead, so its flows are not dated decades away.
 
 from __future__ import annotations
 
-import socket
 import struct
 from dataclasses import dataclass
+from socket import inet_ntoa
 from types import MappingProxyType
 
 from ..errors import ParseError
-from .clock import absolute_time
-from .record import FlowRecord
+from .clock import _HALF, _WRAP
+from .record import FlowRecord, make_record
 
 VERSION = 5
 HEADER = struct.Struct("!HHIIIIBBH")
@@ -98,54 +98,60 @@ def parse_v5(
     domain = header.observation_domain
     uptime = header.sys_uptime
     export_time = received_at if clock_is_off(header, received_at) else header.export_time
-    records = []
     end = HEADER.size + header.count * RECORD.size
-    for offset in range(HEADER.size, end, RECORD.size):
-        (
-            src,
-            dst,
-            next_hop,
-            input_if,
-            output_if,
-            packets,
-            octets,
-            first,
-            last,
-            src_port,
-            dst_port,
-            _pad1,
-            tcp_flags,
-            protocol,
-            tos,
-            src_as,
-            dst_as,
-            src_mask,
-            dst_mask,
-            _pad2,
-        ) = RECORD.unpack_from(data, offset)
+    sampling_rate = header.sampling_rate
+    # Exports of one exporter repeat addresses; decode each only once.
+    addresses: dict[bytes, str] = {}
+    records = []
+    for (
+        src,
+        dst,
+        next_hop,
+        input_if,
+        output_if,
+        packets,
+        octets,
+        first,
+        last,
+        src_port,
+        dst_port,
+        _pad1,
+        tcp_flags,
+        protocol,
+        tos,
+        src_as,
+        dst_as,
+        src_mask,
+        dst_mask,
+        _pad2,
+    ) in RECORD.iter_unpack(memoryview(data)[HEADER.size : end]):
+        src_text = addresses.get(src) or addresses.setdefault(src, inet_ntoa(src))
+        dst_text = addresses.get(dst) or addresses.setdefault(dst, inet_ntoa(dst))
+        hop_text = addresses.get(next_hop) or addresses.setdefault(next_hop, inet_ntoa(next_hop))
         records.append(
-            FlowRecord(
-                received_at=received_at,
-                exporter=exporter,
-                observation_domain=domain,
-                version=VERSION,
-                src=socket.inet_ntoa(src),
-                dst=socket.inet_ntoa(dst),
-                src_port=src_port,
-                dst_port=dst_port,
-                protocol=protocol,
-                packets=packets,
-                bytes=octets,
-                start=absolute_time(first, uptime, export_time),
-                end=absolute_time(last, uptime, export_time),
-                input_if=input_if,
-                output_if=output_if,
-                tcp_flags=tcp_flags,
-                tos=tos,
-                sampling_rate=header.sampling_rate,
-                extra=MappingProxyType(
+            make_record(
+                received_at,
+                exporter,
+                domain,
+                VERSION,
+                src_text,
+                dst_text,
+                src_port,
+                dst_port,
+                protocol,
+                packets,
+                octets,
+                # clock.absolute_time, inlined: this runs twice per flow.
+                export_time - ((uptime - first + _HALF) % _WRAP - _HALF) / 1000,
+                export_time - ((uptime - last + _HALF) % _WRAP - _HALF) / 1000,
+                input_if,
+                output_if,
+                tcp_flags,
+                tos,
+                sampling_rate,
+                MappingProxyType(
                     {
-                        "ipNextHopIPv4Address": socket.inet_ntoa(next_hop),
+                        "ipNextHopIPv4Address": hop_text,
                         "bgpSourceAsNumber": src_as,
                         "bgpDestinationAsNumber": dst_as,
                         "sourceIPv4PrefixLength": src_mask,

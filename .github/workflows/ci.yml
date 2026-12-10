@@ -141,6 +141,24 @@ jobs:
       - name: Check every tracked file
         run: python3 scripts/check_private_data.py --all
 
+  vendored:
+    name: Embedded netflume matches its release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      # Remakes the copy from the pinned tag and sdist, with the patches,
+      # and fails on any difference: the copy is never edited by hand.
+      - name: Remake and compare
+        run: python3 scripts/vendor_netflume.py --check
+
   build:
     name: Build package (sdist + wheel)
     runs-on: ubuntu-latest

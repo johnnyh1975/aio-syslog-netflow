@@ -1,0 +1,7 @@
+# Written by scripts/vendor_netflume.py; do not edit by hand.
+name = netflume
+version = 0.6.0
+source = https://github.com/mjaksn/netflume
+commit = be4728c708d66818709962795b69641caa6991ca
+sdist_sha256 = 385c0be6092f2e19e90fe4ca2f77e61baad2543716f2a792e32b171621fc53af
+license = MIT

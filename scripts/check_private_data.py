@@ -42,8 +42,13 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 #: Files whose added lines are not checked: third-party text that names
-#: its authors, and nothing else.
-ALLOWED_PATHS: tuple[str, ...] = ()
+#: its authors, and the embedded netflume with its tests, whose made-up
+#: test addresses (from the private ranges) are upstream's. That copy cannot
+#: change by hand: CI remakes it from the release (vendor_netflume.py).
+ALLOWED_PATHS: tuple[str, ...] = (
+    "src/aio_syslog_netflow/_vendor/netflume/",
+    "tests/vendor_netflume/",
+)
 
 #: Binary files are skipped; git reports them without lines anyway.
 _BINARY_SUFFIXES = (".png", ".jpg", ".gif", ".ico", ".ttf", ".zip", ".woff", ".woff2")

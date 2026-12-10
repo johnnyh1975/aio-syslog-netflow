@@ -6,7 +6,7 @@ description = "Async Syslog (RFC 5424/3164) and NetFlow v5/v9/IPFIX receiver, sh
 readme = "README.md"
 requires-python = ">=3.13"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "src/aio_syslog_netflow/_vendor/netflume/LICENSE"]
 keywords = ["syslog", "netflow", "ipfix", "asyncio", "home-assistant"]
 classifiers = [
     "Development Status :: 1 - Planning",
@@ -62,7 +62,8 @@ where = ["src"]
 include = ["aio_syslog_netflow*"]
 
 [tool.setuptools.package-data]
-aio_syslog_netflow = ["py.typed"]
+# netflume's licence travels with its embedded copy (MIT asks for it).
+aio_syslog_netflow = ["py.typed", "_vendor/vendor.txt", "_vendor/netflume/LICENSE"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -78,6 +79,9 @@ source = ["aio_syslog_netflow"]
 [tool.ruff]
 line-length = 100
 target-version = "py313"
+# The embedded netflume is kept byte for byte as scripts/vendor_netflume.py
+# makes it (CI checks that); its own style is upstream's business.
+extend-exclude = ["src/aio_syslog_netflow/_vendor/netflume", "tests/vendor_netflume"]
 
 [tool.ruff.lint]
 # As in roombapy-prime: F = pyflakes, B = bugbear, C4 = comprehensions,
@@ -95,6 +99,12 @@ select = ["F", "B", "C4", "UP", "S", "ASYNC", "PT", "E", "W", "I"]
 python_version = "3.13"
 strict = true
 warn_unreachable = true
+
+# netflume has no annotations. Our code reaches it only through a typed
+# adapter; the copy itself is not checked.
+[[tool.mypy.overrides]]
+module = ["aio_syslog_netflow._vendor.netflume.*", "tests.vendor_netflume.*"]
+ignore_errors = true
 
 # Mutation testing, run by hand once per milestone (docs/mutation-testing.md),
 # not in CI. The socket tests are slow under mutation and test no mutated

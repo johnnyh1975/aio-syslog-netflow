@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import UTC
 from typing import Any
 
@@ -98,6 +99,28 @@ async def test_missing_flows_are_reported_per_exporter(udp_port: int) -> None:
     finally:
         await one.close()
         await two.close()
+
+
+async def test_padding_and_an_exporter_clock_far_off_are_counted(udp_port: int) -> None:
+    got = Flows()
+    handle = await asnf.get_hub().subscribe(netflow(udp_port), sub(got))
+    try:
+        now = int(time.time())
+        send_udp(
+            udp_port,
+            v5_export(secs=now, sequence=0) + bytes(4),
+            v5_export(secs=0, sequence=1),
+            v5_export([], count=0, secs=now, sequence=2),
+        )
+        await until(lambda: len(got.flows) == 2)
+        await until(lambda: stats(handle)["rx_datagrams"] == 3)
+        counters = stats(handle)
+        assert (counters["trailing_bytes"], counters["exporter_clock_off"]) == (1, 1)
+        assert counters["malformed"] == 0
+        # Dated by its arrival, not by a clock at 1970.
+        assert got.flows[1].start == pytest.approx(time.time() - 3.0, abs=60)
+    finally:
+        await handle.close()
 
 
 async def test_bad_datagrams_are_losses_for_every_subscription(udp_port: int) -> None:

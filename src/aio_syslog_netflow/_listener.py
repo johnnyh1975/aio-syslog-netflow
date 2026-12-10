@@ -157,6 +157,8 @@ _NETFLOW_COUNTERS = (
     "flows_discarded_on_close",
     "out_of_order",
     "exporter_restarts",
+    "trailing_bytes",
+    "exporter_clock_off",
     "unrouted",
     "portions",
     "portions_budget_exhausted",
@@ -563,6 +565,8 @@ class Listener:
         counters["flows_recovered"] += export.recovered
         counters["out_of_order"] += export.out_of_order
         counters["exporter_restarts"] += export.restarted
+        counters["trailing_bytes"] += bool(export.trailing_bytes)
+        counters["exporter_clock_off"] += export.clock_off
         for member in self._targets(item):
             if export.version not in member.versions:
                 member.filtered += len(flows)

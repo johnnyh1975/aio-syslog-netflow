@@ -111,7 +111,12 @@ handle = await hub.subscribe(
 
 A NetFlow datagram is accepted whole or refused whole and counted
 (`malformed`, `unsupported_version`, in `batch.losses` with
-`ring_overflow`, `kernel_drops` and `internal_errors`). Exporters number
+`ring_overflow`, `kernel_drops` and `internal_errors`). A datagram
+shorter than its header says is refused; bytes after the last record
+are padding some exporters add and are ignored (`trailing_bytes` counts
+such datagrams), and an export of no records is valid. An exporter whose
+clock is more than a day away from the arrival time (no NTP) has its
+flows dated from the arrival time instead (`exporter_clock_off`). Exporters number
 their flows; a gap becomes `batch.missing` for the subscriptions that
 accept that exporter, and `flows_missing` in the statistics. It is an
 estimate: an export that arrives late was counted missing first and is

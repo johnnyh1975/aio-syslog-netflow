@@ -9,15 +9,17 @@ from hypothesis import strategies as st
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow._netflow.clock import absolute_time, uptime_delta_ms
 from aio_syslog_netflow._netflow.decoder import NetflowDecoder, Refusal
-from aio_syslog_netflow._netflow.v5 import MAX_LENGTH, parse_v5, parse_v5_header
+from aio_syslog_netflow._netflow.v5 import CLOCK_TOLERANCE, MAX_LENGTH, parse_v5, parse_v5_header
 
 from .netflow import EXPORT_SECS, v5_export, v5_record
 
 EXPORTER = "192.0.2.1"
+#: When the exports in these tests arrive: shortly after the exporter sent them.
+ARRIVED = EXPORT_SECS + 1.5
 
 
 def parse(data: bytes) -> list[asnf.FlowRecord]:
-    return parse_v5(data, exporter=EXPORTER, received_at=1.5)[1]
+    return parse_v5(data, exporter=EXPORTER, received_at=ARRIVED)[1]
 
 
 def test_every_field_of_a_record() -> None:
@@ -51,7 +53,7 @@ def test_every_field_of_a_record() -> None:
     )
     (flow,) = parse(data)
     assert flow == asnf.FlowRecord(
-        received_at=1.5,
+        received_at=ARRIVED,
         exporter=EXPORTER,
         observation_domain=0x0102,
         version=5,
@@ -90,16 +92,40 @@ def test_thirty_records_in_order() -> None:
     [
         (v5_export()[:23], "shorter than its header"),
         (v5_export(version=9), "NetFlow version 9 is not version 5"),
-        (v5_export([], count=0), "claims 0 records"),
         (v5_export([v5_record()] * 31), "claims 31 records"),
         (v5_export([v5_record()], count=2), "2 records take 120"),
         (v5_export()[:-1], "of 71 bytes"),
-        (v5_export() + b"\0", "of 73 bytes"),
     ],
 )
-def test_anything_but_the_exact_shape_is_refused(data: bytes, reason: str) -> None:
+def test_a_datagram_short_of_its_header_is_refused(data: bytes, reason: str) -> None:
     with pytest.raises(asnf.ParseError, match=reason):
         parse(data)
+
+
+def test_an_export_of_no_records_is_valid() -> None:
+    header, flows = parse_v5(
+        v5_export([], count=0, sequence=9), exporter=EXPORTER, received_at=ARRIVED
+    )
+    assert (header.count, header.flow_sequence, flows) == (0, 9, [])
+
+
+@pytest.mark.parametrize("padding", [1, 3, 48, 200])
+def test_bytes_after_the_last_record_are_padding(padding: int) -> None:
+    data = v5_export([v5_record(src_port=1), v5_record(src_port=2)]) + bytes(padding)
+    header, flows = parse_v5(data, exporter=EXPORTER, received_at=ARRIVED)
+    assert header.trailing_bytes == padding
+    assert [flow.src_port for flow in flows] == [1, 2]
+    assert parse_v5_header(v5_export()).trailing_bytes == 0
+
+
+def test_an_exporter_clock_far_off_is_replaced_by_the_arrival_time() -> None:
+    data = v5_export([v5_record(first=7_000, last=9_500)], uptime=10_000)
+    for arrived in (EXPORT_SECS + CLOCK_TOLERANCE, EXPORT_SECS - CLOCK_TOLERANCE):
+        (flow,) = parse_v5(data, exporter=EXPORTER, received_at=arrived)[1]
+        assert (flow.start, flow.end) == (EXPORT_SECS - 3.0, EXPORT_SECS - 0.5)
+    for arrived in (EXPORT_SECS + CLOCK_TOLERANCE + 1, EXPORT_SECS - CLOCK_TOLERANCE - 1):
+        (flow,) = parse_v5(data, exporter=EXPORTER, received_at=arrived)[1]
+        assert (flow.start, flow.end) == (arrived - 3.0, arrived - 0.5)
 
 
 def test_header_fields() -> None:
@@ -159,7 +185,7 @@ def test_a_stamp_just_after_the_header_stays_close() -> None:
 
 
 def decode(decoder: NetflowDecoder, data: bytes) -> object:
-    return decoder.decode(data, exporter=EXPORTER, received_at=1.0)
+    return decoder.decode(data, exporter=EXPORTER, received_at=ARRIVED)
 
 
 @pytest.mark.parametrize(
@@ -174,6 +200,14 @@ def decode(decoder: NetflowDecoder, data: bytes) -> object:
 )
 def test_datagrams_without_flows_say_why(data: bytes, refusal: Refusal) -> None:
     assert decode(NetflowDecoder(), data) is refusal
+
+
+def test_the_decoder_reports_padding_and_a_clock_far_off() -> None:
+    decoder = NetflowDecoder()
+    padded = decoder.decode(v5_export() + bytes(4), exporter=EXPORTER, received_at=ARRIVED)
+    assert (padded.trailing_bytes, padded.clock_off) == (4, False)  # type: ignore[union-attr]
+    late = decoder.decode(v5_export(sequence=1), exporter=EXPORTER, received_at=ARRIVED + 2e5)
+    assert (late.trailing_bytes, late.clock_off) == (0, True)  # type: ignore[union-attr]
 
 
 def test_the_decoder_follows_sequence_numbers() -> None:
@@ -194,7 +228,7 @@ def _flows_or_parse_error(data: bytes) -> None:
         flows = parse(data)
     except asnf.ParseError:
         return
-    assert 1 <= len(flows) <= 30
+    assert 0 <= len(flows) <= 30
 
 
 @given(st.binary(max_size=MAX_LENGTH + 100))

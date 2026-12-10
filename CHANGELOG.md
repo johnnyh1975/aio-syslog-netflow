@@ -38,6 +38,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   `FlowBatch` of `FlowRecord` through the same hub, admission, budget
   (one unit per flow) and loss accounting as syslog. `NetFlowFilter`
   chooses versions (5 for now); options of the other payload are refused.
+- NetFlow v5 tolerates what real exporters send (ideas from netflume):
+  padding after the last record is ignored and counted
+  (`trailing_bytes`), an export of no records is valid, and an exporter
+  clock more than a day off is replaced by the arrival time
+  (`exporter_clock_off`).
 - Tools as a separate distribution, `aio-syslog-netflow-tools`, as in
   roombapy-prime: `asnf-validate` checks the library on the machine
   without any device; `asnf-verify-syslog` reports what a device sends

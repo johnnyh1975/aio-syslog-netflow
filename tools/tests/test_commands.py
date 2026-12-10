@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import shutil
 import socket
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -32,6 +34,22 @@ def _send(port: int, *datagrams: bytes, source: str = "127.0.0.1") -> None:
         sock.bind((source, 0))
         for datagram in datagrams:
             sock.sendto(datagram, ("127.0.0.1", port))
+
+
+needs_openssl = pytest.mark.skipif(shutil.which("openssl") is None, reason="needs openssl")
+
+
+@pytest.fixture
+def certificate(tmp_path: Path) -> tuple[Path, Path]:
+    """A throwaway self-signed certificate and its key, from openssl."""
+    cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
+    subprocess.run(  # noqa: S603
+        ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",  # noqa: S607
+         "-nodes", "-keyout", str(key), "-out", str(cert), "-days", "1",
+         "-subj", "/CN=validate.example.org"],
+        check=True, capture_output=True,
+    )  # fmt: skip
+    return cert, key
 
 
 # --- the report ------------------------------------------------------------
@@ -73,10 +91,15 @@ def test_bind_errors_are_explained() -> None:
 # --- asnf-validate ---------------------------------------------------------
 
 
+@needs_openssl
 def test_validate_passes_on_this_machine(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], certificate: tuple[Path, Path]
 ) -> None:
-    code = validate.main(["--skip-port-check", "--report", str(tmp_path / "v.json")])
+    cert, key = certificate
+    code = validate.main(
+        ["--skip-port-check", "--report", str(tmp_path / "v.json"),
+         "--tls-cert", str(cert), "--tls-key", str(key)]
+    )  # fmt: skip
     out = capsys.readouterr().out
     assert code == 0, out
     results = json.loads((tmp_path / "v.json").read_text())["results"]
@@ -87,8 +110,51 @@ def test_validate_passes_on_this_machine(
         "TCP: line feed, octet counting, last line at close",
         "Other settings on a used port are refused",
         "Loss accounting under a burst",
+        "TLS support",
     ):
         assert statuses[name] in (OK, WARN), name
+    assert statuses["TLS: your certificate"] == OK
+
+
+def test_tls_options_need_a_certificate(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        validate.main(["--tls-key", "key.pem"])
+    assert "need --tls-cert" in capsys.readouterr().err
+
+
+async def test_without_a_certificate_tls_is_skipped() -> None:
+    report = _report()
+    await validate.check_tls(report, None)
+    assert report.results[0].status == SKIPPED
+    assert "--tls-cert" in report.results[0].detail
+
+
+@needs_openssl
+async def test_a_message_arrives_over_tls(certificate: tuple[Path, Path]) -> None:
+    report = _report()
+    await validate.check_tls(report, asnf.TlsSettings(str(certificate[0]), str(certificate[1])))
+    assert report.results[0].status == OK, report.results[0].detail
+    assert "arrived" in report.results[0].detail
+
+
+@needs_openssl
+async def test_with_a_client_ca_a_sender_without_certificate_is_refused(
+    certificate: tuple[Path, Path],
+) -> None:
+    cert, key = certificate
+    report = _report()
+    await validate.check_tls(report, asnf.TlsSettings(str(cert), str(key), client_ca=str(cert)))
+    assert report.results[0].status == OK, report.results[0].detail
+    assert "refused" in report.results[0].detail
+
+
+async def test_an_unreadable_certificate_fails_with_the_reason(tmp_path: Path) -> None:
+    bad = tmp_path / "cert.pem"
+    bad.write_text("not a certificate\n")
+    report = _report()
+    await validate.check_tls(report, asnf.TlsSettings(str(bad)))
+    assert report.results[0].status == FAILED
+    assert "tls.certfile" in report.results[0].detail
 
 
 async def test_a_port_in_use_is_a_warning_with_the_reason() -> None:
@@ -108,11 +174,23 @@ async def test_a_crashing_check_is_a_failure_not_the_end(monkeypatch: pytest.Mon
     monkeypatch.setattr(validate, "CHECKS", (broken, validate.check_conflict))
     report = _report()
     await validate.validate(report, check_usual_ports=False)
-    assert [(r.name, r.status) for r in report.results] == [
+    assert [(r.name, r.status) for r in report.results][1:] == [
         ("broken", FAILED),
         ("Other settings on a used port are refused", OK),
+        ("TLS: your certificate", SKIPPED),
     ]
-    assert "RuntimeError: boom" in report.results[0].detail
+    assert "RuntimeError: boom" in report.results[1].detail
+
+
+async def test_a_crashing_tls_check_is_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def broken(report: Report, tls: asnf.TlsSettings | None) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(validate, "CHECKS", ())
+    monkeypatch.setattr(validate, "check_tls", broken)
+    report = _report()
+    await validate.validate(report, check_usual_ports=False)
+    assert (report.results[-1].name, report.results[-1].status) == ("tls", FAILED)
 
 
 # --- asnf-verify-syslog ----------------------------------------------------

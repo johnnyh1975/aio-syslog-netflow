@@ -64,6 +64,29 @@ def test_replace_repr_copy_and_pickle_keep_extra() -> None:
     assert pickle.loads(pickle.dumps(record)) == record  # noqa: S301 -- our own bytes
 
 
+def test_replace_takes_a_new_extra() -> None:
+    # mypy knows only the dataclass fields, where extra is stored as _extra.
+    record = FlowRecord(**_distinct_values())
+    replaced = dataclasses.replace(record, extra={"bgpSourceAsNumber": 64500})  # type: ignore[call-arg]
+    assert replaced.extra == {"bgpSourceAsNumber": 64500}
+    assert dataclasses.replace(record, extra={}).extra == {}  # type: ignore[call-arg]
+    assert copy.replace(record, extra={"a": 1}).extra == {"a": 1}  # type: ignore[call-arg]
+    assert record.extra != replaced.extra
+
+
+def test_a_positional_pattern_binds_the_read_only_view() -> None:
+    record = FlowRecord(**_distinct_values())
+    match record:
+        case FlowRecord(_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, extra):
+            assert isinstance(extra, MappingProxyType)
+        case _:
+            pytest.fail("no match")
+    assert FlowRecord.__match_args__[-1] == "extra"
+    assert (
+        FlowRecord.__match_args__[:-1] == tuple(f.name for f in dataclasses.fields(FlowRecord))[:-1]
+    )
+
+
 def test_extra_defaults_to_empty() -> None:
     values = _distinct_values()
     del values["extra"]

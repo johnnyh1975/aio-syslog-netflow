@@ -18,6 +18,8 @@ python scripts/bench_listener.py --payload tls
 ```
 
 Loopback numbers depend on the machine; compare runs on the same one.
+The tables give the rate asked for; where the sender could not reach
+it, the sent rate is given as well.
 
 ## Baseline (December 2026)
 
@@ -48,13 +50,17 @@ With up to `READ_BURST` (64) datagrams read per wake-up, same machine:
 Syslog now loses only where decoding cannot keep up. NetFlow losses
 moved from the kernel into the ring: decoding 300,000 flows/s is the
 ceiling, and garbage collection of the decoded records causes the
-longest loop stalls (up to about 25 ms; about 7 ms with the collector
-off). Faster record construction is the next step.
+longest loop stalls (up to about 25 ms in this run; about 7 ms with
+the collector off). Faster record construction is the next step. The
+lateness figures vary between runs on the shared machine by several
+milliseconds; compare them within one table only.
 
 ## Faster RFC 5424 structured data
 
 Structured data is read with precompiled patterns and `str.find`
-instead of one Python step per character; error messages stay the same.
+instead of one Python step per character. A differential test against
+the old parser (350,000 generated inputs) found the same results and the
+same error messages.
 `scripts/bench.py` (decoding alone): 22.6 µs to 10.1 µs per RFC 5424
 message. End to end, the loopback runs on the shared container were
 too noisy to put a number on the gain over burst reading alone.
@@ -68,6 +74,11 @@ with `iter_unpack`, converts each address of an export once and
 computes flow times inline. `scripts/bench.py`: 2.9 µs to about 1.5 µs
 per flow. End to end the listener now takes 10,000 exports/s (300,000
 flows/s) without loss, where it lost 13 % before.
+
+Both benchmarks send exports whose records share three addresses, the
+best case for the per-export address cache. With a different address
+in every record a flow takes about 1.7 to 2.0 µs instead of 1.5 µs
+(3.0 µs before); the cache does not slow that case down.
 
 ## Fewer objects for the garbage collector
 
@@ -110,10 +121,10 @@ collection in a run takes about 9 ms, of which 5 ms is the interpreter's
 own heap. Above 40,000 messages/s sender and listener also compete for
 the cores.
 
-The TLS sender closes with `close_notify` before it closes the socket.
-Without it, 0.1 to 6 % of a 2 s run never reached the listener, with
-no error counted. The likely cause: the sender closes with the
-listener's TLS 1.3 session ticket still unread, the kernel answers with
-a reset, and data not yet read on the listener's side is discarded.
-Devices that close TLS connections abruptly may lose their last
-messages the same way; the receiving side cannot get them back.
+A sender that closes without `close_notify` lost 0.1 to 6 % of a 2 s
+run at first, with no error counted: the listener sent two TLS 1.3
+session tickets, the sender never read them, so its close became a
+reset, and the kernel here discarded what the listener had not read
+yet. The listener sends no tickets now (senders do not resume sessions
+anyway), and such a close loses nothing; a test sends 6,000 lines that
+way. The benchmark's sender still closes properly.

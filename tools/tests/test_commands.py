@@ -8,6 +8,7 @@ import json
 import shutil
 import socket
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -91,15 +92,15 @@ def test_bind_errors_are_explained() -> None:
 # --- asnf-validate ---------------------------------------------------------
 
 
-@needs_openssl
 def test_validate_passes_on_this_machine(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], certificate: tuple[Path, Path]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], request: pytest.FixtureRequest
 ) -> None:
-    cert, key = certificate
-    code = validate.main(
-        ["--skip-port-check", "--report", str(tmp_path / "v.json"),
-         "--tls-cert", str(cert), "--tls-key", str(key)]
-    )  # fmt: skip
+    arguments = ["--skip-port-check", "--report", str(tmp_path / "v.json")]
+    with_tls = shutil.which("openssl") is not None  # the rest runs without it
+    if with_tls:
+        cert, key = request.getfixturevalue("certificate")
+        arguments += ["--tls-cert", str(cert), "--tls-key", str(key)]
+    code = validate.main(arguments)
     out = capsys.readouterr().out
     assert code == 0, out
     results = json.loads((tmp_path / "v.json").read_text())["results"]
@@ -113,7 +114,9 @@ def test_validate_passes_on_this_machine(
         "TLS support",
     ):
         assert statuses[name] in (OK, WARN), name
-    assert statuses["TLS: your certificate"] == OK
+    if with_tls:
+        assert statuses["TLS: your certificate"] == OK
+        assert statuses["TLS: certificate validity"] == WARN  # one day left
 
 
 def test_tls_options_need_a_certificate(capsys: pytest.CaptureFixture[str]) -> None:
@@ -133,8 +136,10 @@ async def test_without_a_certificate_tls_is_skipped() -> None:
 async def test_a_message_arrives_over_tls(certificate: tuple[Path, Path]) -> None:
     report = _report()
     await validate.check_tls(report, asnf.TlsSettings(str(certificate[0]), str(certificate[1])))
-    assert report.results[0].status == OK, report.results[0].detail
-    assert "arrived" in report.results[0].detail
+    dates, served = report.results
+    assert dates.name == "TLS: certificate validity"
+    assert served.status == OK, served.detail
+    assert "arrived" in served.detail
 
 
 @needs_openssl
@@ -144,8 +149,30 @@ async def test_with_a_client_ca_a_sender_without_certificate_is_refused(
     cert, key = certificate
     report = _report()
     await validate.check_tls(report, asnf.TlsSettings(str(cert), str(key), client_ca=str(cert)))
-    assert report.results[0].status == OK, report.results[0].detail
-    assert "refused" in report.results[0].detail
+    served = report.results[-1]
+    assert served.status == OK, served.detail
+    assert "refused" in served.detail
+
+
+@needs_openssl
+def test_certificate_dates_and_names(certificate: tuple[Path, Path]) -> None:
+    cert = str(certificate[0])
+    now = time.time()
+    states = []
+    for moment in (now, now - 86400 * 2, now + 86400 * 2):
+        report = _report()
+        validate.check_certificate_dates(report, cert, moment)
+        states.append((report.results[0].status, report.results[0].detail.split(" ")[0]))
+    assert states == [(WARN, "expires"), (FAILED, "not"), (FAILED, "expired")]
+    report = _report()
+    validate.check_certificate_dates(report, cert)
+    assert "no subjectAltName" in report.results[0].detail
+
+
+def test_unreadable_certificate_dates_are_skipped(tmp_path: Path) -> None:
+    report = _report()
+    validate.check_certificate_dates(report, str(tmp_path / "none.pem"))
+    assert report.results[0].status == SKIPPED
 
 
 async def test_an_unreadable_certificate_fails_with_the_reason(tmp_path: Path) -> None:

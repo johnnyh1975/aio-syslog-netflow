@@ -70,8 +70,7 @@ if kind in ("tcp", "tls"):
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE  # our own throwaway certificate
         sock = context.wrap_socket(sock)
-    frame = b"%d " % len(payload) + payload
-    send = lambda data: sock.sendall(frame)
+    send = lambda data: sock.sendall(b"%d " % len(data) + data)
 else:
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4 << 20)
@@ -188,6 +187,8 @@ async def _one_rate(
             stdout=subprocess.PIPE,
         )
         out, _ = await sender.communicate()
+        if sender.returncode != 0:
+            raise RuntimeError(f"the sender failed with exit code {sender.returncode}")
         sent, took = out.split()
         unit = 30 if netflow else 1
         listener = handle._listener

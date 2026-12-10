@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import ipaddress
 import shutil
+import socket
 import ssl
 import subprocess
+import time
 from dataclasses import dataclass
 from datetime import UTC
 from pathlib import Path
@@ -159,6 +162,31 @@ async def test_messages_arrive_over_tls_in_both_framings(
         writer.close()
         await until(lambda: flat(handle)["connections_open"] == 0)
         assert flat(handle)["tls_handshake_failures"] == 0
+    finally:
+        await handle.close()
+
+
+def _send_and_drop(port: int, context: ssl.SSLContext, lines: int) -> None:
+    """Send over TLS and close without close_notify, as some devices do."""
+    with socket.create_connection(("127.0.0.1", port)) as raw:
+        sock = context.wrap_socket(raw, server_hostname="syslog.example.org")
+        for i in range(lines):  # one TLS record each, as a device sends
+            sock.sendall(b"<14>line %d %s\n" % (i, b"x" * 200))
+        sock.close()
+
+
+async def test_a_sender_that_closes_without_close_notify_loses_nothing(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int
+) -> None:
+    # A session ticket the sender never read would turn its close into a
+    # reset, and the kernel would drop what the listener had not read.
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, tls_files), sub(got))
+    try:
+        for _ in range(3):
+            await asyncio.to_thread(_send_and_drop, tcp_port, client_context(pki), 2000)
+        await until(lambda: len(got.messages) == 6000)
+        await until(lambda: flat(handle)["connections_open"] == 0)
     finally:
         await handle.close()
 
@@ -365,8 +393,25 @@ async def test_a_certificate_that_cannot_be_loaded_is_a_config_error_and_binds_n
         await hub.subscribe(tls(tcp_port, missing), sub(Collector()))
     assert caught.value.field == "tls.certfile"
     mismatched = asnf.TlsSettings(certfile=str(pki.server[0]), keyfile=str(pki.client[1]))
-    with pytest.raises(asnf.ConfigError, match="cannot be used"):
+    with pytest.raises(asnf.ConfigError, match="does not belong") as caught:
         await hub.subscribe(tls(tcp_port, mismatched), sub(Collector()))
+    assert caught.value.field == "tls.keyfile"
+    no_key = asnf.TlsSettings(certfile=str(pki.server[0]), keyfile=str(tmp_path / "no.key"))
+    with pytest.raises(asnf.ConfigError, match="no.key does not exist") as caught:
+        await hub.subscribe(tls(tcp_port, no_key), sub(Collector()))
+    assert caught.value.field == "tls.keyfile"
+    unreadable_key = dataclasses.replace(no_key, keyfile=str(tmp_path))
+    with pytest.raises(asnf.ConfigError, match="cannot read") as caught:
+        await hub.subscribe(tls(tcp_port, unreadable_key), sub(Collector()))
+    assert caught.value.field == "tls.keyfile"
+    key_elsewhere = asnf.TlsSettings(certfile=str(pki.server[0]))
+    with pytest.raises(asnf.ConfigError, match="goes in tls.keyfile") as caught:
+        await hub.subscribe(tls(tcp_port, key_elsewhere), sub(Collector()))
+    assert caught.value.field == "tls.certfile"
+    not_a_key = dataclasses.replace(mismatched, keyfile=str(pki.server[0]))
+    with pytest.raises(asnf.ConfigError, match="cannot be used: ") as caught:
+        await hub.subscribe(tls(tcp_port, not_a_key), sub(Collector()))
+    assert caught.value.field == "tls.certfile"
     no_ca = asnf.TlsSettings(
         certfile=str(pki.server[0]), keyfile=str(pki.server[1]), client_ca=str(tmp_path / "no")
     )
@@ -439,3 +484,26 @@ async def test_tls_and_plain_tcp_on_one_port_conflict(
         await second.close()
     finally:
         await handle.close()
+
+
+async def test_a_failed_handshake_is_logged_with_a_reason(
+    tls_files: asnf.TlsSettings, tcp_port: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, tls_files), sub(Collector()))
+    try:
+        with socket.create_connection(("127.0.0.1", tcp_port)) as sock:
+            # A ClientHello cut short, then a reset: the error has no text.
+            sock.sendall(b"\x16\x03\x01\x02\x00\x01")
+            await asyncio.sleep(0.05)
+            sock.setsockopt(
+                socket.SOL_SOCKET, socket.SO_LINGER, b"\x01\x00\x00\x00\x00\x00\x00\x00"
+            )
+        await until(lambda: flat(handle)["tls_handshake_failures"] == 1)
+        # An error asyncio raises without text is named by its type.
+        handle._listener._throttle = _listener._Throttle(0.0, time.monotonic)
+        handle._listener.handshake_failed(ipaddress.ip_address("127.0.0.1"), ConnectionResetError())
+    finally:
+        await handle.close()
+    first, second = [r.getMessage() for r in caplog.records if "TLS handshake" in r.getMessage()]
+    assert first.endswith("Connection reset by peer"), first
+    assert second.endswith("failed: ConnectionResetError"), second

@@ -21,10 +21,10 @@ an issue.
 | `_listener.RING_BYTES` | 4 MiB | received data waiting to be decoded, payload plus 288 bytes per entry | UDP: the datagram is dropped, `ring_overflow`. TCP: reading pauses (`paused_reading`) until the ring drains |
 | `_bind.DEFAULT_RCVBUF` | 1 MiB (requested) | the kernel receive buffer | the kernel drops datagrams, `kernel_drops` (Linux) |
 | `_syslog.framing.MAX_MESSAGE` | 8,192 bytes | one syslog message | UDP: `oversize`. TCP: `framing_errors`; messages before it are delivered, then the connection is closed |
-| `_listener.READ_BURST` | 64 | UDP datagrams read straight from the socket after each one asyncio hands over | the rest is read in the next loop turn |
+| `_listener.READ_BURST` | 64 | UDP datagrams read straight from the socket after each one asyncio hands over | the rest is read in the next loop turn. A datagram read this way is read into `MAX_MESSAGE + 1` bytes (NetFlow: 65,536), so `rx_bytes` counts an oversized syslog datagram as 8,193 bytes |
 | `_listener.MAX_NETFLOW_DATAGRAM` | 65,535 bytes | one NetFlow datagram | `oversize` |
 | TCP backlog per connection | one read (asyncio reads at most 256 KiB) | messages framed from one read that do not fit into the ring yet | reading from that connection stops until the ring has room |
-| `_listener.RING_BYTES // 2` | 2 MiB | ring use at which TCP stops reading | all TCP connections pause (`paused_reading`) until it drains |
+| `_listener.RING_BYTES // 2` | 2 MiB | ring use at which TCP stops reading | all TCP connections pause (`paused_reading`) until it drains. A paused TLS connection still holds what asyncio's TLS layer had read, up to about 256 KiB each (about 8 MiB for 32 connections); plain TCP leaves it in the kernel |
 | `_listener.MAX_CONNECTIONS` | 32 | open TCP connections | the new connection is closed, `connections_rejected` |
 | `_listener.MAX_CONNECTIONS_PER_SOURCE` | 4 | TCP connections from one sender | as above |
 | `_tls.HANDSHAKE_TIMEOUT` | 10 s | a TLS sender that connects but does not finish the handshake | the connection is closed, `tls_handshake_failures` |

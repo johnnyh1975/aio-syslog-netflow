@@ -119,7 +119,11 @@ handle = await hub.subscribe(
 
 Senders are checked against the subscriptions before the handshake, so a
 sender nobody wants costs no TLS work. With `client_ca`, a sender must
-present a certificate issued by one of those CAs. TLS 1.2 is the oldest
+present a certificate issued by one of those CAs. Any certificate of
+those CAs is accepted from any sender the subscriptions allow: it is not
+tied to the sender's address or to a fingerprint, and revocation lists
+are not checked, so give `client_ca` a CA that issues only to your
+senders. TLS 1.2 is the oldest
 version accepted (`min_version=asnf.TlsVersion.TLS_1_3` raises it). A
 certificate or key that cannot be loaded, or a key with a password,
 raises `ConfigError` naming the field before the port is bound. A

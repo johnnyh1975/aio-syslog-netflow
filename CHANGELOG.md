@@ -61,12 +61,18 @@ versions follow [Semantic Versioning](https://semver.org/).
   record (`_extra`), one object less per flow for the garbage collector;
   at 300,000 flows/s full collections stop and collector time drops by
   about 85 %. Records can now be copied and
-  pickled.
+  pickled. `dataclasses.replace(record, extra=...)` takes the new
+  `extra`; `dataclasses.fields()`, `asdict()` and `astuple()` show the
+  field as `_extra`, positional patterns still bind `extra`.
 - Syslog over TLS (RFC 5425): `Transport.TLS` with `ListenerSpec(tls=TlsSettings(...))`.
   The allowlist is checked before the handshake, mutual TLS is optional
   (`client_ca`), TLS 1.2 is the minimum, the handshake times out after
   10 s, and a renewed certificate is loaded without rebinding. New
   counters `tls_handshake_failures`, `tls_reloads`, `tls_reload_failures`.
+  No session tickets are sent, so a sender that closes without
+  `close_notify` loses nothing; renegotiation is refused. A key file
+  that is missing, unreadable or does not match is reported against
+  `tls.keyfile`.
 - TCP: a NUL ends a line-framed message like a line feed, for Sophos
   firmware that ended messages with NUL (19.5 MR-3, 20.0 GA; Sophos
   NC-120503).
@@ -94,7 +100,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `asnf-validate` reports the OpenSSL version and TLS 1.3 support, and
   with `--tls-cert` (`--tls-key`, `--tls-client-ca`) serves TLS with that
   certificate to itself: one message must arrive, or with a client CA a
-  sender without a client certificate must be refused.
+  sender without a client certificate must be refused. It also reports
+  the certificate's validity dates and names, and warns 30 days before
+  it expires.
 - Public types so far: `SyslogMessage`, `FlowRecord`, `FlowBatch`,
   `NetFlowFilter`, `Format`, `Transport`, the error
   classes including `ParseError`. The parsers live in private modules.

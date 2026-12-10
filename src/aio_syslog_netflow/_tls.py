@@ -96,6 +96,18 @@ def file_stamps(settings: TlsSettings) -> tuple[tuple[int, int, int] | None, ...
     return tuple(stamps)
 
 
+def _readable(field: str, path: str) -> None:
+    """Raise ConfigError against ``field`` unless ``path`` can be read:
+    OpenSSL's own error does not say which of the files it failed on."""
+    try:
+        with open(path, "rb"):
+            pass
+    except FileNotFoundError:
+        raise ConfigError(field, f"{path} does not exist") from None
+    except OSError as error:
+        raise ConfigError(field, f"cannot read {path}: {error.strerror or error}") from None
+
+
 def load_context(settings: TlsSettings) -> ssl.SSLContext:
     """The server context for ``settings``. Raises :class:`ConfigError`.
 
@@ -103,6 +115,13 @@ def load_context(settings: TlsSettings) -> ssl.SSLContext:
     """
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = _VERSIONS[settings.min_version]
+    # No TLS 1.3 session tickets: a sender never resumes a session, and a
+    # ticket it never reads turns its close into a reset, which makes the
+    # kernel here discard what the listener has not read yet.
+    context.num_tickets = 0
+    # OpenSSL 3 refuses client-initiated renegotiation by default; 1.1.1,
+    # which Python 3.13 still builds against, does not.
+    context.options |= ssl.OP_NO_RENEGOTIATION
     asked: list[bool] = []
 
     def no_password() -> bytes:
@@ -110,24 +129,28 @@ def load_context(settings: TlsSettings) -> ssl.SSLContext:
         asked.append(True)
         return b""
 
+    _readable("tls.certfile", settings.certfile)
+    if settings.keyfile is not None:
+        _readable("tls.keyfile", settings.keyfile)
     try:
         context.load_cert_chain(settings.certfile, settings.keyfile, no_password)
-    except FileNotFoundError as error:
-        raise ConfigError(
-            "tls.certfile", f"{error.filename or settings.certfile} does not exist"
-        ) from None
     except ssl.SSLError as error:
+        reason = error.reason or str(error)
         if asked:
             raise ConfigError(
                 "tls.keyfile", "the key is encrypted; give it without a password"
             ) from None
-        raise ConfigError(
-            "tls.certfile", f"certificate or key cannot be used: {error.reason or error}"
-        ) from None
-    except OSError as error:
-        raise ConfigError(
-            "tls.certfile", f"cannot read the certificate: {error.strerror}"
-        ) from None
+        if reason == "KEY_VALUES_MISMATCH":
+            raise ConfigError("tls.keyfile", "the key does not belong to the certificate") from None
+        if settings.keyfile is None:
+            raise ConfigError(
+                "tls.certfile",
+                f"certificate or key cannot be used ({reason}); a key in a file of its own "
+                "goes in tls.keyfile",
+            ) from None
+        raise ConfigError("tls.certfile", f"certificate or key cannot be used: {reason}") from None
+    except OSError as error:  # the file changed between the check and the load
+        raise ConfigError("tls.certfile", f"cannot read the certificate: {error}") from None
     if settings.client_ca is not None:
         try:
             context.load_verify_locations(cafile=settings.client_ca)

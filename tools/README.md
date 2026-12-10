@@ -72,12 +72,16 @@ give it to the command:
 asnf-validate --tls-cert server.pem --tls-key server.key
 ```
 
-It serves TLS with that certificate on the loopback interface and sends
-itself one message over it. A certificate or key that cannot be loaded
+It reports when the certificate is valid and for which names (a warning
+30 days before it runs out), serves TLS with it on the loopback interface
+and sends itself one message over it. That proves the certificate and
+key can be served, not that a device will trust them: the test client
+does not check the chain or the names. A certificate or key that cannot be loaded
 (wrong format, a key that does not match, a key with a password) fails
 with the reason. With `--tls-client-ca ca.pem` (mutual TLS, as Sophos
 Firewall uses) it checks instead that a sender without a client
-certificate is refused.
+certificate is refused; whether your device's client certificate gets
+in shows only with the device itself.
 
 `--report validate.json` also writes the report as JSON, to attach to an issue.
 

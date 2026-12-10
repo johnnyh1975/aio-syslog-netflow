@@ -43,6 +43,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   reported until it is known; losses from exporters that number
   datagrams arrive as `FlowBatch.missing_exports` and `exports_missing`
   (idea from netflume's `SequenceWatch`).
+- `scripts/bench.py` and a Benchmark workflow: decoding speed of a pull
+  request against its base, back to back on one runner, failing above
+  20 % slower (idea from netflume).
 - Tools as a separate distribution, `aio-syslog-netflow-tools`, as in
   roombapy-prime: `asnf-validate` checks the library on the machine
   without any device; `asnf-verify-syslog` reports what a device sends

@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Throughput of the decoding paths, and whether a change made them slower.
+
+WHY THIS EXISTS. Idea from netflume, which tracks its parse speed in CI.
+Everything a listener receives goes through these functions inside the
+Home Assistant event loop, so a change that makes them twice as slow
+halves the rate at which a busy firewall can be followed, and no test
+would notice. The work budget keeps the loop responsive either way; this
+keeps the budget from being spent on nothing.
+
+WHAT IS MEASURED. Pure decoding, no sockets: a NetFlow v5 export of 30
+flows through ``NetflowDecoder`` (sequence tracking included), an RFC
+5424 and an RFC 3164 line through ``decode_syslog``, and octet-counted
+TCP framing. Each workload reports nanoseconds per unit (flow, message).
+
+    python scripts/bench.py run                     # this checkout
+    python scripts/bench.py ab --base ../main/src   # base against this one
+
+``ab`` runs the two source trees alternately in fresh interpreters on the
+same machine, several rounds, and compares medians: absolute numbers
+from a shared CI runner mean little, a ratio measured back to back does.
+Exit 1 if any workload got slower than ``--tolerance`` allows.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import socket
+import statistics
+import struct
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+ROOT = Path(__file__).resolve().parent.parent
+#: Slower than this, relative to the base, fails ``ab``.
+TOLERANCE = 0.20
+#: Rounds of ``ab``; each round runs base and head once, in turn.
+ROUNDS = 5
+#: Repeats within one run; the fastest counts, the others are noise.
+REPEATS = 5
+#: Seconds one repeat of one workload should take, roughly.
+TARGET = 0.2
+
+_RECEIVED = 1_796_889_601.5
+_HEADER = struct.Struct("!HHIIIIBBH")
+_RECORD = struct.Struct("!4s4s4sHHIIIIHHBBBBHHBBH")
+_RFC5424 = (
+    b'<134>1 2026-12-10T07:29:00.123Z fw.example.org device="SFW" - - '
+    b'[log@21234 log_id="010101600001" log_type="Firewall" src_ip="192.0.2.10" '
+    b'dst_ip="198.51.100.20" protocol="TCP" src_port="50123" dst_port="443"] '
+    b"Connection allowed by rule 7"
+)
+_RFC3164 = b"<134>Dec 10 08:29:00 fw.example.org sshd[4242]: Accepted publickey for admin"
+
+
+def _v5_exports(count: int) -> list[bytes]:
+    """``count`` consecutive exports of 30 flows each."""
+    address = socket.inet_aton
+    record = b"".join(
+        _RECORD.pack(
+            address("192.0.2.10"),
+            address("198.51.100.20"),
+            address("203.0.113.1"),
+            3,
+            4,
+            12,
+            3456,
+            7_000,
+            9_500,
+            50_123 + i,
+            443,
+            0,
+            0x18,
+            6,
+            0,
+            64_496,
+            64_511,
+            24,
+            16,
+            0,
+        )
+        for i in range(30)
+    )
+    return [
+        _HEADER.pack(5, 30, 10_000, int(_RECEIVED), 0, 30 * n, 0, 0, 0) + record
+        for n in range(count)
+    ]
+
+
+def _workloads() -> dict[str, tuple[int, Callable[[], object]]]:
+    """Name: (units per call, call). Imported here, from whatever is on
+    ``sys.path`` first, so that ``--src`` decides which tree is measured."""
+    from aio_syslog_netflow import Transport
+    from aio_syslog_netflow._netflow.decoder import NetflowDecoder
+    from aio_syslog_netflow._syslog.framing import TcpFramer
+    from aio_syslog_netflow._syslog.message import decode_syslog
+
+    zone = ZoneInfo("Europe/Berlin")
+    exports = _v5_exports(256)
+    decoder = NetflowDecoder()
+    position = [0]
+
+    def netflow_v5() -> object:
+        data = exports[position[0] % len(exports)]
+        position[0] += 1
+        return decoder.decode(data, exporter="192.0.2.1", received_at=_RECEIVED)
+
+    def syslog(line: bytes) -> Callable[[], object]:
+        def decode() -> object:
+            return decode_syslog(
+                line,
+                source="192.0.2.1",
+                transport=Transport.UDP,
+                received_at=_RECEIVED,
+                zone=zone,
+            )
+
+        return decode
+
+    stream = b"".join(b"%d %s" % (len(_RFC5424), _RFC5424) for _ in range(100))
+
+    def tcp_framing() -> object:
+        return TcpFramer().feed(stream)
+
+    return {
+        "netflow_v5": (30, netflow_v5),
+        "syslog_rfc5424": (1, syslog(_RFC5424)),
+        "syslog_rfc3164": (1, syslog(_RFC3164)),
+        "tcp_framing": (100, tcp_framing),
+    }
+
+
+def _time(call: Callable[[], object], loops: int) -> float:
+    start = time.perf_counter()
+    for _ in range(loops):
+        call()
+    return time.perf_counter() - start
+
+
+def measure(target: float = TARGET, repeats: int = REPEATS) -> dict[str, float]:
+    """Nanoseconds per unit for each workload, the fastest of ``repeats``."""
+    results = {}
+    for name, (units, call) in _workloads().items():
+        loops = 1
+        while (elapsed := _time(call, loops)) < target / 10:
+            loops *= 10
+        loops = max(1, int(loops * target / elapsed))
+        best = min(_time(call, loops) for _ in range(repeats))
+        results[name] = best / (loops * units) * 1e9
+    return results
+
+
+def _run_tree(src: Path, target: float, repeats: int) -> dict[str, float]:
+    """One measurement of the tree under ``src``, in a fresh interpreter."""
+    output = subprocess.run(  # noqa: S603 -- our own script, our own interpreter
+        [
+            sys.executable,
+            "-I",
+            str(Path(__file__).resolve()),
+            "run",
+            "--src",
+            str(src),
+            "--json",
+            "--target",
+            str(target),
+            "--repeats",
+            str(repeats),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    result: dict[str, float] = json.loads(output)
+    return result
+
+
+def compare(
+    base: list[dict[str, float]], head: list[dict[str, float]], tolerance: float
+) -> tuple[list[str], bool]:
+    """A table of medians and ratios, and whether every workload is within
+    ``tolerance`` of the base. A workload the base lacks is reported, not judged."""
+    lines = [f"{'workload':<16} {'base ns':>10} {'head ns':>10} {'head/base':>10}"]
+    within = True
+    for name in head[0]:
+        now = statistics.median(run[name] for run in head)
+        if name not in base[0]:
+            lines.append(f"{name:<16} {'-':>10} {now:>10.0f} {'new':>10}")
+            continue
+        before = statistics.median(run[name] for run in base)
+        ratio = now / before
+        mark = ""
+        if ratio > 1 + tolerance:
+            within, mark = False, f"  slower than {1 + tolerance:.2f}x allows"
+        lines.append(f"{name:<16} {before:>10.0f} {now:>10.0f} {ratio:>10.2f}{mark}")
+    return lines, within
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run", help="measure one source tree")
+    run.add_argument("--src", type=Path, default=ROOT / "src")
+    run.add_argument("--json", action="store_true", help="print JSON only")
+    run.add_argument("--target", type=float, default=TARGET)
+    run.add_argument("--repeats", type=int, default=REPEATS)
+    ab = commands.add_parser("ab", help="compare a base tree with this one")
+    ab.add_argument("--base", type=Path, required=True, help="the base checkout's src")
+    ab.add_argument("--head", type=Path, default=ROOT / "src")
+    ab.add_argument("--rounds", type=int, default=ROUNDS)
+    ab.add_argument("--tolerance", type=float, default=TOLERANCE)
+    ab.add_argument("--target", type=float, default=TARGET)
+    ab.add_argument("--repeats", type=int, default=REPEATS)
+    args = parser.parse_args(argv)
+
+    if args.command == "run":
+        sys.path.insert(0, str(args.src.resolve()))
+        results = measure(args.target, args.repeats)
+        if args.json:
+            print(json.dumps(results))
+        else:
+            for name, nanoseconds in results.items():
+                print(f"{name:<16} {nanoseconds:>8.0f} ns per unit")
+        return 0
+
+    base: list[dict[str, float]] = []
+    head: list[dict[str, float]] = []
+    for _ in range(args.rounds):
+        base.append(_run_tree(args.base, args.target, args.repeats))
+        head.append(_run_tree(args.head, args.target, args.repeats))
+    lines, within = compare(base, head, args.tolerance)
+    print("\n".join(lines))
+    return 0 if within else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

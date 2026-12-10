@@ -67,10 +67,22 @@ computes flow times inline. `scripts/bench.py`: 2.9 µs to about 1.5 µs
 per flow. End to end the listener now takes 10,000 exports/s (300,000
 flows/s) without loss, where it lost 13 % before.
 
-Loop stalls of 10 to 20 ms remain at that rate. They are full garbage
-collections: each flow leaves two objects the collector tracks (the
-record and its `extra` mapping), and a full collection walks the whole
-process heap. With the collector off the stalls stay below 7 ms. In a
-Home Assistant process those collections happen anyway; making `extra`
-a plain dict would halve the tracked objects but let one subscriber
-change what another sees, so it stays read-only.
+## Fewer objects for the garbage collector
+
+Each flow used to leave two objects the collector tracks: the record and
+the read-only proxy around its `extra` dict. The record now keeps
+`extra` as a plain dict of numbers and strings, which the collector
+does not track, and `FlowRecord.extra` wraps it read-only on access. At
+10,000 exports/s (300,000 flows/s) over 2 s:
+
+| | before | after |
+| --- | ---: | ---: |
+| young collections | 550 | 45 to 85 |
+| full collections | 4 (up to 9.4 ms each) | 0 |
+| time in the collector | 105 ms | 10 to 20 ms |
+| worst loop lateness at 10,000 exports/s | 12 to 19 ms | 6 to 7 ms |
+
+`dataclasses.fields(FlowRecord)` now lists `_extra` where it listed
+`extra`; constructing a record with `extra=...`, reading `record.extra`,
+`dataclasses.replace`, `copy` and `pickle` work as before (the last two
+did not work with the proxy).

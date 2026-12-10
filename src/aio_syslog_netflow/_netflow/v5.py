@@ -18,7 +18,6 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass
 from socket import inet_ntoa
-from types import MappingProxyType
 
 from ..errors import ParseError
 from .clock import _HALF, _WRAP
@@ -149,15 +148,13 @@ def parse_v5(
                 tcp_flags,
                 tos,
                 sampling_rate,
-                MappingProxyType(
-                    {
-                        "ipNextHopIPv4Address": hop_text,
-                        "bgpSourceAsNumber": src_as,
-                        "bgpDestinationAsNumber": dst_as,
-                        "sourceIPv4PrefixLength": src_mask,
-                        "destinationIPv4PrefixLength": dst_mask,
-                    }
-                ),
+                {
+                    "ipNextHopIPv4Address": hop_text,
+                    "bgpSourceAsNumber": src_as,
+                    "bgpDestinationAsNumber": dst_as,
+                    "sourceIPv4PrefixLength": src_mask,
+                    "destinationIPv4PrefixLength": dst_mask,
+                },
             )
         )
     return header, records

@@ -57,6 +57,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - NetFlow v5 decodes about twice as fast (records written without the
   frozen dataclass's per-field `__setattr__`, addresses converted once per
   export); records are unchanged.
+- `FlowRecord.extra` is a read-only view of a plain dict kept in the
+  record (`_extra`), so a flow leaves one object for the garbage
+  collector instead of two; at 300,000 flows/s full collections stop and
+  collector time drops by about 85 %. Records can now be copied and
+  pickled.
 - `scripts/bench_listener.py`: end-to-end UDP throughput of a listener at
   fixed rates, with a baseline in `docs/performance.md`.
 - `scripts/bench.py` and a Benchmark workflow: decoding speed of a pull

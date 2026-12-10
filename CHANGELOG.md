@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-10
+
 ### Added
 
 - Project skeleton: package `aio_syslog_netflow`, CI (tests on Python

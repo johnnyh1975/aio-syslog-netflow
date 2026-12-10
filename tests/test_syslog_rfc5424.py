@@ -99,3 +99,83 @@ def test_any_text_parses_or_raises_parse_error(tail: str) -> None:
         parse_rfc5424("1 " + tail)
     except ParseError:
         pass
+
+
+# --- Boundaries and error reasons (found by mutation testing) ---------------
+
+
+def _header(**fields: str) -> str:
+    values = {"timestamp": "-", "hostname": "-", "app": "-", "procid": "-", "msgid": "-"}
+    values.update(fields)
+    return "1 " + " ".join(values.values())
+
+
+def test_fields_at_their_length_limit_are_accepted() -> None:
+    parsed = parse_rfc5424(_header(hostname="h" * 255, app="a" * 48, msgid="m" * 32) + " -")
+    assert (parsed.hostname, parsed.app_name, parsed.msgid) == ("h" * 255, "a" * 48, "m" * 32)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "reason"),
+    [
+        ("hostname", "h" * 256, "HOSTNAME"),
+        ("app", "a" * 49, "APP-NAME"),
+        ("procid", "p" * 129, "PROCID"),
+        ("msgid", "m" * 33, "MSGID"),
+    ],
+)
+def test_fields_over_their_limit_name_the_field(field: str, value: str, reason: str) -> None:
+    with pytest.raises(ParseError, match=f"^{reason} is missing or longer than"):
+        parse_rfc5424(_header(**{field: value}) + " -")
+
+
+def test_missing_timestamp_names_the_field() -> None:
+    with pytest.raises(ParseError, match="^TIMESTAMP is missing"):
+        parse_rfc5424("1 -")
+
+
+def test_error_reasons_say_what_is_wrong() -> None:
+    cases = {
+        "2 - - - - - -": "^not RFC 5424: version 1 expected$",
+        "1 2026-12-10 - - - - -": "^timestamp is not RFC 3339$",
+        "1 2026-02-30T00:00:00Z - - - - -": "^timestamp is not a valid date and time$",
+        '1 - - - - - [id a="x': "^unterminated parameter value$",
+        "1 - - - - - [=x]": "^invalid SD-ID$",
+        '1 - - - - - [id ="x"]': "^invalid PARAM-NAME$",
+        "1 - - - - - x": "^structured data is neither '-' nor '\\['$",
+        "1 - - - - - [" + "n" * 33 + "]": "^structured data name too long$",
+    }
+    for text, reason in cases.items():
+        with pytest.raises(ParseError, match=reason):
+            parse_rfc5424(text)
+
+
+def test_sd_name_of_32_characters_is_accepted() -> None:
+    name = "n" * 32
+    parsed = parse_rfc5424(f'1 - - - - - [{name} {name}="v"]')
+    assert dict(parsed.structured_data[name]) == {name: "v"}
+
+
+def test_param_name_with_a_space_is_rejected() -> None:
+    with pytest.raises(ParseError, match="PARAM-NAME"):
+        parse_rfc5424('1 - - - - - [id a b="x"]')
+
+
+def test_backslash_before_other_characters_is_kept() -> None:
+    parsed = parse_rfc5424(r'1 - - - - - [id a="\X\n"]')
+    assert parsed.structured_data["id"]["a"] == r"\X\n"
+
+
+def test_backslash_at_the_end_is_an_unterminated_value() -> None:
+    with pytest.raises(ParseError, match="unterminated"):
+        parse_rfc5424('1 - - - - - [id a="x\\')
+
+
+def test_exactly_max_params_are_accepted_across_elements() -> None:
+    half = MAX_SD_PARAMS // 2
+    first = "".join(f' p{i}="v"' for i in range(half))
+    second = "".join(f' p{i}="v"' for i in range(MAX_SD_PARAMS - half))
+    parsed = parse_rfc5424(f"1 - - - - - [a{first}][b{second}]")
+    assert sum(len(p) for p in parsed.structured_data.values()) == MAX_SD_PARAMS
+    with pytest.raises(ParseError, match="parameters"):
+        parse_rfc5424(f'1 - - - - - [a{first}][b{second} extra="v"]')

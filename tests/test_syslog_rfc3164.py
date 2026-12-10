@@ -98,3 +98,12 @@ def test_no_wellformed_header_gives_none(text: str) -> None:
 @given(st.text(max_size=200))
 def test_any_text_is_handled(text: str) -> None:
     parse("Dec 10 08:00:00 " + text)
+
+
+def test_tag_with_pid_but_without_colon_is_not_a_host_name() -> None:
+    """A host name never carries "[": "app[12] text" is a malformed tag, kept as text."""
+    parsed = parse_rfc3164(
+        "Dec 10 07:58:01 app[12] text", received=datetime(2026, 12, 10, tzinfo=UTC), zone=UTC
+    )
+    assert parsed is not None
+    assert (parsed.hostname, parsed.app_name, parsed.msg) == (None, None, "app[12] text")

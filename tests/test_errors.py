@@ -16,6 +16,7 @@ def test_bind_errors_carry_the_port_and_share_a_base() -> None:
     for cls in (asnf.PortInUseError, asnf.PermissionDeniedError, asnf.AddressNotAvailableError):
         error = cls("cannot bind", port=5140)
         assert error.port == 5140
+        assert str(error) == "cannot bind"
         assert isinstance(error, asnf.BindError)
         assert isinstance(error, asnf.AioSyslogNetflowError)
 

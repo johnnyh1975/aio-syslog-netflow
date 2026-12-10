@@ -98,3 +98,19 @@ def test_duplicate_networks_are_stored_once() -> None:
     allow = Allowlist(["198.51.100.0/24", "198.51.100.0/24"])
     assert allow.accepts("198.51.100.1") is not None
     assert len(allow._networks) == 1
+
+
+def test_only_the_first_scope_separator_counts() -> None:
+    assert normalise_address("fe80::1%eth0%x") == IPv6Address("fe80::1")
+    assert Allowlist(["fe80::1%eth0%x"]).accepts("fe80::1") == IPv6Address("fe80::1")
+
+
+def test_catch_all_error_names_the_field_and_the_entry() -> None:
+    with pytest.raises(ConfigError, match="would accept every sender") as caught:
+        Allowlist(["0.0.0.0/0"], field="tcp_sources")
+    assert caught.value.field == "tcp_sources"
+
+
+def test_empty_list_error_says_what_is_required() -> None:
+    with pytest.raises(ConfigError, match="^.*at least one address or network is required$"):
+        Allowlist([])

@@ -1,4 +1,10 @@
 {
   "_note": "Modules below the 95 % every other module must reach, each with the line coverage it had when listed, rounded down to a tenth (lowest across the tested Python versions). A floor may only go up; an entry that reaches 95 % is removed. See scripts/check_coverage_per_module.py.",
-  "floors": {}
+  "floors": {},
+  "_strict_note": "Path patterns of the modules that parse untrusted input. They must reach 100 % of lines and branches, without exceptions. A pattern that matches nothing fails the check.",
+  "strict": [
+    "src/aio_syslog_netflow/_allowlist.py",
+    "src/aio_syslog_netflow/_budget.py",
+    "src/aio_syslog_netflow/syslog/*.py"
+  ]
 }

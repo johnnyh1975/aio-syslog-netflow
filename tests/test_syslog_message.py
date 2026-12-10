@@ -108,3 +108,47 @@ def test_any_bytes_decode_without_raising(data: bytes) -> None:
     message, problems = decode(data)
     assert isinstance(message.msg, str)
     assert len(problems) <= 2
+
+
+def test_raw_is_off_by_default_and_kept_for_rfc5424_when_asked() -> None:
+    data = b"<14>1 - host app - - - hello"
+    plain, _ = decode_syslog(data, source="192.0.2.1", transport="tcp", received_at=0.0, zone=UTC)
+    kept, _ = decode_syslog(
+        data, source="192.0.2.1", transport="tcp", received_at=0.0, zone=UTC, keep_raw=True
+    )
+    assert plain.raw is None
+    assert kept.raw == "1 - host app - - - hello"
+
+
+def test_metadata_is_kept_on_every_path() -> None:
+    for data in (b"<14>1 - host app - - - x", b"<14>Dec 10 07:58:01 host app: x", b"no pri"):
+        message, _ = decode_syslog(
+            data, source="198.51.100.7", transport="tcp", received_at=12.5, zone=UTC
+        )
+        assert (message.source, message.transport, message.received_at) == (
+            "198.51.100.7",
+            "tcp",
+            12.5,
+        )
+
+
+def test_bsd_year_does_not_depend_on_the_host_time_zone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The arrival time is read in UTC, whatever zone the machine runs in."""
+    import time
+
+    received = datetime(2026, 12, 31, 23, 30, tzinfo=UTC).timestamp()
+    results = []
+    for host_zone in ("UTC", "Pacific/Kiritimati", "Etc/GMT+12"):
+        monkeypatch.setenv("TZ", host_zone)
+        time.tzset()
+        message, _ = decode_syslog(
+            b"<14>Jan  1 00:10:00 host app: x",
+            source="192.0.2.1",
+            transport="udp",
+            received_at=received,
+            zone=ZoneInfo("UTC"),
+        )
+        results.append(message.timestamp)
+    monkeypatch.delenv("TZ")
+    time.tzset()
+    assert results == [datetime(2027, 1, 1, 0, 10, tzinfo=ZoneInfo("UTC"))] * 3

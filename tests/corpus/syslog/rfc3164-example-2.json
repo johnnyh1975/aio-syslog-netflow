@@ -1,0 +1,19 @@
+{
+  "source": "RFC 3164 section 5.4, example 2; address moved to the documentation range",
+  "received": "2026-12-10T07:00:00+00:00",
+  "zone": "UTC",
+  "input": "<13>Feb  5 17:32:18 192.0.2.99 Use the BFG!",
+  "expected": {
+    "facility": 1,
+    "severity": 5,
+    "envelope": "rfc3164",
+    "timestamp": "2027-02-05T17:32:18+00:00",
+    "hostname": "192.0.2.99",
+    "app_name": null,
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "Use the BFG!"
+  },
+  "problems": []
+}

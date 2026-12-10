@@ -1,0 +1,19 @@
+{
+  "source": "Modelled on the documented format of Sophos Firewall syslog (v19 and later, key=value right after PRI); values invented",
+  "received": "2026-12-10T07:00:00+00:00",
+  "zone": "UTC",
+  "input": "<30>device_name=\"SFW\" timestamp=\"2026-12-10T07:58:01+0100\" device_model=\"XGS2100\" device_serial_id=\"X000000000000\" log_id=\"010101600001\" log_type=\"Firewall\" log_component=\"Firewall Rule\" log_subtype=\"Allowed\" log_version=1 severity=\"Information\" fw_rule_id=\"5\" src_ip=\"192.0.2.10\" dst_ip=\"198.51.100.5\" protocol=\"TCP\" src_port=52000 dst_port=443",
+  "expected": {
+    "facility": 3,
+    "severity": 6,
+    "envelope": "none",
+    "timestamp": null,
+    "hostname": null,
+    "app_name": null,
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "device_name=\"SFW\" timestamp=\"2026-12-10T07:58:01+0100\" device_model=\"XGS2100\" device_serial_id=\"X000000000000\" log_id=\"010101600001\" log_type=\"Firewall\" log_component=\"Firewall Rule\" log_subtype=\"Allowed\" log_version=1 severity=\"Information\" fw_rule_id=\"5\" src_ip=\"192.0.2.10\" dst_ip=\"198.51.100.5\" protocol=\"TCP\" src_port=52000 dst_port=443"
+  },
+  "problems": []
+}

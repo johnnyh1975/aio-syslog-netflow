@@ -99,3 +99,31 @@ def test_budget_limits_must_be_positive(units: int, seconds: float) -> None:
 def test_budget_defaults_match_the_architecture() -> None:
     budget = WorkBudget()
     assert (budget.max_units, budget.max_seconds) == (2000, 0.005)
+
+
+def test_smallest_bounds_are_allowed() -> None:
+    assert ByteRing[int](1).max_bytes == 1
+    assert WorkBudget(max_units=1).max_units == 1
+
+
+def test_bound_errors_say_what_is_wrong() -> None:
+    with pytest.raises(ValueError, match="^max_bytes must be positive$"):
+        ByteRing[int](0)
+    with pytest.raises(ValueError, match="^max_units and max_seconds must be positive$"):
+        WorkBudget(max_units=0)
+
+
+def test_ring_is_truthy_only_when_it_holds_entries() -> None:
+    ring: ByteRing[str] = ByteRing(1024)
+    assert not ring
+    ring.push("x", 1)
+    assert ring
+
+
+def test_budget_is_exhausted_until_a_turn_starts() -> None:
+    """Spending before start() is a bug in the caller; it must not run unbounded."""
+    budget = WorkBudget(max_units=10, max_seconds=1.0, clock=FakeClock())
+    assert budget.units == 0
+    assert _exhausted(budget)
+    budget.start()
+    assert not _exhausted(budget)

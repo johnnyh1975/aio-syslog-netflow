@@ -60,11 +60,11 @@ class TcpFramer:
                     break
                 messages.append(message)
             else:
+                # Never empty: its first byte is not a separator.
                 message = self._line()
                 if message is None:
                     break
-                if message:
-                    messages.append(message)
+                messages.append(message)
         return messages
 
     def _octet_counted(self) -> bytes | None:

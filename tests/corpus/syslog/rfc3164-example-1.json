@@ -1,0 +1,19 @@
+{
+  "source": "RFC 3164 section 5.4, example 1",
+  "received": "2026-12-10T07:00:00+00:00",
+  "zone": "UTC",
+  "input": "<34>Oct 11 22:14:15 mymachine su: 'su root' failed for lonvick on /dev/pts/8",
+  "expected": {
+    "facility": 4,
+    "severity": 2,
+    "envelope": "rfc3164",
+    "timestamp": "2026-10-11T22:14:15+00:00",
+    "hostname": "mymachine",
+    "app_name": "su",
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "'su root' failed for lonvick on /dev/pts/8"
+  },
+  "problems": []
+}

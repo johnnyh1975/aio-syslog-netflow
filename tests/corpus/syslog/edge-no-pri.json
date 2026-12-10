@@ -1,0 +1,21 @@
+{
+  "source": "Edge case: no PRI; the header is still read",
+  "received": "2026-12-10T07:00:00+00:00",
+  "zone": "UTC",
+  "input": "Dec 10 07:58:01 host01 app: no priority",
+  "expected": {
+    "facility": null,
+    "severity": null,
+    "envelope": "rfc3164",
+    "timestamp": "2026-12-10T07:58:01+00:00",
+    "hostname": "host01",
+    "app_name": "app",
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "no priority"
+  },
+  "problems": [
+    "no_pri"
+  ]
+}

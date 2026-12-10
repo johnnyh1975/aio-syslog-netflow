@@ -1,0 +1,19 @@
+{
+  "source": "RFC 3164 section 5.4, example 4; no well-formed header, kept as text",
+  "received": "2026-12-10T07:00:00+00:00",
+  "zone": "UTC",
+  "input": "<0>1990 Oct 22 10:52:01 TZ-6 scapegoat.dmz.example.org 192.0.2.3 sched[0]: That's All Folks!",
+  "expected": {
+    "facility": 0,
+    "severity": 0,
+    "envelope": "none",
+    "timestamp": null,
+    "hostname": null,
+    "app_name": null,
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "1990 Oct 22 10:52:01 TZ-6 scapegoat.dmz.example.org 192.0.2.3 sched[0]: That's All Folks!"
+  },
+  "problems": []
+}

@@ -108,3 +108,35 @@ def test_any_stream_yields_bounded_messages_or_a_framing_error(data: bytes) -> N
         return
     assert all(len(message) <= 256 for message in messages)
     assert framer.buffered <= 256 + 6
+
+
+# --- Boundaries and error reasons (found by mutation testing) ---------------
+
+
+def test_several_frames_in_one_chunk_come_out_together() -> None:
+    framer = TcpFramer()
+    assert framer.feed(b"3 abc3 defxyz\nuvw\n2 gh") == [b"abc", b"def", b"xyz", b"uvw", b"gh"]
+    assert framer.buffered == 0
+
+
+def test_two_character_line_is_split_at_its_line_feed() -> None:
+    framer = TcpFramer()
+    assert framer.feed(b"a\nbc\n") == [b"a", b"bc"]
+
+
+def test_six_digit_length_is_rejected_even_if_the_limit_allows_it() -> None:
+    framer = TcpFramer(max_message=10**7)
+    with pytest.raises(FramingError, match="^octet-counting length is not 1 to 5 digits"):
+        framer.feed(b"100000 x")
+
+
+def test_length_with_leading_zero_names_the_reason() -> None:
+    with pytest.raises(
+        FramingError, match="^octet-counting length is not a number without leading zero$"
+    ):
+        TcpFramer().feed(b"012 x")
+
+
+def test_byte_after_the_digits_is_not_a_digit() -> None:
+    """ ":" (0x3A) follows "9" in ASCII and starts a line, not a length."""
+    assert TcpFramer().feed(b":x\n") == [b":x"]

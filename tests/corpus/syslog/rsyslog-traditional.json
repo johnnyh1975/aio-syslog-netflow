@@ -1,0 +1,19 @@
+{
+  "source": "Modelled on the documented format of rsyslog RSYSLOG_TraditionalForwardFormat; values invented",
+  "received": "2026-12-10T07:00:00+00:00",
+  "zone": "UTC",
+  "input": "<30>Dec 10 07:58:01 nas01 systemd[1]: Started Daily apt upgrade and clean activities.",
+  "expected": {
+    "facility": 3,
+    "severity": 6,
+    "envelope": "rfc3164",
+    "timestamp": "2026-12-10T07:58:01+00:00",
+    "hostname": "nas01",
+    "app_name": "systemd",
+    "procid": "1",
+    "msgid": null,
+    "structured_data": {},
+    "msg": "Started Daily apt upgrade and clean activities."
+  },
+  "problems": []
+}

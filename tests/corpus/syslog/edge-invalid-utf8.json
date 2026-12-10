@@ -1,0 +1,19 @@
+{
+  "source": "Edge case: a byte that is not UTF-8 becomes U+FFFD",
+  "received": "2026-12-10T07:00:00+00:00",
+  "zone": "UTC",
+  "input_hex": "3c31343e4465632031302030373a35383a303120686f73743031206170703a20636166e9",
+  "expected": {
+    "facility": 1,
+    "severity": 6,
+    "envelope": "rfc3164",
+    "timestamp": "2026-12-10T07:58:01+00:00",
+    "hostname": "host01",
+    "app_name": "app",
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "caf�"
+  },
+  "problems": []
+}

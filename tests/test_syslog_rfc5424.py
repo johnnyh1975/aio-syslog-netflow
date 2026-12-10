@@ -179,3 +179,9 @@ def test_exactly_max_params_are_accepted_across_elements() -> None:
     assert sum(len(p) for p in parsed.structured_data.values()) == MAX_SD_PARAMS
     with pytest.raises(ParseError, match="parameters"):
         parse_rfc5424(f'1 - - - - - [a{first}][b{second} extra="v"]')
+
+
+@pytest.mark.parametrize("stamp", ["0001-01-01T00:00:00+23:59", "9999-12-31T23:59:59-23:59"])
+def test_timestamp_that_cannot_be_converted_to_utc_is_rejected(stamp: str) -> None:
+    with pytest.raises(ParseError, match="not a valid date and time"):
+        parse_rfc5424(f"1 {stamp} - - - - -")

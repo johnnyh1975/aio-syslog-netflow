@@ -3,7 +3,10 @@
 Checked before anything a sender sent is decoded, so a stranger costs one
 set lookup. Addresses are normalised first: a dual-stack socket reports
 IPv4 senders as ``::ffff:a.b.c.d``, and a link-local IPv6 sender may carry
-a scope (``fe80::1%eth0``).
+a scope (``fe80::1%eth0``). The scope is dropped on both sides: an entry
+``fe80::1%eth0`` accepts ``fe80::1`` arriving on any interface, because the
+socket reports the interface the packet came in on, not one the sender
+chose. IPv4 addresses have no scope, so a ``%`` there is an error.
 """
 
 from __future__ import annotations
@@ -17,17 +20,23 @@ type IPAddress = IPv4Address | IPv6Address
 type IPNetwork = IPv4Network | IPv6Network
 
 
+def _without_scope(text: str) -> str:
+    return text.split("%", 1)[0] if ":" in text else text
+
+
 def normalise_address(host: str) -> IPAddress:
     """The address a sender is known by. Raises ``ValueError`` for anything else."""
-    address = ip_address(host.split("%", 1)[0])
+    address = ip_address(_without_scope(host))
     if isinstance(address, IPv6Address) and address.ipv4_mapped is not None:
         return address.ipv4_mapped
     return address
 
 
-def _normalise_network(entry: str, field: str) -> IPNetwork:
+def _normalise_network(entry: object, field: str) -> IPNetwork:
+    if not isinstance(entry, str):
+        raise ConfigError(field, f"{entry!r} is not a string")
     try:
-        network = ip_network(entry.strip().split("%", 1)[0], strict=False)
+        network = ip_network(_without_scope(entry.strip()), strict=False)
     except ValueError:
         raise ConfigError(field, f"{entry!r} is not an IP address or network") from None
     if isinstance(network, IPv6Network) and network.prefixlen >= 96:
@@ -45,6 +54,8 @@ class Allowlist:
     __slots__ = ("_hosts", "_networks", "entries")
 
     def __init__(self, entries: Iterable[str], *, field: str = "sources") -> None:
+        if isinstance(entries, str | bytes):
+            raise ConfigError(field, "expected a list of addresses, not a single string")
         self.entries: tuple[str, ...] = tuple(entries)
         if not self.entries:
             raise ConfigError(field, "at least one address or network is required")

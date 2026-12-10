@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from types import MappingProxyType
 
 from ..errors import ParseError
@@ -96,9 +96,13 @@ def _timestamp(value: str | None) -> datetime | None:
     if _TIMESTAMP.fullmatch(value) is None:
         raise ParseError("timestamp is not RFC 3339")
     try:
-        return datetime.fromisoformat(value)
-    except ValueError:
+        parsed = datetime.fromisoformat(value)
+        # 0001-01-01T00:00:00+23:59 parses but cannot be converted to UTC;
+        # a consumer doing so must not be the one to fail.
+        parsed.astimezone(UTC)
+    except (ValueError, OverflowError):
         raise ParseError("timestamp is not a valid date and time") from None
+    return parsed
 
 
 def _param_value(scanner: _Scanner) -> str:

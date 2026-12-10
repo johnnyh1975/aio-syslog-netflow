@@ -152,3 +152,15 @@ def test_bsd_year_does_not_depend_on_the_host_time_zone(monkeypatch: pytest.Monk
     monkeypatch.delenv("TZ")
     time.tzset()
     assert results == [datetime(2027, 1, 1, 0, 10, tzinfo=ZoneInfo("UTC"))] * 3
+
+
+def test_messages_compare_but_do_not_hash() -> None:
+    first, _ = decode_syslog(
+        b"<14>x", source="192.0.2.1", transport="udp", received_at=0.0, zone=UTC
+    )
+    second, _ = decode_syslog(
+        b"<14>x", source="192.0.2.1", transport="udp", received_at=0.0, zone=UTC
+    )
+    assert first == second
+    with pytest.raises(TypeError, match="unhashable"):
+        hash(first)

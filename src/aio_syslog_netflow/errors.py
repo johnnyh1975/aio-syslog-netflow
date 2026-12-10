@@ -6,6 +6,8 @@ so a consumer can catch the library's errors without catching its own.
 
 from __future__ import annotations
 
+from typing import Any
+
 
 class AioSyslogNetflowError(Exception):
     """Base class of every error this library raises on purpose."""
@@ -19,6 +21,10 @@ class ConfigError(AioSyslogNetflowError, ValueError):
         self.field = field
         self.message = message
 
+    def __reduce__(self) -> tuple[Any, ...]:
+        # Pickle and copy rebuild from the constructor's arguments.
+        return (type(self), (self.field, self.message))
+
 
 class ListenerConflictError(AioSyslogNetflowError):
     """A port is already in use by this process with different settings."""
@@ -30,6 +36,9 @@ class BindError(AioSyslogNetflowError):
     def __init__(self, message: str, *, port: int) -> None:
         super().__init__(message)
         self.port = port
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (_rebuild_bind_error, (type(self), str(self), self.port))
 
 
 class PortInUseError(BindError):
@@ -50,3 +59,7 @@ class ParseError(AioSyslogNetflowError, ValueError):
 
 class FramingError(ParseError):
     """A TCP byte stream that cannot be split into messages."""
+
+
+def _rebuild_bind_error(cls: type[BindError], message: str, port: int) -> BindError:
+    return cls(message, port=port)

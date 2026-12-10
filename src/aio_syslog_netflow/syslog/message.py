@@ -63,6 +63,9 @@ class SyslogMessage:
     parser: str | None = None
     raw: str | None = None
 
+    # Comparable, but not hashable: the mappings inside are not.
+    __hash__ = None  # type: ignore[assignment]
+
 
 def decode_syslog(
     data: bytes,
@@ -76,7 +79,9 @@ def decode_syslog(
     """Decode one message. Never raises for bad input: problems are returned instead.
 
     ``data`` is one message as framing produced it. ``zone`` is the time
-    zone RFC 3164 timestamps are read in.
+    zone RFC 3164 timestamps are read in. ``received_at`` is the arrival
+    time as a POSIX timestamp from the receiver's own clock, never from
+    the sender; it must be finite and within the years 1 to 9999.
     """
     problems: list[Problem] = []
     pri = split_pri(data)

@@ -31,40 +31,60 @@ def strip_datagram(data: bytes) -> bytes:
 class TcpFramer:
     """Turns a TCP byte stream into messages; one instance per connection.
 
-    The buffer never holds more than one message plus its length prefix.
-    Any violation raises :class:`FramingError`; the connection should then
-    be closed, because the stream position is lost.
+    The buffer never holds more than one message plus its length prefix
+    (or its CR LF). A violation is reported through :attr:`error`.
     """
 
-    __slots__ = ("_buffer", "max_message")
+    __slots__ = ("_buffer", "_error", "_scanned", "max_message")
 
     def __init__(self, max_message: int = MAX_MESSAGE) -> None:
         self.max_message = max_message
         self._buffer = bytearray()
+        self._error: FramingError | None = None
+        # How far the current line has been searched for its line feed, so
+        # a long line arriving in small pieces is scanned once, not again
+        # with every piece.
+        self._scanned = 0
 
     @property
     def buffered(self) -> int:
         return len(self._buffer)
 
+    @property
+    def error(self) -> FramingError | None:
+        """Why the stream broke, once it has; the connection should then be closed."""
+        return self._error
+
     def feed(self, data: bytes) -> list[bytes]:
-        """Messages completed by ``data``, in order. Empty messages are dropped."""
+        """Messages completed by ``data``, in order. Empty messages are dropped.
+
+        Never raises for bad input. A framing violation sets :attr:`error`
+        and still returns the messages completed before it, so a bad frame
+        does not take the good ones of the same chunk with it. After that
+        the stream position is lost: the buffer is cleared and every later
+        call returns nothing.
+        """
+        if self._error is not None:
+            return []
         self._buffer += data
         messages: list[bytes] = []
-        while self._buffer:
-            first = self._buffer[0]
-            if first in _SEPARATORS:
-                del self._buffer[0]
-            elif 0x30 <= first <= 0x39:
-                message = self._octet_counted()
+        try:
+            while self._buffer:
+                first = self._buffer[0]
+                if first in _SEPARATORS:
+                    del self._buffer[0]
+                    continue
+                if 0x30 <= first <= 0x39:
+                    message = self._octet_counted()
+                else:
+                    message = self._line()
                 if message is None:
                     break
-                messages.append(message)
-            else:
-                # Never empty: its first byte is not a separator.
-                message = self._line()
-                if message is None:
-                    break
-                messages.append(message)
+                if message:
+                    messages.append(message)
+        except FramingError as error:
+            self._error = error
+            self._buffer.clear()
         return messages
 
     def _octet_counted(self) -> bytes | None:
@@ -83,16 +103,23 @@ class TcpFramer:
         end = space + 1 + length
         if len(self._buffer) < end:
             return None
-        message = bytes(self._buffer[space + 1 : end])
+        # Some senders count their trailing line feed in MSG-LEN.
+        message = bytes(self._buffer[space + 1 : end]).rstrip(_SEPARATORS)
         del self._buffer[:end]
         return message
 
     def _line(self) -> bytes | None:
-        newline = self._buffer.find(b"\n", 0, self.max_message + 1)
+        # Room for the message, a CR and the LF.
+        window = self.max_message + 2
+        newline = self._buffer.find(b"\n", self._scanned, window)
         if newline == -1:
-            if len(self._buffer) > self.max_message:
+            if len(self._buffer) >= window:
                 raise FramingError(f"no line feed within {self.max_message} bytes")
+            self._scanned = len(self._buffer)
             return None
+        self._scanned = 0
         message = bytes(self._buffer[:newline]).rstrip(_SEPARATORS)
+        if len(message) > self.max_message:
+            raise FramingError(f"line longer than {self.max_message} bytes")
         del self._buffer[: newline + 1]
         return message

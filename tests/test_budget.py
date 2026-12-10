@@ -127,3 +127,8 @@ def test_budget_is_exhausted_until_a_turn_starts() -> None:
     assert _exhausted(budget)
     budget.start()
     assert not _exhausted(budget)
+
+
+def test_negative_size_is_refused() -> None:
+    with pytest.raises(ValueError, match="must not be negative"):
+        ByteRing[int](1024).push(1, -64)

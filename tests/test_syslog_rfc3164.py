@@ -107,3 +107,46 @@ def test_tag_with_pid_but_without_colon_is_not_a_host_name() -> None:
     )
     assert parsed is not None
     assert (parsed.hostname, parsed.app_name, parsed.msg) == (None, None, "app[12] text")
+
+
+# --- Found by the independent review -----------------------------------------
+
+_DEC = datetime(2026, 12, 10, 12, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("day", [" 1", "01", "1"])
+def test_day_forms_seen_in_the_wild(day: str) -> None:
+    parsed = parse_rfc3164(f"Dec {day} 07:58:01 host01 app: x", received=_DEC, zone=UTC)
+    assert parsed is not None
+    assert parsed.timestamp == datetime(2026, 12, 1, 7, 58, 1, tzinfo=UTC)
+    assert parsed.hostname == "host01"
+
+
+@pytest.mark.parametrize("day", ["00", " 0", "0", "32"])
+def test_impossible_days_have_no_header(day: str) -> None:
+    assert parse_rfc3164(f"Dec {day} 07:58:01 host01 app: x", received=_DEC, zone=UTC) is None
+
+
+def test_timestamp_more_than_a_year_away_is_not_believed() -> None:
+    """29 February received in December 2025: the nearest one, 2024, is 21 months off."""
+    received = datetime(2025, 12, 10, tzinfo=UTC)
+    assert parse_rfc3164("Feb 29 07:58:01 host01 app: x", received=received, zone=UTC) is None
+    in_reach = datetime(2027, 12, 10, tzinfo=UTC)
+    parsed = parse_rfc3164("Feb 29 07:58:01 host01 app: x", received=in_reach, zone=UTC)
+    assert parsed is not None
+    assert parsed.timestamp.year == 2028
+
+
+@pytest.mark.parametrize(
+    ("received", "zone"),
+    [
+        (datetime(1, 1, 1, tzinfo=UTC), ZoneInfo("America/New_York")),
+        (datetime(9999, 12, 31, 23, 59, 59, tzinfo=UTC), ZoneInfo("Pacific/Kiritimati")),
+        (datetime(1, 1, 1, tzinfo=UTC), UTC),
+        (datetime(9999, 12, 31, tzinfo=UTC), UTC),
+    ],
+)
+def test_ends_of_the_datetime_range_do_not_raise(received: datetime, zone: ZoneInfo) -> None:
+    for text in ("Jan  1 00:00:00 h a: x", "Dec 31 23:59:59 h a: x"):
+        parsed = parse_rfc3164(text, received=received, zone=zone)
+        assert parsed is None or parsed.hostname == "h"

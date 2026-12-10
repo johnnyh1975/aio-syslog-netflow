@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta, timezone
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, ip_address
+from zoneinfo import ZoneInfo
 
 import pytest
 from hypothesis import assume, given
@@ -238,9 +239,26 @@ def test_rfc3164_round_trips(
     assert abs(stamp - received) <= timedelta(days=184)
 
 
-@given(st.text(max_size=200), st.datetimes(timezones=st.just(UTC)))
-def test_rfc3164_never_raises(text: str, received: datetime) -> None:
-    parse_rfc3164(text, received=received, zone=UTC)
+_ZONES = st.sampled_from(
+    [UTC, ZoneInfo("Europe/Berlin"), ZoneInfo("Pacific/Kiritimati"), ZoneInfo("Etc/GMT+12")]
+)
+
+
+@given(
+    st.sampled_from(_MONTHS),
+    st.text("0123456789 ", min_size=1, max_size=2),
+    st.text(max_size=60),
+    st.datetimes(timezones=st.just(UTC)),
+    _ZONES,
+)
+def test_rfc3164_never_raises(
+    month: str, day: str, rest: str, received: datetime, zone: ZoneInfo
+) -> None:
+    """A header that matches, or nearly does, at any arrival time in any zone."""
+    for text in (f"{month} {day} 12:00:00 {rest}", rest):
+        parsed = parse_rfc3164(text, received=received, zone=zone)
+        if parsed is not None:
+            assert abs(parsed.timestamp - received) <= timedelta(days=366)
 
 
 # --- TCP framing -------------------------------------------------------------
@@ -283,13 +301,20 @@ def test_framer_buffer_stays_bounded(chunks: list[bytes]) -> None:
     max_message = 64
     framer = TcpFramer(max_message=max_message)
     for chunk in chunks:
-        try:
-            messages = framer.feed(chunk)
-        except ValueError:  # FramingError: the connection would be closed here
-            return
+        messages = framer.feed(chunk)
         assert all(len(m) <= max_message for m in messages)
         # One unfinished message plus its length prefix ("65535 ") at most.
         assert framer.buffered <= max_message + 6
+        if framer.error is not None:  # the connection would be closed here
+            return
+
+
+@given(st.lists(_LINE, min_size=1, max_size=6), st.binary(max_size=40))
+def test_messages_before_garbage_survive(messages: list[bytes], garbage: bytes) -> None:
+    """Whatever follows, the frames completed before it are delivered."""
+    framer = TcpFramer()
+    out = framer.feed(b"".join(m + b"\n" for m in messages) + garbage)
+    assert out[: len(messages)] == messages
 
 
 # --- Allowlist ---------------------------------------------------------------

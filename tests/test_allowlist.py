@@ -114,3 +114,34 @@ def test_catch_all_error_names_the_field_and_the_entry() -> None:
 def test_empty_list_error_says_what_is_required() -> None:
     with pytest.raises(ConfigError, match="^.*at least one address or network is required$"):
         Allowlist([])
+
+
+# --- Found by the independent review -----------------------------------------
+
+
+def test_a_single_string_instead_of_a_list_is_a_config_error() -> None:
+    with pytest.raises(ConfigError, match="not a single string"):
+        Allowlist("192.0.2.1")
+
+
+def test_an_entry_that_is_not_a_string_is_a_config_error() -> None:
+    with pytest.raises(ConfigError, match="is not a string"):
+        Allowlist([IPv4Address("192.0.2.1")])  # type: ignore[list-item]
+
+
+def test_ipv4_has_no_scope() -> None:
+    with pytest.raises(ValueError, match="does not appear to be"):
+        normalise_address("192.0.2.1%eth0")
+    with pytest.raises(ConfigError, match="not an IP address"):
+        Allowlist(["192.0.2.1%eth0"])
+
+
+def test_scope_is_ignored_on_both_sides() -> None:
+    allowlist = Allowlist(["fe80::1%eth0"])
+    assert allowlist.accepts("fe80::1%eth9") == IPv6Address("fe80::1")
+
+
+@pytest.mark.parametrize("host", ["::192.0.2.1", "64:ff9b::192.0.2.1"])
+def test_compatible_and_nat64_forms_are_not_taken_for_ipv4(host: str) -> None:
+    """Fail closed: only the mapped form is the same sender."""
+    assert Allowlist(["192.0.2.1"]).accepts(host) is None

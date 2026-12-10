@@ -30,6 +30,8 @@ class ByteRing[T]:
 
     def push(self, item: T, size: int) -> bool:
         """Add ``item`` if it fits. ``False`` means it was refused, not stored."""
+        if size < 0:
+            raise ValueError("size must not be negative")
         cost = size + ENTRY_OVERHEAD
         if self._used + cost > self.max_bytes:
             return False

@@ -16,13 +16,14 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, tzinfo
+from datetime import datetime, timedelta, tzinfo
 
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 _HEADER = re.compile(
     r"(?P<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) "
-    r"(?P<day>[ 1-3]\d) (?P<hour>\d{2}):(?P<minute>\d{2}):(?P<second>\d{2}) ",
+    # " 5" is the RFC's form; "05" and a lone "5" are common too.
+    r"(?P<day>[ 0-3]\d|[1-9](?= )) (?P<hour>\d{2}):(?P<minute>\d{2}):(?P<second>\d{2}) ",
     re.ASCII,
 )
 _HOSTNAME = re.compile(r"[!-~]{1,255}(?= )", re.ASCII)
@@ -38,19 +39,28 @@ class Envelope3164:
     msg: str
 
 
+#: A timestamp further from the arrival than this is not believed: it can
+#: only come from a 29 February two years off, or from a broken clock.
+_MAX_DISTANCE = timedelta(days=366)
+
+
 def _closest_year(
     month: int, day: int, hour: int, minute: int, second: int, received: datetime, zone: tzinfo
 ) -> datetime | None:
-    local = received.astimezone(zone)
-    candidates: list[datetime] = []
-    for year in (local.year - 1, local.year, local.year + 1):
-        try:
-            candidates.append(datetime(year, month, day, hour, minute, second, tzinfo=zone))
-        except ValueError:  # 29 February in a common year, 31 April, ...
-            continue
-    if not candidates:
+    best: tuple[timedelta, datetime] | None = None
+    try:
+        local = received.astimezone(zone)
+        for year in (local.year - 1, local.year, local.year + 1):
+            try:
+                candidate = datetime(year, month, day, hour, minute, second, tzinfo=zone)
+                distance = abs(candidate - local)
+            except (ValueError, OverflowError):  # 29 February, 31 April, year 0 or 10000
+                continue
+            if distance <= _MAX_DISTANCE and (best is None or distance < best[0]):
+                best = (distance, candidate)
+    except OverflowError:  # an arrival time at the very end of the datetime range
         return None
-    return min(candidates, key=lambda candidate: abs(candidate - local))
+    return None if best is None else best[1]
 
 
 def parse_rfc3164(text: str, *, received: datetime, zone: tzinfo) -> Envelope3164 | None:

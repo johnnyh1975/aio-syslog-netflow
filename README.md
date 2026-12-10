@@ -78,6 +78,10 @@ reading instead), `internal_errors` and, on Linux, `kernel_drops` read
 from `/proc/net/udp`. Losses that concern no current subscription
 (`unrouted`, `discarded_on_close`) appear only in the statistics.
 
+Every limit (ring, connections, batch size, tracked exporters) is
+listed with what happens when it is reached in
+[docs/limits.md](docs/limits.md).
+
 `handle.stats()` returns two groups: `listener` (counters of the shared
 port) and `subscription` (`delivered`, `filtered`, `pending`, `batches`,
 `callback_errors`, `discarded_on_close`, and how long the callback took).

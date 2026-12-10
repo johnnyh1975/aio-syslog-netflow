@@ -1,0 +1,65 @@
+# Limits
+
+Everything this library keeps, and every piece of work it does, has a
+ceiling. Senders choose what they send and UDP senders choose the address
+they claim, so anything without a ceiling is something a sender can pull
+on. This page lists them in one place (idea from netflume's README).
+
+The allowlist keeps unlisted senders out before anything is parsed. It
+cannot keep out a sender who forges the address of a device you listed:
+UDP carries no proof of origin. The limits below are what hold in that
+case.
+
+All values are module constants. They are not configuration: a consumer
+that needs different values has found a design question, so please open
+an issue.
+
+## Per listener (one per transport and port)
+
+| Constant | Default | What it bounds | When it is reached |
+| --- | --- | --- | --- |
+| `_listener.RING_BYTES` | 4 MiB | received data waiting to be decoded, payload plus 288 bytes per entry | UDP: the datagram is dropped, `ring_overflow`. TCP: reading pauses (`paused_reading`) until the ring drains |
+| `_bind.DEFAULT_RCVBUF` | 1 MiB (requested) | the kernel receive buffer | the kernel drops datagrams, `kernel_drops` (Linux) |
+| `_syslog.framing.MAX_MESSAGE` | 8,192 bytes | one syslog message | UDP: `oversize`. TCP: `framing_errors`; messages before it are delivered, then the connection is closed |
+| `_listener.MAX_NETFLOW_DATAGRAM` | 65,535 bytes | one NetFlow datagram | `oversize` |
+| `_listener.MAX_CONNECTIONS` | 32 | open TCP connections | the new connection is closed, `connections_rejected` |
+| `_listener.MAX_CONNECTIONS_PER_SOURCE` | 4 | TCP connections from one sender | as above |
+| `_listener.IDLE_TIMEOUT` | 1 hour | a TCP connection that sends nothing | closed, `connections_idle_closed` |
+| `_budget.WorkBudget` | 2,000 units or 5 ms | work in one event-loop turn (one unit per message or flow) | the rest waits for the next turn, `portions_budget_exhausted` |
+
+## Per subscription
+
+| Constant | Default | What it bounds | When it is reached |
+| --- | --- | --- | --- |
+| `_listener.MAX_BATCH` | 1,000 | messages or flows in one batch | the batch goes out early |
+| `_listener.MAX_BATCH_BYTES` | 1 MiB | message text (or 800 bytes per flow) in one batch | the batch goes out early |
+| `_listener.DELIVERY_INTERVAL` | 0.1 s | how often the callback runs | batches are combined |
+| `_syslog.message.RAW_LIMIT` | 1,024 characters | `raw` with `keep_raw` | cut |
+
+## Syslog parsing
+
+| Constant | Default | What it bounds | When it is reached |
+| --- | --- | --- | --- |
+| `_syslog.rfc5424.MAX_SD_ELEMENTS` | 32 | structured data elements per message | not RFC 5424, `rfc5424_invalid`; read as RFC 3164 or plain text |
+| `_syslog.rfc5424.MAX_SD_PARAMS` | 128 | structured data parameters per message | as above |
+| `_syslog.rfc5424.MAX_HOSTNAME`, `MAX_APP_NAME`, `MAX_PROCID`, `MAX_MSGID`, `MAX_SD_NAME` | 255, 48, 128, 32, 32 | header fields (RFC 5424 limits) | as above |
+
+## NetFlow
+
+| Constant | Default | What it bounds | When it is reached |
+| --- | --- | --- | --- |
+| `_netflow.sequence.MAX_EXPORTERS` | 256 | exporting processes tracked per port | the one heard from least recently is forgotten, `exporters_evicted`; it is learned again when it sends |
+| `_netflow.sequence.MAX_DOMAINS_PER_ADDRESS` | 16 | observation domains per sender address | the oldest domain of that address is forgotten, so one address cannot push others out |
+| `_netflow.sequence.OPEN_GAPS` | 4 | gaps per exporter that late exports may still fill | older gaps stay counted as missing |
+| `_netflow.sequence.MAX_GAP` | 2^20 | a forward jump still counted as loss | larger jumps are a restart, `exporter_restarts` |
+| `_netflow.sequence.REORDER_WINDOW` | 4,096 | how far behind a late export may be | further behind is a restart |
+| `_netflow.v5.CLOCK_TOLERANCE` | 1 day | how far the exporter's clock may be off | flows are dated from the arrival time, `exporter_clock_off` |
+
+`exporters_evicted` should stay at zero. If it grows, something is sending
+from many addresses, or forging them.
+
+## Allowlist
+
+| Constant | Default | What it bounds | When it is reached |
+| --- | --- | --- | --- |
+| `_allowlist.MIN_PREFIX` | /8 (IPv4), /16 (IPv6) | how wide a network a subscription may accept | `ConfigError` |

@@ -11,6 +11,7 @@ meanwhile. The highest rate without loss is the number to watch.
 
     python scripts/bench_listener.py                     # syslog RFC 5424
     python scripts/bench_listener.py --payload netflow   # v5, 30 flows each
+    python scripts/bench_listener.py --payload ipfix     # IPFIX, template + 30 flows
     python scripts/bench_listener.py --payload tls       # RFC 5424 over TLS
     python scripts/bench_listener.py --rates 5000 20000 --seconds 3
 
@@ -52,7 +53,7 @@ _RFC5424 = (
 _RFC3164 = b"<134>Dec 10 08:29:00 fw.example.org sshd[4242]: Accepted publickey for admin"
 
 #: Payload kinds: what is sent, and how.
-KINDS = ("rfc5424", "rfc3164", "netflow", "tcp", "tls")
+KINDS = ("rfc5424", "rfc3164", "netflow", "ipfix", "tcp", "tls")
 
 #: The sender, run in its own interpreter so it does not share the GIL:
 #: argv is port, rate, seconds, payload kind; NetFlow exports are numbered.
@@ -80,6 +81,8 @@ for i in range(count):
     data = payload
     if kind == "netflow":
         data = payload[:16] + struct.pack("!I", 30 * i) + payload[20:]
+    elif kind == "ipfix":
+        data = payload[:8] + struct.pack("!I", 30 * i) + payload[12:]
     while time.perf_counter() - start < i / rate:
         pass
     send(data)
@@ -130,6 +133,42 @@ def _netflow_export() -> bytes:
     return header + record * 30
 
 
+def _ipfix_export() -> bytes:
+    """An IPFIX message with its template and 30 flows of the v5 export's
+    fields, start and end in milliseconds since the epoch."""
+    fields = [
+        (8, 4), (12, 4), (15, 4), (10, 4), (14, 4), (2, 8), (1, 8), (152, 8), (153, 8),
+        (7, 2), (11, 2), (6, 1), (4, 1), (5, 1), (16, 4), (17, 4), (9, 1), (13, 1),
+    ]  # fmt: skip
+    specs = b"".join(struct.pack("!HH", element, length) for element, length in fields)
+    template = struct.pack("!HHHH", 2, 8 + len(specs), 256, len(fields)) + specs
+    now_ms = int(time.time() * 1000)
+    record = struct.pack(
+        "!4s4s4sIIQQQQHHBBBIIBB",
+        socket.inet_aton("192.0.2.10"),
+        socket.inet_aton("198.51.100.20"),
+        socket.inet_aton("203.0.113.1"),
+        3,
+        4,
+        12,
+        3456,
+        now_ms - 3000,
+        now_ms - 500,
+        50_123,
+        443,
+        0x18,
+        6,
+        0,
+        64_496,
+        64_511,
+        24,
+        16,
+    )
+    data = struct.pack("!HH", 256, 4 + 30 * len(record)) + record * 30
+    body = template + data
+    return struct.pack("!HHIII", 10, 16 + len(body), int(time.time()), 0, 0) + body
+
+
 def _free_port(kind: socket.SocketKind = socket.SOCK_DGRAM) -> int:
     with socket.socket(socket.AF_INET, kind) as probe:
         probe.bind(("127.0.0.1", 0))
@@ -140,8 +179,9 @@ def _free_port(kind: socket.SocketKind = socket.SOCK_DGRAM) -> int:
 async def _one_rate(
     kind: str, rate: int, seconds: float, tls: asnf.TlsSettings | None = None
 ) -> dict[str, Any]:
-    netflow = kind == "netflow"
-    payload = _netflow_export() if netflow else _RFC3164 if kind == "rfc3164" else _RFC5424
+    netflow = kind in ("netflow", "ipfix")
+    payload = {"netflow": _netflow_export, "ipfix": _ipfix_export}.get(kind, lambda: b"")()
+    payload = payload or (_RFC3164 if kind == "rfc3164" else _RFC5424)
     stream = kind in ("tcp", "tls")
     port = _free_port(socket.SOCK_STREAM if stream else socket.SOCK_DGRAM)
     delivered = 0
@@ -158,7 +198,9 @@ async def _one_rate(
         bind="127.0.0.1",
         tls=tls if kind == "tls" else None,
     )
-    options: dict[str, Any] = {} if netflow else {"timezone": UTC}
+    options: dict[str, Any] = (
+        {"netflow": asnf.NetFlowFilter([5, 10])} if netflow else {"timezone": UTC}
+    )
     handle = await asnf.get_hub().subscribe(
         spec, asnf.Subscription("bench", ["127.0.0.1"], on_batch, **options)
     )

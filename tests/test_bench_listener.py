@@ -22,7 +22,7 @@ def _script() -> ModuleType:
     return module
 
 
-@pytest.mark.parametrize("kind", ["rfc5424", "rfc3164", "netflow"])
+@pytest.mark.parametrize("kind", ["rfc5424", "rfc3164", "netflow", "ipfix"])
 def test_a_slow_rate_arrives_whole(kind: str) -> None:
     result = asyncio.run(_script()._one_rate(kind, 200, 0.2))
     assert result["lost_share"] == 0

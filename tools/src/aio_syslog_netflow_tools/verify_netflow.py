@@ -2,8 +2,9 @@
 
 Point a device's NetFlow export (a firewall, a router) at this machine,
 run this for a few minutes, and it tells you what arrives: how many
-exports and flows, from which exporters, whether any are refused, whether
-flows go missing on the way, how the exporter numbers its exports,
+exports and flows, from which exporters in which NetFlow versions,
+whether any are refused, whether templates (v9, IPFIX) arrive and fit,
+whether flows go missing on the way, how the exporter numbers its exports,
 whether it samples, and whether its clock agrees with this one.
 
 It only receives. It accepts nothing from senders other than --source,
@@ -11,7 +12,9 @@ and decodes nothing from them either.
 
 With --dump it writes anonymised exports to a file: every address is
 replaced by one from the documentation ranges, the same address the same
-way each time; ports, protocols, counters and times stay. Those captures
+way each time, MAC addresses and names likewise, and octet arrays (packet
+sections, certificates) by their length; ports, protocols, counters and
+times stay. Those captures
 are what the library's NetFlow tests are checked against.
 """
 
@@ -27,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 import aio_syslog_netflow as asnf
+from aio_syslog_netflow._netflow.elements import ELEMENTS
 
 from ._anonymize import Anonymizer
 from ._cli import explain_bind_error, listen, run
@@ -44,6 +48,9 @@ MAX_FLOW_AGE = 1800.0
 NOT_LEARNED = "not learned yet"
 
 PROTOCOLS = {1: "ICMP", 6: "TCP", 17: "UDP", 47: "GRE", 50: "ESP", 58: "ICMPv6"}
+VERSIONS = {5: "v5", 9: "v9", 10: "IPFIX"}
+#: The kind of value of each IPFIX element, by its name in ``extra``.
+KINDS = dict(ELEMENTS.values())
 
 _Export = tuple[str, int, float]  # exporter, observation domain, arrival
 
@@ -57,6 +64,7 @@ class Capture:
         self.exports: Counter[_Export] = Counter()
         self.exporters: Counter[tuple[str, int]] = Counter()
         self.protocols: Counter[str] = Counter()
+        self.versions: Counter[str] = Counter()
         self.ports: Counter[int] = Counter()
         self.sampling: Counter[str] = Counter()
         self.per_second: Counter[int] = Counter()
@@ -77,6 +85,7 @@ class Capture:
             self.exporters[export[:2]] += 1
         self.exports[export] += 1
         self.protocols[PROTOCOLS.get(flow.protocol or 0, str(flow.protocol))] += 1
+        self.versions[VERSIONS.get(flow.version, str(flow.version))] += 1
         if flow.dst_port:
             self.ports[flow.dst_port] += 1
         rate = flow.sampling_rate
@@ -109,7 +118,7 @@ def write_dump(path: Path, kept: dict[_Export, list[asnf.FlowRecord]]) -> int:
         )
         for (exporter, domain, received), flows in kept.items():
             record = {
-                "exporter": anonymizer.ipv4(exporter),
+                "exporter": _address(anonymizer, exporter),
                 "observation_domain": domain,
                 "version": flows[0].version,
                 "arrival": round(received - first, 3),
@@ -123,13 +132,10 @@ def _flow(anonymizer: Anonymizer, flow: asnf.FlowRecord) -> dict[str, Any]:
     def relative(stamp: float | None) -> float | None:
         return None if stamp is None else round(stamp - flow.received_at, 3)
 
-    extra = dict(flow.extra)
-    next_hop = extra.get("ipNextHopIPv4Address")
-    if isinstance(next_hop, str):
-        extra["ipNextHopIPv4Address"] = anonymizer.ipv4(next_hop)
+    extra = {name: _extra(anonymizer, name, value) for name, value in flow.extra.items()}
     return {
-        "src": anonymizer.ipv4(flow.src) if flow.src else None,
-        "dst": anonymizer.ipv4(flow.dst) if flow.dst else None,
+        "src": _address(anonymizer, flow.src) if flow.src else None,
+        "dst": _address(anonymizer, flow.dst) if flow.dst else None,
         "src_port": flow.src_port,
         "dst_port": flow.dst_port,
         "protocol": flow.protocol,
@@ -146,6 +152,30 @@ def _flow(anonymizer: Anonymizer, flow: asnf.FlowRecord) -> dict[str, Any]:
     }
 
 
+def _address(anonymizer: Anonymizer, text: str) -> str:
+    return anonymizer.ipv6(text) if ":" in text else anonymizer.ipv4(text)
+
+
+def _extra(anonymizer: Anonymizer, name: str, value: object) -> object:
+    """An element of ``extra`` without what identifies a network or a person.
+
+    Numbers stay. Addresses and MAC addresses get stand-ins, names (an
+    interface, an SSID, a user) a stand-in named after the element, and
+    every other text, octet arrays above all (packet sections,
+    certificates) and elements the library has no name for, only its length.
+    """
+    if not isinstance(value, str):
+        return value
+    kind = KINDS.get(name)
+    if kind in ("ipv4", "ipv6"):
+        return _address(anonymizer, value)
+    if kind == "mac":
+        return anonymizer.mac(value)
+    if kind == "string":
+        return anonymizer.value(name, value)
+    return f"[{len(value) // 2} bytes]"
+
+
 def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: float) -> None:
     """Turn what was received into the report's checks."""
     listener = stats["listener"]
@@ -157,6 +187,12 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
             hint = (
                 "the device sends a NetFlow version this library does not decode "
                 "(only 5, 9 and IPFIX); switch the device to one of them if it can"
+            )
+        elif listener.get("missing_template"):
+            hint = (
+                f"{listener['missing_template']} data sets arrived before their template "
+                "(NetFlow v9 or IPFIX); devices send templates every few minutes, so "
+                "listen longer"
             )
         elif listener["rejected_acl"]:
             hint = (
@@ -179,6 +215,7 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
         "exporters",
         {f"{exporter} domain {domain}": n for (exporter, domain), n in capture.exporters.items()},
     )
+    report.fact("versions", dict(capture.versions))
     report.fact("protocols", dict(capture.protocols.most_common()))
     report.fact("most frequent destination ports", dict(capture.ports.most_common(10)))
     report.fact("sampling", dict(capture.sampling))
@@ -188,6 +225,7 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
     else:
         report.add("Exports", OK, "every export decoded")
 
+    _templates(report, listener, capture)
     _numbering(report, stats)
 
     lost = {
@@ -208,6 +246,39 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
 
     _clock(report, capture)
     report.fact("slowest batch handling (ms)", stats["subscription"]["callback_ms_max"])
+
+
+def _templates(report: Report, listener: dict[str, Any], capture: Capture) -> None:
+    """NetFlow v9 and IPFIX: whether the templates arrived and fit the bounds."""
+    if not (capture.versions.keys() - {"v5"} or listener.get("templates_learned")):
+        return
+    detail = (
+        f"{listener['templates']} known, {listener['templates_learned']} learned or changed, "
+        f"{listener['missing_template']} data sets before their template, "
+        f"{listener['option_records']} options records"
+    )
+    trouble = {
+        name: listener[name]
+        for name in ("templates_rejected", "templates_evicted", "templates_redefined")
+        if listener[name]
+    }
+    if trouble.get("templates_rejected") or trouble.get("templates_evicted"):
+        report.add(
+            "Templates",
+            WARN,
+            f"{detail}; {trouble}: rejected templates have more than 64 fields or records "
+            "under 8 bytes, evicted ones exceed 32 per address or 4 observation domains",
+        )
+    elif trouble:
+        report.add(
+            "Templates",
+            WARN,
+            f"{detail}; {trouble}: the device changes the layout behind a template ID, "
+            "which is unusual",
+        )
+    else:
+        # Data before its template is normal in the first minutes.
+        report.add("Templates", OK, detail)
 
 
 def _numbering(report: Report, stats: dict[str, Any]) -> None:

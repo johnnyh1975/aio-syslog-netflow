@@ -109,11 +109,13 @@ def test_validate_passes_on_this_machine(
     for name in (
         "UDP: receive and decode",
         "TCP: line feed, octet counting, last line at close",
+        "NetFlow v9 and IPFIX: templates, both address families, restart",
         "Other settings on a used port are refused",
         "Loss accounting under a burst",
         "TLS support",
     ):
         assert statuses[name] in (OK, WARN), name
+    assert statuses["NetFlow v9 and IPFIX: templates, both address families, restart"] == OK
     if with_tls:
         assert statuses["TLS: your certificate"] == OK
         assert statuses["TLS: certificate validity"] == WARN  # one day left

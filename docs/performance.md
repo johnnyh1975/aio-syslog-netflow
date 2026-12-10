@@ -140,3 +140,9 @@ their types. That is about 135,000 flows a second on one core, far
 above what a home or small office network exports. A cheaper adapter is
 possible (deciding per template instead of per record what to take) and
 is left for when a measurement asks for it.
+
+End to end (`scripts/bench_listener.py --payload ipfix`, eighteen fields,
+the template in every message, 30 flows each): 3,000 messages a second
+(90,000 flows) arrive without loss on the development machine, 4,000 lose
+about 1 % in the ring. Version 5 takes 10,000 a second (300,000 flows)
+without loss.

@@ -19,7 +19,6 @@ downstream.
 """
 
 import ipaddress
-import logging
 import struct
 import time
 from collections import Counter, OrderedDict, deque
@@ -28,7 +27,6 @@ from socket import inet_ntoa
 from .events import TemplateLearned
 from .ie import IE
 
-log = logging.getLogger(__name__)
 
 __all__ = [
     "MAX_PENDING_TEMPLATES", "MAX_TEMPLATES", "NTP_EPOCH",
@@ -144,23 +142,69 @@ class TemplateStore:
     """
 
     def __init__(self, max_templates=MAX_TEMPLATES,
-                 max_pending=MAX_PENDING_TEMPLATES):
+                 max_pending=MAX_PENDING_TEMPLATES, max_per_exporter=None,
+                 max_domains=None, max_fields=None, min_data_record=None):
         self.templates = OrderedDict()
         self.learned = 0
         self.evicted = 0
         self.dropped = 0
         self.max_templates = max_templates
         self._events = deque(maxlen=max_pending)
+        # aio-syslog-netflow hardening, all off unless set: a quota per
+        # exporter address (templates, and observation domains), so that
+        # one exporter cannot push out another's templates, and a bound on
+        # the template itself, so that a tiny record cannot turn one
+        # datagram into tens of thousands of flows.
+        self.max_per_exporter = max_per_exporter
+        self.max_domains = max_domains
+        self.max_fields = max_fields
+        self.min_data_record = min_data_record
+        self.rejected = 0
+        self.redefined = 0
+        self._per_exporter = Counter()
+
+    def acceptable(self, fields, options):
+        """Whether a template passes the bounds set on this store."""
+        if self.max_fields is not None and len(fields) > self.max_fields:
+            return False
+        return (options or self.min_data_record is None
+                or record_min_length(fields) >= self.min_data_record)
+
+    def _forget(self, key):
+        del self.templates[key]
+        self._per_exporter[key[0]] -= 1
+        if not self._per_exporter[key[0]]:
+            del self._per_exporter[key[0]]
+        self.evicted += 1
+
+    def _make_room(self, exporter, domain):
+        """Evict this exporter's least recently used templates while it is
+        over its quota, then anyone's while the store is over its total."""
+        mine = [k for k in self.templates if k[0] == exporter] \
+            if self.max_per_exporter or self.max_domains else []
+        domains = {k[1] for k in mine} | {domain}
+        while mine and (
+                (self.max_per_exporter is not None
+                 and len(mine) >= self.max_per_exporter)
+                or (self.max_domains is not None
+                    and len(domains) > self.max_domains)):
+            self._forget(mine.pop(0))
+            domains = {k[1] for k in mine} | {domain}
+        while len(self.templates) >= self.max_templates:
+            self._forget(next(iter(self.templates)))
 
     def put(self, exporter, domain, tid, fields, options=False):
         """Record a template. Returns True when it is new or has changed."""
+        if not self.acceptable(fields, options):
+            self.rejected += 1
+            return False
         key = (exporter, domain, tid)
         old = self.templates.get(key)
+        if old is None:
+            self._make_room(exporter, domain)
+            self._per_exporter[exporter] += 1
         self.templates[key] = (fields, options)
         self.templates.move_to_end(key)
-        while len(self.templates) > self.max_templates:
-            self.templates.popitem(last=False)
-            self.evicted += 1
         # Both halves of the entry, not the layout alone. An exporter may
         # reuse an ID for the other kind of template without changing a single
         # field specification, and that is a redefinition worth reporting even
@@ -168,6 +212,8 @@ class TemplateStore:
         # afterwards leaves by the other door, options rather than flows.
         if old is None or old != (fields, options):
             self.learned += 1
+            if old is not None:
+                self.redefined += 1
             # The event gets a copy. The list handed in stays in the store and
             # is what every later record for this ID is cut up by, so an event
             # carrying the same object would let a consumer that appends to
@@ -184,7 +230,6 @@ class TemplateStore:
             if len(self._events) == self._events.maxlen:
                 self.dropped += 1
             self._events.append(event)
-            log.info("%s", event)
             return True
         return False
 

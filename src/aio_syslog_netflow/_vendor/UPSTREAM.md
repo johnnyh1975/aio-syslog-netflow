@@ -14,6 +14,13 @@ and sdist hash are in `vendor.txt`.
   order:
   - `0001-drop-the-collector.patch`: the package no longer imports or
     exports `Collector`.
+  - `0002-bound-the-template-store.patch`: `TemplateStore` takes
+    optional bounds, all off by default so upstream's tests still hold:
+    templates per exporter address (its own least recently used one
+    goes), observation domains per exporter, fields per template, and the
+    shortest data record (options templates may be shorter). Refused
+    templates are counted in `rejected`, changed ones in `redefined`.
+    The log line per learned template is gone: the library counts.
 - **Tests:** netflume's tests run with ours, imports pointed at this copy.
   Their made-up addresses are upstream's; the private-data check skips
   these paths for that reason.

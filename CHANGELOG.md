@@ -38,6 +38,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `FlowBatch` of `FlowRecord` through the same hub, admission, budget
   (one unit per flow) and loss accounting as syslog. `NetFlowFilter`
   chooses versions (5 for now); options of the other payload are refused.
+- `scripts/bench.py` and a Benchmark workflow: decoding speed of a pull
+  request against its base, back to back on one runner, failing above
+  20 % slower (idea from netflume).
 - Tools as a separate distribution, `aio-syslog-netflow-tools`, as in
   roombapy-prime: `asnf-validate` checks the library on the machine
   without any device; `asnf-verify-syslog` reports what a device sends

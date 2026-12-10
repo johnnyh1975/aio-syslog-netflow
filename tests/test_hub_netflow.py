@@ -524,3 +524,46 @@ async def test_flows_waiting_for_a_leaving_subscription_are_counted_as_flows(
         assert listener.member_stats(member)["discarded_on_close"] == 3
     finally:
         await listener.close()
+
+
+async def test_templates_are_kept_across_a_restart(udp_port: int) -> None:
+    got = Flows()
+    v10 = asnf.NetFlowFilter([10])
+    handle = await asnf.get_hub().subscribe(netflow(udp_port), sub(got, netflow=v10))
+    try:
+        send_udp(udp_port, ipfix([template(256, FLOW_FIELDS), a_set(256, flow())]))
+        await until(lambda: len(got.flows) == 1)
+        state = handle.export_templates()
+    finally:
+        await handle.close()
+    assert [t["exporter"] for t in state["templates"]] == ["127.0.0.1"]
+    again = Flows()
+    handle = await asnf.get_hub().subscribe(netflow(udp_port), sub(again, netflow=v10))
+    try:
+        assert handle.import_templates(state) == 1
+        send_udp(udp_port, ipfix([a_set(256, flow(dst_port=53))]))
+        await until(lambda: len(again.flows) == 1)
+        assert again.flows[0].dst_port == 53
+        assert stats(handle)["missing_template"] == 0
+        with pytest.raises(asnf.ConfigError, match="templates: not templates saved"):
+            handle.import_templates({"version": 0})
+    finally:
+        await handle.close()
+    with pytest.raises(asnf.ConfigError, match="is closed"):
+        handle.export_templates()
+    with pytest.raises(asnf.ConfigError, match="is closed"):
+        handle.import_templates(state)
+
+
+async def test_a_syslog_port_has_no_templates(udp_port: int) -> None:
+    syslog = asnf.ListenerSpec(asnf.Transport.UDP, udp_port)
+    handle = await asnf.get_hub().subscribe(
+        syslog, asnf.Subscription("test", ["127.0.0.1"], Collector())
+    )
+    try:
+        with pytest.raises(asnf.ConfigError, match="NetFlow ports only"):
+            handle.export_templates()
+        with pytest.raises(asnf.ConfigError, match="NetFlow ports only"):
+            handle.import_templates({"version": 1, "templates": []})
+    finally:
+        await handle.close()

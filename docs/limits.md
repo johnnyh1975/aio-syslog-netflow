@@ -68,6 +68,7 @@ an issue.
 | `_netflow.ipfix.MAX_DOMAINS_PER_EXPORTER` | 4 | observation domains with templates per sender address | as above, by domain |
 | `_netflow.ipfix.MAX_TEMPLATE_FIELDS` | 64 | fields in one template | the template is refused, `templates_rejected` |
 | `_netflow.ipfix.MIN_DATA_RECORD` | 8 bytes | the shortest data record a template may describe (one datagram is at most about 8,000 flows) | as above; options templates may be shorter |
+| `_netflow.ipfix.MAX_TEMPLATE_AGE` | 1 day | how long ago a saved template may have been sent last | `import_templates` leaves it out |
 | `_netflow.ipfix.MAX_CONTEXTS`, `MAX_SAMPLERS` | 256, 16 | exporting processes whose options (sampling rate, start time) are kept, samplers per process | the one heard from least recently is forgotten; a further sampler gets the process's last rate |
 
 `exporters_evicted` should stay at zero. If it grows, something is sending

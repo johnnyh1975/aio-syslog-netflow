@@ -178,6 +178,31 @@ class SubscriptionHandle:
             "subscription": self._listener.member_stats(self._member),
         }
 
+    def export_templates(self) -> dict[str, Any]:
+        """NetFlow v9 and IPFIX templates of the exporters this subscription
+        accepts, with when each was last sent, as data JSON can hold.
+
+        Keep it (Home Assistant: in a ``Store``) and give it to
+        :meth:`import_templates` after a restart, so that flows can be read
+        before every exporter has sent its templates again. Raises
+        :class:`ConfigError` on a syslog port.
+        """
+        if self._closed:
+            raise ConfigError("subscription", "is closed")
+        return self._listener.export_templates(self._member)
+
+    def import_templates(self, state: Any) -> int:
+        """Load templates that :meth:`export_templates` gave; returns how many.
+
+        Left out: templates of exporters this subscription does not accept,
+        not sent for a day, already learned anew, or past the port's bounds.
+        A loaded template is replaced by the exporter's next copy. Raises
+        :class:`ConfigError` if ``state`` is not such data, or on a syslog port.
+        """
+        if self._closed:
+            raise ConfigError("subscription", "is closed")
+        return self._listener.import_templates(self._member, state)
+
     async def close(self, *, flush: bool = True) -> None:
         """Stop receiving. With ``flush``, deliver what is already queued first.
 

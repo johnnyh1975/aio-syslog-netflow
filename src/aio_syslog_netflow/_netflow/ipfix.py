@@ -30,19 +30,29 @@ process: the sampling rate (per sampler, if the exporter has several)
 and the time the exporter started. An exporter whose clock is more than
 :data:`~aio_syslog_netflow._netflow.v5.CLOCK_TOLERANCE` away from the
 arrival time has its flow times moved by its error, as for version 5.
+
+Templates survive a restart only if the caller keeps them:
+:meth:`TemplateDecoder.export_state` gives them as JSON-ready data with
+the time each was last sent, :meth:`TemplateDecoder.import_state` loads
+them again. Templates not sent for :data:`MAX_TEMPLATE_AGE` are not
+loaded, nor ones the listener has already learned anew. A loaded
+template is provisional: the exporter's next copy replaces it without
+counting as redefined.
 """
 
 from __future__ import annotations
 
+import math
 import struct
 from collections import Counter, OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Final, cast
+from typing import Any, Final, cast
 
 from .._vendor.netflume.parse import TemplateStore, parse_v9_or_ipfix
 from ..errors import ParseError
 from .clock import absolute_time
-from .elements import ELEMENTS
+from .elements import ELEMENTS, IDS
 from .record import FlowRecord, make_record
 from .v5 import CLOCK_TOLERANCE
 
@@ -66,6 +76,11 @@ MIN_DATA_RECORD: Final = 8
 #: samplers per exporting process.
 MAX_CONTEXTS: Final = 256
 MAX_SAMPLERS: Final = 16
+#: Seconds since a template was last sent after which it is not loaded again.
+MAX_TEMPLATE_AGE: Final = 86_400.0
+#: The format of :meth:`TemplateDecoder.export_state`.
+STATE_VERSION: Final = 1
+_MAX_U32: Final = (1 << 32) - 1
 
 _V4_ZERO: Final = "0.0.0.0"  # noqa: S104 -- an unset address, not a bind
 _V6_ZERO: Final = "::"
@@ -120,6 +135,39 @@ class _Context:
 
 _NO_CONTEXT: Final = _Context()
 
+_Key = tuple[str, int, int]
+
+
+class _Store(TemplateStore):
+    """netflume's template store, plus when each template was last sent
+    and which ones were loaded rather than received."""
+
+    def __init__(self, **bounds: int) -> None:
+        # No events: nothing here reads them, and they would pile up.
+        super().__init__(max_pending=0, **bounds)  # type: ignore[no-untyped-call]
+        self.now = 0.0
+        self.seen: dict[_Key, float] = {}
+        self.provisional: set[_Key] = set()
+
+    def put(
+        self, exporter: str, domain: int, tid: int, fields: list[Any], options: bool = False
+    ) -> bool:
+        key = (exporter, domain, tid)
+        redefined = self.redefined
+        changed = cast(bool, super().put(exporter, domain, tid, fields, options))  # type: ignore[no-untyped-call]
+        if self.templates.get(key) == (fields, options):
+            self.seen[key] = self.now
+            if key in self.provisional:
+                # The exporter's own copy of a loaded template.
+                self.provisional.discard(key)
+                self.redefined = redefined
+        return changed
+
+    def _forget(self, key: _Key) -> None:
+        super()._forget(key)  # type: ignore[no-untyped-call]
+        self.seen.pop(key, None)
+        self.provisional.discard(key)
+
 
 def parse_template_header(data: bytes) -> TemplateHeader:
     """The header of a version 9 or IPFIX export, after checking that its
@@ -163,7 +211,7 @@ class TemplateDecoder:
     __slots__ = ("_contexts", "store")
 
     def __init__(self) -> None:
-        self.store = TemplateStore(  # type: ignore[no-untyped-call]
+        self.store = _Store(
             max_templates=MAX_TEMPLATES,
             max_per_exporter=MAX_TEMPLATES_PER_EXPORTER,
             max_domains=MAX_DOMAINS_PER_EXPORTER,
@@ -175,6 +223,7 @@ class TemplateDecoder:
     def decode(self, data: bytes, *, exporter: str, received_at: float) -> TemplateExport:
         """The flows of one export. Raises :class:`ParseError`."""
         header = parse_template_header(data)
+        self.store.now = received_at
         stats: Counter[str] = Counter()
         _, flows, options = cast(
             "tuple[object, list[dict[str, object]], list[dict[str, object]]]",
@@ -231,6 +280,60 @@ class TemplateDecoder:
         return TemplateExport(
             header, records, len(options), stats["templates_new"], stats["deferred"], clock_off
         )
+
+    def export_state(self, accepts: Callable[[str], str | None], now: float) -> dict[str, Any]:
+        """The templates of the exporters that ``accepts`` takes, as data
+        that JSON can hold, for :meth:`import_state` after a restart."""
+        store = self.store
+        templates = [
+            {
+                "exporter": exporter,
+                "domain": domain,
+                "template_id": tid,
+                "options": options,
+                "fields": [_spec(name, length) for name, _, length in fields],
+                "seen_at": store.seen.get((exporter, domain, tid), now),
+            }
+            for (exporter, domain, tid), (fields, options) in store.templates.items()
+            if accepts(exporter) is not None
+        ]
+        return {"version": STATE_VERSION, "saved_at": now, "templates": templates}
+
+    def import_state(self, state: object, accepts: Callable[[str], str | None], now: float) -> int:
+        """Load templates that :meth:`export_state` gave; returns how many.
+
+        Entries that are not well formed, of exporters ``accepts`` does not
+        take, not sent for :data:`MAX_TEMPLATE_AGE`, already known, or
+        outside the store's bounds are left out. Raises :class:`ValueError`
+        if ``state`` is not such data at all.
+        """
+        if not (
+            isinstance(state, dict)
+            and state.get("version") == STATE_VERSION
+            and isinstance(state.get("templates"), list)
+        ):
+            raise ValueError(f"not templates saved by export_templates (version {STATE_VERSION})")
+        store = self.store
+        loaded = 0
+        # More entries than the store holds cannot all be loaded.
+        for entry in state["templates"][: 4 * MAX_TEMPLATES]:
+            template = _template(entry)
+            if template is None:
+                continue
+            exporter, domain, tid, options, specs, seen_at = template
+            address = accepts(exporter)
+            if address is None or now - seen_at > MAX_TEMPLATE_AGE:
+                continue
+            key = (address, domain, tid)
+            if key in store.templates:
+                continue  # learned since the start: the exporter's is newer
+            fields = [_field(*spec) for spec in specs]
+            store.now = min(seen_at, now)
+            store.put(address, domain, tid, fields, options)
+            if key in store.templates:
+                store.provisional.add(key)
+                loaded += 1
+        return loaded
 
     def _learn(self, key: tuple[str, int], option: dict[str, object]) -> None:
         """Keep what an options record says about the exporting process."""
@@ -362,3 +465,66 @@ def _sampling_rate(flow: dict[str, object], context: _Context) -> int | None:
     if sampler is None:
         return context.sampling_rate
     return context.samplers.get(sampler, context.sampling_rate)
+
+
+def _spec(name: str, length: int) -> list[int]:
+    """A field as [element id, length] or [id, length, enterprise number]."""
+    element = IDS.get(name)
+    if element is not None:
+        return [element, length]
+    if name.startswith("ie"):
+        return [int(name[2:]), length]
+    enterprise, element_id = name[1:].split(".")
+    return [int(element_id), length, int(enterprise)]
+
+
+def _field(element: int, length: int, enterprise: int | None = None) -> tuple[str, str, int]:
+    """A field as the parser keeps it, named like the parser names it."""
+    if enterprise is not None:
+        return (f"e{enterprise}.{element}", "auto", length)
+    name, kind = ELEMENTS.get(element, (f"ie{element}", "auto"))
+    return (name, kind, length)
+
+
+def _whole(value: object, low: int, high: int) -> bool:
+    return type(value) is int and low <= value <= high
+
+
+def _template(
+    entry: object,
+) -> tuple[str, int, int, bool, list[list[int]], float] | None:
+    """One saved template, checked field by field; None if it is not one."""
+    if not isinstance(entry, dict):
+        return None
+    exporter, domain, tid = entry.get("exporter"), entry.get("domain"), entry.get("template_id")
+    options, specs, seen_at = entry.get("options"), entry.get("fields"), entry.get("seen_at")
+    if not (
+        isinstance(exporter, str)
+        and _whole(domain, 0, _MAX_U32)
+        and _whole(tid, 256, 0xFFFF)
+        and type(options) is bool
+        and isinstance(specs, list)
+        and 0 < len(specs) <= MAX_TEMPLATE_FIELDS
+        and all(_is_spec(spec) for spec in specs)
+        and type(seen_at) in (int, float)
+        and math.isfinite(cast(float, seen_at))
+    ):
+        return None
+    return (
+        exporter,
+        cast(int, domain),
+        cast(int, tid),
+        options,
+        cast(list[list[int]], specs),
+        float(cast(float, seen_at)),
+    )
+
+
+def _is_spec(spec: object) -> bool:
+    if not isinstance(spec, list) or len(spec) not in (2, 3):
+        return False
+    return (
+        _whole(spec[0], 0, 0x7FFF)
+        and _whole(spec[1], 0, 0xFFFF)
+        and (len(spec) == 2 or _whole(spec[2], 0, _MAX_U32))
+    )

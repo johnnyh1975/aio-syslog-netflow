@@ -48,6 +48,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   older devices (idea from homeassistant-syslog-receiver). Messages that
   are not valid UTF-8 are now counted as `not_utf8` and reported as
   `Problem.NOT_UTF8` by `decode_syslog`, with or without a legacy codec.
+- UDP listeners read up to 64 further datagrams per wake-up instead of
+  one per event-loop turn, which doubles what a listener takes without
+  loss.
 - `scripts/bench_listener.py`: end-to-end UDP throughput of a listener at
   fixed rates, with a baseline in `docs/performance.md`.
 - `scripts/bench.py` and a Benchmark workflow: decoding speed of a pull

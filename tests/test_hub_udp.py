@@ -333,3 +333,39 @@ async def test_socket_errors_and_maintenance_on_udp(udp_port: int) -> None:
         assert handle.port == udp_port
     finally:
         await handle.close()
+
+
+async def test_a_burst_is_read_in_few_loop_turns(udp_port: int) -> None:
+    collector = Collector()
+    handle = await asnf.get_hub().subscribe(udp(udp_port), sub(collector))
+    try:
+        # Sent while the loop is blocked, so all 300 wait in the socket.
+        send_udp(udp_port, *(b"<13>burst %d" % i for i in range(300)))
+        await until(lambda: len(collector.messages) == 300)
+        stats = flat(handle)
+        assert stats["rx_datagrams"] == 300
+        # One datagram per loop turn would take a portion per datagram.
+        assert stats["portions"] <= 20
+        assert [m.msg for m in collector.messages] == [f"burst {i}" for i in range(300)]
+    finally:
+        await handle.close()
+
+
+class _FailingSocket:
+    """Stands in for the socket where a read fails, as an ICMP error can."""
+
+    def recvfrom(self, size: int) -> tuple[bytes, Any]:
+        raise ConnectionRefusedError
+
+
+async def test_a_failing_read_in_a_burst_is_counted(udp_port: int) -> None:
+    collector = Collector()
+    handle = await asnf.get_hub().subscribe(udp(udp_port), sub(collector))
+    listener: Listener = handle._listener
+    try:
+        listener._udp_protocol._sock = _FailingSocket()  # type: ignore[assignment]
+        send_udp(udp_port, b"<13>first")
+        await until(lambda: len(collector.messages) == 1)
+        assert flat(handle)["socket_errors"] == 1
+    finally:
+        await handle.close()

@@ -32,7 +32,9 @@ input:
   protective action.
 - **Memory and work are bounded in bytes and units**, not in entries, so
   a flood or a crafted datagram cannot exhaust memory or stall the
-  event loop.
+  event loop. Tables keyed by sender address have ceilings too, so a
+  sender forging a listed address cannot grow them either. Every limit
+  is listed in [docs/limits.md](docs/limits.md).
 - **No port sharing.** Sockets are bound without `SO_REUSEADDR` and
   `SO_REUSEPORT`, so no other process can silently take a share of the
   traffic.

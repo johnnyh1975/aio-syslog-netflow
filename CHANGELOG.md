@@ -42,6 +42,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   UTF-8 are decoded in that ASCII-compatible codec, e.g. `cp1252` for
   older devices; counted as `not_utf8` (idea from
   homeassistant-syslog-receiver).
+- `scripts/bench.py` and a Benchmark workflow: decoding speed of a pull
+  request against its base, back to back on one runner, failing above
+  20 % slower (idea from netflume).
 - Tools as a separate distribution, `aio-syslog-netflow-tools`, as in
   roombapy-prime: `asnf-validate` checks the library on the machine
   without any device; `asnf-verify-syslog` reports what a device sends

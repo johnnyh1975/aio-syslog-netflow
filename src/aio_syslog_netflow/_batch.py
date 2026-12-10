@@ -43,7 +43,8 @@ class FlowBatch:
     exporter sent since the previous batch and that never arrived,
     wherever they were lost; only exporters this subscription accepts
     appear. Flows in datagrams counted under ``losses`` show up in
-    ``missing`` as well.
+    ``missing`` as well (in ``missing_exports`` for an exporter that
+    numbers its datagrams).
 
     An exporter's sequence numbers count either its flows, as NetFlow v5
     specifies, or its export datagrams, as some devices do instead. The

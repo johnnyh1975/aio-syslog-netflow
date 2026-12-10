@@ -179,8 +179,8 @@ def test_datagrams_without_flows_say_why(data: bytes, refusal: Refusal) -> None:
 
 def test_the_decoder_follows_sequence_numbers() -> None:
     decoder = NetflowDecoder()
-    for sequence in (94, 97):  # teaches the tracker that flows are numbered
-        decode(decoder, v5_export([v5_record()] * 3, sequence=sequence))
+    for sequence, count in ((88, 2), (90, 3), (93, 4), (97, 3)):  # teaches "flows"
+        decode(decoder, v5_export([v5_record()] * count, sequence=sequence))
     first = decode(decoder, v5_export([v5_record()] * 3, sequence=100))
     later = decode(decoder, v5_export([v5_record()] * 2, sequence=110))
     assert (first.missing, later.missing) == (0, 7)  # type: ignore[attr-defined]

@@ -6,11 +6,16 @@ number of flows the exporter sent before this export, modulo 2**32. Not
 every exporter keeps to that: some number their export datagrams
 instead. So the rule is learned per exporting process rather than
 assumed: the tracker watches until :data:`LEARN_AFTER` exports in a row
-land exactly where one rule says, and reports nothing before. An export
-of a single flow fits both rules and teaches nothing; an exporter that
-only ever sends one flow per export is never judged. Reporting a loss
-under the wrong rule would invent one on almost every export, which is
-worse than staying quiet.
+land exactly where one rule says, after exports of differing sizes (or
+:data:`LEARN_AFTER_SAME_COUNT` if the sizes never differ, since regular
+losses can mimic the other rule then), and reports nothing before. An
+export after one of fewer than two flows teaches nothing; an exporter
+that only ever sends one flow per export is never judged. Reporting a
+loss under the wrong rule would invent one on almost every export,
+which is worse than staying quiet. A rule learned wrong anyway (losses
+that happened to fit, or forged exports) is replaced once
+:data:`RELEARN_AFTER` exports in a row fit the other rule exactly, and a
+restarted exporter is learned again from scratch.
 
 Once the rule is known, the next export should start where this one
 ended; a higher number means exports went missing on the way, wherever
@@ -26,6 +31,8 @@ An export slightly behind that fills no gap is a duplicate.
 An exporter that starts counting again (reboot, configuration reload)
 is recognised by a large jump, or by three exports in a row that are
 all behind: a few late exports in a row are rare, a restart is not.
+The windows for both are in the exporter's own unit: for an exporter
+that numbers exports they span about thirty times as many flows.
 
 Each exporting process (sender address and observation domain) is
 tracked on its own. Their number is bounded, per address and in all, so
@@ -38,7 +45,6 @@ from __future__ import annotations
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import cast
 
 _WRAP = 1 << 32
 _HALF = 1 << 31
@@ -56,8 +62,14 @@ RESTART_STREAK = 3
 #: Gaps remembered per exporting process, for late exports to fill.
 OPEN_GAPS = 4
 #: Exports in a row that must land exactly where one rule says before
-#: that rule is believed.
-LEARN_AFTER = 2
+#: that rule is believed, if their flow counts differ ...
+LEARN_AFTER = 3
+#: ... or, if every one of them carried the same number of flows, this
+#: many: with a constant count, regular losses can mimic the other rule.
+LEARN_AFTER_SAME_COUNT = 8
+#: Exports in a row that miss the learned rule but land exactly where the
+#: other one says, before the other rule replaces it.
+RELEARN_AFTER = 3
 
 
 class Numbering(StrEnum):
@@ -82,11 +94,13 @@ class Gap:
 
 @dataclass(slots=True)
 class _State:
-    expected: int  # once learned: the next sequence number; before: the last one
+    last: int  # sequence number of the last export
+    count: int  # flows in the last export
     numbering: Numbering | None = None
-    count: int = 0  # while learning: flows in the last export
-    candidate: Numbering | None = None  # while learning: the rule seen last
-    agreed: int = 0  # while learning: exports in a row that fit ``candidate``
+    expected: int = 0  # once learned: the next sequence number
+    candidate: Numbering | None = None  # the rule seen last (learning) or the other one
+    agreed: int = 0  # exports in a row that fit ``candidate``
+    counts: tuple[int, ...] = ()  # while learning: up to two flow counts behind ``agreed``
     behind: int = 0  # exports in a row behind ``expected``
     gaps: list[tuple[int, int]] = field(default_factory=list)  # (start, length)
 
@@ -128,22 +142,32 @@ class SequenceTracker:
         key = (exporter, domain)
         state = self._states.get(key)
         if state is None:
-            fixed = self._fixed
-            if fixed is None:
-                self._remember(key, _State(sequence, count=count))
-            else:
-                self._remember(key, _State((sequence + _span(fixed, count)) % _WRAP, fixed))
-            return Gap(numbering=fixed)
+            self._remember(key, self._fresh(sequence, count))
+            return Gap(numbering=self._fixed)
         self._states.move_to_end(key)
+        try:
+            return self._judge(key, state, sequence, count)
+        finally:
+            state.last, state.count = sequence, count
+
+    def _fresh(self, sequence: int, count: int) -> _State:
+        state = _State(sequence, count, self._fixed)
+        if self._fixed is not None:
+            state.expected = (sequence + _span(self._fixed, count)) % _WRAP
+        return state
+
+    def _judge(self, key: tuple[str, int], state: _State, sequence: int, count: int) -> Gap:
         numbering = state.numbering
         if numbering is None:
             _learn(state, sequence, count)
             return Gap(numbering=state.numbering)
         following = (sequence + _span(numbering, count)) % _WRAP
-        ahead = (sequence - state.expected + _HALF) % _WRAP - _HALF
-        if ahead == 0:
-            state.expected, state.behind = following, 0
+        if sequence == state.expected:
+            state.expected, state.behind, state.agreed = following, 0, 0
             return Gap(numbering=numbering)
+        if self._fixed is None and _relearn(state, sequence, count):
+            return Gap(numbering=state.numbering)
+        ahead = (sequence - state.expected + _HALF) % _WRAP - _HALF
         if 0 < ahead <= MAX_GAP:
             state.gaps.append((state.expected, ahead))
             del state.gaps[:-OPEN_GAPS]
@@ -154,9 +178,11 @@ class SequenceTracker:
             if state.behind < RESTART_STREAK:
                 recovered = _fill(state.gaps, sequence, _span(numbering, count))
                 return Gap(recovered=recovered, out_of_order=True, numbering=numbering)
-        # A restarted exporter counts the way it did before.
-        self._states[key] = _State(following, numbering)
-        return Gap(restarted=True, numbering=numbering)
+        # A restarted exporter may come back configured differently: its
+        # rule is learned again unless the caller fixed it.
+        fresh = self._fresh(sequence, count)
+        self._states[key] = fresh
+        return Gap(restarted=True, numbering=fresh.numbering)
 
     def _remember(self, key: tuple[str, int], state: _State) -> None:
         same_address = [k for k in self._states if k[0] == key[0]]
@@ -169,39 +195,67 @@ class SequenceTracker:
         self._states[key] = state
 
 
+def _rule(state: _State, sequence: int) -> Numbering | None:
+    """The rule that ``sequence`` fits exactly after the last export, if
+    exactly one does. After an export of one flow both rules agree, and
+    after one of no flows a single lost one-flow export would look like
+    the other rule; neither says anything."""
+    if state.count < 2:
+        return None
+    if sequence == (state.last + 1) % _WRAP:
+        return Numbering.EXPORTS
+    if sequence == (state.last + state.count) % _WRAP:
+        return Numbering.FLOWS
+    return None
+
+
 def _learn(state: _State, sequence: int, count: int) -> None:
     """Fold one export into what is known about an exporter's rule."""
-    by_exports = (state.expected + 1) % _WRAP
-    by_flows = (state.expected + state.count) % _WRAP
-    if by_exports != by_flows:  # an export of one flow fits both and says nothing
-        rule = (
-            Numbering.EXPORTS
-            if sequence == by_exports
-            else Numbering.FLOWS
-            if sequence == by_flows
-            else None
-        )
-        if rule is None:
-            state.candidate, state.agreed = None, 0
-        elif rule is state.candidate:
-            state.agreed += 1
-        else:
-            state.candidate, state.agreed = rule, 1
-    state.expected, state.count = sequence, count
-    if state.agreed >= LEARN_AFTER:
-        numbering = cast(Numbering, state.candidate)
-        state.numbering = numbering
-        state.expected = (sequence + _span(numbering, count)) % _WRAP
+    if state.count < 2:
+        return
+    rule = _rule(state, sequence)
+    if rule is None:
+        state.candidate, state.agreed, state.counts = None, 0, ()
+        return
+    if rule is not state.candidate:
+        state.candidate, state.agreed, state.counts = rule, 0, ()
+    state.agreed += 1
+    if state.count not in state.counts:
+        state.counts = (*state.counts, state.count)[-2:]
+    if (state.agreed >= LEARN_AFTER and len(state.counts) > 1) or (
+        state.agreed >= LEARN_AFTER_SAME_COUNT
+    ):
+        state.numbering, state.agreed, state.candidate = rule, 0, None
+        state.expected = (sequence + _span(rule, count)) % _WRAP
+
+
+def _relearn(state: _State, sequence: int, count: int) -> bool:
+    """Whether an export that misses the learned rule, and fits the other
+    one exactly for the RELEARN_AFTER-th time in a row, switches the rule."""
+    rule = _rule(state, sequence)
+    if rule is None or rule is state.numbering:
+        state.agreed = 0
+        return False
+    state.agreed += 1
+    if state.agreed < RELEARN_AFTER:
+        return False
+    state.numbering, state.agreed, state.behind, state.gaps = rule, 0, 0, []
+    state.expected = (sequence + _span(rule, count)) % _WRAP
+    return True
 
 
 def _fill(gaps: list[tuple[int, int]], sequence: int, count: int) -> int:
     """Take the flows ``sequence`` to ``sequence + count`` out of the gap they
     fall into; returns how many of them had been counted missing."""
+    if not count:
+        return 0
     for index, (start, length) in enumerate(gaps):
         offset = (sequence - start) % _WRAP
         if offset < length:
             filled = min(count, length - offset)
             rest = [(start, offset), ((sequence + filled) % _WRAP, length - offset - filled)]
             gaps[index : index + 1] = [gap for gap in rest if gap[1]]
+            # Splitting a gap adds one: the bound holds after a fill too.
+            del gaps[:-OPEN_GAPS]
             return filled
     return 0

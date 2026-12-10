@@ -125,8 +125,8 @@ A NetFlow datagram is accepted whole or refused whole and counted
 `ring_overflow`, `kernel_drops` and `internal_errors`). Exporters number
 their flows, as v5 specifies, or some their export datagrams instead; the
 listener learns which per exporter from the first exports whose numbers
-fit only one rule (an export of a single flow fits both) and reports no
-gap before it knows (`exporters_learning` in the statistics). A gap
+fit only one rule, learns again after a restart or when the other rule
+keeps fitting, and reports no gap before it knows (`exporters_learning` in the statistics). A gap
 becomes `batch.missing` (flows) or `batch.missing_exports` (datagrams,
 never converted into flows) for the subscriptions that accept that
 exporter, and `flows_missing` or `exports_missing` in the statistics. It

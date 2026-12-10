@@ -7,6 +7,10 @@ name: Release
 #
 # Added here: `index` chooses TestPyPI for a dry run. A TestPyPI run
 # builds and uploads only; it creates no tag and no GitHub release.
+#
+# Two distributions leave from one tag, as in roombapy-prime: the library
+# and its tools (tools/), which pin the library exactly. The library is
+# published first, since the tools depend on it.
 
 on:
   push:
@@ -100,22 +104,29 @@ jobs:
           fi
 
       - name: Install package + test dependencies
-        run: pip install -e ".[test]" "ruff==0.17.3" "mypy==2.4.1" build "twine==7.0.0"
+        run: |
+          pip install -e ".[test]" "ruff==0.17.3" "mypy==2.4.1" build "twine==7.0.0"
+          pip install -e ./tools --no-deps
 
       - name: Never release on red
         run: |
+          python scripts/check_version_pin.py
           python scripts/check_history_markers.py
+          python scripts/check_history_markers.py tools/src/aio_syslog_netflow_tools
           python scripts/check_private_data.py --all
-          ruff check src tests scripts
-          ruff format --check src tests scripts
+          ruff check src tests scripts tools
+          ruff format --check src tests scripts tools
           mypy src tests scripts
+          mypy tools/src tools/tests
           pytest -v --cov --cov-report=xml
           python scripts/check_coverage_per_module.py coverage.xml
+          pytest tools/tests -v
 
-      - name: Build sdist + wheel
+      - name: Build sdist + wheel (library and tools)
         run: |
           python -m build
-          twine check --strict dist/*
+          python -m build ./tools --outdir dist-tools
+          twine check --strict dist/* dist-tools/*
 
       - name: Verify the wheel installs cleanly and has no runtime dependencies
         run: |
@@ -129,6 +140,13 @@ jobs:
               raise SystemExit(f"::error::runtime dependencies found: {runtime}")
           print("OK:", asnf.__version__)
           PY
+          if unzip -p dist/*.whl '*.dist-info/entry_points.txt' 2>/dev/null | grep -q console_scripts; then
+            echo "::error::The library wheel registers console scripts; they belong in tools/ only."
+            exit 1
+          fi
+          /tmp/install-check/bin/pip install dist-tools/*.whl --no-deps
+          /tmp/install-check/bin/asnf-validate --help > /dev/null
+          /tmp/install-check/bin/asnf-verify-syslog --help > /dev/null
 
       # Only now, with everything green, is the tag created.
       - name: Create and push the tag if it doesn't exist yet
@@ -149,7 +167,9 @@ jobs:
         if: steps.resolve.outputs.index == 'pypi'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/*
+          subject-path: |
+            dist/*
+            dist-tools/*
 
       - name: Create GitHub Release
         if: steps.resolve.outputs.index == 'pypi'
@@ -161,14 +181,31 @@ jobs:
           files: |
             dist/*.whl
             dist/*.tar.gz
+            dist-tools/*.whl
+            dist-tools/*.tar.gz
 
-      - name: Publish to TestPyPI
+      # ORDER MATTERS: the tools depend on the library, so the library
+      # has to be on the index before the tools arrive.
+      - name: Publish the library to TestPyPI
         if: steps.resolve.outputs.index == 'testpypi'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
 
+      - name: Publish the tools to TestPyPI
+        if: steps.resolve.outputs.index == 'testpypi'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          packages-dir: dist-tools/
+
       # Attestations (PEP 740) are produced by this action automatically.
-      - name: Publish to PyPI
+      - name: Publish the library to PyPI
         if: steps.resolve.outputs.index == 'pypi'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+      - name: Publish the tools to PyPI
+        if: steps.resolve.outputs.index == 'pypi'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist-tools/

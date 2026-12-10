@@ -31,6 +31,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   the subscription separately; `close()` delivers what was queued when
   it was called unless `flush=False`, and still releases the port when
   it is cancelled. Coroutine callbacks are refused.
+- Tools as a separate distribution, `aio-syslog-netflow-tools`, as in
+  roombapy-prime: `asnf-validate` checks the library on the machine
+  without any device; `asnf-verify-syslog` reports what a device sends
+  and can write an anonymised capture. The library registers no
+  commands; the extra `[tools]` installs them. Both are released from
+  one tag, and CI keeps their versions in step.
 - Public types so far: `SyslogMessage`, `Format`, `Transport`, the error
   classes including `ParseError`. The parsers live in private modules.
 - Test rigour: 100 % line and branch coverage required for every module

@@ -86,11 +86,28 @@ port) and `subscription` (`delivered`, `filtered`, `pending`, `batches`,
 `discarded_on_close` instead. Close every handle before the event loop
 ends: an open one keeps its port bound until the process exits.
 
+## Test it on your machine and with your device
+
+The commands live in a separate distribution,
+[aio-syslog-netflow-tools](tools/README.md), so that the library itself puts
+nothing on the PATH of the Home Assistant installations it is used in:
+
+```bash
+pip install aio-syslog-netflow-tools   # or: pip install "aio-syslog-netflow[tools]"
+asnf-validate                          # the library on this machine, no device needed
+asnf-verify-syslog --source 192.0.2.1  # what your device sends
+```
+
+Both only receive. `asnf-verify-syslog --dump` writes anonymised sample lines,
+which is what the device parsers are tested against.
+
 ## Development
 
 ```bash
 pip install -e ".[test]"
+pip install -e ./tools --no-deps
 pytest
+pytest tools/tests
 ```
 
 Tests use real sockets on the loopback interface. Addresses in tests and

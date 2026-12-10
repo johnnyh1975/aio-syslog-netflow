@@ -1,0 +1,106 @@
+"""The report every command prints: one line per check, a summary at the end.
+
+Taken over from roombapy-prime-tools, where testers paste this output
+into issues. Two lessons from there are kept:
+
+- Printing a result must never be the thing that fails. An unknown
+  status prints with a neutral marker instead of raising.
+- The summary at the end repeats every check by name. A bare count under
+  a long run hides which check failed.
+"""
+
+from __future__ import annotations
+
+import json
+import platform
+import sys
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import TextIO
+
+import aio_syslog_netflow as asnf
+
+OK = "OK"
+WARN = "WARN"
+FAILED = "FAILED"
+SKIPPED = "SKIPPED"
+
+_MARKERS = {OK: "✓", WARN: "!", FAILED: "✗", SKIPPED: "-"}
+
+
+@dataclass(slots=True)
+class CheckResult:
+    name: str
+    status: str
+    detail: str = ""
+
+
+@dataclass(slots=True)
+class Report:
+    """Results of one run, printed as they come in."""
+
+    title: str
+    out: TextIO = field(default=sys.stdout, repr=False)
+    results: list[CheckResult] = field(default_factory=list)
+    facts: dict[str, object] = field(default_factory=dict)
+
+    def header(self) -> None:
+        self._print(f"{self.title}")
+        self._print(
+            f"aio-syslog-netflow {asnf.__version__}, Python {platform.python_version()}, "
+            f"{platform.system()} {platform.release()}"
+        )
+        self._print("")
+
+    def add(self, name: str, status: str, detail: str = "") -> None:
+        self.results.append(CheckResult(name, status, detail))
+        line = f"  [{_MARKERS.get(status, '?')}] {name}"
+        if detail:
+            line += f": {detail}"
+        if status not in _MARKERS:
+            line += f" ({status})"
+        self._print(line)
+
+    def fact(self, name: str, value: object) -> None:
+        """A measured value that is neither good nor bad, kept for the summary."""
+        self.facts[name] = value
+        self._print(f"      {name}: {value}")
+
+    def counts(self) -> dict[str, int]:
+        counts = dict.fromkeys(_MARKERS, 0)
+        for result in self.results:
+            counts[result.status] = counts.get(result.status, 0) + 1
+        return counts
+
+    @property
+    def failed(self) -> bool:
+        return any(result.status == FAILED for result in self.results)
+
+    def summary(self) -> None:
+        self._print("")
+        self._print("Summary")
+        for result in self.results:
+            self._print(f"  [{_MARKERS.get(result.status, '?')}] {result.name}")
+        counts = self.counts()
+        self._print(
+            f"{counts[OK]} ok, {counts[WARN]} warnings, {counts[FAILED]} failed, "
+            f"{counts[SKIPPED]} skipped"
+        )
+
+    def write_json(self, path: Path) -> None:
+        """The report as JSON, for attaching to an issue."""
+        data = {
+            "title": self.title,
+            "library": asnf.__version__,
+            "python": platform.python_version(),
+            "system": f"{platform.system()} {platform.release()}",
+            "results": [asdict(result) for result in self.results],
+            "facts": self.facts,
+        }
+        path.write_text(json.dumps(data, indent=2, default=str) + "\n", encoding="utf-8")
+
+    def exit_code(self) -> int:
+        return 1 if self.failed else 0
+
+    def _print(self, text: str) -> None:
+        print(text, file=self.out, flush=True)

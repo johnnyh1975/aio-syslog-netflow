@@ -1,0 +1,132 @@
+# aio-syslog-netflow-tools
+
+Self-test and field-test commands for
+[aio-syslog-netflow](https://github.com/johnnyh1975/aio-syslog-netflow).
+
+> **A separate distribution on purpose.** The library is installed into Home
+> Assistant by every integration that uses it. Commands that bind network
+> ports have no business on the PATH of each of those installations, so the
+> library registers no commands at all. They are all here.
+
+## What this is for
+
+Two questions come up whenever syslog or NetFlow does not arrive:
+
+1. Does the library work on this machine at all?
+2. What does my device actually send?
+
+`asnf-validate` answers the first without any device. `asnf-verify-syslog`
+answers the second with your own device. Both only receive: neither sends
+anything to a device or changes anything on it.
+
+The anonymised captures `asnf-verify-syslog --dump` writes are also what the
+library's device parsers are tested against. Sharing one in an issue is the
+most useful thing you can contribute.
+
+## Install
+
+One command; it pulls the library in as a dependency:
+
+```bash
+python3 -m venv ~/asnf-venv
+source ~/asnf-venv/bin/activate
+
+pip install aio-syslog-netflow-tools
+```
+
+Python 3.13 or newer. Re-run the `source` line in each new terminal.
+
+**These are not part of Home Assistant.** Run them on the machine Home
+Assistant runs on, but outside it. If an integration already receives on a
+port, the commands report that port as in use: pick another one with `--port`,
+or stop the integration for the test.
+
+## Start here
+
+```bash
+asnf-validate
+```
+
+Everything happens on the loopback interface. It sends syslog to itself over
+UDP and TCP and checks:
+
+- that RFC 5424, RFC 3164 and lines without PRI are decoded, and that
+  oversized and empty datagrams are counted;
+- TCP framing: line feed, octet counting, a last line without line feed;
+- that two subscriptions share a port and each gets only its senders, and that
+  an unknown sender is rejected before anything is decoded;
+- that other settings on a port in use are refused;
+- IPv6, and what the default bind (every address) does here;
+- a burst of 20,000 datagrams: every one delivered or counted;
+- the UDP receive buffer the kernel grants, and whether kernel drops can be
+  read (Linux);
+- port 514, and whether 5140 (syslog) and 2055 (NetFlow) are free.
+
+`--report validate.json` also writes the report as JSON, to attach to an issue.
+
+## Your device
+
+```bash
+asnf-verify-syslog --source 192.0.2.1 --port 5140 --duration 120
+```
+
+Point the device's syslog at this machine first: its address, the port, and the
+protocol (`--transport udp` or `tcp`, as the device sends). `--source` is the
+address the device sends from; repeat it for several, or give a network.
+
+The report says how many messages arrived and how fast (average and peak per
+second), which formats and severities, the most frequent app names, whether
+every header parsed, whether anything was lost, and whether the device's clock
+agrees with this machine's. RFC 3164 time stamps carry no time zone: give the
+device's with `--timezone Europe/Berlin` if it is not this machine's.
+
+With nothing arriving, it says whether other senders tried (usually: the device
+sends from another interface's address than `--source`).
+
+Ctrl-C ends the listening early; the report still comes. `--duration 0` listens
+until Ctrl-C.
+
+### Sharing a capture
+
+```bash
+asnf-verify-syslog --source 192.0.2.1 --dump capture.jsonl
+```
+
+writes up to `--samples` (default 200) varied sample lines as JSON lines, with
+identical lines kept once. Before writing, it replaces:
+
+- IPv4 addresses with addresses from the documentation ranges (192.0.2.0/24,
+  198.51.100.0/24, 203.0.113.0/24), IPv6 addresses with 2001:db8::/32;
+- MAC addresses with 02:00:00:00:00:NN;
+- e-mail addresses with userN@example.com;
+- the values of keys that name a user, host, device, URL, file or place
+  (`user_name="…"`, `device_name="…"`, `url="…"`, …) with `user1`, `host2`, …;
+- the host name in the syslog header, and every replaced name wherever else it
+  appears in the capture.
+
+The same value gets the same stand-in throughout, so the capture still shows
+which lines are about the same device.
+
+**Read the file before you share it.** Free text can name anything, and a
+best effort is not a guarantee.
+
+## Versioning
+
+This distribution pins the library to the exact same version. The commands
+check the library's behaviour in detail, so a mismatched pair would report
+failures that are not there. `scripts/check_version_pin.py` in the repository
+keeps the two in step.
+
+## Developing from a checkout
+
+Install the library editable first, then the tools without resolving their
+dependencies:
+
+```bash
+pip install -e ".[test]"             # from the repository root
+pip install -e ./tools --no-deps
+pytest tools/tests
+```
+
+Without `--no-deps`, pip looks for the pinned library version on PyPI and, if
+it finds one, installs a second copy that shadows the editable one.

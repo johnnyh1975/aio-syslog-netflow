@@ -65,6 +65,13 @@ port and receives only its own senders. Different settings for a port
 already in use raise `ListenerConflictError`; a port held by another
 process raises `PortInUseError`.
 
+Text is read as UTF-8. Older devices that send another character set
+are read correctly with `legacy_encoding`, for example
+`Subscription(..., legacy_encoding="cp1252")`: messages that are valid
+UTF-8 stay UTF-8, only the others are decoded in that codec (counted as
+`not_utf8`). Without it, their invalid bytes become U+FFFD. The codec
+must be ASCII-compatible, since the syslog header is ASCII.
+
 Batches reach a subscription at most ten times a second, earlier when
 1,000 messages or 1 MiB are waiting. The callback must be a plain
 function: it runs in the event loop and is never awaited, so a coroutine
@@ -121,7 +128,7 @@ count the rest. Up to 256 exporting processes are tracked per port, 16
 per sender address. The listener's counters count datagrams, except
 those named `flows…`; a subscription's `delivered`, `filtered` and
 `discarded_on_close` count flows. Syslog options (`max_severity`, `include_no_pri`,
-`timezone`, `keep_raw`) are refused on a NetFlow port, and a
+`timezone`, `keep_raw`, `legacy_encoding`) are refused on a NetFlow port, and a
 `NetFlowFilter` on a syslog port, with `ConfigError`.
 
 ## Test it on your machine and with your device

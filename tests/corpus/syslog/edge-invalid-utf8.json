@@ -15,5 +15,5 @@
     "structured_data": {},
     "msg": "caf�"
   },
-  "problems": []
+  "problems": ["not_utf8"]
 }

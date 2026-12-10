@@ -38,6 +38,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `FlowBatch` of `FlowRecord` through the same hub, admission, budget
   (one unit per flow) and loss accounting as syslog. `NetFlowFilter`
   chooses versions (5 for now); options of the other payload are refused.
+- `Subscription(legacy_encoding=...)`: messages that are not valid
+  UTF-8 are decoded in that ASCII-compatible codec, e.g. `cp1252` for
+  older devices; counted as `not_utf8` (idea from
+  homeassistant-syslog-receiver).
 - Tools as a separate distribution, `aio-syslog-netflow-tools`, as in
   roombapy-prime: `asnf-validate` checks the library on the machine
   without any device; `asnf-verify-syslog` reports what a device sends

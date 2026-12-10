@@ -10,7 +10,10 @@ name: Release
 #
 # Two distributions leave from one tag, as in roombapy-prime: the library
 # and its tools (tools/), which pin the library exactly. The library is
-# published first, since the tools depend on it.
+# published first, since the tools depend on it. The tools leave from a
+# job of their own, in an environment of their own (pypi-tools,
+# testpypi-tools): PyPI accepts one pending trusted publisher per
+# repository, workflow and environment, so each project needs its own.
 
 on:
   push:
@@ -184,28 +187,54 @@ jobs:
             dist-tools/*.whl
             dist-tools/*.tar.gz
 
+      # The tools' job publishes exactly what was built and tested here.
+      - name: Hand the tools to their job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-tools
+          path: dist-tools/
+          if-no-files-found: error
+
       # ORDER MATTERS: the tools depend on the library, so the library
-      # has to be on the index before the tools arrive.
+      # has to be on the index before the tools arrive (their job waits
+      # for this one).
       - name: Publish the library to TestPyPI
         if: steps.resolve.outputs.index == 'testpypi'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
 
-      - name: Publish the tools to TestPyPI
-        if: steps.resolve.outputs.index == 'testpypi'
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
-        with:
-          repository-url: https://test.pypi.org/legacy/
-          packages-dir: dist-tools/
-
       # Attestations (PEP 740) are produced by this action automatically.
       - name: Publish the library to PyPI
         if: steps.resolve.outputs.index == 'pypi'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
 
+    outputs:
+      index: ${{ steps.resolve.outputs.index }}
+
+  tools:
+    name: Publish the tools
+    needs: release
+    runs-on: ubuntu-latest
+    environment: ${{ needs.release.outputs.index == 'pypi' && 'pypi-tools' || 'testpypi-tools' }}
+    permissions:
+      id-token: write
+    steps:
+      - name: Take the tools the release job built
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-tools
+          path: dist-tools/
+
+      - name: Publish the tools to TestPyPI
+        if: needs.release.outputs.index == 'testpypi'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          packages-dir: dist-tools/
+
       - name: Publish the tools to PyPI
-        if: steps.resolve.outputs.index == 'pypi'
+        if: needs.release.outputs.index == 'pypi'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist-tools/

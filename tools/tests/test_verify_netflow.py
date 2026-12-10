@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from aio_syslog_netflow_tools import verify_netflow
+from aio_syslog_netflow_tools._anonymize import Anonymizer
 from aio_syslog_netflow_tools._report import FAILED, OK, SKIPPED, WARN, Report
 from aio_syslog_netflow_tools.validate import (
     FLOW_TEMPLATE,
@@ -345,8 +346,11 @@ async def test_ipfix_is_reported_and_its_capture_anonymised(udp_port: int, tmp_p
         "interfaceName": "interfaceName1",
         "wlanSSID": "wlanSSID1",
         "ipHeaderPacketSection": "[4 bytes]",
-        "ie400": 7,
+        "ie400": "[number]",
     }
+    assert verify_netflow._extra(Anonymizer(), "sourceIPv4Address", 5) == "[number]"
+    assert verify_netflow._extra(Anonymizer(), "e9.1", "0102") == "[2 bytes]"
+    assert verify_netflow._extra(Anonymizer(), "octetDeltaCount", 5) == 5
 
 
 async def test_data_without_a_template_names_the_cause(udp_port: int, tmp_path: Path) -> None:

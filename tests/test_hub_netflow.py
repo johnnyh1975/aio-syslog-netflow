@@ -312,6 +312,33 @@ async def test_a_templated_export_costs_a_unit_per_record(udp_port: int) -> None
         await listener.close()
 
 
+async def test_templates_cost_units_and_capped_messages_are_counted(udp_port: int) -> None:
+    got = Flows()
+    listener = Listener(
+        netflow(udp_port),
+        loop=asyncio.get_running_loop(),
+        budget=WorkBudget(max_units=10, max_seconds=1.0),
+    )
+    await listener.start()
+    try:
+        subscription = sub(got, netflow=asnf.NetFlowFilter([10]))
+        listener.add(subscription, subscription.validate())
+        source = listener.admit("127.0.0.1")
+        assert source is not None
+        for first in (256, 276, 296):
+            sets = [template(first + n, [(8, 4), (12, 4)]) for n in range(20)]
+            listener.enqueue(ipfix(sets), source, asnf.Transport.UDP)
+        await until(lambda: listener.stats()["templates"] == 32)
+        assert listener.stats()["portions"] >= 3
+        options = options_template(400, [(149, 2)], [(34, 2)])
+        listener.enqueue(ipfix([options]), source, asnf.Transport.UDP)
+        data = ipfix([a_set(400, bytes(4) * 8200)])
+        listener.enqueue(data, source, asnf.Transport.UDP)
+        await until(lambda: listener.stats()["records_capped"] == 1)
+    finally:
+        await listener.close()
+
+
 async def test_exports_from_a_sender_nobody_accepts_any_more_are_unrouted(
     udp_port: int,
 ) -> None:

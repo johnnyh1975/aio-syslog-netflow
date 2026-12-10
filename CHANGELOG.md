@@ -116,7 +116,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   template is counted (`missing_template`) and does not turn into a gap
   in the sequence numbers. One budget unit per record. New statistics:
   `templates`, `templates_learned`, `templates_rejected`,
-  `templates_redefined`, `templates_evicted`, `option_records`.
+  `templates_redefined`, `templates_evicted`, `option_records`,
+  `records_capped`. Hardened after the milestone review: fields of no
+  bytes and options records under 4 bytes are refused, at most 8,192
+  records per datagram, a full port evicts from the address with the
+  most templates, a refused redefinition drops the old layout, unsigned
+  values over 8 bytes become hexadecimal text, and templates and options
+  records count towards the work budget.
 - `SubscriptionHandle.export_templates()` and `import_templates(state)`
   keep v9 and IPFIX templates across a restart, as data JSON can hold,
   limited to the exporters the subscription accepts. Templates not sent
@@ -132,6 +138,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   observation domains) and per template (fields, shortest data record),
   counts refused and redefined templates, and logs nothing; the parser
   takes a table of element names (the library passes IANA's).
+  The weekly watch reports only advisories that affect the embedded
+  version.
 - Public types so far: `SyslogMessage`, `FlowRecord`, `FlowBatch`,
   `NetFlowFilter`, `Format`, `Transport`, the error
   classes including `ParseError`. The parsers live in private modules.

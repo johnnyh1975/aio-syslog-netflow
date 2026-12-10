@@ -42,6 +42,8 @@ class Export:
     options: int = 0
     templates_learned: int = 0
     missing_template: int = 0
+    templates_seen: int = 0
+    capped: bool = False
 
 
 class NetflowDecoder:
@@ -93,14 +95,14 @@ class NetflowDecoder:
         except ParseError:
             return Refusal.MALFORMED
         header = export.header
-        # A data set whose template is unknown held records nobody could
-        # count: the next export's number is taken as it comes.
+        # A data set whose template is unknown, or records past the cap,
+        # cannot be counted: the next export's number is taken as it comes.
         gap = self._tracker.observe(
             exporter,
             header.observation_domain,
             header.sequence,
             len(export.records) + export.options,
-            complete=not export.missing_template,
+            complete=not (export.missing_template or export.capped),
         )
         return Export(
             header.version,
@@ -115,4 +117,6 @@ class NetflowDecoder:
             export.options,
             export.templates_learned,
             export.missing_template,
+            export.templates_seen,
+            export.capped,
         )

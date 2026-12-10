@@ -2,17 +2,25 @@
 
 Both describe their records with templates that the exporter sends now
 and then, so decoding needs state: a template store per listener, from
-the embedded netflume parser, bounded per exporter and in all (one
-exporter cannot push out another's templates), and per template (at
-most :data:`MAX_TEMPLATE_FIELDS` fields, data records of at least
-:data:`MIN_DATA_RECORD` bytes, so that one datagram cannot become tens
-of thousands of flows). Data that arrives before its template cannot be
+the embedded netflume parser. It is bounded per exporter (templates, and
+observation domains: past them the domain used least recently goes
+whole) and in all; when it is full, the exporter holding the most
+templates gives one up, so that senders on many addresses cannot push
+out one that holds few. Templates are bounded too: at most
+:data:`MAX_TEMPLATE_FIELDS` fields, none of zero bytes, records of at
+least :data:`MIN_DATA_RECORD` bytes (:data:`MIN_OPTIONS_RECORD` for
+options), and one message yields at most :data:`MAX_RECORDS` records
+(``records_capped``), so that one datagram cannot become tens of
+thousands of records. A template refused under an ID already in use
+removes the old one: its data is counted missing, never cut up by the
+layout it replaced. Data that arrives before its template cannot be
 read and is counted (``missing_template``).
 
-As for version 5, a datagram is taken whole or refused whole: before
-anything is parsed, its sets must fit the datagram (and an IPFIX
-message the length its header gives). Zero bytes after the last set are
-padding, counted in ``trailing_bytes`` as for version 5.
+Before anything is parsed, a datagram's sets must fit it (and an IPFIX
+message the length its header gives), or it is refused whole. Inside a
+set, a template or record that is cut short ends the set. Zero bytes
+after the last set are padding, counted in ``trailing_bytes`` as for
+version 5, as are any bytes past an IPFIX message's length.
 
 Records become :class:`FlowRecord` s. Addresses are the IPv4 or IPv6
 element that is filled in; ``packets`` and ``bytes`` the delta counts
@@ -27,7 +35,9 @@ including any value of an unusual length that could not be taken.
 Options records describe the exporter, not traffic, and are not
 delivered. The listener reads two things from them per exporting
 process: the sampling rate (per sampler, if the exporter has several)
-and the time the exporter started. An exporter whose clock is more than
+and the time the exporter started. These are not saved with the templates:
+after a restart they are known again when the exporter next sends them.
+An exporter whose clock is more than
 :data:`~aio_syslog_netflow._netflow.v5.CLOCK_TOLERANCE` away from the
 arrival time has its flow times moved by its error, as for version 5.
 
@@ -72,6 +82,10 @@ MAX_DOMAINS_PER_EXPORTER: Final = 4
 #: a template outside these is refused (``templates_rejected``).
 MAX_TEMPLATE_FIELDS: Final = 64
 MIN_DATA_RECORD: Final = 8
+MIN_OPTIONS_RECORD: Final = 4
+#: Records (flows and options) one message may yield; a 64 KiB message of
+#: the shortest data records holds about 8,000.
+MAX_RECORDS: Final = 8192
 #: Exporting processes whose options (sampling, start time) are kept, and
 #: samplers per exporting process.
 MAX_CONTEXTS: Final = 256
@@ -122,6 +136,10 @@ class TemplateExport:
     templates_learned: int
     missing_template: int
     clock_off: bool
+    #: Templates the message carried, learned or not: they cost a decode.
+    templates_seen: int = 0
+    #: Whether the message held more records than MAX_RECORDS.
+    capped: bool = False
 
 
 @dataclass(slots=True)
@@ -148,6 +166,17 @@ class _Store(TemplateStore):
         self.now = 0.0
         self.seen: dict[_Key, float] = {}
         self.provisional: set[_Key] = set()
+
+    def has_room(self, exporter: str, domain: int) -> bool:
+        """Whether a template of this exporter and domain fits without
+        pushing out another."""
+        mine = [key for key in self.templates if key[0] == exporter]
+        domains = {key[1] for key in mine}
+        return (
+            len(self.templates) < self.max_templates
+            and len(mine) < self.max_per_exporter
+            and (domain in domains or len(domains) < self.max_domains)
+        )
 
     def put(
         self, exporter: str, domain: int, tid: int, fields: list[Any], options: bool = False
@@ -217,6 +246,8 @@ class TemplateDecoder:
             max_domains=MAX_DOMAINS_PER_EXPORTER,
             max_fields=MAX_TEMPLATE_FIELDS,
             min_data_record=MIN_DATA_RECORD,
+            min_options_record=MIN_OPTIONS_RECORD,
+            max_records=MAX_RECORDS,
         )
         self._contexts: OrderedDict[tuple[str, int], _Context] = OrderedDict()
 
@@ -278,7 +309,14 @@ class TemplateDecoder:
             for flow in flows
         ]
         return TemplateExport(
-            header, records, len(options), stats["templates_new"], stats["deferred"], clock_off
+            header,
+            records,
+            len(options),
+            stats["templates_new"],
+            stats["deferred"],
+            clock_off,
+            stats["templates_seen"],
+            bool(stats["capped"]),
         )
 
     def export_state(self, accepts: Callable[[str], str | None], now: float) -> dict[str, Any]:
@@ -303,8 +341,9 @@ class TemplateDecoder:
         """Load templates that :meth:`export_state` gave; returns how many.
 
         Entries that are not well formed, of exporters ``accepts`` does not
-        take, not sent for :data:`MAX_TEMPLATE_AGE`, already known, or
-        outside the store's bounds are left out. Raises :class:`ValueError`
+        take, not sent for :data:`MAX_TEMPLATE_AGE`, already known, outside
+        the store's bounds, or that would push out a template learned since
+        the start are left out. Raises :class:`ValueError`
         if ``state`` is not such data at all.
         """
         if not (
@@ -325,8 +364,8 @@ class TemplateDecoder:
             if address is None or now - seen_at > MAX_TEMPLATE_AGE:
                 continue
             key = (address, domain, tid)
-            if key in store.templates:
-                continue  # learned since the start: the exporter's is newer
+            if key in store.templates or not store.has_room(address, domain):
+                continue  # what was learned since the start is newer
             fields = [_field(*spec) for spec in specs]
             store.now = min(seen_at, now)
             store.put(address, domain, tid, fields, options)

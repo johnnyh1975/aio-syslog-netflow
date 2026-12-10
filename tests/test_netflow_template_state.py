@@ -225,3 +225,18 @@ def test_entries_that_are_not_well_formed_are_left_out(key: str, value: object) 
 def test_a_missing_entry_field_leaves_it_out() -> None:
     entry = {k: v for k, v in GOOD.items() if k != "seen_at"}
     assert TemplateDecoder().import_state({"version": 1, "templates": [entry]}, everyone, NOW) == 0
+
+
+def test_loading_never_pushes_out_a_template_learned_since_the_start() -> None:
+    before = TemplateDecoder()
+    learn(before, ipfix([template_set(300, FLOW_FIELDS)]))
+    after = TemplateDecoder()
+    full = [template_set(256 + n, FLOW_FIELDS) for n in range(MAX_TEMPLATES_PER_EXPORTER)]
+    learn(after, ipfix(full))
+    assert after.import_state(saved(before), everyone, NOW) == 0
+    assert len(after.store.templates) == MAX_TEMPLATES_PER_EXPORTER
+    other = TemplateDecoder()
+    learn(other, ipfix([template_set(256, FLOW_FIELDS)], domain=1))
+    for domain in (2, 3, 4):
+        learn(other, ipfix([template_set(256, FLOW_FIELDS)], domain=domain))
+    assert other.import_state(saved(before), everyone, NOW) == 0  # a fifth domain

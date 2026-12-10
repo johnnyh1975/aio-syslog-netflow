@@ -142,7 +142,8 @@ def test_a_loaded_template_outside_the_bounds_is_left_out() -> None:
 def test_evicted_templates_are_forgotten_entirely() -> None:
     decoder = TemplateDecoder()
     sets = [template_set(256 + n, FLOW_FIELDS) for n in range(MAX_TEMPLATES_PER_EXPORTER + 1)]
-    learn(decoder, ipfix(sets))
+    learn(decoder, ipfix(sets[:-1]))
+    learn(decoder, ipfix(sets[-1:]))
     assert (EXPORTER, 0, 256) not in decoder.store.seen
     assert len(decoder.store.seen) == MAX_TEMPLATES_PER_EXPORTER
     fresh = TemplateDecoder()
@@ -201,7 +202,8 @@ GOOD = {
         ("fields", "8,4"),
         ("fields", [[8]]),
         ("fields", [(8, 4)]),
-        ("fields", [[0x8000, 4]]),
+        ("fields", [[0x8000, 4, 9]]),
+        ("fields", [[0x10000, 4]]),
         ("fields", [[8, 1 << 16]]),
         ("fields", [[8, 4, -1]]),
         ("fields", [[8, 4.0]]),

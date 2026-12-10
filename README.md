@@ -176,7 +176,8 @@ documentation come from the documentation ranges (192.0.2.0/24,
 `python scripts/bench.py run` prints the decoding speed per flow and per
 message. Every pull request that touches `src/` is measured against its
 base on the same runner (`scripts/bench.py ab`) and fails if a workload
-got more than 20 % slower.
+got more than 20 % slower. `python scripts/bench_listener.py` measures
+the whole UDP path; see [docs/performance.md](docs/performance.md).
 
 ## Licence
 

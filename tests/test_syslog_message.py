@@ -15,7 +15,9 @@ RECEIVED = datetime(2026, 12, 10, 7, 30, tzinfo=UTC).timestamp()
 BERLIN = ZoneInfo("Europe/Berlin")
 
 
-def decode(data: bytes, *, keep_raw: bool = False) -> tuple[SyslogMessage, list[Problem]]:
+def decode(
+    data: bytes, *, keep_raw: bool = False, legacy_encoding: str | None = None
+) -> tuple[SyslogMessage, list[Problem]]:
     return decode_syslog(
         data,
         source="192.0.2.1",
@@ -23,6 +25,7 @@ def decode(data: bytes, *, keep_raw: bool = False) -> tuple[SyslogMessage, list[
         received_at=RECEIVED,
         zone=BERLIN,
         keep_raw=keep_raw,
+        legacy_encoding=legacy_encoding,
     )
 
 
@@ -166,3 +169,38 @@ def test_messages_compare_but_do_not_hash() -> None:
     assert first == second
     with pytest.raises(TypeError, match="unhashable"):
         hash(first)
+
+
+# --- character sets ----------------------------------------------------------
+
+
+def test_utf8_is_read_as_utf8_whatever_the_legacy_encoding() -> None:
+    message, problems = decode(
+        "<13>Dec 10 07:29:00 host app: Grüße".encode(), legacy_encoding="cp1252"
+    )
+    assert (message.msg, problems) == ("Grüße", [])
+
+
+def test_text_that_is_not_utf8_is_read_in_the_legacy_encoding() -> None:
+    data = "<13>Dec 10 07:29:00 host app: Grüße €5".encode("cp1252")
+    message, problems = decode(data, legacy_encoding="cp1252")
+    assert (message.msg, message.hostname, problems) == ("Grüße €5", "host", [Problem.NOT_UTF8])
+
+
+def test_without_a_legacy_encoding_bad_bytes_are_replaced() -> None:
+    message, problems = decode("<13>Dec 10 07:29:00 host app: Grüße".encode("cp1252"))
+    assert (message.msg, problems) == ("Gr\ufffd\ufffde", [Problem.NOT_UTF8])
+
+
+def test_rfc5424_text_that_is_not_utf8_is_read_in_the_legacy_encoding() -> None:
+    data = b"<165>1 2026-12-10T07:29:00Z fw app - - - " + "Grüße".encode("latin-1")
+    message, problems = decode(data, legacy_encoding="latin-1")
+    assert (message.format, message.msg, problems) == (Format.RFC5424, "Grüße", [Problem.NOT_UTF8])
+
+
+def test_a_message_marked_utf8_stays_utf8() -> None:
+    # RFC 5424 reserves the byte order mark for UTF-8, so bad bytes after
+    # it are damage, not another character set.
+    data = b"<165>1 2026-12-10T07:29:00Z fw app - - - \xef\xbb\xbfok \xfc"
+    message, problems = decode(data, legacy_encoding="latin-1")
+    assert (message.msg, problems) == ("ok \ufffd", [Problem.NOT_UTF8])

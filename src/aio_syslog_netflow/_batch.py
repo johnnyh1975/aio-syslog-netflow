@@ -43,12 +43,21 @@ class FlowBatch:
     exporter sent since the previous batch and that never arrived,
     wherever they were lost; only exporters this subscription accepts
     appear. Flows in datagrams counted under ``losses`` show up in
-    ``missing`` as well.
+    ``missing`` as well (in ``missing_exports`` for an exporter that
+    numbers its datagrams).
+
+    An exporter's sequence numbers count either its flows, as NetFlow v5
+    specifies, or its export datagrams, as some devices do instead. The
+    listener learns which from the first few exports and reports nothing
+    until it knows. Losses from an exporter that numbers datagrams are in
+    ``missing_exports``, as datagrams; they are never converted into
+    flows, since nobody knows how many flows a lost datagram carried.
     """
 
     flows: tuple[FlowRecord, ...]
     losses: Mapping[str, int] = _NO_LOSSES
     missing: Mapping[str, int] = _NO_LOSSES
+    missing_exports: Mapping[str, int] = _NO_LOSSES
 
     # Comparable, but not hashable: the mappings inside are not.
     __hash__ = None  # type: ignore[assignment]

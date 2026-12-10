@@ -9,6 +9,7 @@ from hypothesis import strategies as st
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow._netflow.clock import absolute_time, uptime_delta_ms
 from aio_syslog_netflow._netflow.decoder import NetflowDecoder, Refusal
+from aio_syslog_netflow._netflow.sequence import Numbering
 from aio_syslog_netflow._netflow.v5 import MAX_LENGTH, parse_v5, parse_v5_header
 
 from .netflow import EXPORT_SECS, v5_export, v5_record
@@ -178,9 +179,12 @@ def test_datagrams_without_flows_say_why(data: bytes, refusal: Refusal) -> None:
 
 def test_the_decoder_follows_sequence_numbers() -> None:
     decoder = NetflowDecoder()
+    for sequence, count in ((88, 2), (90, 3), (93, 4), (97, 3)):  # teaches "flows"
+        decode(decoder, v5_export([v5_record()] * count, sequence=sequence))
     first = decode(decoder, v5_export([v5_record()] * 3, sequence=100))
     later = decode(decoder, v5_export([v5_record()] * 2, sequence=110))
     assert (first.missing, later.missing) == (0, 7)  # type: ignore[attr-defined]
+    assert later.numbering is Numbering.FLOWS  # type: ignore[attr-defined]
     assert later.version == 5  # type: ignore[attr-defined]
     assert len(later.records) == 2  # type: ignore[attr-defined]
     assert len(decoder.tracker) == 1

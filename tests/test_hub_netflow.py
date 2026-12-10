@@ -16,7 +16,7 @@ from aio_syslog_netflow._listener import Listener
 from aio_syslog_netflow._netflow.decoder import NetflowDecoder
 
 from .conftest import send_udp
-from .netflow import v5_export, v5_record
+from .netflow import teaching_exports, v5_export, v5_record
 from .test_hub_udp import Collector, until
 
 
@@ -89,15 +89,38 @@ async def test_missing_flows_are_reported_per_exporter(udp_port: int) -> None:
     two = await hub.subscribe(netflow(udp_port), sub(second, ("127.0.0.2",), "two"))
     try:
         records = [v5_record()] * 10
-        send_udp(udp_port, v5_export(records, sequence=0), v5_export(records, sequence=30))
+        # Exports in step teach the listener that flows are numbered.
+        teaching, sequence = teaching_exports()
+        send_udp(udp_port, *teaching, v5_export(records, sequence=sequence + 20))
         send_udp(udp_port, v5_export(records, sequence=7), source="127.0.0.2")
-        await until(lambda: len(first.flows) == 20 and len(second.flows) == 10)
+        await until(lambda: len(first.flows) == 24 and len(second.flows) == 10)
         assert first.missing() == {"127.0.0.1": 20}
         assert second.missing() == {}
         assert stats(one)["flows_missing"] == 20
+        assert (stats(one)["exporters"], stats(one)["exporters_learning"]) == (2, 1)
     finally:
         await one.close()
         await two.close()
+
+
+async def test_exporters_numbering_datagrams_report_missing_exports(udp_port: int) -> None:
+    got = Flows()
+    handle = await asnf.get_hub().subscribe(netflow(udp_port), sub(got))
+    try:
+        records = [v5_record()] * 10
+        teaching, sequence = teaching_exports(5, by_exports=True)
+        send_udp(udp_port, *teaching)
+        for offset in (2, 1):
+            send_udp(udp_port, v5_export(records, sequence=sequence + offset))
+        await until(lambda: len(got.flows) == 34)
+        counters = stats(handle)
+        assert (counters["exports_missing"], counters["exports_recovered"]) == (2, 1)
+        assert (counters["flows_missing"], counters["flows_recovered"]) == (0, 0)
+        missing = [dict(batch.missing_exports) for batch in got.batches if batch.missing_exports]
+        assert missing == [{"127.0.0.1": 2}]
+        assert all(not batch.missing for batch in got.batches)
+    finally:
+        await handle.close()
 
 
 async def test_bad_datagrams_are_losses_for_every_subscription(udp_port: int) -> None:
@@ -118,12 +141,14 @@ async def test_reordered_and_restarted_exporters_are_counted(udp_port: int) -> N
     handle = await asnf.get_hub().subscribe(netflow(udp_port), sub(got))
     try:
         records = [v5_record()] * 10
-        for sequence in (0, 20, 10, 0):
-            send_udp(udp_port, v5_export(records, sequence=sequence))
-        await until(lambda: len(got.flows) == 40)
+        teaching, sequence = teaching_exports()
+        send_udp(udp_port, *teaching)
+        for offset in (10, 0, -5):
+            send_udp(udp_port, v5_export(records, sequence=sequence + offset))
+        await until(lambda: len(got.flows) == 44)
         counters = stats(handle)
-        # 10 to 19 first count as missing, then arrive late; 0 again is a
-        # duplicate.
+        # The first exports teach the rule; the next 10 flows first count
+        # as missing, then arrive late; the last export is a duplicate.
         assert (counters["flows_missing"], counters["flows_recovered"]) == (10, 10)
         assert (counters["out_of_order"], counters["exporter_restarts"]) == (2, 0)
         send_udp(udp_port, v5_export(records, sequence=2**31))

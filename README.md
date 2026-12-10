@@ -152,6 +152,11 @@ Tests use real sockets on the loopback interface. Addresses in tests and
 documentation come from the documentation ranges (192.0.2.0/24,
 198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32).
 
+`python scripts/bench.py run` prints the decoding speed per flow and per
+message. Every pull request that touches `src/` is measured against its
+base on the same runner (`scripts/bench.py ab`) and fails if a workload
+got more than 20 % slower.
+
 ## Licence
 
 MIT, see [LICENSE](LICENSE).

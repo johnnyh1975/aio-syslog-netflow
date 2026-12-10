@@ -21,6 +21,7 @@ an issue.
 | `_listener.RING_BYTES` | 4 MiB | received data waiting to be decoded, payload plus 288 bytes per entry | UDP: the datagram is dropped, `ring_overflow`. TCP: reading pauses (`paused_reading`) until the ring drains |
 | `_bind.DEFAULT_RCVBUF` | 1 MiB (requested) | the kernel receive buffer | the kernel drops datagrams, `kernel_drops` (Linux) |
 | `_syslog.framing.MAX_MESSAGE` | 8,192 bytes | one syslog message | UDP: `oversize`. TCP: `framing_errors`; messages before it are delivered, then the connection is closed |
+| `_listener.READ_BURST` | 64 | UDP datagrams read straight from the socket after each one asyncio hands over | the rest is read in the next loop turn |
 | `_listener.MAX_NETFLOW_DATAGRAM` | 65,535 bytes | one NetFlow datagram | `oversize` |
 | TCP backlog per connection | one read (asyncio reads at most 256 KiB) | messages framed from one read that do not fit into the ring yet | reading from that connection stops until the ring has room |
 | `_listener.RING_BYTES // 2` | 2 MiB | ring use at which TCP stops reading | all TCP connections pause (`paused_reading`) until it drains |

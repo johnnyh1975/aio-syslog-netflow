@@ -76,7 +76,7 @@ _DOC_NETS = tuple(
 )
 #: Candidates only; ipaddress decides. Needs "::" or eight groups, so
 #: times such as 12:30:45 never qualify.
-_IPV6 = re.compile(r"(?<![\w:.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])")
+_IPV6 = re.compile(r"(?<![\w.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])")
 _ULA = ipaddress.ip_network(":".join(("fc00", "", "/7")))
 _GLOBAL_UNICAST = ipaddress.ip_network(":".join(("2000", "", "/3")))
 _MAC = re.compile(r"(?i)(?<![0-9a-f:])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![0-9a-f:-])")

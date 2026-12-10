@@ -47,6 +47,7 @@ def v6(*parts: str) -> str:
         (f"dst={v4('84', '153', '22', '0')}/24", "public IPv4 address"),
         (f"addr {v6('2a01', '4f8', '1', '2', '', '5')}", "public IPv6 address"),
         (f"addr {v6('fd12', '3456', '', '1')}", "unique local IPv6 address"),
+        (f"addr:{v6('2a01', '4f8', '1', '2', '', '5')}", "public IPv6 address"),
         (f"mac={v6('a4', '83', 'e7', '12', '34', '56')}", "MAC address"),
         (f"mac={v4('a483', 'e712', '3456')}", "MAC address"),
     ],

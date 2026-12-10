@@ -106,6 +106,18 @@ every header parsed, whether anything was lost, and whether the device's clock
 agrees with this machine's. RFC 3164 time stamps carry no time zone: give the
 device's with `--timezone Europe/Berlin` if it is not this machine's.
 
+It also names the longest message and any control characters left inside
+messages: a NUL or a line feed there means the device ends its messages with a
+delimiter this receiver did not split on.
+
+For Sophos Firewall lines it measures what the library's SFOS parser has to
+handle: which of the two formats arrive (standard or legacy), how many lines
+per log type and component, the most fields and bytes in one line, lines that
+Sophos aggregated (`log_occurrence` above 1), repeated keys, backslash escapes,
+unquoted values with spaces, messages holding more than one record (a
+delimiter set on the firewall, configurable since 19.5 MR4 and 20.0 MR1), and
+the firewall's clock from its `timestamp` field.
+
 With nothing arriving, it says whether other senders tried (usually: the device
 sends from another interface's address than `--source`).
 
@@ -126,7 +138,9 @@ from.
 The report says how many exports and flows arrived and how fast, from which
 exporters in which NetFlow versions, which protocols and destination ports,
 whether the device samples, whether every export decoded, for v9 and IPFIX
-whether its templates arrived and fit the library's bounds, whether flows went missing between the device
+whether its templates arrived and fit the library's bounds, how many flows an
+export holds, how long flows last (the longest are near the device's active
+timeout), whether any flow is IPv6, whether flows went missing between the device
 and this machine (from the exports' sequence numbers), whether anything was
 lost here, and whether the device's clock agrees with this machine's.
 

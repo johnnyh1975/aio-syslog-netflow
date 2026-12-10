@@ -375,3 +375,17 @@ def test_template_trouble_is_reported() -> None:
     assert all(r.name != "Templates" for r in plain.results)
     learned_only = _assessed([_flow(now, start=now - 2, end=now - 1)], templates_learned=1)
     assert _one(learned_only, "Templates")[0] == OK
+
+
+def test_flow_durations_and_flows_per_export_are_reported() -> None:
+    now = time.time()
+    flows = [
+        _flow(now, start=now - 61, end=now - 1),
+        _flow(now, start=now - 3, end=now - 1),
+        _flow(now, start=now - 2, end=now - 1),
+        _flow(now + 1, start=None, end=None),
+    ]
+    facts = _assessed(flows).facts
+    assert facts["flows per export (median / most)"] == "2 / 3"
+    assert facts["flow duration in s (median / most, near the active timeout)"] == "2.0 / 60.0"
+    assert facts["IPv6 flows"] == 0

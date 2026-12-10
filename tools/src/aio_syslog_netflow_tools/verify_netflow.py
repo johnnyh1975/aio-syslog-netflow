@@ -44,6 +44,8 @@ MAX_SKEW = 120.0
 #: Flows are exported at the latest after the active timeout, which is
 #: 30 minutes on most devices; older stamps point at a clock behind.
 MAX_FLOW_AGE = 1800.0
+#: Flow durations kept for the median; the rest only counts.
+MAX_DURATIONS = 100_000
 
 NOT_LEARNED = "not learned yet"
 
@@ -69,6 +71,8 @@ class Capture:
         self.sampling: Counter[str] = Counter()
         self.per_second: Counter[int] = Counter()
         self.lags: dict[_Export, float] = {}
+        self.durations: list[float] = []
+        self.ipv6 = 0
         self.backwards = 0
         self.missing = 0
         self.kept: dict[_Export, list[asnf.FlowRecord]] = {}
@@ -91,8 +95,13 @@ class Capture:
         rate = flow.sampling_rate
         self.sampling["none" if rate is None else f"1 in {rate}"] += 1
         self.per_second[int(flow.received_at)] += 1
-        if flow.start is not None and flow.end is not None and flow.end < flow.start:
-            self.backwards += 1
+        if flow.start is not None and flow.end is not None:
+            if flow.end < flow.start:
+                self.backwards += 1
+            elif len(self.durations) < MAX_DURATIONS:
+                self.durations.append(flow.end - flow.start)
+        if ":" in (flow.src or ""):
+            self.ipv6 += 1
         if flow.end is not None:
             lag = flow.received_at - flow.end
             self.lags[export] = min(self.lags.get(export, lag), lag)
@@ -223,6 +232,19 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
     report.fact("protocols", dict(capture.protocols.most_common()))
     report.fact("most frequent destination ports", dict(capture.ports.most_common(10)))
     report.fact("sampling", dict(capture.sampling))
+    per_export = list(capture.exports.values())
+    report.fact(
+        "flows per export (median / most)",
+        f"{statistics.median(per_export):g} / {max(per_export)}",
+    )
+    if capture.durations:
+        # The longest flows end at the device's active timeout: the
+        # most a flow can last before it is exported.
+        report.fact(
+            "flow duration in s (median / most, near the active timeout)",
+            f"{statistics.median(capture.durations):.1f} / {max(capture.durations):.1f}",
+        )
+    report.fact("IPv6 flows", capture.ipv6)
 
     if refused:
         report.add("Exports", WARN, f"refused: {refused}")

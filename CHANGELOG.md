@@ -5,6 +5,18 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added (tools)
+
+- `asnf-verify-syslog` measures Sophos Firewall lines for the SFOS
+  parser: format (standard or legacy), log types and components, most
+  fields and bytes per line, aggregated lines (`log_occurrence`),
+  repeated keys, backslash escapes, unquoted values with spaces, several
+  records in one message, and the clock from the `timestamp` field. For
+  every message it reports the longest one and control characters left
+  inside (a delimiter it did not split on).
+- `asnf-verify-netflow` reports flows per export, flow durations (the
+  longest are near the active timeout) and IPv6 flows.
+
 ### Fixed (tools)
 
 - `--dump` anonymises much more: keys are matched by the stems they

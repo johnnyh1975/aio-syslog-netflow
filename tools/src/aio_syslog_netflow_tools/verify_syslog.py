@@ -33,6 +33,7 @@ import aio_syslog_netflow as asnf
 from ._anonymize import Anonymizer
 from ._cli import check_writable, explain_bind_error, listen, run
 from ._report import FAILED, OK, SKIPPED, WARN, Report
+from ._sophos import SfosStats, control_characters
 
 OWNER = "asnf-verify-syslog"
 DEFAULT_PORT = 5140
@@ -44,15 +45,6 @@ SAMPLES_PER_KIND = 5
 
 SEVERITIES = ("emerg", "alert", "crit", "err", "warning", "notice", "info", "debug")
 _SOPHOS_KIND = re.compile(r'\blog_(?:type|component|subtype)="([^"]*)"')
-#: Sophos Firewall's two formats: "Device standard format (legacy)" starts
-#: with device="SFW"; the standard format (v19 and later) starts with
-#: device_name="<host name>" and names the log type and component.
-_SOPHOS_LEGACY = re.compile(r'(?:^|\s)device="SFW"')
-_SOPHOS_STANDARD = re.compile(r'^\s*device_name="[^"]*"\s.*\blog_component=')
-
-
-def _is_sophos(text: str) -> bool:
-    return bool(_SOPHOS_LEGACY.search(text) or _SOPHOS_STANDARD.search(text))
 
 
 class Capture:
@@ -66,7 +58,9 @@ class Capture:
         self.apps: Counter[str] = Counter()
         self.per_second: Counter[int] = Counter()
         self.skews: list[float] = []
-        self.sophos = 0
+        self.sophos = SfosStats()
+        self.control: Counter[str] = Counter()
+        self.max_bytes = 0
         self.samples: list[asnf.SyslogMessage] = []
         self._kinds: Counter[tuple[str, ...]] = Counter()
         self._seen: set[str] = set()
@@ -86,8 +80,9 @@ class Capture:
         self.per_second[int(message.received_at)] += 1
         if message.timestamp is not None:
             self.skews.append(message.received_at - message.timestamp.timestamp())
-        if _is_sophos(message.msg):
-            self.sophos += 1
+        self.max_bytes = max(self.max_bytes, len(message.msg.encode()))
+        self.control.update(control_characters(message.msg))
+        self.sophos.take(message.msg, message.received_at)
         if len(self.samples) < self.max_samples and message.msg not in self._seen:
             kind = (str(message.format), message.app_name or "", *_SOPHOS_KIND.findall(message.msg))
             if self._kinds[kind] < SAMPLES_PER_KIND:
@@ -161,8 +156,16 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
     report.fact("formats", dict(capture.formats))
     report.fact("severities", dict(capture.severities))
     report.fact("most frequent app names", dict(capture.apps.most_common(10)))
-    if capture.sophos:
-        report.fact("Sophos Firewall lines", capture.sophos)
+    report.fact("longest message (bytes)", capture.max_bytes)
+    if capture.control:
+        report.add(
+            "Control characters",
+            WARN,
+            f"{dict(capture.control)} inside messages: the device may end its "
+            "messages with a delimiter this receiver does not split on",
+        )
+    if capture.sophos.lines:
+        sophos_report(report, capture.sophos)
 
     problems = {
         name: listener[name] for name in ("no_pri", "rfc5424_invalid") if listener.get(name)
@@ -206,6 +209,44 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
         else:
             report.add("Device clock", OK, f"{skew:+.1f} s from this machine")
     report.fact("slowest batch handling (ms)", stats["subscription"]["callback_ms_max"])
+
+
+def sophos_report(report: Report, sophos: SfosStats) -> None:
+    """What the Sophos Firewall lines showed, for the SFOS parser."""
+    report.fact("Sophos Firewall lines", sophos.lines)
+    report.fact("Sophos formats", dict(sophos.formats))
+    report.fact("Sophos log types / components", dict(sophos.kinds.most_common(15)))
+    report.fact("Sophos fields per line (most)", sophos.max_fields)
+    report.fact("Sophos line length (bytes, most)", sophos.max_bytes)
+    if sophos.aggregated:
+        report.fact(
+            "Sophos aggregated lines",
+            f"{sophos.aggregated} with log_occurrence > 1, up to {sophos.max_occurrence}",
+        )
+    shapes: dict[str, object] = {}
+    if sophos.duplicate_keys:
+        shapes["repeated keys"] = dict(sophos.duplicate_keys.most_common(10))
+    if sophos.escaped_quotes:
+        shapes["values with backslash escapes"] = sophos.escaped_quotes
+    if sophos.bare_with_spaces:
+        shapes["unquoted values with spaces"] = dict(sophos.bare_with_spaces.most_common(10))
+    if shapes:
+        report.add("Sophos line shape", WARN, f"{shapes}; the SFOS parser has to handle these")
+    else:
+        report.add(
+            "Sophos line shape", OK, "no repeated keys, escapes or unquoted values with spaces"
+        )
+    if sophos.several_records:
+        report.add(
+            "Sophos records per message",
+            WARN,
+            f"{sophos.several_records} messages hold more than one record: check the "
+            "firewall's syslog delimiter (19.5 MR4 and 20.0 MR1 made it configurable)",
+        )
+    if sophos.skews:
+        skew = statistics.median(sophos.skews)
+        state = WARN if abs(skew) > MAX_SKEW else OK
+        report.add("Sophos clock (timestamp field)", state, f"{skew:+.1f} s from this machine")
 
 
 async def receive(

@@ -64,7 +64,7 @@ async def test_verify_reports_and_writes_an_anonymised_capture(
         "Listening": OK,
         "Flows from the device": OK,
         "Exports": OK,
-        "Sequence numbers": OK,
+        "Sequence numbers": SKIPPED,
         "Losses on this machine": OK,
         "Exporter clock": OK,
     }
@@ -87,11 +87,14 @@ async def test_verify_reports_and_writes_an_anonymised_capture(
 
 
 async def test_missing_flows_are_reported(udp_port: int, tmp_path: Path) -> None:
-    exports = [netflow_v5(sequence, [443, 53]) for sequence in (0, 2, 6, 8)]
-    report, _ = await _receive_while_sending(udp_port, tmp_path, *exports)
+    # Nine exports of two flows teach the library that flows are numbered.
+    sequences = [*range(0, 18, 2), 20, 22]
+    exports = [netflow_v5(sequence, [443, 53]) for sequence in sequences]
+    report, _ = await _receive_while_sending(udp_port, tmp_path, *exports, exports=11)
     result = next(r for r in report.results if r.name == "Sequence numbers")
-    assert result.status == WARN
-    assert result.detail.startswith("2 flows (20.0%) went missing")
+    assert result.status == WARN, result.detail
+    assert result.detail.startswith("2 flows (8.3%) went missing")
+    assert report.facts["numbering"] == {"127.0.0.1 domain 0": "flows"}
 
 
 async def test_verify_without_flows_names_the_likely_cause(udp_port: int, tmp_path: Path) -> None:
@@ -182,6 +185,8 @@ def _stats(**listener: int | None) -> dict[str, Any]:
             "flows",
             "flows_missing",
             "flows_recovered",
+            "exports_missing",
+            "exports_recovered",
             "out_of_order",
             "exporter_restarts",
             "ring_overflow",
@@ -194,11 +199,14 @@ def _stats(**listener: int | None) -> dict[str, Any]:
     return {"listener": counters, "subscription": {"callback_ms_max": 0.1}}
 
 
-def _assessed(flows: list[asnf.FlowRecord], **listener: int | None) -> Report:
+def _assessed(
+    flows: list[asnf.FlowRecord], numbering: dict[str, str] | None = None, **listener: int | None
+) -> Report:
     capture = verify_netflow.Capture(exports=0)
     capture(asnf.FlowBatch(tuple(flows)))
     report = _report()
-    verify_netflow.assess(report, capture, _stats(flows=len(flows), **listener), 10.0)
+    stats = {**_stats(flows=len(flows), **listener), "numbering": numbering or {"x": "flows"}}
+    verify_netflow.assess(report, capture, stats, 10.0)
     return report
 
 
@@ -207,13 +215,23 @@ def _one(report: Report, name: str) -> tuple[str, str]:
     return result.status, result.detail
 
 
-def test_an_exporter_that_numbers_datagrams_is_named() -> None:
+def test_lost_exports_of_an_exporter_that_numbers_exports_are_reported() -> None:
     now = time.time()
-    flows = [_flow(now + i, start=now + i - 2, end=now + i - 1) for i in range(6) for _ in (0, 1)]
-    report = _assessed(flows, out_of_order=4, exporter_restarts=2)
+    flows = [_flow(now, start=now - 2, end=now - 1)]
+    report = _assessed(flows, {"192.0.2.1 domain 0": "exports"}, exports_missing=3)
     status, detail = _one(report, "Sequence numbers")
     assert status == WARN
-    assert "number its datagrams, not its flows" in detail
+    assert detail.startswith("3 exports (their flows cannot be counted) went missing")
+    assert "numbered by 192.0.2.1 domain 0: exports" in detail
+    assert report.facts["numbering"] == {"192.0.2.1 domain 0": "exports"}
+
+
+def test_before_the_numbering_is_learned_no_gap_is_judged() -> None:
+    now = time.time()
+    report = _assessed([_flow(now, start=now - 2, end=now - 1)], {"x": "not learned yet"})
+    status, detail = _one(report, "Sequence numbers")
+    assert status == SKIPPED
+    assert "listen longer" in detail
 
 
 def test_problems_and_clocks() -> None:

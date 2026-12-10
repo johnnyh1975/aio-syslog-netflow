@@ -101,6 +101,44 @@ def test_the_least_severe_level_is_valid() -> None:
     asnf.Subscription("test", ["192.0.2.1"], _noop, max_severity=7).validate()
 
 
+@pytest.mark.parametrize(
+    "name", ["cp1252", "latin-1", "ISO-8859-15", "utf-8", "koi8-r", "gbk", "shift_jis", "big5"]
+)
+def test_ascii_compatible_codecs_are_valid(name: str) -> None:
+    asnf.Subscription("test", ["192.0.2.1"], _noop, legacy_encoding=name).validate()
+
+
+@pytest.mark.parametrize(
+    ("name", "message"),
+    [
+        (1252, "1252 is not the name of a codec"),
+        ("klingon", "'klingon' is not a known codec"),
+        ("utf-16", "'utf-16' is not an ASCII-compatible text codec"),
+        ("utf-7", "'utf-7' is not an ASCII-compatible text codec"),
+        ("cp037", "'cp037' is not an ASCII-compatible text codec"),
+        ("hex", "'hex' is not an ASCII-compatible text codec"),
+        ("rot13", "'rot13' is not an ASCII-compatible text codec"),
+        # Raise with errors="replace", so a message would be lost.
+        ("idna", "'idna' is not an ASCII-compatible text codec"),
+        ("undefined", "'undefined' is not an ASCII-compatible text codec"),
+        # Turn the sender's backslashes into control characters or surrogates.
+        ("unicode_escape", "'unicode_escape' is not an ASCII-compatible text codec"),
+        ("raw_unicode_escape", "'raw_unicode_escape' is not an ASCII-compatible text codec"),
+        # Stateful: escape sequences switch the meaning of what follows.
+        ("iso2022_jp", "'iso2022_jp' is not an ASCII-compatible text codec"),
+        ("hz", "'hz' is not an ASCII-compatible text codec"),
+        ("punycode", "'punycode' is not an ASCII-compatible text codec"),
+        # Bytes-to-bytes codecs whose errors are not ValueError.
+        ("bz2_codec", "'bz2_codec' is not an ASCII-compatible text codec"),
+        ("zlib_codec", "'zlib_codec' is not an ASCII-compatible text codec"),
+    ],
+)
+def test_other_codecs_are_refused(name: object, message: str) -> None:
+    with pytest.raises(asnf.ConfigError) as caught:
+        asnf.Subscription("test", ["192.0.2.1"], _noop, legacy_encoding=name).validate()  # type: ignore[arg-type]
+    assert (caught.value.field, caught.value.message) == ("legacy_encoding", message)
+
+
 def test_raw_text_is_not_kept_by_default() -> None:
     assert asnf.Subscription("test", ["192.0.2.1"], _noop).keep_raw is False
 

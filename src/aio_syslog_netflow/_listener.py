@@ -40,6 +40,7 @@ import asyncio
 import inspect
 import logging
 import socket
+import ssl
 import time
 from collections import deque
 from collections.abc import Callable, Mapping
@@ -56,14 +57,21 @@ from ._config import ListenerSpec, Payload, Subscription
 from ._kernel import read_drops, socket_inode
 from ._localtime import LOCAL_TIME
 from ._netflow.decoder import NetflowDecoder, Refusal
+from ._netflow.sequence import Numbering
 from ._syslog.framing import MAX_MESSAGE, TcpFramer, strip_datagram
 from ._syslog.message import SyslogMessage, decode_syslog
+from ._tls import HANDSHAKE_TIMEOUT, file_stamps, load_context
 from ._transport import Transport
+from .errors import ConfigError
 
 _LOGGER = logging.getLogger("aio_syslog_netflow")
 
 #: Bytes the ring may hold per listener.
 RING_BYTES = 4 << 20
+#: Datagrams read straight from the socket after each one asyncio hands
+#: over, while more are waiting. Reading is cheap (no decoding), so this
+#: holds the loop well under a millisecond.
+READ_BURST = 64
 #: TCP connections in total and per sender.
 MAX_CONNECTIONS = 32
 MAX_CONNECTIONS_PER_SOURCE = 4
@@ -106,8 +114,9 @@ LOSS_COUNTERS = (
 #: Messages lost that no current subscription was waiting for: their
 #: subscription had left, or the listener closed. Listener statistics only.
 UNATTRIBUTED_LOSSES = ("unrouted", "discarded_on_close")
-#: The same for a NetFlow listener. Flows an exporter's sequence numbers
-#: say are missing are per exporter, in :attr:`FlowBatch.missing`.
+#: The same for a NetFlow listener. What an exporter's sequence numbers
+#: say is missing is per exporter, in :attr:`FlowBatch.missing` (flows)
+#: and :attr:`FlowBatch.missing_exports` (exports).
 NETFLOW_LOSS_COUNTERS = (
     "oversize",
     "malformed",
@@ -134,11 +143,15 @@ _COUNTERS = (
     "paused_reading",
     "no_pri",
     "rfc5424_invalid",
+    "not_utf8",
     "unrouted",
     "portions",
     "portions_budget_exhausted",
     "socket_errors",
     "internal_errors",
+    "tls_handshake_failures",
+    "tls_reloads",
+    "tls_reload_failures",
 )
 
 _NETFLOW_COUNTERS = (
@@ -154,9 +167,13 @@ _NETFLOW_COUNTERS = (
     "flows",
     "flows_missing",
     "flows_recovered",
+    "exports_missing",
+    "exports_recovered",
     "flows_discarded_on_close",
     "out_of_order",
     "exporter_restarts",
+    "trailing_bytes",
+    "exporter_clock_off",
     "unrouted",
     "portions",
     "portions_budget_exhausted",
@@ -203,8 +220,9 @@ class _Member:
     # Syslog messages or flow records, by the listener's payload.
     pending: list[Any] = field(default_factory=list)
     pending_bytes: int = 0
-    # NetFlow: flows missing per exporter since the last batch.
+    # NetFlow: flows, and exports, missing per exporter since the last batch.
     missing: dict[str, int] = field(default_factory=dict)
+    missing_exports: dict[str, int] = field(default_factory=dict)
     last_delivery: float = float("-inf")
     losses_seen: dict[str, int] = field(default_factory=dict)
     delivered: int = 0
@@ -267,6 +285,12 @@ class Listener:
         self._delivery_timer: asyncio.TimerHandle | None = None
         self._delivery_at = 0.0
         self._maintenance_task: asyncio.Task[None] | None = None
+        # TLS ports: the context new connections get, and what its files
+        # looked like when it was made.
+        self.tls_context: ssl.SSLContext | None = None
+        self._tls_stamps: tuple[tuple[int, int, int] | None, ...] = ()
+        self._tls_task: asyncio.Task[bool] | None = None
+        self._handshakes: set[asyncio.Task[None]] = set()
         self._high_water = ring_bytes // 2
         self._low_water = ring_bytes // 4
 
@@ -291,11 +315,17 @@ class Listener:
                 raise
             # Closes the transport itself if cancelled while connecting.
             transport, protocol = await self._loop.create_datagram_endpoint(
-                lambda: _UdpProtocol(self), sock=sock
+                lambda: _UdpProtocol(self, sock), sock=sock
             )
             self._udp = transport
             self._udp_protocol = protocol
         else:
+            if self.spec.tls is not None:
+                # Before binding: a certificate that cannot be loaded is a
+                # ConfigError and leaves the port alone.
+                settings = self.spec.tls
+                self._tls_stamps = await self._loop.run_in_executor(None, file_stamps, settings)
+                self.tls_context = await self._loop.run_in_executor(None, load_context, settings)
             sock = bind_socket(socket.SOCK_STREAM, self.spec.port, self.spec.bind)
             try:
                 # Without start_serving this does not suspend, so the server
@@ -331,6 +361,8 @@ class Listener:
             self._maintenance.cancel()
         if self._maintenance_task is not None:
             self._maintenance_task.cancel()
+        if self._tls_task is not None:
+            self._tls_task.cancel()
         if self._delivery_timer is not None:
             self._delivery_timer.cancel()
         if self._udp is not None:
@@ -559,10 +591,15 @@ class Listener:
         flows = export.records
         counters = self._counters
         counters["flows"] += len(flows)
-        counters["flows_missing"] += export.missing
-        counters["flows_recovered"] += export.recovered
+        # An exporter numbers flows or exports; the two are never added.
+        by_exports = export.numbering is Numbering.EXPORTS
+        unit = "exports" if by_exports else "flows"
+        counters[f"{unit}_missing"] += export.missing
+        counters[f"{unit}_recovered"] += export.recovered
         counters["out_of_order"] += export.out_of_order
         counters["exporter_restarts"] += export.restarted
+        counters["trailing_bytes"] += bool(export.trailing_bytes)
+        counters["exporter_clock_off"] += export.clock_off
         for member in self._targets(item):
             if export.version not in member.versions:
                 member.filtered += len(flows)
@@ -570,18 +607,20 @@ class Listener:
             member.pending.extend(flows)
             member.pending_bytes += len(flows) * FLOW_RECORD_BYTES
             if export.missing:
-                member.missing[exporter] = member.missing.get(exporter, 0) + export.missing
-        return len(flows)
+                missing = member.missing_exports if by_exports else member.missing
+                missing[exporter] = missing.get(exporter, 0) + export.missing
+        # An export of no flows still cost a decode and a sequence check.
+        return max(1, len(flows))
 
     def _route(self, item: _Pending) -> None:
         targets = self._targets(item)
         if not targets:
             return
-        decoded: dict[tuple[int, bool], SyslogMessage] = {}
+        decoded: dict[tuple[int, bool, str | None], SyslogMessage] = {}
         counted = False
         for member in targets:
             subscription = member.subscription
-            key = (id(member.zone), subscription.keep_raw)
+            key = (id(member.zone), subscription.keep_raw, subscription.legacy_encoding)
             message = decoded.get(key)
             if message is None:
                 message, problems = decode_syslog(
@@ -591,6 +630,7 @@ class Listener:
                     received_at=item.received_at,
                     zone=member.zone,
                     keep_raw=subscription.keep_raw,
+                    legacy_encoding=subscription.legacy_encoding,
                 )
                 decoded[key] = message
                 if not counted:
@@ -607,7 +647,12 @@ class Listener:
         now = self._clock()
         due_next: float | None = None
         for member in list(self._members):
-            if not member.pending or not member.active:
+            # Missing flows alone are news too: an export of no flows can
+            # reveal a gap.
+            if (
+                not (member.pending or member.missing or member.missing_exports)
+                or not member.active
+            ):
                 continue
             due = member.last_delivery + DELIVERY_INTERVAL
             if not (
@@ -625,9 +670,12 @@ class Listener:
             batch: Batch | FlowBatch
             if self._netflow:
                 batch = FlowBatch(
-                    messages, self._losses_since(member), MappingProxyType(member.missing)
+                    messages,
+                    self._losses_since(member),
+                    MappingProxyType(member.missing),
+                    MappingProxyType(member.missing_exports),
                 )
-                member.missing = {}
+                member.missing, member.missing_exports = {}, {}
             else:
                 batch = Batch(messages, self._losses_since(member))
             on_batch = cast(Callable[[Batch | FlowBatch], object], member.subscription.on_batch)
@@ -750,7 +798,58 @@ class Listener:
             self._maintenance_task is None or self._maintenance_task.done()
         ):
             self._maintenance_task = self._loop.create_task(self.update_kernel_drops())
+        if self.spec.tls is not None and (self._tls_task is None or self._tls_task.done()):
+            self._tls_task = self._loop.create_task(self.reload_tls())
         self._schedule_maintenance()
+
+    async def reload_tls(self) -> bool:
+        """Load the certificate again if its files changed; ``True`` if it was.
+
+        New connections get the new context; open ones keep theirs. A
+        renewal that cannot be loaded (a half-written file, a key that no
+        longer fits) is counted and logged, and the old context stays.
+        """
+        settings = self.spec.tls
+        if settings is None:
+            return False
+        stamps = await self._loop.run_in_executor(None, file_stamps, settings)
+        if stamps == self._tls_stamps:
+            return False
+        try:
+            context = await self._loop.run_in_executor(None, load_context, settings)
+        except ConfigError as error:
+            self._counters["tls_reload_failures"] += 1
+            if self._throttle.allow("tls_reload_failures"):
+                _LOGGER.warning(
+                    "Syslog on TLS port %s keeps its certificate: the changed one cannot be "
+                    "loaded (%s)",
+                    self.spec.port,
+                    error,
+                )
+            return False
+        if self._closed:
+            return False
+        # Taken only once loaded, so a failed attempt is tried again at the
+        # next maintenance, when the renewal may be complete.
+        self._tls_stamps = stamps
+        self.tls_context = context
+        self._counters["tls_reloads"] += 1
+        _LOGGER.info("Syslog on TLS port %s loaded its renewed certificate", self.spec.port)
+        return True
+
+    def handshake_started(self, task: asyncio.Task[None]) -> None:
+        self._handshakes.add(task)
+        task.add_done_callback(self._handshakes.discard)
+
+    def handshake_failed(self, source: IPAddress, error: BaseException) -> None:
+        self._counters["tls_handshake_failures"] += 1
+        if self._throttle.allow("tls_handshake_failures"):
+            reason = (
+                "timed out" if isinstance(error, TimeoutError | ConnectionAbortedError) else error
+            )
+            _LOGGER.warning(
+                "TLS handshake with %s on port %s failed: %s", source, self.spec.port, reason
+            )
 
     def close_idle_connections(self, now: float | None = None) -> int:
         """Close TCP connections idle for longer than the timeout."""
@@ -784,6 +883,7 @@ class Listener:
         if self._decoder is not None:
             stats["exporters"] = len(self._decoder.tracker)
             stats["exporters_evicted"] = self._decoder.tracker.evicted
+            stats["exporters_learning"] = self._decoder.tracker.learning
         return stats
 
     def member_stats(self, member: _Member) -> dict[str, Any]:
@@ -800,10 +900,18 @@ class Listener:
 
 
 class _UdpProtocol(asyncio.DatagramProtocol):
-    __slots__ = ("_listener", "lost")
+    """Takes the datagram asyncio read, then reads on while more are waiting.
 
-    def __init__(self, listener: Listener) -> None:
+    asyncio reads one datagram per loop turn. Under load the socket buffer
+    fills faster than that, so each wake-up also drains up to
+    ``READ_BURST`` further datagrams straight from the non-blocking socket.
+    """
+
+    __slots__ = ("_listener", "_sock", "lost")
+
+    def __init__(self, listener: Listener, sock: socket.socket) -> None:
         self._listener = listener
+        self._sock = sock
         self.lost: asyncio.Future[None] = listener._loop.create_future()
 
     def connection_lost(self, exc: Exception | None) -> None:
@@ -811,6 +919,22 @@ class _UdpProtocol(asyncio.DatagramProtocol):
             self.lost.set_result(None)
 
     def datagram_received(self, data: bytes, addr: tuple[Any, ...]) -> None:
+        self._take(data, addr)
+        recvfrom = self._sock.recvfrom
+        size = self._listener.max_datagram + 1
+        for _ in range(READ_BURST):
+            try:
+                data, addr = recvfrom(size)
+            except (BlockingIOError, InterruptedError):
+                return
+            except OSError:
+                # As asyncio does: an ICMP error from an earlier send
+                # surfaces here; the next read goes on.
+                self._listener.count("socket_errors")
+                return
+            self._take(data, addr)
+
+    def _take(self, data: bytes, addr: tuple[Any, ...]) -> None:
         listener = self._listener
         listener.count("rx_datagrams")
         listener.count("rx_bytes", len(data))
@@ -828,11 +952,20 @@ class _UdpProtocol(asyncio.DatagramProtocol):
 
 
 class _TcpConnection(asyncio.Protocol):
-    """One TCP connection; frames its stream and feeds the listener."""
+    """One TCP or TLS connection; frames its stream and feeds the listener.
+
+    On a TLS port the sender is checked against the allowlist and the
+    connection limits first, and only then does the handshake start:
+    a sender no subscription wants costs no TLS work.
+    """
 
     def __init__(self, listener: Listener) -> None:
         self._listener = listener
+        self._kind = listener.spec.transport
         self._transport: asyncio.Transport | None = None
+        # While the TLS handshake runs, the transport underneath belongs to
+        # asyncio's TLS layer: pausing it would stall the handshake.
+        self._handshaking = False
         self._framer = TcpFramer()
         self._backlog: deque[bytes] = deque()
         self.source: IPAddress | None = None
@@ -863,6 +996,50 @@ class _TcpConnection(asyncio.Protocol):
                     sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, KEEPALIVE_IDLE)
             except OSError:  # pragma: no cover - a socket that refuses keeps working
                 pass
+        context = self._listener.tls_context
+        if context is not None:
+            # Nothing is read in clear; start_tls takes the stream over.
+            transport.pause_reading()
+            self._handshaking = True
+            task = self._listener._loop.create_task(self._handshake(transport, context, source))
+            self._listener.handshake_started(task)
+
+    async def _handshake(
+        self, transport: asyncio.Transport, context: ssl.SSLContext, source: IPAddress
+    ) -> None:
+        listener = self._listener
+        try:
+            upgraded = await listener._loop.start_tls(
+                transport,
+                self,
+                context,
+                server_side=True,
+                ssl_handshake_timeout=HANDSHAKE_TIMEOUT,
+            )
+        except asyncio.CancelledError:
+            self._handshaking = False
+            transport.abort()
+            listener.connection_closed(self)
+            raise
+        except Exception as error:  # noqa: BLE001 -- any failure ends this connection only
+            # asyncio does not report the end of a connection whose
+            # handshake failed to this protocol in every case (a timeout
+            # does not), so the slot is given back here.
+            self._handshaking = False
+            transport.abort()
+            if not listener.closed:
+                listener.handshake_failed(source, error)
+            listener.connection_closed(self)
+            return
+        self._handshaking = False
+        if upgraded is None:  # pragma: no cover - only for a protocol that wants no TLS
+            transport.abort()
+            listener.connection_closed(self)
+            return
+        self._transport = upgraded
+        if not self._reading:
+            # The listener paused reading while the handshake ran.
+            upgraded.pause_reading()
 
     def data_received(self, data: bytes) -> None:
         listener = self._listener
@@ -889,7 +1066,7 @@ class _TcpConnection(asyncio.Protocol):
         """Move held messages into the ring; ``True`` once none are left."""
         source = self.source
         while self._backlog and source is not None:
-            if not self._listener.offer(self._backlog[0], source, Transport.TCP):
+            if not self._listener.offer(self._backlog[0], source, self._kind):
                 return False
             self._backlog.popleft()
         return True
@@ -935,12 +1112,14 @@ class _TcpConnection(asyncio.Protocol):
     def pause(self) -> None:
         if self._reading and self._transport is not None and not self._transport.is_closing():
             self._reading = False
-            self._transport.pause_reading()
+            if not self._handshaking:
+                self._transport.pause_reading()
 
     def resume(self) -> None:
         if not self._reading and self._transport is not None and not self._transport.is_closing():
             self._reading = True
-            self._transport.resume_reading()
+            if not self._handshaking:
+                self._transport.resume_reading()
 
     def close(self) -> None:
         if self._transport is not None:

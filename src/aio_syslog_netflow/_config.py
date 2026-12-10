@@ -13,7 +13,9 @@ a config flow can check user input before anything is bound.
 
 from __future__ import annotations
 
+import codecs
 import inspect
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import tzinfo
@@ -23,6 +25,7 @@ from typing import TYPE_CHECKING
 
 from ._allowlist import Allowlist
 from ._netflow.decoder import SUPPORTED_VERSIONS
+from ._tls import TlsSettings
 from ._transport import Transport
 from .errors import ConfigError
 
@@ -48,13 +51,15 @@ class ListenerSpec:
     """How a port is bound. Equal specs share one listener.
 
     ``bind`` is the local address; ``None`` binds every address, IPv6 and
-    IPv4 alike where the host has IPv6.
+    IPv4 alike where the host has IPv6. ``tls`` is required for
+    :attr:`Transport.TLS` and refused for the others.
     """
 
     transport: Transport
     port: int
     payload: Payload = Payload.SYSLOG
     bind: str | None = None
+    tls: TlsSettings | None = None
 
     def __post_init__(self) -> None:
         # Config entries store strings: "udp" is taken for Transport.UDP.
@@ -75,11 +80,19 @@ class ListenerSpec:
     def validate(self) -> None:
         """Raise :class:`ConfigError` naming the first invalid field."""
         if not isinstance(self.transport, Transport):
-            raise ConfigError("transport", f"{self.transport!r} is not one of udp, tcp")
+            raise ConfigError("transport", f"{self.transport!r} is not one of udp, tcp, tls")
         if not isinstance(self.payload, Payload):
             raise ConfigError("payload", f"{self.payload!r} is not one of syslog, netflow")
         if self.payload is Payload.NETFLOW and self.transport is not Transport.UDP:
             raise ConfigError("transport", "NetFlow is received over UDP only")
+        if self.transport is Transport.TLS:
+            if not isinstance(self.tls, TlsSettings):
+                raise ConfigError("tls", "a TLS port needs TlsSettings (certificate and key)")
+            self.tls.validate()
+        elif self.tls is not None:
+            raise ConfigError(
+                "tls", f"TLS settings are for TLS ports, not {self.transport.upper()}"
+            )
         if isinstance(self.port, bool) or not isinstance(self.port, int):
             raise ConfigError("port", f"{self.port!r} is not a port number")
         if not 1 <= self.port <= 65535:
@@ -117,6 +130,43 @@ class NetFlowFilter:
                 raise ConfigError("netflow", f"NetFlow version {version!r} is not supported")
 
 
+#: What a legacy codec must read as itself: every ASCII byte alone, and
+#: the escapes that stateful or escaping codecs (unicode_escape, ISO-2022,
+#: HZ, UTF-7) would turn into something else.
+_ASCII_PROBES = (
+    *(bytes([byte]) for byte in range(128)),
+    b"\\x41\\u0041\\N{BEL}\\n",
+    b"\x1b$B\x1b(B\x1b$)C",
+    b"~{~}+-+AGE-",
+)
+_SURROGATE = re.compile("[\ud800-\udfff]")
+#: What a legacy codec must decode with U+FFFD and without raising.
+_NON_ASCII_PROBE = bytes(range(128, 256)) + b"\xff\xfe\x80"
+
+
+def _check_encoding(name: object) -> None:
+    """Raise :class:`ConfigError` unless ``name`` is a codec that reads
+    ASCII as ASCII, never raises with ``errors="replace"`` and never
+    produces lone surrogates: decoding must keep decode_syslog's promise
+    never to raise for bad input, and its result must be storable text."""
+    if not isinstance(name, str):
+        raise ConfigError("legacy_encoding", f"{name!r} is not the name of a codec")
+    try:
+        codec = codecs.lookup(name)
+    except LookupError:
+        raise ConfigError("legacy_encoding", f"{name!r} is not a known codec") from None
+    try:
+        compatible = (
+            codec._is_text_encoding  # bytes-to-bytes codecs (hex, zlib) are not
+            and all(codec.decode(probe)[0] == probe.decode("ascii") for probe in _ASCII_PROBES)
+            and not _SURROGATE.search(codec.decode(_NON_ASCII_PROBE, "replace")[0])
+        )
+    except Exception:  # noqa: BLE001 -- any failure means unusable, whatever the codec raised
+        compatible = False
+    if not compatible:
+        raise ConfigError("legacy_encoding", f"{name!r} is not an ASCII-compatible text codec")
+
+
 #: What a NetFlow subscription gets without a filter of its own.
 DEFAULT_NETFLOW = NetFlowFilter()
 
@@ -139,6 +189,13 @@ class Subscription:
 
     ``keep_raw`` keeps the text after PRI, cut to 1 KiB, in each message.
 
+    ``legacy_encoding`` is the character set of senders that do not send
+    UTF-8, such as older devices writing ``cp1252`` or ``latin-1``.
+    Messages that are valid UTF-8 are always read as UTF-8; only the
+    others are decoded in this codec. ``None`` replaces their invalid
+    bytes with U+FFFD. The codec must be ASCII-compatible, since the
+    syslog header is ASCII.
+
     The options above are for syslog. A subscription to a NetFlow port
     leaves them as they are and may pass ``netflow``, a
     :class:`NetFlowFilter`; its callback then receives a
@@ -153,6 +210,7 @@ class Subscription:
     include_no_pri: bool = True
     timezone: tzinfo | None = None
     keep_raw: bool = False
+    legacy_encoding: str | None = None
     netflow: NetFlowFilter | None = None
 
     def __init__(
@@ -165,6 +223,7 @@ class Subscription:
         include_no_pri: bool = True,
         timezone: tzinfo | None = None,
         keep_raw: bool = False,
+        legacy_encoding: str | None = None,
         netflow: NetFlowFilter | None = None,
     ) -> None:
         if isinstance(sources, str | bytes):
@@ -176,6 +235,7 @@ class Subscription:
         object.__setattr__(self, "include_no_pri", include_no_pri)
         object.__setattr__(self, "timezone", timezone)
         object.__setattr__(self, "keep_raw", keep_raw)
+        object.__setattr__(self, "legacy_encoding", legacy_encoding)
         object.__setattr__(self, "netflow", netflow)
 
     def validate(self) -> Allowlist:
@@ -203,6 +263,8 @@ class Subscription:
             raise ConfigError("max_severity", f"{self.max_severity!r} is not between 0 and 7")
         if self.timezone is not None and not isinstance(self.timezone, tzinfo):
             raise ConfigError("timezone", f"{self.timezone!r} is not a tzinfo")
+        if self.legacy_encoding is not None:
+            _check_encoding(self.legacy_encoding)
         if self.netflow is not None:
             if not isinstance(self.netflow, NetFlowFilter):
                 raise ConfigError("netflow", f"{self.netflow!r} is not a NetFlowFilter")
@@ -224,6 +286,7 @@ class Subscription:
             ("include_no_pri", True),
             ("timezone", None),
             ("keep_raw", False),
+            ("legacy_encoding", None),
         ):
             if getattr(self, name) != default:
                 raise ConfigError(name, "applies to syslog ports only")

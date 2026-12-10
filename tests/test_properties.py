@@ -271,9 +271,13 @@ def test_rfc3164_never_raises(
 
 # --- TCP framing -------------------------------------------------------------
 
+# A line-framed message ends at a line feed or a NUL, so holds neither.
 _LINE = st.binary(min_size=1, max_size=120).filter(
     lambda m: (
-        b"\n" not in m and m[:1] not in b"\r\n\x000123456789" and not m.endswith((b"\r", b"\x00"))
+        b"\n" not in m
+        and b"\x00" not in m
+        and m[:1] not in b"\r0123456789"
+        and not m.endswith(b"\r")
     )
 )
 

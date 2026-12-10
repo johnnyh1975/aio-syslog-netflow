@@ -40,13 +40,17 @@ _TIMESTAMP = re.compile(
 )
 
 
+# SD-NAME (RFC 5424 section 6.3): 1 to 32 of PRINTUSASCII except
+# '=', SP, ']' and '"'. A longer name fails at its 33rd character.
+_SD_NAME = rf"[!#-<>-\\^-~]{{1,{MAX_SD_NAME}}}"
+_SD_NAME_RUN = re.compile(_SD_NAME)
+_SD_ID = re.compile(r"\[(" + _SD_NAME + r")(?=[ \]])")
+_PARAM_START = re.compile(" (" + _SD_NAME + ')="')
+
+
 def _printable(token: str) -> bool:
     """PRINTUSASCII: %d33-126."""
     return token.isascii() and token.isprintable() and " " not in token
-
-
-def _sd_name_ok(name: str) -> bool:
-    return 0 < len(name) <= MAX_SD_NAME and _printable(name) and not any(c in name for c in '=]"')
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,14 +90,6 @@ class _Scanner:
             raise ParseError(f"{what} is empty or not printable ASCII")
         return None if value == NILVALUE else value
 
-    def until(self, stops: str, limit: int) -> str:
-        start = self.pos
-        while self.pos < len(self.text) and self.text[self.pos] not in stops:
-            self.pos += 1
-            if self.pos - start > limit:
-                raise ParseError("structured data name too long")
-        return self.text[start : self.pos]
-
 
 def _timestamp(value: str | None) -> datetime | None:
     if value is None:
@@ -110,59 +106,112 @@ def _timestamp(value: str | None) -> datetime | None:
     return parsed
 
 
-def _param_value(scanner: _Scanner) -> str:
-    scanner.expect('"')
-    text = scanner.text
+def _param_value(text: str, start: int) -> tuple[str, int]:
+    """The value starting after its opening quote, and where it ends."""
+    end = text.find('"', start)
+    if end == -1:
+        raise ParseError("unterminated parameter value")
+    value = text[start:end]
+    if "\\" not in value:
+        # Most values have no backslash, and then the first quote ends them.
+        return value, end + 1
+    return _escaped_value(text, start, end)
+
+
+def _escaped_value(text: str, start: int, quote: int) -> tuple[str, int]:
+    """A value with backslashes: ``\\"``, ``\\\\`` and ``\\]`` lose theirs, others stay.
+
+    ``quote`` is the next ``"``. It is searched again only once passed,
+    and each search starts after the last, so this stays linear.
+    """
     parts: list[str] = []
-    start = scanner.pos
+    pos = start
     while True:
-        if scanner.pos >= len(text):
-            raise ParseError("unterminated parameter value")
-        char = text[scanner.pos]
-        if char == '"':
-            parts.append(text[start : scanner.pos])
-            scanner.pos += 1
-            return "".join(parts)
-        if char == "\\" and scanner.pos + 1 < len(text) and text[scanner.pos + 1] in '"\\]':
-            parts.append(text[start : scanner.pos])
-            start = scanner.pos + 1
-            scanner.pos += 2
+        if quote < pos:
+            quote = text.find('"', pos)
+            if quote == -1:
+                raise ParseError("unterminated parameter value")
+        backslash = text.find("\\", pos, quote)
+        if backslash == -1:
+            parts.append(text[start:quote])
+            return "".join(parts), quote + 1
+        if text[backslash + 1] in '"\\]':
+            parts.append(text[start:backslash])
+            start = backslash + 1
+            pos = backslash + 2
         else:
-            scanner.pos += 1
+            pos = backslash + 1
 
 
 def _structured_data(scanner: _Scanner) -> dict[str, dict[str, list[str]]]:
-    if scanner.peek() == NILVALUE:
-        scanner.pos += 1
+    text = scanner.text
+    pos = scanner.pos
+    if text.startswith(NILVALUE, pos):
+        scanner.pos = pos + 1
         return {}
     elements: dict[str, dict[str, list[str]]] = {}
     params = 0
-    while scanner.peek() == "[":
-        scanner.pos += 1
+    while text.startswith("[", pos):
         if len(elements) >= MAX_SD_ELEMENTS:
             raise ParseError(f"more than {MAX_SD_ELEMENTS} structured data elements")
-        sd_id = scanner.until(" ]", MAX_SD_NAME)
-        if not _sd_name_ok(sd_id):
-            raise ParseError("invalid SD-ID")
+        match = _SD_ID.match(text, pos)
+        if match is None:
+            raise _sd_id_error(text, pos + 1)
+        sd_id = match.group(1)
         if sd_id in elements:
             raise ParseError(f"SD-ID {sd_id!r} appears twice")
+        pos = match.end()
         element: dict[str, list[str]] = {}
-        while scanner.peek() == " ":
-            scanner.pos += 1
-            name = scanner.until("=", MAX_SD_NAME)
-            if not _sd_name_ok(name):
-                raise ParseError("invalid PARAM-NAME")
-            scanner.expect("=")
+        while (match := _PARAM_START.match(text, pos)) is not None:
             params += 1
             if params > MAX_SD_PARAMS:
                 raise ParseError(f"more than {MAX_SD_PARAMS} structured data parameters")
+            value, pos = _param_value(text, match.end())
             # RFC 5424 6.3.3: a PARAM-NAME may repeat within an element.
-            element.setdefault(name, []).append(_param_value(scanner))
-        scanner.expect("]")
+            element.setdefault(match.group(1), []).append(value)
+        if not text.startswith("]", pos):
+            raise _element_error(text, pos)
+        pos += 1
         elements[sd_id] = element
     if not elements:
         raise ParseError("structured data is neither '-' nor '['")
+    scanner.pos = pos
     return elements
+
+
+def _name_run(text: str, start: int, stops: str) -> str:
+    """The name from ``start`` up to a stop, or ParseError if too long."""
+    end = start
+    while end < len(text) and text[end] not in stops:
+        end += 1
+        if end - start > MAX_SD_NAME:
+            raise ParseError("structured data name too long")
+    return text[start:end]
+
+
+def _sd_id_error(text: str, start: int) -> ParseError:
+    """Why no SD-ID matched at ``start``; only runs on failure."""
+    name = _name_run(text, start, " ]")
+    if _SD_NAME_RUN.fullmatch(name) is None:
+        return ParseError("invalid SD-ID")
+    return ParseError(f"expected ']' at offset {start + len(name)}")
+
+
+def _element_error(text: str, pos: int) -> ParseError:
+    """Why an element does not go on at ``pos``; only runs on failure.
+
+    The fast path matched what is valid; this reads the rest as the
+    grammar does, to name the first thing that is wrong.
+    """
+    if not text.startswith(" ", pos):
+        return ParseError(f"expected ']' at offset {pos}")
+    name = _name_run(text, pos + 1, "=")
+    end = pos + 1 + len(name)
+    if _SD_NAME_RUN.fullmatch(name) is None:
+        return ParseError("invalid PARAM-NAME")
+    if end == len(text):
+        return ParseError(f"expected '=' at offset {end}")
+    return ParseError(f"expected '\"' at offset {end + 1}")
 
 
 def parse_rfc5424(text: str) -> Envelope5424:

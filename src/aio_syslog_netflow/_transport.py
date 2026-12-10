@@ -10,3 +10,5 @@ class Transport(StrEnum):
 
     UDP = "udp"
     TCP = "tcp"
+    #: Syslog over TLS (RFC 5425): TCP with a TLS handshake first.
+    TLS = "tls"

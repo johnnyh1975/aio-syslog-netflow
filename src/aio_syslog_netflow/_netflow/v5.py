@@ -1,21 +1,27 @@
 """NetFlow version 5 exports (Cisco's fixed format).
 
-A datagram is a 24-byte header and 1 to 30 records of 48 bytes. Only
-IPv4. Anything that does not have exactly that shape is refused as a
-whole: half a datagram of flows would look like less traffic, which is
-worse than a counted loss.
+A datagram is a 24-byte header and up to 30 records of 48 bytes. Only
+IPv4. A datagram shorter than its header says is refused as a whole:
+half a datagram of flows would look like less traffic, which is worse
+than a counted loss. Bytes after the last record are padding some
+exporters add; they are ignored and counted (``trailing_bytes``). An
+export of no records is valid and carries only its sequence number.
+
+Flow stamps are anchored to the exporter's clock. An exporter whose
+clock is more than :data:`CLOCK_TOLERANCE` away from the moment the
+export arrived (no NTP, a clock still at 1970) has its exports anchored
+to the arrival time instead, so its flows are not dated decades away.
 """
 
 from __future__ import annotations
 
-import socket
 import struct
 from dataclasses import dataclass
-from types import MappingProxyType
+from socket import inet_ntoa
 
 from ..errors import ParseError
-from .clock import absolute_time
-from .record import FlowRecord
+from .clock import _HALF, _WRAP
+from .record import FlowRecord, make_record
 
 VERSION = 5
 HEADER = struct.Struct("!HHIIIIBBH")
@@ -24,6 +30,8 @@ MAX_RECORDS = 30
 #: The longest valid export, 1,464 bytes.
 MAX_LENGTH = HEADER.size + MAX_RECORDS * RECORD.size
 _NANOS = 1_000_000_000
+#: Seconds the exporter's clock may be off before arrival time replaces it.
+CLOCK_TOLERANCE = 86_400.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +45,7 @@ class V5Header:
     engine_type: int
     engine_id: int
     sampling_rate: int | None
+    trailing_bytes: int = 0
 
     @property
     def observation_domain(self) -> int:
@@ -53,10 +62,10 @@ def parse_v5_header(data: bytes) -> V5Header:
     )
     if version != VERSION:
         raise ParseError(f"NetFlow version {version} is not version 5")
-    if not 1 <= count <= MAX_RECORDS:
-        raise ParseError(f"NetFlow v5 export claims {count} records; 1 to 30 are possible")
+    if count > MAX_RECORDS:
+        raise ParseError(f"NetFlow v5 export claims {count} records; at most 30 are possible")
     expected = HEADER.size + count * RECORD.size
-    if len(data) != expected:
+    if len(data) < expected:
         raise ParseError(f"NetFlow v5 export of {len(data)} bytes; {count} records take {expected}")
     # Some exporters leave the nanoseconds undefined; whole seconds are
     # still right.
@@ -71,7 +80,13 @@ def parse_v5_header(data: bytes) -> V5Header:
         engine_type=engine_type,
         engine_id=engine_id,
         sampling_rate=interval or None,
+        trailing_bytes=len(data) - expected,
     )
+
+
+def clock_is_off(header: V5Header, received_at: float) -> bool:
+    """Whether the exporter's clock is too far off to date flows by."""
+    return abs(header.export_time - received_at) > CLOCK_TOLERANCE
 
 
 def parse_v5(
@@ -80,60 +95,66 @@ def parse_v5(
     """The header and records of one version 5 export. Raises :class:`ParseError`."""
     header = parse_v5_header(data)
     domain = header.observation_domain
-    uptime, export_time = header.sys_uptime, header.export_time
+    uptime = header.sys_uptime
+    export_time = received_at if clock_is_off(header, received_at) else header.export_time
+    end = HEADER.size + header.count * RECORD.size
+    sampling_rate = header.sampling_rate
+    # Exports of one exporter repeat addresses; decode each only once.
+    addresses: dict[bytes, str] = {}
     records = []
-    for offset in range(HEADER.size, len(data), RECORD.size):
-        (
-            src,
-            dst,
-            next_hop,
-            input_if,
-            output_if,
-            packets,
-            octets,
-            first,
-            last,
-            src_port,
-            dst_port,
-            _pad1,
-            tcp_flags,
-            protocol,
-            tos,
-            src_as,
-            dst_as,
-            src_mask,
-            dst_mask,
-            _pad2,
-        ) = RECORD.unpack_from(data, offset)
+    for (
+        src,
+        dst,
+        next_hop,
+        input_if,
+        output_if,
+        packets,
+        octets,
+        first,
+        last,
+        src_port,
+        dst_port,
+        _pad1,
+        tcp_flags,
+        protocol,
+        tos,
+        src_as,
+        dst_as,
+        src_mask,
+        dst_mask,
+        _pad2,
+    ) in RECORD.iter_unpack(memoryview(data)[HEADER.size : end]):
+        src_text = addresses.get(src) or addresses.setdefault(src, inet_ntoa(src))
+        dst_text = addresses.get(dst) or addresses.setdefault(dst, inet_ntoa(dst))
+        hop_text = addresses.get(next_hop) or addresses.setdefault(next_hop, inet_ntoa(next_hop))
         records.append(
-            FlowRecord(
-                received_at=received_at,
-                exporter=exporter,
-                observation_domain=domain,
-                version=VERSION,
-                src=socket.inet_ntoa(src),
-                dst=socket.inet_ntoa(dst),
-                src_port=src_port,
-                dst_port=dst_port,
-                protocol=protocol,
-                packets=packets,
-                bytes=octets,
-                start=absolute_time(first, uptime, export_time),
-                end=absolute_time(last, uptime, export_time),
-                input_if=input_if,
-                output_if=output_if,
-                tcp_flags=tcp_flags,
-                tos=tos,
-                sampling_rate=header.sampling_rate,
-                extra=MappingProxyType(
-                    {
-                        "ipNextHopIPv4Address": socket.inet_ntoa(next_hop),
-                        "bgpSourceAsNumber": src_as,
-                        "bgpDestinationAsNumber": dst_as,
-                        "sourceIPv4PrefixLength": src_mask,
-                        "destinationIPv4PrefixLength": dst_mask,
-                    }
-                ),
+            make_record(
+                received_at,
+                exporter,
+                domain,
+                VERSION,
+                src_text,
+                dst_text,
+                src_port,
+                dst_port,
+                protocol,
+                packets,
+                octets,
+                # clock.absolute_time, inlined: this runs twice per flow.
+                export_time - ((uptime - first + _HALF) % _WRAP - _HALF) / 1000,
+                export_time - ((uptime - last + _HALF) % _WRAP - _HALF) / 1000,
+                input_if,
+                output_if,
+                tcp_flags,
+                tos,
+                sampling_rate,
+                {
+                    "ipNextHopIPv4Address": hop_text,
+                    "bgpSourceAsNumber": src_as,
+                    "bgpDestinationAsNumber": dst_as,
+                    "sourceIPv4PrefixLength": src_mask,
+                    "destinationIPv4PrefixLength": dst_mask,
+                },
             )
         )
     return header, records

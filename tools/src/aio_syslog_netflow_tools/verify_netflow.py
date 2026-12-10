@@ -40,9 +40,8 @@ MAX_SKEW = 120.0
 #: Flows are exported at the latest after the active timeout, which is
 #: 30 minutes on most devices; older stamps point at a clock behind.
 MAX_FLOW_AGE = 1800.0
-#: An exporter that seems to number datagrams instead of flows is only
-#: named after this many exports.
-MIN_EXPORTS_FOR_NUMBERING = 6
+
+NOT_LEARNED = "not learned yet"
 
 PROTOCOLS = {1: "ICMP", 6: "TCP", 17: "UDP", 47: "GRE", 50: "ESP", 58: "ICMPv6"}
 
@@ -189,7 +188,7 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
     else:
         report.add("Exports", OK, "every export decoded")
 
-    _numbering(report, listener, exports)
+    _numbering(report, stats)
 
     lost = {
         name: listener[name]
@@ -211,39 +210,44 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
     report.fact("slowest batch handling (ms)", stats["subscription"]["callback_ms_max"])
 
 
-def _numbering(report: Report, listener: dict[str, Any], exports: int) -> None:
-    """What the sequence numbers say: lost flows, and whether the exporter
-    numbers flows as the format says or datagrams, as some do."""
-    behind = listener["out_of_order"] + listener["exporter_restarts"]
-    flows_per_export = listener["flows"] / max(exports, 1)
-    if (
-        exports >= MIN_EXPORTS_FOR_NUMBERING
-        and flows_per_export > 1
-        and behind >= exports / 2
-        and not listener["flows_missing"]
-    ):
+def _numbering(report: Report, stats: dict[str, Any]) -> None:
+    """What the sequence numbers say: lost flows or exports, and whether the
+    exporter numbers flows, as the format says, or its exports, as some do."""
+    listener = stats["listener"]
+    numbering: dict[str, str] = stats.get("numbering", {})
+    report.fact("numbering", numbering)
+    learned = {name: rule for name, rule in numbering.items() if rule != NOT_LEARNED}
+    detail = (
+        f"missing {listener['flows_missing']} flows and {listener['exports_missing']} exports, "
+        f"arrived late {listener['flows_recovered']} flows and "
+        f"{listener['exports_recovered']} exports, out of order {listener['out_of_order']}, "
+        f"restarts {listener['exporter_restarts']}"
+    )
+    if not learned:
         report.add(
             "Sequence numbers",
-            WARN,
-            f"{behind} of {exports} exports look late or restarted: the exporter seems to "
-            "number its datagrams, not its flows, so missing flows cannot be counted. "
-            "Please report this with a --dump capture",
+            SKIPPED,
+            "the library has not yet learned whether the exporter numbers its flows or its "
+            "exports, so no gap is counted; listen longer (about 10 exports are needed)",
         )
         return
-    net = listener["flows_missing"] - listener["flows_recovered"]
-    detail = (
-        f"missing {listener['flows_missing']}, arrived late {listener['flows_recovered']}, "
-        f"out of order {listener['out_of_order']}, restarts {listener['exporter_restarts']}"
-    )
-    if net > 0:
-        share = net / (net + listener["flows"])
+    rules = ", ".join(f"{name}: {rule}" for name, rule in sorted(learned.items()))
+    flows = listener["flows_missing"] - listener["flows_recovered"]
+    exports = listener["exports_missing"] - listener["exports_recovered"]
+    lost = []
+    if flows > 0:
+        lost.append(f"{flows} flows ({flows / (flows + listener['flows']):.1%})")
+    if exports > 0:
+        lost.append(f"{exports} exports (their flows cannot be counted)")
+    if lost:
         report.add(
             "Sequence numbers",
             WARN,
-            f"{net} flows ({share:.1%}) went missing between the device and this machine; {detail}",
+            f"{' and '.join(lost)} went missing between the device and this machine; "
+            f"numbered by {rules}; {detail}",
         )
     else:
-        report.add("Sequence numbers", OK, f"no flow went missing; {detail}")
+        report.add("Sequence numbers", OK, f"nothing went missing; numbered by {rules}; {detail}")
 
 
 def _clock(report: Report, capture: Capture) -> None:
@@ -276,6 +280,20 @@ def _clock(report: Report, capture: Capture) -> None:
         report.add("Exporter clock", OK, f"newest flows end {lag:.1f} s before they arrive")
 
 
+def learned_numbering(handle: asnf.SubscriptionHandle, capture: Capture) -> dict[str, str]:
+    """What each exporter's sequence numbers count, as the listener learned it.
+
+    The library keeps this inside its decoder; the tools are released in
+    step with the library and pinned to its exact version, so they may
+    read it there.
+    """
+    tracker = handle._listener._decoder.tracker  # type: ignore[union-attr]  # noqa: SLF001
+    return {
+        f"{exporter} domain {domain}": str(tracker.numbering(exporter, domain) or NOT_LEARNED)
+        for exporter, domain in capture.exporters
+    }
+
+
 async def receive(
     report: Report,
     spec: asnf.ListenerSpec,
@@ -304,10 +322,11 @@ async def receive(
     started = time.monotonic()
     try:
         await listen(duration, lambda: capture.flows, "flows", started, report)
+        numbering = learned_numbering(handle, capture)
     finally:
         await handle.close()
     seconds = max(time.monotonic() - started, 1e-3)
-    assess(report, capture, handle.stats(), seconds)
+    assess(report, capture, {**handle.stats(), "numbering": numbering}, seconds)
     if dump is not None and capture.kept:
         written = write_dump(dump, capture.kept)
         report.fact("capture", f"{written} anonymised exports in {dump}")

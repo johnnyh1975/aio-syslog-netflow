@@ -4,12 +4,12 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 An async Python library that receives **Syslog** (RFC 5424 and RFC 3164,
-over UDP and TCP) and **NetFlow** (v5, v9 and IPFIX), made to be shared
+over UDP, TCP and TLS) and **NetFlow** (v5, v9 and IPFIX), made to be shared
 by several consumers in one process, such as several Home Assistant
 integrations.
 
-> **Status: in development.** Nothing is released yet. Syslog over UDP
-> and TCP and NetFlow v5 work; device parsers and NetFlow v9/IPFIX follow.
+> **Status: in development.** Nothing is released yet. Syslog over UDP,
+> TCP and TLS and NetFlow v5 work; device parsers and NetFlow v9/IPFIX follow.
 
 ## Why another receiver
 
@@ -65,6 +65,14 @@ port and receives only its own senders. Different settings for a port
 already in use raise `ListenerConflictError`; a port held by another
 process raises `PortInUseError`.
 
+Text is read as UTF-8. Older devices that send another character set
+are read correctly with `legacy_encoding`, for example
+`Subscription(..., legacy_encoding="cp1252")`: messages that are valid
+UTF-8 stay UTF-8, only the others are decoded in that codec. Without it,
+their invalid bytes become U+FFFD. Either way, messages that are not
+valid UTF-8 are counted as `not_utf8`. The codec
+must be ASCII-compatible, since the syslog header is ASCII.
+
 Batches reach a subscription at most ten times a second, earlier when
 1,000 messages or 1 MiB are waiting. The callback must be a plain
 function: it runs in the event loop and is never awaited, so a coroutine
@@ -78,6 +86,10 @@ reading instead), `internal_errors` and, on Linux, `kernel_drops` read
 from `/proc/net/udp`. Losses that concern no current subscription
 (`unrouted`, `discarded_on_close`) appear only in the statistics.
 
+Every limit (ring, connections, batch size, tracked exporters) is
+listed with what happens when it is reached in
+[docs/limits.md](docs/limits.md).
+
 `handle.stats()` returns two groups: `listener` (counters of the shared
 port) and `subscription` (`delivered`, `filtered`, `pending`, `batches`,
 `callback_errors`, `discarded_on_close`, and how long the callback took).
@@ -85,6 +97,46 @@ port) and `subscription` (`delivered`, `filtered`, `pending`, `batches`,
 `close(flush=False)`, or a close that is cancelled, counts it as
 `discarded_on_close` instead. Close every handle before the event loop
 ends: an open one keeps its port bound until the process exits.
+
+### Syslog over TLS
+
+A TLS port (RFC 5425, usually 6514) is a TCP port with a certificate:
+
+```python
+handle = await hub.subscribe(
+    asnf.ListenerSpec(
+        asnf.Transport.TLS,
+        6514,
+        tls=asnf.TlsSettings(
+            certfile="/ssl/fullchain.pem",
+            keyfile="/ssl/privkey.pem",
+            client_ca="/ssl/sender-ca.pem",  # optional: mutual TLS
+        ),
+    ),
+    asnf.Subscription("my_integration", ["192.0.2.1"], on_batch),
+)
+```
+
+Senders are checked against the subscriptions before the handshake, so a
+sender nobody wants costs no TLS work. With `client_ca`, a sender must
+present a certificate issued by one of those CAs. TLS 1.2 is the oldest
+version accepted (`min_version=asnf.TlsVersion.TLS_1_3` raises it). A
+certificate or key that cannot be loaded, or a key with a password,
+raises `ConfigError` naming the field before the port is bound. A
+renewed certificate (for example from Let's Encrypt) is loaded within
+30 seconds without rebinding; connections already open keep theirs, and
+a renewal that cannot be loaded keeps the old one (`tls_reload_failures`).
+Failed handshakes are counted as `tls_handshake_failures`. Framing is as
+for TCP: octet counting or a line feed, and a NUL ends a message too,
+for Sophos firmware that sent one instead of a line feed.
+
+To try it, make a self-signed certificate:
+
+```bash
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+  -keyout privkey.pem -out fullchain.pem -days 825 \
+  -subj "/CN=syslog.example.org" -addext "subjectAltName=DNS:syslog.example.org"
+```
 
 ### NetFlow
 
@@ -111,17 +163,27 @@ handle = await hub.subscribe(
 
 A NetFlow datagram is accepted whole or refused whole and counted
 (`malformed`, `unsupported_version`, in `batch.losses` with
-`ring_overflow`, `kernel_drops` and `internal_errors`). Exporters number
-their flows; a gap becomes `batch.missing` for the subscriptions that
-accept that exporter, and `flows_missing` in the statistics. It is an
-estimate: an export that arrives late was counted missing first and is
-then counted in `flows_recovered`; `out_of_order` and
+`ring_overflow`, `kernel_drops` and `internal_errors`). A datagram
+shorter than its header says is refused; bytes after the last record
+are padding some exporters add and are ignored (`trailing_bytes` counts
+such datagrams), and an export of no records is valid. An exporter whose
+clock is more than a day away from the arrival time (no NTP) has its
+flows dated from the arrival time instead (`exporter_clock_off`). Exporters number
+their flows, as v5 specifies, or some their export datagrams instead; the
+listener learns which per exporter from the first exports whose numbers
+fit only one rule, learns again after a restart or when the other rule
+keeps fitting, and reports no gap before it knows (`exporters_learning` in the statistics). A gap
+becomes `batch.missing` (flows) or `batch.missing_exports` (datagrams,
+never converted into flows) for the subscriptions that accept that
+exporter, and `flows_missing` or `exports_missing` in the statistics. It
+is an estimate: an export that arrives late was counted missing first and is
+then counted in `flows_recovered` (`exports_recovered`); `out_of_order` and
 `exporter_restarts` (a large jump, or three exports in a row behind)
 count the rest. Up to 256 exporting processes are tracked per port, 16
 per sender address. The listener's counters count datagrams, except
-those named `flows…`; a subscription's `delivered`, `filtered` and
+those named `flows…` and `exports_…`; a subscription's `delivered`, `filtered` and
 `discarded_on_close` count flows. Syslog options (`max_severity`, `include_no_pri`,
-`timezone`, `keep_raw`) are refused on a NetFlow port, and a
+`timezone`, `keep_raw`, `legacy_encoding`) are refused on a NetFlow port, and a
 `NetFlowFilter` on a syslog port, with `ConfigError`.
 
 ## Test it on your machine and with your device
@@ -152,6 +214,12 @@ pytest tools/tests
 Tests use real sockets on the loopback interface. Addresses in tests and
 documentation come from the documentation ranges (192.0.2.0/24,
 198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32).
+
+`python scripts/bench.py run` prints the decoding speed per flow and per
+message. Every pull request that touches `src/` is measured against its
+base on the same runner (`scripts/bench.py ab`) and fails if a workload
+got more than 20 % slower. `python scripts/bench_listener.py` measures
+the whole UDP path; see [docs/performance.md](docs/performance.md).
 
 ## Licence
 

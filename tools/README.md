@@ -62,7 +62,22 @@ UDP and TCP, and NetFlow over UDP, and checks:
 - a burst of 20,000 datagrams: every one delivered or counted;
 - the UDP receive buffer the kernel grants, and whether kernel drops can be
   read (Linux);
-- port 514, and whether 5140 (syslog) and 2055 (NetFlow) are free.
+- port 514, and whether 5140 (syslog) and 2055 (NetFlow) are free;
+- which OpenSSL this Python uses, and whether it speaks TLS 1.3.
+
+To check the certificate for syslog over TLS before you configure it,
+give it to the command:
+
+```bash
+asnf-validate --tls-cert server.pem --tls-key server.key
+```
+
+It serves TLS with that certificate on the loopback interface and sends
+itself one message over it. A certificate or key that cannot be loaded
+(wrong format, a key that does not match, a key with a password) fails
+with the reason. With `--tls-client-ca ca.pem` (mutual TLS, as Sophos
+Firewall uses) it checks instead that a sender without a client
+certificate is refused.
 
 `--report validate.json` also writes the report as JSON, to attach to an issue.
 
@@ -104,9 +119,11 @@ whether every export decoded, whether flows went missing between the device
 and this machine (from the exports' sequence numbers), whether anything was
 lost here, and whether the device's clock agrees with this machine's.
 
-Some exporters number their datagrams instead of their flows. Missing flows
-cannot be counted for those; the report says so when it looks that way, and
-a capture of such a device is especially welcome.
+Some exporters number their exports instead of their flows. The library
+learns which rule each exporter follows from its first exports (about ten)
+and counts no gap before that; the report names the rule it learned. For an
+exporter that numbers exports, missing exports are counted, but not the
+flows they held. A capture of such a device is especially welcome.
 
 ```bash
 asnf-verify-netflow --source 192.0.2.1 --dump netflow.jsonl

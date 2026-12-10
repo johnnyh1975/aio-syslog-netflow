@@ -38,6 +38,49 @@ versions follow [Semantic Versioning](https://semver.org/).
   `FlowBatch` of `FlowRecord` through the same hub, admission, budget
   (one unit per flow) and loss accounting as syslog. `NetFlowFilter`
   chooses versions (5 for now); options of the other payload are refused.
+- What an exporter's sequence numbers count, flows or export datagrams,
+  is learned per exporting process instead of assumed, and no gap is
+  reported until it is known; losses from exporters that number
+  datagrams arrive as `FlowBatch.missing_exports` and `exports_missing`
+  (idea from netflume's `SequenceWatch`).
+- `Subscription(legacy_encoding=...)`: messages that are not valid
+  UTF-8 are decoded in that ASCII-compatible codec, e.g. `cp1252` for
+  older devices (idea from homeassistant-syslog-receiver). Messages that
+  are not valid UTF-8 are now counted as `not_utf8` and reported as
+  `Problem.NOT_UTF8` by `decode_syslog`, with or without a legacy codec.
+- UDP listeners read up to 64 further datagrams per wake-up instead of
+  one per event-loop turn, which doubles what a listener takes without
+  loss.
+- RFC 5424 structured data is parsed about twice as fast (precompiled
+  patterns instead of a loop per character); results and error messages
+  are unchanged.
+- NetFlow v5 decodes about twice as fast (records written without the
+  frozen dataclass's per-field `__setattr__`, addresses converted once per
+  export); records are unchanged.
+- `FlowRecord.extra` is a read-only view of a plain dict kept in the
+  record (`_extra`), one object less per flow for the garbage collector;
+  at 300,000 flows/s full collections stop and collector time drops by
+  about 85 %. Records can now be copied and
+  pickled.
+- Syslog over TLS (RFC 5425): `Transport.TLS` with `ListenerSpec(tls=TlsSettings(...))`.
+  The allowlist is checked before the handshake, mutual TLS is optional
+  (`client_ca`), TLS 1.2 is the minimum, the handshake times out after
+  10 s, and a renewed certificate is loaded without rebinding. New
+  counters `tls_handshake_failures`, `tls_reloads`, `tls_reload_failures`.
+- TCP: a NUL ends a line-framed message like a line feed, for Sophos
+  firmware that ended messages with NUL (19.5 MR-3, 20.0 GA; Sophos
+  NC-120503).
+- `scripts/bench_listener.py`: end-to-end UDP throughput of a listener at
+  fixed rates, with a baseline in `docs/performance.md`; payloads `tcp`
+  and `tls` measure RFC 5424 over one TCP or TLS connection.
+- `scripts/bench.py` and a Benchmark workflow: decoding speed of a pull
+  request against its base, back to back on one runner, failing above
+  20 % slower (idea from netflume).
+- NetFlow v5 tolerates what real exporters send (ideas from netflume):
+  padding after the last record is ignored and counted
+  (`trailing_bytes`), an export of no records is valid, and an exporter
+  clock more than a day off is replaced by the arrival time
+  (`exporter_clock_off`).
 - Tools as a separate distribution, `aio-syslog-netflow-tools`, as in
   roombapy-prime: `asnf-validate` checks the library on the machine
   without any device; `asnf-verify-syslog` reports what a device sends
@@ -45,9 +88,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   commands; the extra `[tools]` installs them. Both are released from
   one tag, and CI keeps their versions in step.
 - `asnf-verify-netflow`: what a device exports (exporters, flows, refused
-  exports, missing flows, sampling, clock), with an anonymised `--dump`; it
-  names exporters that number datagrams instead of flows. `asnf-validate`
+  exports, missing flows or exports, sampling, clock), with an anonymised
+  `--dump`; it names the numbering rule learned for each exporter. `asnf-validate`
   checks NetFlow v5 on loopback too.
+- `asnf-validate` reports the OpenSSL version and TLS 1.3 support, and
+  with `--tls-cert` (`--tls-key`, `--tls-client-ca`) serves TLS with that
+  certificate to itself: one message must arrive, or with a client CA a
+  sender without a client certificate must be refused.
 - Public types so far: `SyslogMessage`, `FlowRecord`, `FlowBatch`,
   `NetFlowFilter`, `Format`, `Transport`, the error
   classes including `ParseError`. The parsers live in private modules.

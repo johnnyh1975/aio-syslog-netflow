@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, fields
 from types import MappingProxyType
 from typing import Final
 
 _EMPTY: Final[Mapping[str, object]] = MappingProxyType({})
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, init=False)
 class FlowRecord:
     """A flow record, the same shape for every NetFlow version.
 
@@ -24,6 +24,7 @@ class FlowRecord:
     ``None`` means the exporter did not send the value, never zero.
     ``extra`` holds further fields under IANA IPFIX information element
     names, for example ``bgpSourceAsNumber``; its keys are part of the API.
+    It is read-only: a record may be shared by several subscriptions.
     """
 
     received_at: float
@@ -44,7 +45,190 @@ class FlowRecord:
     tcp_flags: int | None
     tos: int | None
     sampling_rate: int | None
-    extra: Mapping[str, object] = _EMPTY
+    # The extra fields live in a plain dict, shown read-only through
+    # ``extra``. A mapping proxy per flow was one more object for the
+    # garbage collector to count and walk; at hundreds of thousands of
+    # flows a second it multiplied the collections (docs/performance.md).
+    _extra: dict[str, object] = field(repr=False)
 
     # Comparable, but not hashable: the mapping inside is not.
     __hash__ = None  # type: ignore[assignment]
+
+    def __init__(  # noqa: PLR0913 -- one parameter per field, as the dataclass had
+        self,
+        received_at: float,
+        exporter: str,
+        observation_domain: int,
+        version: int,
+        src: str | None,
+        dst: str | None,
+        src_port: int | None,
+        dst_port: int | None,
+        protocol: int | None,
+        packets: int | None,
+        bytes: int | None,  # noqa: A002 -- the field's name
+        start: float | None,
+        end: float | None,
+        input_if: int | None,
+        output_if: int | None,
+        tcp_flags: int | None,
+        tos: int | None,
+        sampling_rate: int | None,
+        extra: Mapping[str, object] = _EMPTY,
+        *,
+        _extra: Mapping[str, object] | None = None,
+    ) -> None:
+        # ``_extra`` is how dataclasses.replace() hands the fields over.
+        _fill(
+            self,
+            received_at,
+            exporter,
+            observation_domain,
+            version,
+            src,
+            dst,
+            src_port,
+            dst_port,
+            protocol,
+            packets,
+            bytes,
+            start,
+            end,
+            input_if,
+            output_if,
+            tcp_flags,
+            tos,
+            sampling_rate,
+            dict(extra if _extra is None else _extra),
+        )
+
+    @property
+    def extra(self) -> Mapping[str, object]:
+        """Further fields by IPFIX information element name, read-only."""
+        return MappingProxyType(self._extra)
+
+    def __repr__(self) -> str:
+        shown = ", ".join(f"{name}={getattr(self, name)!r}" for name in _NAMES)
+        return f"FlowRecord({shown}, extra={self._extra!r})"
+
+
+# Fields are written straight into the slots, past the frozen
+# dataclass's object.__setattr__ (which costs as much as decoding the
+# record). The unpacking fails at import if a field is added or removed,
+# and a test checks the order.
+_NAMES: Final = tuple(field.name for field in fields(FlowRecord))[:-1]
+(
+    _set_received_at,
+    _set_exporter,
+    _set_observation_domain,
+    _set_version,
+    _set_src,
+    _set_dst,
+    _set_src_port,
+    _set_dst_port,
+    _set_protocol,
+    _set_packets,
+    _set_bytes,
+    _set_start,
+    _set_end,
+    _set_input_if,
+    _set_output_if,
+    _set_tcp_flags,
+    _set_tos,
+    _set_sampling_rate,
+    _set_extra,
+) = (getattr(FlowRecord, field.name).__set__ for field in fields(FlowRecord))
+_new = object.__new__
+
+
+def _fill(  # noqa: PLR0913 -- one parameter per field
+    record: FlowRecord,
+    received_at: float,
+    exporter: str,
+    observation_domain: int,
+    version: int,
+    src: str | None,
+    dst: str | None,
+    src_port: int | None,
+    dst_port: int | None,
+    protocol: int | None,
+    packets: int | None,
+    bytes: int | None,
+    start: float | None,
+    end: float | None,
+    input_if: int | None,
+    output_if: int | None,
+    tcp_flags: int | None,
+    tos: int | None,
+    sampling_rate: int | None,
+    extra: dict[str, object],
+) -> None:
+    _set_received_at(record, received_at)
+    _set_exporter(record, exporter)
+    _set_observation_domain(record, observation_domain)
+    _set_version(record, version)
+    _set_src(record, src)
+    _set_dst(record, dst)
+    _set_src_port(record, src_port)
+    _set_dst_port(record, dst_port)
+    _set_protocol(record, protocol)
+    _set_packets(record, packets)
+    _set_bytes(record, bytes)
+    _set_start(record, start)
+    _set_end(record, end)
+    _set_input_if(record, input_if)
+    _set_output_if(record, output_if)
+    _set_tcp_flags(record, tcp_flags)
+    _set_tos(record, tos)
+    _set_sampling_rate(record, sampling_rate)
+    _set_extra(record, extra)
+
+
+def make_record(  # noqa: PLR0913 -- one parameter per field
+    received_at: float,
+    exporter: str,
+    observation_domain: int,
+    version: int,
+    src: str | None,
+    dst: str | None,
+    src_port: int | None,
+    dst_port: int | None,
+    protocol: int | None,
+    packets: int | None,
+    bytes: int | None,
+    start: float | None,
+    end: float | None,
+    input_if: int | None,
+    output_if: int | None,
+    tcp_flags: int | None,
+    tos: int | None,
+    sampling_rate: int | None,
+    extra: dict[str, object],
+) -> FlowRecord:
+    """The same as ``FlowRecord(...)`` with positional arguments, without
+    the checks and copies: for decoders. ``extra`` becomes the record's
+    own; the caller must not keep it."""
+    record: FlowRecord = _new(FlowRecord)
+    _fill(
+        record,
+        received_at,
+        exporter,
+        observation_domain,
+        version,
+        src,
+        dst,
+        src_port,
+        dst_port,
+        protocol,
+        packets,
+        bytes,
+        start,
+        end,
+        input_if,
+        output_if,
+        tcp_flags,
+        tos,
+        sampling_rate,
+        extra,
+    )
+    return record

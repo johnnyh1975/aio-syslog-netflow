@@ -31,6 +31,14 @@ def get_hub() -> Hub:
     return hub
 
 
+def _key(spec: ListenerSpec) -> tuple[Transport, int]:
+    """The socket a spec binds: TLS is a TCP socket, so TLS and plain TCP
+    on one port are one key, and the second gets a conflict, not a bind
+    error."""
+    transport = Transport.TCP if spec.transport is Transport.TLS else spec.transport
+    return transport, spec.port
+
+
 class Hub:
     """Listeners of one event loop, keyed by transport and port.
 
@@ -74,7 +82,7 @@ class Hub:
         spec.validate()
         allowlist = subscription.validate()
         subscription.check_payload(spec.payload)
-        key = (spec.transport, spec.port)
+        key = _key(spec)
         async with self._locked(key):
             listener = self._listeners.get(key)
             if listener is not None and listener.spec != spec:
@@ -101,7 +109,7 @@ class Hub:
         await asyncio.shield(task)
 
     async def _close_if_unused(self, listener: Listener) -> None:
-        key = (listener.spec.transport, listener.spec.port)
+        key = _key(listener.spec)
         async with self._locked(key):
             if len(listener) == 0 and self._listeners.get(key) is listener:
                 del self._listeners[key]

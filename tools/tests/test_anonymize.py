@@ -173,6 +173,7 @@ def test_running_out_of_documentation_addresses_and_macs() -> None:
 # --- found by the review of 0.1.0 --------------------------------------------
 
 PUBLIC = ".".join(("84", "153", "22", "7"))
+PUBLIC_V6 = ":".join(("2a01", "4f8", "1", "2", "", "5"))
 
 
 @pytest.mark.parametrize(
@@ -202,7 +203,7 @@ PUBLIC = ".".join(("84", "153", "22", "7"))
         # JSON
         ('payload={"user":"gina","hostname":"GINA-PC"}', ("gina", "GINA-PC")),
         # Addresses in spellings the patterns missed
-        (f"addr:2a01:4f8:1:2::5 ip 0{PUBLIC} host_{PUBLIC}", ("2a01:4f8", "153.22.7")),
+        (f"addr:{PUBLIC_V6} ip 0{PUBLIC} host_{PUBLIC}", (PUBLIC_V6[:8], "153.22.7")),
         ("mac 0011.2233.4455 src_mac=001122334455", ("0011.2233", "001122334455")),
         # Sophos UTM header: the host follows date and time
         ('2026:12:10-10:00:00 utm-hq-muenchen httpproxy[1234]: id="0001"', ("utm-hq",)),

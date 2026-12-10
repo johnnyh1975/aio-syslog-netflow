@@ -55,6 +55,9 @@ UDP and TCP, and NetFlow over UDP, and checks:
 - TCP framing: line feed, octet counting, a last line without line feed;
 - NetFlow v5: flows decoded with plausible times, missing flows found from the
   sequence numbers, a broken export counted;
+- NetFlow v9 and IPFIX: data before its template counted, IPv4 and IPv6 flows
+  from one template, the sampling rate from an options record, and templates
+  kept across a restart of the port;
 - that two subscriptions share a port and each gets only its senders, and that
   an unknown sender is rejected before anything is decoded;
 - that other settings on a port in use are refused;
@@ -114,12 +117,14 @@ asnf-verify-netflow --source 192.0.2.1 --port 2055 --duration 300
 ```
 
 Point the device's NetFlow export at this machine and port first (on Sophos
-Firewall: version 5, the only one it exports). `--source` is the address the
-device exports from.
+Firewall: version 5, the only one it exports; other devices may send v9 or
+IPFIX, which are decoded too). `--source` is the address the device exports
+from.
 
 The report says how many exports and flows arrived and how fast, from which
-exporters, which protocols and destination ports, whether the device samples,
-whether every export decoded, whether flows went missing between the device
+exporters in which NetFlow versions, which protocols and destination ports,
+whether the device samples, whether every export decoded, for v9 and IPFIX
+whether its templates arrived and fit the library's bounds, whether flows went missing between the device
 and this machine (from the exports' sequence numbers), whether anything was
 lost here, and whether the device's clock agrees with this machine's.
 
@@ -135,9 +140,12 @@ asnf-verify-netflow --source 192.0.2.1 --dump netflow.jsonl
 
 writes up to `--exports` (default 100) exports as JSON lines: every flow with
 its ports, protocol, counters, interfaces and times (relative to the export's
-arrival). Every IPv4 address, the exporter's, the flows' and the next hop's, is
-replaced by one from the documentation ranges, the same address the same way
-throughout.
+arrival) and the further elements a v9 or IPFIX device sends. Every address,
+IPv4 and IPv6, the exporter's, the flows' and any other, is replaced by one
+from the documentation ranges, the same address the same way throughout; MAC
+addresses and names (interfaces, SSIDs, users) get stand-ins, and octet arrays
+(packet sections, certificates) and elements the library does not know keep
+only their length.
 
 ### Sharing a capture
 

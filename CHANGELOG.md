@@ -95,8 +95,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   one tag, and CI keeps their versions in step.
 - `asnf-verify-netflow`: what a device exports (exporters, flows, refused
   exports, missing flows or exports, sampling, clock), with an anonymised
-  `--dump`; it names the numbering rule learned for each exporter. `asnf-validate`
-  checks NetFlow v5 on loopback too.
+  `--dump`; it names the numbering rule learned for each exporter, and for v9
+  and IPFIX the NetFlow versions and how templates arrive. The dump replaces
+  IPv6 and MAC addresses, names and octet arrays too. `asnf-validate` checks
+  NetFlow v5, v9 and IPFIX (templates, both address families, a restart) on
+  loopback too. `scripts/bench_listener.py --payload ipfix`.
 - `asnf-validate` reports the OpenSSL version and TLS 1.3 support, and
   with `--tls-cert` (`--tls-key`, `--tls-client-ca`) serves TLS with that
   certificate to itself: one message must arrive, or with a client CA a

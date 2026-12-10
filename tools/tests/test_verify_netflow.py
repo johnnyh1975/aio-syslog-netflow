@@ -13,7 +13,14 @@ from typing import Any
 import pytest
 from aio_syslog_netflow_tools import verify_netflow
 from aio_syslog_netflow_tools._report import FAILED, OK, SKIPPED, WARN, Report
-from aio_syslog_netflow_tools.validate import netflow_v5
+from aio_syslog_netflow_tools.validate import (
+    FLOW_TEMPLATE,
+    data_set,
+    flow_record,
+    ipfix_message,
+    netflow_v5,
+    template_set,
+)
 
 import aio_syslog_netflow as asnf
 
@@ -152,13 +159,18 @@ async def test_verify_with_an_invalid_source_explains(udp_port: int) -> None:
 
 
 def _flow(
-    received_at: float, *, start: float | None, end: float | None, sampling: int | None = None
+    received_at: float,
+    *,
+    start: float | None,
+    end: float | None,
+    sampling: int | None = None,
+    version: int = 5,
 ) -> asnf.FlowRecord:
     return asnf.FlowRecord(
         received_at=received_at,
         exporter="192.0.2.1",
         observation_domain=0,
-        version=5,
+        version=version,
         src="192.0.2.10",
         dst="198.51.100.20",
         src_port=50_000,
@@ -192,6 +204,13 @@ def _stats(**listener: int | None) -> dict[str, Any]:
             "ring_overflow",
             "kernel_drops",
             "internal_errors",
+            "templates",
+            "templates_learned",
+            "templates_rejected",
+            "templates_evicted",
+            "templates_redefined",
+            "missing_template",
+            "option_records",
         ),
         0,
     )
@@ -291,3 +310,64 @@ def test_argument_errors_exit_before_listening(
         verify_netflow.main(argv)
     assert stop.value.code == 2
     assert "error:" in capsys.readouterr().err
+
+
+# --- NetFlow v9 and IPFIX ---------------------------------------------------
+
+HOME6 = ":".join(("2a02", "8070", "1", "", "20"))
+
+
+async def test_ipfix_is_reported_and_its_capture_anonymised(udp_port: int, tmp_path: Path) -> None:
+    fields = (*FLOW_TEMPLATE, (82, 8), (147, 6), (313, 4), (400, 2))
+    tail = b"eth0\0\0\0\0" + b"secret" + bytes.fromhex("45000054") + b"\x00\x07"
+    v4 = flow_record(HOME, "198.51.100.20", 443) + tail
+    v6 = flow_record(HOME6, "2001:db8::20", 53) + tail
+    exports = [
+        ipfix_message(data_set(256, v4)),
+        ipfix_message(template_set(256, fields), data_set(256, v4, v6), sequence=1),
+    ]
+    report, dump = await _receive_while_sending(udp_port, tmp_path, *exports)
+    assert _one(report, "Flows from the device")[0] == OK
+    status, detail = _one(report, "Templates")
+    assert status == OK
+    assert "1 known, 1 learned or changed, 1 data sets before their template" in detail
+    assert report.facts["versions"] == {"IPFIX": 2}
+    text = dump.read_text()
+    assert HOME not in text
+    assert HOME6 not in text
+    assert "secret" not in text
+    assert "eth0" not in text
+    (export,) = [json.loads(line) for line in text.splitlines()[1:]]
+    first, second = export["flows"]
+    assert (first["src"], second["src"]) == ("192.0.2.1", "2001:db8::1")
+    assert first["extra"] == {
+        "sourceMacAddress": "02:00:00:00:00:00",
+        "interfaceName": "interfaceName1",
+        "wlanSSID": "wlanSSID1",
+        "ipHeaderPacketSection": "[4 bytes]",
+        "ie400": 7,
+    }
+
+
+async def test_data_without_a_template_names_the_cause(udp_port: int, tmp_path: Path) -> None:
+    data = ipfix_message(data_set(256, flow_record("192.0.2.10", "198.51.100.20", 443)))
+    report, _ = await _receive_while_sending(udp_port, tmp_path, data)
+    status, detail = _one(report, "Flows from the device")
+    assert status == FAILED
+    assert "1 data sets arrived before their template" in detail
+
+
+def test_template_trouble_is_reported() -> None:
+    now = time.time()
+    flows = [_flow(now, start=now - 2, end=now - 1, version=9)]
+    rejected = _assessed(flows, templates_rejected=2, templates=1)
+    status, detail = _one(rejected, "Templates")
+    assert status == WARN
+    assert "{'templates_rejected': 2}" in detail
+    redefined = _assessed(flows, templates_redefined=1)
+    assert _one(redefined, "Templates")[0] == WARN
+    assert "changes the layout" in _one(redefined, "Templates")[1]
+    plain = _assessed([_flow(now, start=now - 2, end=now - 1)])
+    assert all(r.name != "Templates" for r in plain.results)
+    learned_only = _assessed([_flow(now, start=now - 2, end=now - 1)], templates_learned=1)
+    assert _one(learned_only, "Templates")[0] == OK

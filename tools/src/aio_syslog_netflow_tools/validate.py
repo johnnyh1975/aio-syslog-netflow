@@ -85,6 +85,72 @@ def netflow_v5(
     return _V5_HEADER.pack(version, len(ports), uptime, now, 0, sequence, 0, 0, 0) + records
 
 
+#: An IPFIX/v9 template for a flow of either address family, as dual-stack
+#: exporters send it: the family not used is zeros.
+FLOW_TEMPLATE = (
+    (8, 4), (27, 16), (12, 4), (28, 16), (7, 2), (11, 2), (4, 1), (2, 8), (1, 8),
+    (152, 8), (153, 8), (56, 6),
+)  # fmt: skip
+_FLOW = struct.Struct("!4s16s4s16sHHBQQQQ6s")
+
+
+def flow_record(src: str, dst: str, dst_port: int) -> bytes:
+    """A data record for :data:`FLOW_TEMPLATE`, ended half a second ago."""
+    v6 = ":" in src
+    family = socket.AF_INET6 if v6 else socket.AF_INET
+    source, target = socket.inet_pton(family, src), socket.inet_pton(family, dst)
+    now_ms = int(time.time() * 1000)
+    return _FLOW.pack(
+        bytes(4) if v6 else source,
+        source if v6 else bytes(16),
+        bytes(4) if v6 else target,
+        target if v6 else bytes(16),
+        50_000,
+        dst_port,
+        6,
+        10,
+        1500,
+        now_ms - 2_000,
+        now_ms - 500,
+        bytes.fromhex("020000000001"),
+    )
+
+
+def template_set(
+    template_id: int, fields: tuple[tuple[int, int], ...], *, v9: bool = False
+) -> bytes:
+    specs = b"".join(struct.pack("!HH", element, length) for element, length in fields)
+    body = struct.pack("!HH", template_id, len(fields)) + specs
+    return struct.pack("!HH", 0 if v9 else 2, 4 + len(body)) + body
+
+
+def data_set(template_id: int, *records: bytes) -> bytes:
+    body = b"".join(records)
+    return struct.pack("!HH", template_id, 4 + len(body)) + body
+
+
+def ipfix_message(*sets: bytes, sequence: int = 0) -> bytes:
+    body = b"".join(sets)
+    return struct.pack("!HHIII", 10, 16 + len(body), int(time.time()), sequence, 0) + body
+
+
+def v9_export(*sets: bytes, sequence: int = 0) -> bytes:
+    header = struct.pack("!HHIIII", 9, len(sets), 60_000, int(time.time()), sequence, 0)
+    return header + b"".join(sets)
+
+
+def v9_sampling(template_id: int, rate: int) -> bytes:
+    """A v9 options template (scope: the system) with its sampling interval,
+    and the record that gives it."""
+    specs = struct.pack("!HHHH", 1, 4, 34, 4)
+    options = struct.pack("!HHH", template_id, 4, 4) + specs
+    return (
+        struct.pack("!HH", 1, 4 + len(options))
+        + options
+        + data_set(template_id, bytes(4) + rate.to_bytes(4))
+    )
+
+
 class Collector:
     """A callback that keeps what it gets."""
 
@@ -248,6 +314,75 @@ async def check_netflow(report: Report) -> None:
             FAILED,
             f"ports {ports}, missing {got.missing}, malformed {listener['malformed']}, "
             f"times plausible {clock_ok}",
+        )
+
+
+async def check_netflow_templates(report: Report) -> None:
+    name = "NetFlow v9 and IPFIX: templates, both address families, restart"
+    port = free_port(socket.SOCK_DGRAM)
+    spec = asnf.ListenerSpec(asnf.Transport.UDP, port, asnf.Payload.NETFLOW, bind="127.0.0.1")
+    every = asnf.NetFlowFilter([5, 9, 10])
+    got = FlowCollector()
+    handle = await asnf.get_hub().subscribe(
+        spec, asnf.Subscription(OWNER, ("127.0.0.1",), got, netflow=every)
+    )
+    try:
+        # Data before its template is counted, not decoded; then an IPFIX
+        # template with an IPv4 and an IPv6 flow, and a v9 export whose
+        # options record gives the sampling rate.
+        _send_udp(
+            port,
+            ipfix_message(data_set(256, flow_record("192.0.2.10", "198.51.100.20", 443))),
+            ipfix_message(
+                template_set(256, FLOW_TEMPLATE),
+                data_set(
+                    256,
+                    flow_record("192.0.2.10", "198.51.100.20", 443),
+                    flow_record("2001:db8::10", "2001:db8::20", 53),
+                ),
+            ),
+            v9_export(
+                v9_sampling(300, 10),
+                template_set(257, FLOW_TEMPLATE, v9=True),
+                data_set(257, flow_record("192.0.2.10", "198.51.100.20", 123)),
+            ),
+        )
+        await until(lambda: len(got.flows) >= 3, 3)
+        state = handle.export_templates()
+    finally:
+        await handle.close()
+    listener = handle.stats()["listener"]
+    seen = [(f.version, f.src, f.dst_port, f.sampling_rate) for f in got.flows]
+    expected = [
+        (10, "192.0.2.10", 443, None),
+        (10, "2001:db8::10", 53, None),
+        (9, "192.0.2.10", 123, 10),
+    ]
+    again = FlowCollector()
+    handle = await asnf.get_hub().subscribe(
+        spec, asnf.Subscription(OWNER, ("127.0.0.1",), again, netflow=every)
+    )
+    try:
+        loaded = handle.import_templates(state)
+        _send_udp(
+            port, ipfix_message(data_set(256, flow_record("192.0.2.10", "198.51.100.20", 443)))
+        )
+        await until(lambda: len(again.flows) >= 1, 3)
+    finally:
+        await handle.close()
+    if seen == expected and listener["missing_template"] == 1 and loaded == 3 and again.flows:
+        report.add(
+            name,
+            OK,
+            "3 flows decoded (IPv4, IPv6, v9 with its sampling rate), data before its "
+            "template counted, 3 templates kept across a restart",
+        )
+    else:
+        report.add(
+            name,
+            FAILED,
+            f"flows {seen}, data before template {listener['missing_template']}, "
+            f"templates loaded {loaded}, flows after the restart {len(again.flows)}",
         )
 
 
@@ -534,6 +669,7 @@ CHECKS: tuple[Callable[[Report], Awaitable[None]], ...] = (
     check_udp,
     check_tcp,
     check_netflow,
+    check_netflow_templates,
     check_sharing,
     check_conflict,
     check_ipv6,

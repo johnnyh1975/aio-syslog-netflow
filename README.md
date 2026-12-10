@@ -9,7 +9,7 @@ by several consumers in one process, such as several Home Assistant
 integrations.
 
 > **Status: in development.** Nothing is released yet. Syslog over UDP
-> and TCP works; device parsers and NetFlow follow.
+> and TCP and NetFlow v5 work; device parsers and NetFlow v9/IPFIX follow.
 
 ## Why another receiver
 
@@ -85,6 +85,39 @@ port) and `subscription` (`delivered`, `filtered`, `pending`, `batches`,
 `close(flush=False)`, or a close that is cancelled, counts it as
 `discarded_on_close` instead. Close every handle before the event loop
 ends: an open one keeps its port bound until the process exits.
+
+### NetFlow
+
+A NetFlow port is a UDP port with `payload=asnf.Payload.NETFLOW`. Its
+subscriptions receive a `FlowBatch` of `FlowRecord`s, one shape for every
+NetFlow version: addresses, ports, protocol, packets, bytes, start and
+end as seconds since the epoch, interfaces, TCP flags, ToS, sampling
+rate, and further fields in `extra` under IANA IPFIX names. Version 5
+is decoded today (Sophos Firewall exports only v5); v9 and IPFIX follow.
+
+```python
+def on_flows(batch: asnf.FlowBatch) -> None:
+    for flow in batch.flows:
+        ...
+    if batch.missing:
+        ...  # e.g. {"192.0.2.1": 30}: flows that exporter sent that never arrived
+
+
+handle = await hub.subscribe(
+    asnf.ListenerSpec(asnf.Transport.UDP, 2055, asnf.Payload.NETFLOW),
+    asnf.Subscription("my_integration", ["192.0.2.1"], on_flows),
+)
+```
+
+A NetFlow datagram is accepted whole or refused whole and counted
+(`malformed`, `unsupported_version`, in `batch.losses` with
+`ring_overflow`, `kernel_drops` and `internal_errors`). Exporters number
+their flows; a gap becomes `batch.missing` for the subscriptions that
+accept that exporter, and `flows_missing`, `out_of_order` and
+`exporter_restarts` in the statistics. Up to 256 exporting processes are
+tracked per port. Syslog options (`max_severity`, `include_no_pri`,
+`timezone`, `keep_raw`) are refused on a NetFlow port, and a
+`NetFlowFilter` on a syslog port, with `ConfigError`.
 
 ## Development
 

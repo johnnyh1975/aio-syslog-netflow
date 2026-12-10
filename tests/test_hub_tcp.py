@@ -10,7 +10,7 @@ import pytest
 
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow import _listener
-from aio_syslog_netflow._listener import SyslogListener
+from aio_syslog_netflow._listener import Listener
 
 from .test_hub_udp import Collector, flat, until
 
@@ -140,7 +140,7 @@ async def test_back_pressure_pauses_reading_and_loses_nothing(tcp_port: int) -> 
     got = Collector()
     hub = asnf.get_hub()
     handle = await hub.subscribe(tcp(tcp_port), sub(got))
-    listener: SyslogListener = handle._listener
+    listener: Listener = handle._listener
     # Shrink the running listener's ring to make the pause certain.
     listener._ring.max_bytes = 8 * 1024
     listener._high_water = 4 * 1024
@@ -165,7 +165,7 @@ async def test_idle_connections_are_closed(tcp_port: int) -> None:
     try:
         reader, writer = await connect(tcp_port)
         await until(lambda: handle.stats()["listener"]["connections_open"] == 1)
-        listener: SyslogListener = handle._listener
+        listener: Listener = handle._listener
         assert listener.close_idle_connections() == 0
         later = listener._clock() + _listener.IDLE_TIMEOUT + 1
         assert listener.close_idle_connections(now=later) == 1
@@ -219,7 +219,7 @@ async def test_udp_and_tcp_on_the_same_port_number_are_separate(
 async def test_reading_pauses_at_the_high_water_mark(tcp_port: int) -> None:
     got = Collector()
     handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
-    listener: SyslogListener = handle._listener
+    listener: Listener = handle._listener
     listener._high_water = 1
     listener._low_water = 0
     try:
@@ -251,7 +251,7 @@ async def test_connections_that_do_not_close_in_time_are_aborted(
 async def test_handle_properties_and_maintenance(tcp_port: int) -> None:
     subscription = sub(Collector())
     handle = await asnf.get_hub().subscribe(tcp(tcp_port), subscription)
-    listener: SyslogListener = handle._listener
+    listener: Listener = handle._listener
     try:
         assert handle.subscription is subscription
         assert handle.spec == tcp(tcp_port)
@@ -267,7 +267,7 @@ async def test_handle_properties_and_maintenance(tcp_port: int) -> None:
     assert listener.port == tcp_port
 
 
-def _is_closed(listener: SyslogListener) -> bool:
+def _is_closed(listener: Listener) -> bool:
     return listener.closed
 
 
@@ -297,7 +297,7 @@ async def test_a_connection_opened_while_paused_reads_nothing_until_resumed(
 ) -> None:
     got = Collector()
     handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
-    listener: SyslogListener = handle._listener
+    listener: Listener = handle._listener
     try:
         listener.pause_tcp()
         _, writer = await connect(tcp_port)
@@ -316,7 +316,7 @@ async def test_a_connection_opened_while_paused_reads_nothing_until_resumed(
 async def test_close_with_flush_delivers_held_tcp_messages(tcp_port: int) -> None:
     got = Collector()
     handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
-    listener: SyslogListener = handle._listener
+    listener: Listener = handle._listener
     listener._ring.max_bytes = 4096
     listener._high_water = 2048
     listener._low_water = 1024

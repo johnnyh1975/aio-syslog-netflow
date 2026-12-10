@@ -1,0 +1,354 @@
+"""NetFlow through the hub, on real sockets on the loopback interface."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import UTC
+from typing import Any
+
+import pytest
+
+import aio_syslog_netflow as asnf
+from aio_syslog_netflow._budget import WorkBudget
+from aio_syslog_netflow._listener import Listener
+from aio_syslog_netflow._netflow.decoder import NetflowDecoder
+
+from .conftest import send_udp
+from .netflow import v5_export, v5_record
+from .test_hub_udp import Collector, until
+
+
+class Flows:
+    """A NetFlow callback that keeps what it gets."""
+
+    def __init__(self) -> None:
+        self.batches: list[asnf.FlowBatch] = []
+
+    def __call__(self, batch: asnf.FlowBatch) -> None:
+        self.batches.append(batch)
+
+    @property
+    def flows(self) -> list[asnf.FlowRecord]:
+        return [f for b in self.batches for f in b.flows]
+
+    def missing(self) -> dict[str, int]:
+        total: dict[str, int] = {}
+        for batch in self.batches:
+            for exporter, count in batch.missing.items():
+                total[exporter] = total.get(exporter, 0) + count
+        return total
+
+    def losses(self) -> dict[str, int]:
+        total: dict[str, int] = {}
+        for batch in self.batches:
+            for name, count in batch.losses.items():
+                total[name] = total.get(name, 0) + count
+        return total
+
+
+def netflow(port: int) -> asnf.ListenerSpec:
+    return asnf.ListenerSpec(asnf.Transport.UDP, port, asnf.Payload.NETFLOW)
+
+
+def sub(
+    collector: Flows,
+    sources: tuple[str, ...] = ("127.0.0.1",),
+    owner: str = "test",
+    **options: Any,
+) -> asnf.Subscription:
+    return asnf.Subscription(owner, sources, collector, **options)
+
+
+def stats(handle: asnf.SubscriptionHandle) -> dict[str, Any]:
+    return handle.stats()["listener"]
+
+
+async def test_an_export_arrives_as_flow_records(udp_port: int) -> None:
+    got = Flows()
+    handle = await asnf.get_hub().subscribe(netflow(udp_port), sub(got))
+    try:
+        send_udp(udp_port, v5_export([v5_record(dst_port=443), v5_record(dst_port=53)]))
+        await until(lambda: len(got.flows) == 2)
+        assert [f.dst_port for f in got.flows] == [443, 53]
+        assert {(f.exporter, f.version) for f in got.flows} == {("127.0.0.1", 5)}
+        assert isinstance(got.batches[0], asnf.FlowBatch)
+        assert (len(got.batches[0]), dict(got.batches[0].missing)) == (2, {})
+        counters = stats(handle)
+        assert (counters["flows"], counters["rx_datagrams"], counters["exporters"]) == (2, 1, 1)
+        assert handle.stats()["subscription"]["delivered"] == 2
+    finally:
+        await handle.close()
+
+
+async def test_missing_flows_are_reported_per_exporter(udp_port: int) -> None:
+    first, second = Flows(), Flows()
+    hub = asnf.get_hub()
+    one = await hub.subscribe(netflow(udp_port), sub(first, ("127.0.0.1",), "one"))
+    two = await hub.subscribe(netflow(udp_port), sub(second, ("127.0.0.2",), "two"))
+    try:
+        records = [v5_record()] * 10
+        send_udp(udp_port, v5_export(records, sequence=0), v5_export(records, sequence=30))
+        send_udp(udp_port, v5_export(records, sequence=7), source="127.0.0.2")
+        await until(lambda: len(first.flows) == 20 and len(second.flows) == 10)
+        assert first.missing() == {"127.0.0.1": 20}
+        assert second.missing() == {}
+        assert stats(one)["flows_missing"] == 20
+    finally:
+        await one.close()
+        await two.close()
+
+
+async def test_bad_datagrams_are_losses_for_every_subscription(udp_port: int) -> None:
+    got = Flows()
+    handle = await asnf.get_hub().subscribe(netflow(udp_port), sub(got))
+    try:
+        send_udp(udp_port, b"", v5_export()[:-1], b"\x00\x09" + bytes(30), v5_export())
+        await until(lambda: len(got.flows) == 1)
+        await until(lambda: got.losses() == {"malformed": 2, "unsupported_version": 1})
+        counters = stats(handle)
+        assert (counters["malformed"], counters["unsupported_version"]) == (2, 1)
+    finally:
+        await handle.close()
+
+
+async def test_reordered_and_restarted_exporters_are_counted(udp_port: int) -> None:
+    got = Flows()
+    handle = await asnf.get_hub().subscribe(netflow(udp_port), sub(got))
+    try:
+        records = [v5_record()] * 10
+        for sequence in (0, 20, 10, 0):
+            send_udp(udp_port, v5_export(records, sequence=sequence))
+        await until(lambda: len(got.flows) == 40)
+        counters = stats(handle)
+        # 10 to 19 first count as missing, then arrive late; 0 again is a
+        # duplicate, within the reorder window as well.
+        assert (counters["flows_missing"], counters["out_of_order"]) == (10, 2)
+        assert counters["exporter_restarts"] == 0
+        send_udp(udp_port, v5_export(records, sequence=2**31))
+        await until(lambda: stats(handle)["exporter_restarts"] == 1)
+    finally:
+        await handle.close()
+
+
+async def test_the_listener_logs_what_it_receives(
+    udp_port: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="aio_syslog_netflow")
+    handle = await asnf.get_hub().subscribe(netflow(udp_port), sub(Flows()))
+    await handle.close()
+    assert caplog.messages == [
+        f"Listening for NetFlow on UDP port {udp_port}",
+        f"Stopped listening for NetFlow on UDP port {udp_port}",
+    ]
+
+
+async def test_a_routing_bug_is_logged_as_netflow(
+    udp_port: int, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    got = Flows()
+    handle = await asnf.get_hub().subscribe(netflow(udp_port), sub(got))
+    try:
+
+        def broken(*args: object, **kwargs: object) -> object:
+            raise RuntimeError("bug")
+
+        monkeypatch.setattr(NetflowDecoder, "decode", broken)
+        send_udp(udp_port, v5_export())
+        await until(lambda: stats(handle)["internal_errors"] == 1)
+        assert caplog.messages == [f"NetFlow export on port {udp_port} could not be routed"]
+    finally:
+        await handle.close()
+
+
+async def test_a_full_ring_is_logged_as_netflow(
+    udp_port: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    listener = Listener(netflow(udp_port), loop=asyncio.get_running_loop(), ring_bytes=2000)
+    await listener.start()
+    try:
+        subscription = sub(Flows())
+        listener.add(subscription, subscription.validate())
+        source = listener.admit("127.0.0.1")
+        assert source is not None
+        for _ in range(3):
+            listener.enqueue(v5_export([v5_record()] * 30), source, asnf.Transport.UDP)
+        assert listener.stats()["ring_overflow"] == 2
+        assert caplog.messages == [
+            f"NetFlow on port {udp_port} is arriving faster than it can be processed; "
+            "exports are being dropped"
+        ]
+    finally:
+        await listener.close()
+
+
+async def test_budget_units_are_flows(udp_port: int) -> None:
+    got = Flows()
+    listener = Listener(
+        netflow(udp_port),
+        loop=asyncio.get_running_loop(),
+        budget=WorkBudget(max_units=30, max_seconds=1.0),
+    )
+    await listener.start()
+    try:
+        subscription = sub(got)
+        listener.add(subscription, subscription.validate())
+        source = listener.admit("127.0.0.1")
+        assert source is not None
+        for sequence in range(0, 120, 30):
+            listener.enqueue(
+                v5_export([v5_record()] * 30, sequence=sequence), source, asnf.Transport.UDP
+            )
+        await until(lambda: len(got.flows) == 120)
+        assert listener.stats()["portions"] == 4
+    finally:
+        await listener.close()
+
+
+async def test_exports_from_a_sender_nobody_accepts_any_more_are_unrouted(
+    udp_port: int,
+) -> None:
+    got = Flows()
+    listener = Listener(netflow(udp_port), loop=asyncio.get_running_loop())
+    await listener.start()
+    try:
+        subscription = sub(got)
+        member = listener.add(subscription, subscription.validate())
+        source = listener.admit("127.0.0.1")
+        assert source is not None
+        listener.remove(member)
+        listener.enqueue(v5_export(), source, asnf.Transport.UDP)
+        listener.flush()
+        assert listener.stats()["unrouted"] == 1
+        assert listener.stats()["flows"] == 0
+    finally:
+        await listener.close()
+
+
+async def test_a_subscription_gets_only_the_versions_it_wants(udp_port: int) -> None:
+    # Only version 5 can be asked for today; a member that wants another
+    # version stands in for a v9-only subscription.
+    v5, other = Flows(), Flows()
+    listener = Listener(netflow(udp_port), loop=asyncio.get_running_loop())
+    await listener.start()
+    try:
+        for collector, owner in ((v5, "v5"), (other, "other")):
+            subscription = sub(collector, owner=owner)
+            listener.add(subscription, subscription.validate())
+        listener._members[1].versions = frozenset({9})
+        source = listener.admit("127.0.0.1")
+        assert source is not None
+        listener.enqueue(v5_export([v5_record()] * 3), source, asnf.Transport.UDP)
+        listener.flush()
+        assert (len(v5.flows), other.batches) == (3, [])
+        assert listener.member_stats(listener._members[1])["filtered"] == 3
+    finally:
+        await listener.close()
+
+
+async def test_every_flow_is_delivered_or_counted_missing(udp_port: int) -> None:
+    got = Flows()
+    handle = await asnf.get_hub().subscribe(netflow(udp_port), sub(got))
+    try:
+        exports = 2000
+        for start in range(0, exports, 100):
+            send_udp(
+                udp_port,
+                *(
+                    v5_export([v5_record()] * 30, sequence=30 * i)
+                    for i in range(start, start + 100)
+                ),
+            )
+            await asyncio.sleep(0)
+        # A last export after a pause: losses at the end of the burst show
+        # up as a gap before it.
+        await asyncio.sleep(0.2)
+        send_udp(udp_port, v5_export([v5_record()] * 30, sequence=30 * exports))
+        await until(
+            lambda: len(got.flows) + got.missing().get("127.0.0.1", 0) == 30 * (exports + 1)
+        )
+        assert stats(handle)["out_of_order"] == 0
+    finally:
+        await handle.close()
+
+
+# --- configuration -------------------------------------------------------------
+
+
+async def test_netflow_and_syslog_on_one_udp_port_conflict(udp_port: int) -> None:
+    hub = asnf.get_hub()
+    handle = await hub.subscribe(netflow(udp_port), sub(Flows(), owner="flows"))
+    try:
+        syslog = asnf.ListenerSpec(asnf.Transport.UDP, udp_port)
+        with pytest.raises(asnf.ListenerConflictError, match="by flows"):
+            await hub.subscribe(syslog, asnf.Subscription("logs", ["127.0.0.1"], Collector()))
+    finally:
+        await handle.close()
+
+
+@pytest.mark.parametrize(
+    ("options", "field"),
+    [
+        ({"max_severity": 3}, "max_severity"),
+        ({"include_no_pri": False}, "include_no_pri"),
+        ({"timezone": UTC}, "timezone"),
+        ({"keep_raw": True}, "keep_raw"),
+    ],
+)
+async def test_syslog_options_are_refused_on_a_netflow_port(
+    udp_port: int, options: dict[str, Any], field: str
+) -> None:
+    with pytest.raises(asnf.ConfigError) as caught:
+        await asnf.get_hub().subscribe(netflow(udp_port), sub(Flows(), **options))
+    assert (caught.value.field, caught.value.message) == (field, "applies to syslog ports only")
+
+
+async def test_a_netflow_filter_is_refused_on_a_syslog_port(udp_port: int) -> None:
+    spec = asnf.ListenerSpec(asnf.Transport.UDP, udp_port)
+    subscription = asnf.Subscription(
+        "test", ["127.0.0.1"], Collector(), netflow=asnf.NetFlowFilter()
+    )
+    with pytest.raises(asnf.ConfigError) as caught:
+        await asnf.get_hub().subscribe(spec, subscription)
+    assert (caught.value.field, caught.value.message) == (
+        "netflow",
+        "applies to NetFlow ports only",
+    )
+
+
+async def test_an_update_must_fit_the_payload(udp_port: int) -> None:
+    got = Flows()
+    handle = await asnf.get_hub().subscribe(netflow(udp_port), sub(got))
+    try:
+        with pytest.raises(asnf.ConfigError, match="syslog ports only"):
+            handle.update(sub(got, max_severity=3))
+        handle.update(sub(got, netflow=asnf.NetFlowFilter([5])))
+        assert handle.subscription.versions == frozenset({5})
+    finally:
+        await handle.close()
+
+
+@pytest.mark.parametrize(
+    ("netflow_filter", "message"),
+    [
+        (asnf.NetFlowFilter([]), "at least one NetFlow version is required"),
+        (asnf.NetFlowFilter([5, 9]), "NetFlow version 9 is not supported"),
+        (asnf.NetFlowFilter(["5"]), "NetFlow version '5' is not supported"),  # type: ignore[list-item]
+        ({5}, "{5} is not a NetFlowFilter"),
+    ],
+)
+def test_invalid_netflow_filters_name_the_field(netflow_filter: object, message: str) -> None:
+    subscription = asnf.Subscription(
+        "test",
+        ["192.0.2.1"],
+        Flows(),
+        netflow=netflow_filter,  # type: ignore[arg-type]
+    )
+    with pytest.raises(asnf.ConfigError) as caught:
+        subscription.validate()
+    assert (caught.value.field, caught.value.message) == ("netflow", message)
+
+
+def test_the_default_filter_is_version_5() -> None:
+    assert asnf.NetFlowFilter().versions == frozenset({5})
+    assert asnf.Subscription("test", ["192.0.2.1"], Flows()).versions == frozenset({5})

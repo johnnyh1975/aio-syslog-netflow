@@ -1,19 +1,26 @@
 """One bound port, shared by every subscription on it.
 
+A port carries syslog or NetFlow, never both; the two differ only in how
+a datagram is decoded and routed (steps 2 and 4) and in what a batch
+holds. NetFlow is received over UDP only.
+
 The path of a datagram or TCP chunk, cheapest step first:
 
 1. **Admission**: the sender is normalised and looked up in the union of
    the subscriptions' allowlists. A stranger costs one lookup and is
    never decoded.
-2. **Framing**: a datagram is one message; a TCP stream is split by
-   :class:`TcpFramer`.
+2. **Framing**: a datagram is one syslog message or one NetFlow export;
+   a TCP stream is split by :class:`TcpFramer`.
 3. **Ring**: messages wait in a byte-bounded ring. UDP drops and counts
    what does not fit; TCP stops reading before it gets there.
-4. **Processing**, scheduled on the event loop in portions: messages are
-   decoded once per sender and time zone and routed to the subscriptions
-   that accept the sender and the severity. A portion ends when the ring
-   is empty or the work budget (units and time) is spent; the rest waits
-   for the next loop turn.
+4. **Processing**, scheduled on the event loop in portions: syslog
+   messages are decoded once per sender and time zone and routed to the
+   subscriptions that accept the sender and the severity; a NetFlow
+   export is decoded once, its sequence number checked, and its flows
+   routed to the subscriptions that accept the exporter and the version.
+   A portion ends when the ring is empty or the work budget (units, one
+   per message or flow, and time) is spent; the rest waits for the next
+   loop turn.
 5. **Delivery**: each subscription gets its messages as a batch at most
    every DELIVERY_INTERVAL, earlier when the batch is large. A slow
    callback therefore runs at most ten times a second, whatever the rate
@@ -39,15 +46,16 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import tzinfo
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 
 from ._allowlist import Allowlist, IPAddress
-from ._batch import Batch
+from ._batch import Batch, FlowBatch
 from ._bind import bind_socket, receive_buffer
 from ._budget import ByteRing, WorkBudget
-from ._config import ListenerSpec, Subscription
+from ._config import ListenerSpec, Payload, Subscription
 from ._kernel import read_drops, socket_inode
 from ._localtime import LOCAL_TIME
+from ._netflow.decoder import NetflowDecoder, Refusal
 from ._syslog.framing import MAX_MESSAGE, TcpFramer, strip_datagram
 from ._syslog.message import SyslogMessage, decode_syslog
 from ._transport import Transport
@@ -78,6 +86,8 @@ MAX_BATCH_BYTES = 1 << 20
 SLOW_CALLBACK = 0.020
 #: The same kind of problem is logged at most this often.
 LOG_INTERVAL = 60.0
+#: The largest NetFlow datagram accepted, the most UDP can carry.
+MAX_NETFLOW_DATAGRAM = 65535
 
 #: Messages lost before routing, reported to every subscription on the
 #: port in :attr:`Batch.losses`.
@@ -92,6 +102,16 @@ LOSS_COUNTERS = (
 #: Messages lost that no current subscription was waiting for: their
 #: subscription had left, or the listener closed. Listener statistics only.
 UNATTRIBUTED_LOSSES = ("unrouted", "discarded_on_close")
+#: The same for a NetFlow listener. Flows an exporter's sequence numbers
+#: say are missing are per exporter, in :attr:`FlowBatch.missing`.
+NETFLOW_LOSS_COUNTERS = (
+    "oversize",
+    "malformed",
+    "unsupported_version",
+    "ring_overflow",
+    "kernel_drops",
+    "internal_errors",
+)
 
 _COUNTERS = (
     "rx_datagrams",
@@ -110,6 +130,27 @@ _COUNTERS = (
     "paused_reading",
     "no_pri",
     "rfc5424_invalid",
+    "unrouted",
+    "portions",
+    "portions_budget_exhausted",
+    "socket_errors",
+    "internal_errors",
+)
+
+_NETFLOW_COUNTERS = (
+    "rx_datagrams",
+    "rx_bytes",
+    "rejected_acl",
+    "oversize",
+    "malformed",
+    "unsupported_version",
+    "ring_overflow",
+    "kernel_drops",
+    "discarded_on_close",
+    "flows",
+    "flows_missing",
+    "out_of_order",
+    "exporter_restarts",
     "unrouted",
     "portions",
     "portions_budget_exhausted",
@@ -152,8 +193,12 @@ class _Member:
     subscription: Subscription
     allowlist: Allowlist
     zone: tzinfo
-    pending: list[SyslogMessage] = field(default_factory=list)
+    versions: frozenset[int]
+    # Syslog messages or flow records, by the listener's payload.
+    pending: list[Any] = field(default_factory=list)
     pending_bytes: int = 0
+    # NetFlow: flows missing per exporter since the last batch.
+    missing: dict[str, int] = field(default_factory=dict)
     last_delivery: float = float("-inf")
     losses_seen: dict[str, int] = field(default_factory=dict)
     delivered: int = 0
@@ -166,8 +211,8 @@ class _Member:
     active: bool = True
 
 
-class SyslogListener:
-    """A syslog listener on one transport and port."""
+class Listener:
+    """A syslog or NetFlow listener on one transport and port."""
 
     def __init__(
         self,
@@ -180,6 +225,14 @@ class SyslogListener:
         wall_clock: Callable[[], float] = time.time,
     ) -> None:
         self.spec = spec
+        self._netflow = spec.payload is Payload.NETFLOW
+        # Words for log messages: "syslog"/"Syslog" or "NetFlow".
+        self._kind = "NetFlow" if self._netflow else "syslog"
+        self._title = "NetFlow" if self._netflow else "Syslog"
+        self._unit = "export" if self._netflow else "message"
+        self._loss_names = NETFLOW_LOSS_COUNTERS if self._netflow else LOSS_COUNTERS
+        self._decoder = NetflowDecoder() if self._netflow else None
+        self.max_datagram = MAX_NETFLOW_DATAGRAM if self._netflow else MAX_MESSAGE
         self._loop = loop
         self._clock = clock
         self._wall = wall_clock
@@ -187,7 +240,9 @@ class SyslogListener:
         self._budget = budget or WorkBudget(clock=clock)
         self._members: list[_Member] = []
         self._allowlist: Allowlist | None = None
-        self._counters: dict[str, int] = dict.fromkeys(_COUNTERS, 0)
+        self._counters: dict[str, int] = dict.fromkeys(
+            _NETFLOW_COUNTERS if self._netflow else _COUNTERS, 0
+        )
         self._rcvbuf: int | None = None
         self._kernel_inode: int | None = None
         self._kernel_base = 0
@@ -255,7 +310,10 @@ class SyslogListener:
                 raise
         self._schedule_maintenance()
         _LOGGER.info(
-            "Listening for syslog on %s port %s", self.spec.transport.upper(), self.spec.port
+            "Listening for %s on %s port %s",
+            self._kind,
+            self.spec.transport.upper(),
+            self.spec.port,
         )
 
     async def close(self) -> None:
@@ -289,7 +347,8 @@ class SyslogListener:
         self._backlogged.clear()
         self._counters["discarded_on_close"] += discarded
         _LOGGER.info(
-            "Stopped listening for syslog on %s port %s",
+            "Stopped listening for %s on %s port %s",
+            self._kind,
             self.spec.transport.upper(),
             self.spec.port,
         )
@@ -309,7 +368,8 @@ class SyslogListener:
             subscription=subscription,
             allowlist=allowlist,
             zone=subscription.timezone or LOCAL_TIME,
-            losses_seen={name: self._loss(name) for name in LOSS_COUNTERS},
+            versions=subscription.versions,
+            losses_seen={name: self._loss(name) for name in self._loss_names},
         )
         self._members.append(member)
         self._rebuild_allowlist()
@@ -319,6 +379,7 @@ class SyslogListener:
         member.subscription = subscription
         member.allowlist = allowlist
         member.zone = subscription.timezone or LOCAL_TIME
+        member.versions = subscription.versions
         self._rebuild_allowlist()
 
     def remove(self, member: _Member) -> None:
@@ -355,7 +416,7 @@ class SyslogListener:
 
     def offer(self, data: bytes, address: IPAddress, transport: Transport) -> bool:
         """Queue one framed message; ``False`` if the ring has no room for it."""
-        if not data:
+        if not data and not self._netflow:  # an empty export is malformed
             self._counters["empty"] += 1
             return True
         item = _Pending(data, address, transport, self._wall())
@@ -364,6 +425,11 @@ class SyslogListener:
         self._schedule()
         return True
 
+    def prepare(self, datagram: bytes) -> bytes:
+        """What of a datagram is queued: a syslog message without the
+        trailing line end and NUL some senders add; a NetFlow export whole."""
+        return datagram if self._netflow else strip_datagram(datagram)
+
     def enqueue(self, data: bytes, address: IPAddress, transport: Transport) -> None:
         """Queue one datagram's message, or drop and count it if there is no room."""
         if self.offer(data, address, transport):
@@ -371,9 +437,10 @@ class SyslogListener:
         self._counters["ring_overflow"] += 1
         if self._throttle.allow("ring_overflow"):
             _LOGGER.warning(
-                "Syslog on port %s is arriving faster than it can be processed; "
-                "messages are being dropped",
+                "%s on port %s is arriving faster than it can be processed; %ss are being dropped",
+                self._title,
                 self.spec.port,
+                self._unit,
             )
 
     def _schedule(self) -> None:
@@ -392,8 +459,7 @@ class SyslogListener:
         self._counters["portions"] += 1
         try:
             while self._ring and not budget.exhausted:
-                self._route_safely(self._ring.pop())
-                budget.spend(1)
+                budget.spend(self._route_safely(self._ring.pop()))
             self._deliver()
         finally:
             # Whatever went wrong above, the listener keeps going: work
@@ -431,9 +497,8 @@ class SyslogListener:
             budget = self._budget
             budget.start()
             while self._ring and owed > 0 and not budget.exhausted:
-                self._route_safely(self._ring.pop())
+                budget.spend(self._route_safely(self._ring.pop()))
                 owed -= 1
-                budget.spend(1)
             await asyncio.sleep(0)
         self._deliver(force=True)
 
@@ -448,20 +513,60 @@ class SyslogListener:
             if connection.drain():
                 self._backlogged.remove(connection)
 
-    def _route_safely(self, item: _Pending) -> None:
-        """Route one message; a bug loses that message, counted, not the rest."""
+    def _route_safely(self, item: _Pending) -> int:
+        """Route one message or export; a bug loses it, counted, not the rest.
+
+        Returns the work it took in budget units: one per message or flow.
+        """
         try:
+            if self._netflow:
+                return self._route_netflow(item)
             self._route(item)
         except Exception:
             self._counters["internal_errors"] += 1
             if self._throttle.allow("internal_errors"):
-                _LOGGER.exception("Syslog message on port %s could not be routed", self.spec.port)
+                _LOGGER.exception(
+                    "%s %s on port %s could not be routed", self._title, self._unit, self.spec.port
+                )
+        return 1
 
-    def _route(self, item: _Pending) -> None:
+    def _targets(self, item: _Pending) -> list[_Member]:
         targets = [m for m in self._members if item.address in m.allowlist]
         if not targets:
             # The subscription that accepted it left, or changed its sources.
             self._counters["unrouted"] += 1
+        return targets
+
+    def _route_netflow(self, item: _Pending) -> int:
+        targets = self._targets(item)
+        if not targets:
+            return 1
+        exporter = str(item.address)
+        export = cast(NetflowDecoder, self._decoder).decode(
+            item.data, exporter=exporter, received_at=item.received_at
+        )
+        if isinstance(export, Refusal):
+            self._counters[str(export)] += 1
+            return 1
+        flows = export.records
+        counters = self._counters
+        counters["flows"] += len(flows)
+        counters["flows_missing"] += export.missing
+        counters["out_of_order"] += export.out_of_order
+        counters["exporter_restarts"] += export.restarted
+        for member in targets:
+            if export.version not in member.versions:
+                member.filtered += len(flows)
+                continue
+            member.pending.extend(flows)
+            member.pending_bytes += len(item.data)
+            if export.missing:
+                member.missing[exporter] = member.missing.get(exporter, 0) + export.missing
+        return len(flows)
+
+    def _route(self, item: _Pending) -> None:
+        targets = self._targets(item)
+        if not targets:
             return
         decoded: dict[tuple[int, bool], SyslogMessage] = {}
         counted = False
@@ -508,10 +613,18 @@ class SyslogListener:
             member.pending.clear()
             member.pending_bytes = 0
             member.last_delivery = now
-            batch = Batch(messages, self._losses_since(member))
+            batch: Batch | FlowBatch
+            if self._netflow:
+                batch = FlowBatch(
+                    messages, self._losses_since(member), MappingProxyType(member.missing)
+                )
+                member.missing = {}
+            else:
+                batch = Batch(messages, self._losses_since(member))
+            on_batch = cast(Callable[[Batch | FlowBatch], object], member.subscription.on_batch)
             started = self._clock()
             try:
-                result = member.subscription.on_batch(batch)
+                result = on_batch(batch)
                 if inspect.iscoroutine(result):
                     # validate() refuses coroutine functions; an object
                     # whose __call__ hides one is caught here.
@@ -523,7 +636,9 @@ class SyslogListener:
                 # a CancelledError from a synchronous callback is its own bug too
                 member.callback_errors += 1
                 if self._throttle.allow(f"callback:{member.subscription.owner}"):
-                    _LOGGER.exception("Syslog callback of %s failed", member.subscription.owner)
+                    _LOGGER.exception(
+                        "%s callback of %s failed", self._title, member.subscription.owner
+                    )
             elapsed = self._clock() - started
             member.batches += 1
             member.delivered += len(messages)
@@ -533,7 +648,8 @@ class SyslogListener:
                 f"slow:{member.subscription.owner}"
             ):
                 _LOGGER.warning(
-                    "Syslog callback of %s took %.0f ms; callbacks should only count and buffer",
+                    "%s callback of %s took %.0f ms; callbacks should only count and buffer",
+                    self._title,
                     member.subscription.owner,
                     elapsed * 1000,
                 )
@@ -556,7 +672,7 @@ class SyslogListener:
 
     def _losses_since(self, member: _Member) -> Mapping[str, int]:
         losses: dict[str, int] = {}
-        for name in LOSS_COUNTERS:
+        for name in self._loss_names:
             now = self._loss(name)
             if now != member.losses_seen.get(name, 0):
                 losses[name] = now - member.losses_seen.get(name, 0)
@@ -656,6 +772,9 @@ class SyslogListener:
         stats["rcvbuf_effective"] = self._rcvbuf
         if self._kernel_inode is None:
             stats["kernel_drops"] = None
+        if self._decoder is not None:
+            stats["exporters"] = len(self._decoder.tracker)
+            stats["exporters_evicted"] = self._decoder.tracker.evicted
         return stats
 
     def member_stats(self, member: _Member) -> dict[str, Any]:
@@ -674,7 +793,7 @@ class SyslogListener:
 class _UdpProtocol(asyncio.DatagramProtocol):
     __slots__ = ("_listener", "lost")
 
-    def __init__(self, listener: SyslogListener) -> None:
+    def __init__(self, listener: Listener) -> None:
         self._listener = listener
         self.lost: asyncio.Future[None] = listener._loop.create_future()
 
@@ -690,10 +809,10 @@ class _UdpProtocol(asyncio.DatagramProtocol):
         if source is None:
             listener.count("rejected_acl")
             return
-        if len(data) > MAX_MESSAGE:
+        if len(data) > listener.max_datagram:
             listener.count("oversize")
             return
-        listener.enqueue(strip_datagram(data), source, Transport.UDP)
+        listener.enqueue(listener.prepare(data), source, Transport.UDP)
 
     def error_received(self, exc: Exception) -> None:
         self._listener.count("socket_errors")
@@ -702,7 +821,7 @@ class _UdpProtocol(asyncio.DatagramProtocol):
 class _TcpConnection(asyncio.Protocol):
     """One TCP connection; frames its stream and feeds the listener."""
 
-    def __init__(self, listener: SyslogListener) -> None:
+    def __init__(self, listener: Listener) -> None:
         self._listener = listener
         self._transport: asyncio.Transport | None = None
         self._framer = TcpFramer()

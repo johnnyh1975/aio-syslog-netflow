@@ -22,11 +22,15 @@ from ipaddress import ip_address
 from typing import TYPE_CHECKING
 
 from ._allowlist import Allowlist
+from ._netflow.decoder import SUPPORTED_VERSIONS
 from ._transport import Transport
 from .errors import ConfigError
 
 if TYPE_CHECKING:
-    from ._batch import Batch
+    from ._batch import Batch, FlowBatch
+
+    #: The callback of a syslog or of a NetFlow subscription.
+    OnBatch = Callable[[Batch], object] | Callable[[FlowBatch], object]
 
 #: Ports below this need privileges on most systems.
 _PRIVILEGED_BELOW = 1024
@@ -74,8 +78,8 @@ class ListenerSpec:
             raise ConfigError("transport", f"{self.transport!r} is not one of udp, tcp")
         if not isinstance(self.payload, Payload):
             raise ConfigError("payload", f"{self.payload!r} is not one of syslog, netflow")
-        if self.payload is Payload.NETFLOW:
-            raise ConfigError("payload", "NetFlow is not supported yet")
+        if self.payload is Payload.NETFLOW and self.transport is not Transport.UDP:
+            raise ConfigError("transport", "NetFlow is received over UDP only")
         if isinstance(self.port, bool) or not isinstance(self.port, int):
             raise ConfigError("port", f"{self.port!r} is not a port number")
         if not 1 <= self.port <= 65535:
@@ -90,6 +94,28 @@ class ListenerSpec:
     def privileged(self) -> bool:
         """Whether binding the port usually needs root or a capability."""
         return self.port < _PRIVILEGED_BELOW
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class NetFlowFilter:
+    """Which NetFlow exports a subscription wants. ``versions`` defaults to 5."""
+
+    versions: frozenset[int]
+
+    def __init__(self, versions: Iterable[int] = (5,)) -> None:
+        object.__setattr__(self, "versions", frozenset(versions))
+
+    def validate(self) -> None:
+        """Raise :class:`ConfigError` if a version cannot be decoded."""
+        if not self.versions:
+            raise ConfigError("netflow", "at least one NetFlow version is required")
+        for version in sorted(self.versions, key=repr):
+            if version not in SUPPORTED_VERSIONS:
+                raise ConfigError("netflow", f"NetFlow version {version!r} is not supported")
+
+
+#: What a NetFlow subscription gets without a filter of its own.
+DEFAULT_NETFLOW = NetFlowFilter()
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -109,26 +135,34 @@ class Subscription:
     none of their own; ``None`` means the host's local time.
 
     ``keep_raw`` keeps the text after PRI, cut to 1 KiB, in each message.
+
+    The options above are for syslog. A subscription to a NetFlow port
+    leaves them as they are and may pass ``netflow``, a
+    :class:`NetFlowFilter`; its callback then receives a
+    :class:`~aio_syslog_netflow.FlowBatch` instead of a
+    :class:`~aio_syslog_netflow.Batch`.
     """
 
     owner: str
     sources: tuple[str, ...]
-    on_batch: Callable[[Batch], object]
+    on_batch: OnBatch
     max_severity: int | None = None
     include_no_pri: bool = True
     timezone: tzinfo | None = None
     keep_raw: bool = False
+    netflow: NetFlowFilter | None = None
 
     def __init__(
         self,
         owner: str,
         sources: Iterable[str],
-        on_batch: Callable[[Batch], object],
+        on_batch: OnBatch,
         *,
         max_severity: int | None = None,
         include_no_pri: bool = True,
         timezone: tzinfo | None = None,
         keep_raw: bool = False,
+        netflow: NetFlowFilter | None = None,
     ) -> None:
         if isinstance(sources, str | bytes):
             raise ConfigError("sources", "expected a list of addresses, not a single string")
@@ -139,6 +173,7 @@ class Subscription:
         object.__setattr__(self, "include_no_pri", include_no_pri)
         object.__setattr__(self, "timezone", timezone)
         object.__setattr__(self, "keep_raw", keep_raw)
+        object.__setattr__(self, "netflow", netflow)
 
     def validate(self) -> Allowlist:
         """Raise :class:`ConfigError` naming the first invalid field.
@@ -165,7 +200,35 @@ class Subscription:
             raise ConfigError("max_severity", f"{self.max_severity!r} is not between 0 and 7")
         if self.timezone is not None and not isinstance(self.timezone, tzinfo):
             raise ConfigError("timezone", f"{self.timezone!r} is not a tzinfo")
+        if self.netflow is not None:
+            if not isinstance(self.netflow, NetFlowFilter):
+                raise ConfigError("netflow", f"{self.netflow!r} is not a NetFlowFilter")
+            self.netflow.validate()
         return allowlist
+
+    def check_payload(self, payload: Payload) -> None:
+        """Raise :class:`ConfigError` for an option the port's payload has no use for.
+
+        A setting that would be ignored silently is a mistake the
+        consumer should hear about.
+        """
+        if payload is Payload.SYSLOG:
+            if self.netflow is not None:
+                raise ConfigError("netflow", "applies to NetFlow ports only")
+            return
+        for name, default in (
+            ("max_severity", None),
+            ("include_no_pri", True),
+            ("timezone", None),
+            ("keep_raw", False),
+        ):
+            if getattr(self, name) != default:
+                raise ConfigError(name, "applies to syslog ports only")
+
+    @property
+    def versions(self) -> frozenset[int]:
+        """The NetFlow versions this subscription wants."""
+        return (self.netflow or DEFAULT_NETFLOW).versions
 
     def wants(self, severity: int | None) -> bool:
         """Whether the severity filter lets a message of ``severity`` through."""

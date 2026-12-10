@@ -22,6 +22,9 @@ try:
 except _PackageNotFoundError:  # pragma: no cover - only when run from a bare source tree
     __version__ = "0.0.0"
 
+from ._batch import Batch
+from ._config import ListenerSpec, Payload, Subscription
+from ._hub import Hub, SubscriptionHandle, get_hub
 from ._syslog.message import Format, SyslogMessage
 from ._transport import Transport
 from .errors import (
@@ -38,14 +41,21 @@ from .errors import (
 __all__ = [
     "AddressNotAvailableError",
     "AioSyslogNetflowError",
+    "Batch",
     "BindError",
     "ConfigError",
     "Format",
+    "Hub",
     "ListenerConflictError",
+    "ListenerSpec",
     "ParseError",
+    "Payload",
     "PermissionDeniedError",
     "PortInUseError",
+    "Subscription",
+    "SubscriptionHandle",
     "SyslogMessage",
     "Transport",
     "__version__",
+    "get_hub",
 ]

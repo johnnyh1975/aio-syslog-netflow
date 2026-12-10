@@ -27,7 +27,18 @@ class ConfigError(AioSyslogNetflowError, ValueError):
 
 
 class ListenerConflictError(AioSyslogNetflowError):
-    """A port is already in use by this process with different settings."""
+    """A port is already in use by this process with different settings.
+
+    ``owners`` names the subscriptions holding the port, for a repair
+    message to show.
+    """
+
+    def __init__(self, message: str, *, owners: tuple[str, ...] = ()) -> None:
+        super().__init__(message)
+        self.owners = owners
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (_rebuild_conflict, (str(self), self.owners))
 
 
 class BindError(AioSyslogNetflowError):
@@ -63,3 +74,7 @@ class FramingError(ParseError):
 
 def _rebuild_bind_error(cls: type[BindError], message: str, port: int) -> BindError:
     return cls(message, port=port)
+
+
+def _rebuild_conflict(message: str, owners: tuple[str, ...]) -> ListenerConflictError:
+    return ListenerConflictError(message, owners=owners)

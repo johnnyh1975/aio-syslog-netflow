@@ -41,3 +41,11 @@ def test_errors_survive_pickle_and_copy() -> None:
             assert type(clone) is type(error)
             assert str(clone) == str(error)
             assert vars(clone) == vars(error)
+
+
+def test_listener_conflict_names_the_owners_and_survives_pickle() -> None:
+    import pickle
+
+    error = asnf.ListenerConflictError("taken", owners=("sophos_firewall",))
+    clone = pickle.loads(pickle.dumps(error))  # noqa: S301
+    assert (str(clone), clone.owners) == ("taken", ("sophos_firewall",))

@@ -58,7 +58,7 @@ def _closest_year(
                 continue
             if distance <= _MAX_DISTANCE and (best is None or distance < best[0]):
                 best = (distance, candidate)
-    except OverflowError:  # an arrival time at the very end of the datetime range
+    except (OverflowError, ValueError):  # the ends of the datetime or time_t range
         return None
     return None if best is None else best[1]
 

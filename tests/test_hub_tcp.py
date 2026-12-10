@@ -1,0 +1,265 @@
+"""The TCP listener on real sockets: framing, limits, back-pressure, idle."""
+
+from __future__ import annotations
+
+import asyncio
+import socket
+from datetime import UTC
+
+import pytest
+
+import aio_syslog_netflow as asnf
+from aio_syslog_netflow import _listener
+from aio_syslog_netflow._listener import SyslogListener
+
+from .test_hub_udp import Collector, until
+
+
+def tcp(port: int) -> asnf.ListenerSpec:
+    return asnf.ListenerSpec(asnf.Transport.TCP, port)
+
+
+def sub(collector: Collector, sources: tuple[str, ...] = ("127.0.0.1",)) -> asnf.Subscription:
+    return asnf.Subscription("test", sources, collector, timezone=UTC)
+
+
+async def connect(
+    port: int, source: str = "127.0.0.1"
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    return await asyncio.open_connection("127.0.0.1", port, local_addr=(source, 0))
+
+
+async def closed_by_peer(reader: asyncio.StreamReader) -> bool:
+    try:
+        return await asyncio.wait_for(reader.read(), 2.0) == b""
+    except ConnectionResetError:
+        return True
+
+
+async def test_both_framings_on_one_connection(tcp_port: int) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
+    try:
+        _, writer = await connect(tcp_port)
+        writer.write(b"<14>line one\n9 <14>count<14>line two\r\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 3)
+        assert [m.msg for m in got.messages] == ["line one", "count", "line two"]
+        assert got.messages[0].transport is asnf.Transport.TCP
+        assert handle.stats()["connections_open"] == 1
+        writer.close()
+        await until(lambda: handle.stats()["connections_open"] == 0)
+    finally:
+        await handle.close()
+
+
+async def test_a_framing_error_closes_the_connection_after_the_good_messages(
+    tcp_port: int,
+) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
+    try:
+        reader, writer = await connect(tcp_port)
+        writer.write(b"<14>good\n123456 bad")
+        await writer.drain()
+        assert await closed_by_peer(reader)
+        await until(lambda: len(got.messages) == 1)
+        assert handle.stats()["framing_errors"] == 1
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_a_stranger_is_disconnected_before_anything_is_read(tcp_port: int) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
+    try:
+        reader, writer = await connect(tcp_port, source="127.0.0.9")
+        writer.write(b"<14>from a stranger\n")
+        assert await closed_by_peer(reader)
+        stats = handle.stats()
+        assert (stats["rejected_acl"], stats["connections_rejected"]) == (1, 1)
+        assert got.messages == []
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_connections_per_sender_are_limited(tcp_port: int) -> None:
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(Collector()))
+    writers = []
+    try:
+        for _ in range(_listener.MAX_CONNECTIONS_PER_SOURCE):
+            writers.append((await connect(tcp_port))[1])
+        await until(
+            lambda: handle.stats()["connections_open"] == _listener.MAX_CONNECTIONS_PER_SOURCE
+        )
+        reader, writer = await connect(tcp_port)
+        writers.append(writer)
+        assert await closed_by_peer(reader)
+        assert handle.stats()["connections_rejected"] == 1
+        # Another sender still gets in.
+        handle.update(sub(Collector(), ("127.0.0.1", "127.0.0.2")))
+        writers.append((await connect(tcp_port, source="127.0.0.2"))[1])
+        await until(
+            lambda: handle.stats()["connections_open"] == _listener.MAX_CONNECTIONS_PER_SOURCE + 1
+        )
+    finally:
+        for writer in writers:
+            writer.close()
+        await handle.close()
+
+
+async def test_connections_in_total_are_limited(
+    tcp_port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_listener, "MAX_CONNECTIONS", 2)
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(Collector(), ("127.0.0.0/8",)))
+    writers = []
+    try:
+        for source in ("127.0.0.1", "127.0.0.2"):
+            writers.append((await connect(tcp_port, source))[1])
+        await until(lambda: handle.stats()["connections_open"] == 2)
+        reader, writer = await connect(tcp_port, "127.0.0.3")
+        writers.append(writer)
+        assert await closed_by_peer(reader)
+    finally:
+        for writer in writers:
+            writer.close()
+        await handle.close()
+
+
+async def test_back_pressure_pauses_reading_and_loses_nothing(tcp_port: int) -> None:
+    """A tiny ring: the sender is slowed down, never dropped."""
+    got = Collector()
+    hub = asnf.get_hub()
+    handle = await hub.subscribe(tcp(tcp_port), sub(got))
+    listener: SyslogListener = handle._listener
+    # Shrink the running listener's ring to make the pause certain.
+    listener._ring.max_bytes = 8 * 1024
+    listener._high_water = 4 * 1024
+    listener._low_water = 2 * 1024
+    total = 3000
+    try:
+        _, writer = await connect(tcp_port)
+        writer.write(b"".join(b"<14>message %d\n" % i for i in range(total)))
+        await writer.drain()
+        await until(lambda: len(got.messages) == total, seconds=10)
+        stats = handle.stats()
+        assert stats["paused_reading"] >= 1
+        assert stats["ring_overflow"] == 0
+        assert [m.msg for m in got.messages] == [f"message {i}" for i in range(total)]
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_idle_connections_are_closed(tcp_port: int) -> None:
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(Collector()))
+    try:
+        reader, writer = await connect(tcp_port)
+        await until(lambda: handle.stats()["connections_open"] == 1)
+        listener: SyslogListener = handle._listener
+        assert listener.close_idle_connections() == 0
+        later = listener._clock() + _listener.IDLE_TIMEOUT + 1
+        assert listener.close_idle_connections(now=later) == 1
+        assert await closed_by_peer(reader)
+        assert handle.stats()["connections_idle_closed"] == 1
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_connection_of_a_sender_removed_by_update_is_closed(tcp_port: int) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
+    try:
+        reader, writer = await connect(tcp_port)
+        await until(lambda: handle.stats()["connections_open"] == 1)
+        handle.update(sub(got, ("127.0.0.2",)))
+        writer.write(b"<14>after removal\n")
+        assert await closed_by_peer(reader)
+        assert got.messages == []
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_closing_the_listener_ends_open_connections(tcp_port: int) -> None:
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(Collector()))
+    reader, writer = await connect(tcp_port)
+    await until(lambda: handle.stats()["connections_open"] == 1)
+    await handle.close()
+    assert await closed_by_peer(reader)
+    writer.close()
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        probe.bind(("127.0.0.1", tcp_port))
+
+
+async def test_udp_and_tcp_on_the_same_port_number_are_separate(
+    tcp_port: int,
+) -> None:
+    hub = asnf.get_hub()
+    a = await hub.subscribe(tcp(tcp_port), sub(Collector()))
+    try:
+        b = await hub.subscribe(asnf.ListenerSpec(asnf.Transport.UDP, tcp_port), sub(Collector()))
+        assert len(hub.listeners()) == 2
+        await b.close()
+    finally:
+        await a.close()
+
+
+async def test_reading_pauses_at_the_high_water_mark(tcp_port: int) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
+    listener: SyslogListener = handle._listener
+    listener._high_water = 1
+    listener._low_water = 0
+    try:
+        _, first = await connect(tcp_port)
+        first.write(b"<14>one\n")
+        await until(lambda: handle.stats()["paused_reading"] == 1)
+        # A connection that opens while reading is paused starts paused.
+        _, second = await connect(tcp_port)
+        await until(lambda: handle.stats()["connections_open"] == 2)
+        await until(lambda: len(got.messages) == 1)
+        first.close()
+        second.close()
+    finally:
+        await handle.close()
+
+
+async def test_connections_that_do_not_close_in_time_are_aborted(
+    tcp_port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_listener, "CLOSE_GRACE", 0)
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(Collector()))
+    reader, writer = await connect(tcp_port)
+    await until(lambda: handle.stats()["connections_open"] == 1)
+    await handle.close()
+    assert await closed_by_peer(reader)
+    writer.close()
+
+
+async def test_handle_properties_and_maintenance(tcp_port: int) -> None:
+    subscription = sub(Collector())
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), subscription)
+    listener: SyslogListener = handle._listener
+    try:
+        assert handle.subscription is subscription
+        assert handle.spec == tcp(tcp_port)
+        assert handle.port == tcp_port == listener.port
+        assert listener.closed is False
+        listener._maintain()  # idle check; no kernel drops for TCP
+        await listener.update_kernel_drops()
+        assert handle.stats()["kernel_drops"] is None
+    finally:
+        await handle.close()
+    assert _is_closed(listener)
+    await listener.close()  # twice does nothing
+    assert listener.port == tcp_port
+
+
+def _is_closed(listener: SyslogListener) -> bool:
+    return listener.closed

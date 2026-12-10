@@ -8,9 +8,8 @@ over UDP and TCP) and **NetFlow** (v5, v9 and IPFIX), made to be shared
 by several consumers in one process, such as several Home Assistant
 integrations.
 
-> **Status: planning.** Nothing is released yet. This repository holds
-> the project skeleton, CI and the tests that pin down the socket
-> behaviour the design relies on.
+> **Status: in development.** Nothing is released yet. Syslog over UDP
+> and TCP works; device parsers and NetFlow follow.
 
 ## Why another receiver
 
@@ -36,6 +35,38 @@ pip install aio-syslog-netflow
 ```python
 import aio_syslog_netflow as asnf
 ```
+
+## Use
+
+```python
+import aio_syslog_netflow as asnf
+
+def on_batch(batch: asnf.Batch) -> None:
+    # Runs in the event loop: count and buffer, never block.
+    for message in batch.messages:
+        ...
+    if batch.losses:
+        ...  # e.g. {"ring_overflow": 12} since the previous batch
+
+hub = asnf.get_hub()
+handle = await hub.subscribe(
+    asnf.ListenerSpec(asnf.Transport.UDP, 5140),
+    asnf.Subscription("my_integration", ["192.0.2.1"], on_batch, max_severity=4),
+)
+...
+print(handle.stats())          # counters, no addresses
+await handle.close()           # the last subscription releases the port
+```
+
+A second consumer that subscribes to the same `ListenerSpec` shares the
+port and receives only its own senders. Different settings for a port
+already in use raise `ListenerConflictError`; a port held by another
+process raises `PortInUseError`.
+
+Batches reach a subscription at most ten times a second, earlier when
+1,000 messages or 1 MiB are waiting. Everything not delivered is counted
+by reason: `oversize`, `framing_errors`, `ring_overflow` and, on Linux,
+`kernel_drops` read from `/proc/net/udp`.
 
 ## Development
 

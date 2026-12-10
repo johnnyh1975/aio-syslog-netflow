@@ -60,7 +60,22 @@ UDP and TCP and checks:
 - a burst of 20,000 datagrams: every one delivered or counted;
 - the UDP receive buffer the kernel grants, and whether kernel drops can be
   read (Linux);
-- port 514, and whether 5140 (syslog) and 2055 (NetFlow) are free.
+- port 514, and whether 5140 (syslog) and 2055 (NetFlow) are free;
+- which OpenSSL this Python uses, and whether it speaks TLS 1.3.
+
+To check the certificate for syslog over TLS before you configure it,
+give it to the command:
+
+```bash
+asnf-validate --tls-cert server.pem --tls-key server.key
+```
+
+It serves TLS with that certificate on the loopback interface and sends
+itself one message over it. A certificate or key that cannot be loaded
+(wrong format, a key that does not match, a key with a password) fails
+with the reason. With `--tls-client-ca ca.pem` (mutual TLS, as Sophos
+Firewall uses) it checks instead that a sender without a client
+certificate is refused.
 
 `--report validate.json` also writes the report as JSON, to attach to an issue.
 

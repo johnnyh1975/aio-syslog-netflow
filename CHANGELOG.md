@@ -86,6 +86,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   and can write an anonymised capture. The library registers no
   commands; the extra `[tools]` installs them. Both are released from
   one tag, and CI keeps their versions in step.
+- `asnf-validate` reports the OpenSSL version and TLS 1.3 support, and
+  with `--tls-cert` (`--tls-key`, `--tls-client-ca`) serves TLS with that
+  certificate to itself: one message must arrive, or with a client CA a
+  sender without a client certificate must be refused.
 - Public types so far: `SyslogMessage`, `FlowRecord`, `FlowBatch`,
   `NetFlowFilter`, `Format`, `Transport`, the error
   classes including `ParseError`. The parsers live in private modules.

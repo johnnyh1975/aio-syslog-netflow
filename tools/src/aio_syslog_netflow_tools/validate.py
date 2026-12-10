@@ -3,7 +3,8 @@
 Start here. Everything runs on the loopback interface: the command sends
 syslog to itself over UDP and TCP and checks what arrives, what is
 counted, and what this machine allows (IPv6, receive buffers, port 514,
-whether the usual ports are free). It sends nothing into the network.
+whether the usual ports are free, TLS). Given a certificate, it also
+serves TLS with it to itself. It sends nothing into the network.
 
 Its report answers most "does it work here at all" questions before a
 device is involved. Run it on the machine Home Assistant runs on.
@@ -15,6 +16,7 @@ import argparse
 import asyncio
 import contextlib
 import socket
+import ssl
 import sys
 from collections.abc import Awaitable, Callable
 from datetime import UTC
@@ -320,6 +322,72 @@ async def check_privileged(report: Report) -> None:
         report.add(name, OK, "can be bound (running with privileges); 5140 is still advised")
 
 
+def check_tls_support(report: Report) -> None:
+    name = "TLS support"
+    if ssl.HAS_TLSv1_3:
+        report.add(name, OK, f"{ssl.OPENSSL_VERSION}, TLS 1.2 and 1.3")
+    else:
+        report.add(name, WARN, f"{ssl.OPENSSL_VERSION} has no TLS 1.3; senders must use TLS 1.2")
+
+
+def _tls_client() -> ssl.SSLContext:
+    # The check is about the listener's side: whether it serves the
+    # certificate at all, not whether a sender would trust it.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    return context
+
+
+async def check_tls(report: Report, tls: asnf.TlsSettings | None) -> None:
+    name = "TLS: your certificate"
+    if tls is None:
+        report.add(name, SKIPPED, "give --tls-cert (and --tls-key) to serve TLS with it here")
+        return
+    port = free_port(socket.SOCK_STREAM)
+    got = Collector()
+    try:
+        handle = await asnf.get_hub().subscribe(
+            asnf.ListenerSpec(asnf.Transport.TLS, port, bind="127.0.0.1", tls=tls),
+            _subscription(got, ("127.0.0.1",)),
+        )
+    except asnf.ConfigError as err:
+        report.add(name, FAILED, str(err))
+        return
+    try:
+        with contextlib.suppress(OSError):  # a refused client certificate ends it
+            _, writer = await asyncio.wait_for(
+                asyncio.open_connection("127.0.0.1", port, ssl=_tls_client()), 5
+            )
+            writer.write(b"%d %s" % (len(SAMPLE_5424), SAMPLE_5424))
+            await writer.drain()
+            writer.close()
+            with contextlib.suppress(OSError):
+                await writer.wait_closed()
+
+        def refused() -> int:
+            failures: int = handle.stats()["listener"]["tls_handshake_failures"]
+            return failures
+
+        if tls.client_ca is None:
+            await until(lambda: bool(got.messages), 3)
+        else:
+            await until(lambda: refused() >= 1, 3)
+        failures = refused()
+    finally:
+        await handle.close()
+    if tls.client_ca is None and got.messages:
+        report.add(name, OK, "served, and a message over TLS arrived")
+    elif tls.client_ca is None:
+        report.add(name, FAILED, f"no message arrived; {failures} failed handshakes")
+    elif failures and not got.messages:
+        report.add(
+            name, OK, "served; a sender without a client certificate is refused, as configured"
+        )
+    else:
+        report.add(name, FAILED, "a sender without a client certificate was not refused")
+
+
 CHECKS: tuple[Callable[[Report], Awaitable[None]], ...] = (
     check_udp,
     check_tcp,
@@ -332,14 +400,20 @@ CHECKS: tuple[Callable[[Report], Awaitable[None]], ...] = (
 )
 
 
-async def validate(report: Report, *, check_usual_ports: bool = True) -> None:
+async def _guarded(report: Report, name: str, check: Callable[[Report], Awaitable[None]]) -> None:
+    try:
+        await check(report)
+    except Exception as err:  # a check that crashes is a finding, not the end
+        report.add(name.removeprefix("check_"), FAILED, f"{type(err).__name__}: {err}")
+
+
+async def validate(
+    report: Report, *, check_usual_ports: bool = True, tls: asnf.TlsSettings | None = None
+) -> None:
+    check_tls_support(report)
     for check in CHECKS:
-        try:
-            await check(report)
-        except Exception as err:  # a check that crashes is a finding, not the end
-            report.add(
-                check.__name__.removeprefix("check_"), FAILED, f"{type(err).__name__}: {err}"
-            )
+        await _guarded(report, check.__name__, check)
+    await _guarded(report, "check_tls", lambda report: check_tls(report, tls))
     if check_usual_ports:
         await check_ports(report, USUAL_PORTS)
 
@@ -359,16 +433,37 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="do not check whether ports 5140 and 2055 are free",
     )
+    parser.add_argument(
+        "--tls-cert",
+        type=Path,
+        help="serve TLS with this certificate (PEM; may hold the key as well)",
+    )
+    parser.add_argument("--tls-key", type=Path, help="its private key, without a password")
+    parser.add_argument(
+        "--tls-client-ca",
+        type=Path,
+        help="require client certificates signed by these CAs (mutual TLS)",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.tls_cert is None and (args.tls_key or args.tls_client_ca):
+        parser.error("--tls-key and --tls-client-ca need --tls-cert")
+    tls = None
+    if args.tls_cert is not None:
+        tls = asnf.TlsSettings(
+            str(args.tls_cert),
+            str(args.tls_key) if args.tls_key else None,
+            str(args.tls_client_ca) if args.tls_client_ca else None,
+        )
     report = Report("asnf-validate: the library on this machine")
 
     async def body() -> int:
         report.header()
-        await validate(report, check_usual_ports=not args.skip_port_check)
+        await validate(report, check_usual_ports=not args.skip_port_check, tls=tls)
         report.summary()
         if args.report:
             report.write_json(args.report)

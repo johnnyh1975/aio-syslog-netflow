@@ -1,0 +1,19 @@
+{
+  "source": "RFC 3164 section 5.4, example 3; the RFC's own example is ambiguous: 'CST' reads as the host",
+  "received": "2026-12-10T07:00:00+00:00",
+  "zone": "UTC",
+  "input": "<165>Aug 24 05:34:00 CST 1987 mymachine myproc[10]: %% It's time to make the do-nuts.  %%  Ingredients: Mix=OK, Jumbo=OK, Grill=Ok",
+  "expected": {
+    "facility": 20,
+    "severity": 5,
+    "format": "rfc3164",
+    "timestamp": "2026-08-24T05:34:00+00:00",
+    "hostname": "CST",
+    "app_name": null,
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "1987 mymachine myproc[10]: %% It's time to make the do-nuts.  %%  Ingredients: Mix=OK, Jumbo=OK, Grill=Ok"
+  },
+  "problems": []
+}

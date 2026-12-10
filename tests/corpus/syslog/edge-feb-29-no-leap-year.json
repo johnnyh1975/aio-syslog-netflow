@@ -1,0 +1,19 @@
+{
+  "source": "Edge case: 29 February with no leap year in reach: kept as text",
+  "received": "2026-12-10T07:00:00+00:00",
+  "zone": "UTC",
+  "input": "<14>Feb 29 07:58:01 host01 app: never",
+  "expected": {
+    "facility": 1,
+    "severity": 6,
+    "format": "none",
+    "timestamp": null,
+    "hostname": null,
+    "app_name": null,
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "Feb 29 07:58:01 host01 app: never"
+  },
+  "problems": []
+}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from importlib import resources
 from importlib.metadata import version
+from types import ModuleType
 
 import aio_syslog_netflow as asnf
 
@@ -17,5 +18,10 @@ def test_ships_the_typing_marker() -> None:
 
 
 def test_public_surface_is_what_all_lists() -> None:
-    public = {name for name in dir(asnf) if not name.startswith("_")}
-    assert public - {"annotations"} <= set(asnf.__all__)
+    public = {
+        name
+        for name in dir(asnf)
+        if not name.startswith("_") and not isinstance(getattr(asnf, name), ModuleType)
+    }
+    assert public - {"annotations"} == set(asnf.__all__) - {"__version__"}
+    assert all(hasattr(asnf, name) for name in asnf.__all__)

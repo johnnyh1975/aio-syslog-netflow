@@ -1,0 +1,19 @@
+{
+  "source": "Edge case: a single-digit day with one space, as some embedded senders write it",
+  "received": "2026-12-10T07:00:00+00:00",
+  "zone": "UTC",
+  "input": "<30>Dec 1 07:58:01 host01 app: single-digit day",
+  "expected": {
+    "facility": 3,
+    "severity": 6,
+    "format": "rfc3164",
+    "timestamp": "2026-12-01T07:58:01+00:00",
+    "hostname": "host01",
+    "app_name": "app",
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "single-digit day"
+  },
+  "problems": []
+}

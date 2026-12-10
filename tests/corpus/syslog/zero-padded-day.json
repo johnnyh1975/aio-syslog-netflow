@@ -1,0 +1,19 @@
+{
+  "source": "Modelled on the documented format of devices that zero-pad the day (Cisco IOS with 'logging timestamp' settings and others); values invented",
+  "received": "2026-12-10T07:00:00+00:00",
+  "zone": "UTC",
+  "input": "<189>Dec 01 07:58:01 switch01 LINEPROTO-5-UPDOWN: Line protocol on Interface GigabitEthernet0/1, changed state to up",
+  "expected": {
+    "facility": 23,
+    "severity": 5,
+    "format": "rfc3164",
+    "timestamp": "2026-12-01T07:58:01+00:00",
+    "hostname": "switch01",
+    "app_name": "LINEPROTO-5-UPDOWN",
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "Line protocol on Interface GigabitEthernet0/1, changed state to up"
+  },
+  "problems": []
+}

@@ -1,0 +1,19 @@
+{
+  "source": "Edge case: sent before midnight, received after: last year",
+  "received": "2027-01-01T00:00:05+00:00",
+  "zone": "UTC",
+  "input": "<14>Dec 31 23:59:59 host01 app: late",
+  "expected": {
+    "facility": 1,
+    "severity": 6,
+    "format": "rfc3164",
+    "timestamp": "2026-12-31T23:59:59+00:00",
+    "hostname": "host01",
+    "app_name": "app",
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "late"
+  },
+  "problems": []
+}

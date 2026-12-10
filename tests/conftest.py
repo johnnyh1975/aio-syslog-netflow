@@ -7,9 +7,25 @@ Addresses in tests are loopback or the documentation ranges of RFC 5737
 
 from __future__ import annotations
 
+import os
 import socket
 
 import pytest
+from hypothesis import HealthCheck, settings
+
+# "ci" is the default: fast enough for every push. "nightly" runs the same
+# properties with a hundred times the examples and no time limit per
+# example (.github/workflows/nightly.yml). A failure prints the example
+# and a blob to reproduce it with @reproduce_failure.
+settings.register_profile("ci", max_examples=200, print_blob=True)
+settings.register_profile(
+    "nightly",
+    max_examples=20_000,
+    deadline=None,
+    print_blob=True,
+    suppress_health_check=[HealthCheck.too_slow],
+)
+settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))
 
 
 def _ipv6_available() -> bool:

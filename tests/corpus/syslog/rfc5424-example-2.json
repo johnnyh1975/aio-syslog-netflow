@@ -1,0 +1,19 @@
+{
+  "source": "RFC 5424 section 6.5, example 2",
+  "received": "2026-12-10T07:00:00+00:00",
+  "zone": "UTC",
+  "input": "<165>1 2003-08-24T05:14:15.000003-07:00 192.0.2.1 myproc 8710 - - %% It's time to make the do-nuts.",
+  "expected": {
+    "facility": 20,
+    "severity": 5,
+    "format": "rfc5424",
+    "timestamp": "2003-08-24T05:14:15.000003-07:00",
+    "hostname": "192.0.2.1",
+    "app_name": "myproc",
+    "procid": "8710",
+    "msgid": null,
+    "structured_data": {},
+    "msg": "%% It's time to make the do-nuts."
+  },
+  "problems": []
+}

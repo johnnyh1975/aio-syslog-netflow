@@ -38,6 +38,7 @@ test = [
     "pytest>=8.0",
     "pytest-asyncio>=0.24",
     "pytest-cov>=5.0",
+    "hypothesis>=6.100",
 ]
 
 [build-system]
@@ -83,3 +84,15 @@ select = ["F", "B", "C4", "UP", "S", "ASYNC", "PT", "E", "W", "I"]
 python_version = "3.13"
 strict = true
 warn_unreachable = true
+
+# Mutation testing, run by hand once per milestone (docs/mutation-testing.md),
+# not in CI. The socket tests are slow under mutation and test no mutated
+# code; test_package checks the public names, which mutmut's trampolines add to.
+[tool.mutmut]
+paths_to_mutate = ["src/aio_syslog_netflow/"]
+tests_dir = ["tests/"]
+pytest_add_cli_args = [
+    "-p", "no:cacheprovider", "-x", "-q",
+    "--ignore=tests/test_socket_assumptions.py",
+    "--ignore=tests/test_package.py",
+]

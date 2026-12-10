@@ -1,0 +1,19 @@
+{
+  "source": "Edge case: BSD timestamp read in the consumer's zone",
+  "received": "2026-12-10T07:00:00+00:00",
+  "zone": "Europe/Berlin",
+  "input": "<14>Dec 10 08:58:01 host01 app: local",
+  "expected": {
+    "facility": 1,
+    "severity": 6,
+    "format": "rfc3164",
+    "timestamp": "2026-12-10T08:58:01+01:00",
+    "hostname": "host01",
+    "app_name": "app",
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "local"
+  },
+  "problems": []
+}

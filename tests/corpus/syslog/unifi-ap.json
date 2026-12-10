@@ -1,0 +1,19 @@
+{
+  "source": "Modelled on the documented format of UniFi access points (device name, MAC and firmware where the host name goes); values invented; no host name is taken from it",
+  "received": "2026-12-10T07:00:00+00:00",
+  "zone": "UTC",
+  "input": "<30>Dec 10 07:58:01 U7-Pro-Office,a1b2c3d4e5f6,v7.0.66: hostapd: ath0: STA associated",
+  "expected": {
+    "facility": 3,
+    "severity": 6,
+    "format": "rfc3164",
+    "timestamp": "2026-12-10T07:58:01+00:00",
+    "hostname": null,
+    "app_name": null,
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "U7-Pro-Office,a1b2c3d4e5f6,v7.0.66: hostapd: ath0: STA associated"
+  },
+  "problems": []
+}

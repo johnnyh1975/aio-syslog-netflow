@@ -16,3 +16,4 @@ dist/
 *.key
 .DS_Store
 htmlcov/
+mutants/

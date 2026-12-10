@@ -1,0 +1,19 @@
+{
+  "source": "Modelled on the documented format of BusyBox/OpenWrt logd, which leaves out the host name; values invented",
+  "received": "2026-12-10T07:00:00+00:00",
+  "zone": "UTC",
+  "input": "<86>Dec 10 07:58:01 dropbear[1234]: Exit (root) from <192.0.2.10:52000>: Disconnect received",
+  "expected": {
+    "facility": 10,
+    "severity": 6,
+    "format": "rfc3164",
+    "timestamp": "2026-12-10T07:58:01+00:00",
+    "hostname": null,
+    "app_name": "dropbear",
+    "procid": "1234",
+    "msgid": null,
+    "structured_data": {},
+    "msg": "Exit (root) from <192.0.2.10:52000>: Disconnect received"
+  },
+  "problems": []
+}

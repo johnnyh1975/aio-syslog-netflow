@@ -1,0 +1,21 @@
+{
+  "source": "Edge case: month 13; kept as text with a problem",
+  "received": "2026-12-10T07:00:00+00:00",
+  "zone": "UTC",
+  "input": "<14>1 2026-13-10T07:58:01Z host01 app - - - text",
+  "expected": {
+    "facility": 1,
+    "severity": 6,
+    "format": "none",
+    "timestamp": null,
+    "hostname": null,
+    "app_name": null,
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "1 2026-13-10T07:58:01Z host01 app - - - text"
+  },
+  "problems": [
+    "rfc5424_invalid"
+  ]
+}

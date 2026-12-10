@@ -1,0 +1,19 @@
+{
+  "source": "Modelled on the documented format of pfSense filterlog (BSD format, no host name); values invented",
+  "received": "2026-12-10T07:00:00+00:00",
+  "zone": "UTC",
+  "input": "<134>Dec 10 07:58:01 filterlog[52341]: 5,,,1000000103,igb1,match,block,in,4,0x0,,64,0,0,DF,17,udp,76,192.0.2.10,198.51.100.5,123,123,56",
+  "expected": {
+    "facility": 16,
+    "severity": 6,
+    "format": "rfc3164",
+    "timestamp": "2026-12-10T07:58:01+00:00",
+    "hostname": null,
+    "app_name": "filterlog",
+    "procid": "52341",
+    "msgid": null,
+    "structured_data": {},
+    "msg": "5,,,1000000103,igb1,match,block,in,4,0x0,,64,0,0,DF,17,udp,76,192.0.2.10,198.51.100.5,123,123,56"
+  },
+  "problems": []
+}

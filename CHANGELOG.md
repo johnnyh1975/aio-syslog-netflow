@@ -71,7 +71,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   firmware that ended messages with NUL (19.5 MR-3, 20.0 GA; Sophos
   NC-120503).
 - `scripts/bench_listener.py`: end-to-end UDP throughput of a listener at
-  fixed rates, with a baseline in `docs/performance.md`.
+  fixed rates, with a baseline in `docs/performance.md`; payloads `tcp`
+  and `tls` measure RFC 5424 over one TCP or TLS connection.
 - `scripts/bench.py` and a Benchmark workflow: decoding speed of a pull
   request against its base, back to back on one runner, failing above
   20 % slower (idea from netflume).

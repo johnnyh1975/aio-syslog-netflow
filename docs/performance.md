@@ -5,7 +5,8 @@ Two scripts measure speed:
 - `scripts/bench.py` times the decoders alone (per flow, per message).
   CI compares every pull request that touches `src/` with its base.
 - `scripts/bench_listener.py` measures the whole path: a sender process
-  paces UDP datagrams to a hub listener on the loopback interface at fixed
+  paces UDP datagrams, or octet-counted RFC 5424 frames over one TCP or
+  TLS connection, to a hub listener on the loopback interface at fixed
   rates, and the script reports how much arrived, where the rest was lost
   (kernel receive buffer or byte ring) and the worst loop lateness seen
   by a 1 ms probe.
@@ -13,6 +14,7 @@ Two scripts measure speed:
 ```
 python scripts/bench_listener.py --payload rfc5424
 python scripts/bench_listener.py --payload netflow --rates 2000 5000 10000
+python scripts/bench_listener.py --payload tls
 ```
 
 Loopback numbers depend on the machine; compare runs on the same one.
@@ -87,3 +89,31 @@ On Python 3.13 a dict of numbers and strings is not tracked at all; on
 `extra`; constructing a record with `extra=...`, reading `record.extra`,
 `dataclasses.replace`, `copy` and `pickle` work as before (the last two
 did not work with the proxy).
+
+## TCP and TLS
+
+A stream does not lose messages: when the listener falls behind, TCP
+slows the sender down instead, so the "sent/s" column is what to watch.
+Loopback, 4 cores, 2 s per rate, RFC 5424 messages of 240 bytes:
+
+| rate/s | TCP sent/s | TLS sent/s | lost | worst lateness |
+| ---: | ---: | ---: | ---: | ---: |
+| 2,000 | 2,000 | 2,000 | 0 | 4 to 10 ms |
+| 10,000 | 10,000 | 10,000 | 0 | 8 to 10 ms |
+| 40,000 | 40,000 | 40,000 | 0 | 15 to 18 ms |
+| 80,000 | 71,000 | 65,000 | 0 | 24 to 25 ms |
+
+TLS costs about a tenth of the top rate. The worst lateness comes from
+the garbage collector, not the stream path: messages wait in a batch for
+up to 100 ms and so survive young collections, and the one full
+collection in a run takes about 9 ms, of which 5 ms is the interpreter's
+own heap. Above 40,000 messages/s sender and listener also compete for
+the cores.
+
+The TLS sender closes with `close_notify` before it closes the socket.
+Without it, 0.1 to 6 % of a 2 s run never reached the listener, with
+no error counted. The likely cause: the sender closes with the
+listener's TLS 1.3 session ticket still unread, the kernel answers with
+a reset, and data not yet read on the listener's side is discarded.
+Devices that close TLS connections abruptly may lose their last
+messages the same way; the receiving side cannot get them back.

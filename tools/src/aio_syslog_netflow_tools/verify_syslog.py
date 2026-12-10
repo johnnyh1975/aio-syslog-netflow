@@ -18,7 +18,6 @@ tested against.
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import re
 import statistics
@@ -32,13 +31,12 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import aio_syslog_netflow as asnf
 
 from ._anonymize import Anonymizer
-from ._cli import explain_bind_error, run
+from ._cli import explain_bind_error, listen, run
 from ._report import FAILED, OK, SKIPPED, WARN, Report
 
 OWNER = "asnf-verify-syslog"
 DEFAULT_PORT = 5140
 DEFAULT_DURATION = 120.0
-PROGRESS_EVERY = 10.0
 #: A device clock further off than this is reported.
 MAX_SKEW = 120.0
 #: At most this many samples share one kind (format, app, log type).
@@ -231,7 +229,7 @@ async def receive(
     )
     started = time.monotonic()
     try:
-        await _wait(duration, capture, started, report)
+        await listen(duration, lambda: capture.count, "messages", started, report)
     finally:
         await handle.close()
     seconds = max(time.monotonic() - started, 1e-3)
@@ -239,22 +237,6 @@ async def receive(
     if dump is not None and capture.samples:
         written = write_dump(dump, capture.samples)
         report.fact("capture", f"{written} anonymised lines in {dump}; review before sharing")
-
-
-async def _wait(duration: float, capture: Capture, started: float, report: Report) -> None:
-    """Wait ``duration`` seconds (0: until Ctrl-C), showing progress.
-    Ctrl-C ends the wait, not the command, so the report still comes."""
-    try:
-        while not duration or time.monotonic() - started < duration:
-            left = duration - (time.monotonic() - started) if duration else PROGRESS_EVERY
-            await asyncio.sleep(min(PROGRESS_EVERY, max(left, 0)))
-            elapsed = time.monotonic() - started
-            report.out.write(f"      ... {capture.count} messages after {elapsed:.0f} s\n")
-            report.out.flush()
-    except asyncio.CancelledError:
-        task = asyncio.current_task()
-        if task is None or task.uncancel() > 0:  # cancelled by something else
-            raise
 
 
 def build_parser() -> argparse.ArgumentParser:

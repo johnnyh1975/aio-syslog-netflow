@@ -1,0 +1,293 @@
+"""asnf-verify-netflow end to end, on the loopback interface with real sockets."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import socket
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+from aio_syslog_netflow_tools import verify_netflow
+from aio_syslog_netflow_tools._report import FAILED, OK, SKIPPED, WARN, Report
+from aio_syslog_netflow_tools.validate import netflow_v5
+
+import aio_syslog_netflow as asnf
+
+HOME = ".".join(("192", "168", "1", "20"))
+
+
+def _report() -> Report:
+    return Report("test", out=io.StringIO())
+
+
+def _send(port: int, *datagrams: bytes, source: str = "127.0.0.1") -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind((source, 0))
+        for datagram in datagrams:
+            sock.sendto(datagram, ("127.0.0.1", port))
+
+
+async def _receive_while_sending(
+    port: int, tmp_path: Path, *datagrams: bytes, source: str = "127.0.0.1", exports: int = 10
+) -> tuple[Report, Path]:
+    report = _report()
+    dump = tmp_path / "dump.jsonl"
+    spec = asnf.ListenerSpec(asnf.Transport.UDP, port, asnf.Payload.NETFLOW, bind="127.0.0.1")
+
+    async def sender() -> None:
+        await asyncio.sleep(0.2)
+        _send(port, *datagrams, source=source)
+
+    task = asyncio.create_task(sender())
+    await verify_netflow.receive(
+        report, spec, ["127.0.0.1"], duration=0.8, exports=exports, dump=dump
+    )
+    await task
+    return report, dump
+
+
+def _statuses(report: Report) -> dict[str, str]:
+    return {r.name: r.status for r in report.results}
+
+
+async def test_verify_reports_and_writes_an_anonymised_capture(
+    udp_port: int, tmp_path: Path
+) -> None:
+    exports = [netflow_v5(2 * i, [443, 53], src=HOME) for i in range(5)]
+    report, dump = await _receive_while_sending(udp_port, tmp_path, *exports, exports=3)
+    statuses = _statuses(report)
+    assert statuses == {
+        "Listening": OK,
+        "Flows from the device": OK,
+        "Exports": OK,
+        "Sequence numbers": SKIPPED,
+        "Losses on this machine": OK,
+        "Exporter clock": OK,
+    }
+    assert report.facts["protocols"] == {"TCP": 10}
+    assert report.facts["sampling"] == {"none": 10}
+    lines = dump.read_text().splitlines()
+    assert "Anonymised" in json.loads(lines[0])["_note"]
+    records = [json.loads(line) for line in lines[1:]]
+    assert len(records) == 3
+    assert HOME not in dump.read_text()
+    flow = records[0]["flows"][0]
+    assert flow["src"] == "192.0.2.1"  # the first address replaced
+    assert flow["dst"] == "198.51.100.20"  # documentation addresses stay
+    assert (flow["dst_port"], flow["protocol"], flow["packets"]) == (443, 6, 10)
+    # The export stamps whole seconds, so arrival is up to a second later.
+    assert flow["end"] - flow["start"] == pytest.approx(1.5, abs=0.002)
+    assert -2.0 < flow["end"] <= -0.5
+    assert records[0]["arrival"] == 0.0
+    assert records[0]["exporter"] == "127.0.0.1"
+
+
+async def test_missing_flows_are_reported(udp_port: int, tmp_path: Path) -> None:
+    # Nine exports of two flows teach the library that flows are numbered.
+    sequences = [*range(0, 18, 2), 20, 22]
+    exports = [netflow_v5(sequence, [443, 53]) for sequence in sequences]
+    report, _ = await _receive_while_sending(udp_port, tmp_path, *exports, exports=11)
+    result = next(r for r in report.results if r.name == "Sequence numbers")
+    assert result.status == WARN, result.detail
+    assert result.detail.startswith("2 flows (8.3%) went missing")
+    assert report.facts["numbering"] == {"127.0.0.1 domain 0": "flows"}
+
+
+async def test_verify_without_flows_names_the_likely_cause(udp_port: int, tmp_path: Path) -> None:
+    report, dump = await _receive_while_sending(udp_port, tmp_path, netflow_v5(0, [443], version=9))
+    result = next(r for r in report.results if r.name == "Flows from the device")
+    assert result.status == FAILED
+    assert "only version 5 so far" in result.detail
+    assert not dump.exists()
+
+
+async def test_verify_with_a_stranger_names_the_source(udp_port: int, tmp_path: Path) -> None:
+    report, _ = await _receive_while_sending(
+        udp_port, tmp_path, netflow_v5(0, [443]), source="127.0.0.2"
+    )
+    result = next(r for r in report.results if r.name == "Flows from the device")
+    assert "check --source" in result.detail
+
+
+async def test_verify_with_nothing_names_the_collector(udp_port: int, tmp_path: Path) -> None:
+    report, _ = await _receive_while_sending(udp_port, tmp_path)
+    result = next(r for r in report.results if r.name == "Flows from the device")
+    assert "NetFlow collector" in result.detail
+
+
+async def test_verify_on_a_taken_port_explains(udp_port: int) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as holder:
+        holder.bind(("127.0.0.1", udp_port))
+        report = _report()
+        await verify_netflow.receive(
+            report,
+            asnf.ListenerSpec(asnf.Transport.UDP, udp_port, asnf.Payload.NETFLOW, bind="127.0.0.1"),
+            ["127.0.0.1"],
+            duration=0.1,
+            exports=0,
+            dump=None,
+        )
+    assert [(r.name, r.status) for r in report.results] == [("Listening", FAILED)]
+    assert "already in use" in report.results[0].detail
+
+
+async def test_verify_with_an_invalid_source_explains(udp_port: int) -> None:
+    report = _report()
+    await verify_netflow.receive(
+        report,
+        asnf.ListenerSpec(asnf.Transport.UDP, udp_port, asnf.Payload.NETFLOW),
+        ["not an address"],
+        duration=0.1,
+        exports=0,
+        dump=None,
+    )
+    assert [(r.name, r.status) for r in report.results] == [("Listening", FAILED)]
+
+
+# --- the assessment, from made-up statistics -----------------------------------
+
+
+def _flow(
+    received_at: float, *, start: float | None, end: float | None, sampling: int | None = None
+) -> asnf.FlowRecord:
+    return asnf.FlowRecord(
+        received_at=received_at,
+        exporter="192.0.2.1",
+        observation_domain=0,
+        version=5,
+        src="192.0.2.10",
+        dst="198.51.100.20",
+        src_port=50_000,
+        dst_port=0,
+        protocol=99,
+        packets=1,
+        bytes=100,
+        start=start,
+        end=end,
+        input_if=1,
+        output_if=2,
+        tcp_flags=0,
+        tos=0,
+        sampling_rate=sampling,
+    )
+
+
+def _stats(**listener: int | None) -> dict[str, Any]:
+    counters: dict[str, Any] = dict.fromkeys(
+        (
+            "rejected_acl",
+            "malformed",
+            "unsupported_version",
+            "flows",
+            "flows_missing",
+            "flows_recovered",
+            "exports_missing",
+            "exports_recovered",
+            "out_of_order",
+            "exporter_restarts",
+            "ring_overflow",
+            "kernel_drops",
+            "internal_errors",
+        ),
+        0,
+    )
+    counters.update(listener)
+    return {"listener": counters, "subscription": {"callback_ms_max": 0.1}}
+
+
+def _assessed(
+    flows: list[asnf.FlowRecord], numbering: dict[str, str] | None = None, **listener: int | None
+) -> Report:
+    capture = verify_netflow.Capture(exports=0)
+    capture(asnf.FlowBatch(tuple(flows)))
+    report = _report()
+    stats = {**_stats(flows=len(flows), **listener), "numbering": numbering or {"x": "flows"}}
+    verify_netflow.assess(report, capture, stats, 10.0)
+    return report
+
+
+def _one(report: Report, name: str) -> tuple[str, str]:
+    result = next(r for r in report.results if r.name == name)
+    return result.status, result.detail
+
+
+def test_lost_exports_of_an_exporter_that_numbers_exports_are_reported() -> None:
+    now = time.time()
+    flows = [_flow(now, start=now - 2, end=now - 1)]
+    report = _assessed(flows, {"192.0.2.1 domain 0": "exports"}, exports_missing=3)
+    status, detail = _one(report, "Sequence numbers")
+    assert status == WARN
+    assert detail.startswith("3 exports (their flows cannot be counted) went missing")
+    assert "numbered by 192.0.2.1 domain 0: exports" in detail
+    assert report.facts["numbering"] == {"192.0.2.1 domain 0": "exports"}
+
+
+def test_before_the_numbering_is_learned_no_gap_is_judged() -> None:
+    now = time.time()
+    report = _assessed([_flow(now, start=now - 2, end=now - 1)], {"x": "not learned yet"})
+    status, detail = _one(report, "Sequence numbers")
+    assert status == SKIPPED
+    assert "listen longer" in detail
+
+
+def test_problems_and_clocks() -> None:
+    now = 1_000_000.0
+    ahead = _assessed([_flow(now, start=now, end=now + 600)])
+    assert _one(ahead, "Exporter clock") == (
+        WARN,
+        "flows end 600 s after they arrived: the device's clock is ahead",
+    )
+    behind = _assessed([_flow(now, start=now - 4000, end=now - 3000)])
+    assert _one(behind, "Exporter clock")[0] == WARN
+    assert "clock is behind" in _one(behind, "Exporter clock")[1]
+    backwards = _assessed([_flow(now, start=now - 1, end=now - 2)])
+    assert "end before they start" in _one(backwards, "Exporter clock")[1]
+    unknown = _assessed([_flow(now, start=None, end=None, sampling=100)])
+    assert _one(unknown, "Exporter clock")[0] == SKIPPED
+    assert unknown.facts["sampling"] == {"1 in 100": 1}
+    assert unknown.facts["protocols"] == {"99": 1}
+
+    refused = _assessed(
+        [_flow(now, start=now - 2, end=now - 1)], malformed=2, ring_overflow=3, kernel_drops=None
+    )
+    assert _one(refused, "Exports") == (WARN, "refused: {'malformed': 2}")
+    assert _one(refused, "Losses on this machine") == (WARN, "{'ring_overflow': 3}")
+    unknown_drops = _assessed([_flow(now, start=now - 2, end=now - 1)], kernel_drops=None)
+    assert "cannot be read" in _one(unknown_drops, "Losses on this machine")[1]
+
+
+def test_command_line_run(udp_port: int, tmp_path: Path) -> None:
+    code = verify_netflow.main(
+        [
+            "--source",
+            "127.0.0.1",
+            "--bind",
+            "127.0.0.1",
+            "--port",
+            str(udp_port),
+            "--duration",
+            "0.2",
+            "--report",
+            str(tmp_path / "r.json"),
+        ]
+    )
+    assert code == 1  # nothing was sent
+    results = json.loads((tmp_path / "r.json").read_text())["results"]
+    assert [r["status"] for r in results] == [OK, FAILED]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["--source", "192.0.2.1", "--duration", "-1"], ["--source", "192.0.2.1", "--port", "0"]],
+)
+def test_argument_errors_exit_before_listening(
+    argv: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as stop:
+        verify_netflow.main(argv)
+    assert stop.value.code == 2
+    assert "error:" in capsys.readouterr().err

@@ -5,6 +5,7 @@
   "strict": [
     "src/aio_syslog_netflow/_allowlist.py",
     "src/aio_syslog_netflow/_budget.py",
+    "src/aio_syslog_netflow/_netflow/*.py",
     "src/aio_syslog_netflow/_syslog/*.py"
   ]
 }

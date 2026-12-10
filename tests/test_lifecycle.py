@@ -11,7 +11,7 @@ import pytest
 
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow._budget import WorkBudget
-from aio_syslog_netflow._listener import SyslogListener
+from aio_syslog_netflow._listener import Listener
 
 from .conftest import send_udp
 from .test_hub_tcp import connect, tcp
@@ -20,7 +20,7 @@ from .test_hub_udp import Collector, sub, udp, until
 TOTAL = 5000
 
 
-def _hold_processing(listener: SyslogListener) -> None:
+def _hold_processing(listener: Listener) -> None:
     """Keep the listener from processing on its own, as a busy loop would,
     and make each drain portion small, so close takes several loop turns."""
     listener._scheduled = True
@@ -40,7 +40,7 @@ async def test_a_cancelled_close_still_closes_and_releases_the_port(udp_port: in
     got = Collector()
     hub = asnf.get_hub()
     handle = await hub.subscribe(udp(udp_port), sub(got))
-    listener: SyslogListener = handle._listener
+    listener: Listener = handle._listener
     _hold_processing(listener)
     source = listener.admit("127.0.0.1")
     assert source is not None
@@ -148,7 +148,7 @@ async def test_a_departing_subscription_does_not_report_its_losses_to_others(
     staying = await hub.subscribe(udp(udp_port), sub(stays, ("127.0.0.1",), owner="stays"))
     leaving = await hub.subscribe(udp(udp_port), sub(leaves, ("127.0.0.2",), owner="leaves"))
     try:
-        listener: SyslogListener = staying._listener
+        listener: Listener = staying._listener
         _hold_processing(listener)
         mine = listener.admit("127.0.0.2")
         assert mine is not None
@@ -175,7 +175,7 @@ async def test_a_departing_subscription_does_not_report_its_losses_to_others(
 async def test_a_last_tcp_line_at_close_is_counted(tcp_port: int) -> None:
     got = Collector()
     handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
-    listener: SyslogListener = handle._listener
+    listener: Listener = handle._listener
     _, writer = await connect(tcp_port)
     writer.write(b"<14>no line feed yet")
     await writer.drain()

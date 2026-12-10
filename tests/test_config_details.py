@@ -46,10 +46,13 @@ def test_ports_just_outside_the_range_are_refused(port: int) -> None:
     )
 
 
-def test_netflow_is_refused_with_its_own_message() -> None:
+def test_netflow_over_tcp_is_refused_with_its_own_message() -> None:
     with pytest.raises(asnf.ConfigError) as caught:
-        asnf.ListenerSpec(asnf.Transport.UDP, 2055, asnf.Payload.NETFLOW).validate()
-    assert (caught.value.field, caught.value.message) == ("payload", "NetFlow is not supported yet")
+        asnf.ListenerSpec(asnf.Transport.TCP, 2055, asnf.Payload.NETFLOW).validate()
+    assert (caught.value.field, caught.value.message) == (
+        "transport",
+        "NetFlow is received over UDP only",
+    )
 
 
 # --- Subscription ------------------------------------------------------------

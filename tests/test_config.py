@@ -22,7 +22,11 @@ def _noop(batch: asnf.Batch) -> None:
     [
         ({"transport": "smtp"}, "transport", "not one of udp, tcp"),
         ({"payload": "snmp"}, "payload", "not one of syslog, netflow"),
-        ({"payload": asnf.Payload.NETFLOW}, "payload", "not supported yet"),
+        (
+            {"payload": asnf.Payload.NETFLOW, "transport": asnf.Transport.TCP},
+            "transport",
+            "NetFlow is received over UDP only",
+        ),
         ({"port": True}, "port", "not a port number"),
         ({"port": "514"}, "port", "not a port number"),
         ({"port": 70000}, "port", "not between 1 and 65535"),

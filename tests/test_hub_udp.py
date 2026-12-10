@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 import aio_syslog_netflow as asnf
-from aio_syslog_netflow._listener import SyslogListener
+from aio_syslog_netflow._listener import Listener
 
 from .conftest import requires_ipv6, send_udp
 
@@ -160,7 +160,7 @@ async def test_the_last_close_releases_the_port(udp_port: int) -> None:
 async def test_close_with_flush_delivers_what_is_queued(udp_port: int) -> None:
     got = Collector()
     handle = await asnf.get_hub().subscribe(udp(udp_port), sub(got))
-    listener: SyslogListener = handle._listener
+    listener: Listener = handle._listener
     source = listener.admit("127.0.0.1")
     assert source is not None
     listener.enqueue(b"<14>queued", source, asnf.Transport.UDP)
@@ -171,7 +171,7 @@ async def test_close_with_flush_delivers_what_is_queued(udp_port: int) -> None:
 async def test_close_without_flush_drops_what_is_queued(udp_port: int) -> None:
     got = Collector()
     handle = await asnf.get_hub().subscribe(udp(udp_port), sub(got))
-    listener: SyslogListener = handle._listener
+    listener: Listener = handle._listener
     source = listener.admit("127.0.0.1")
     assert source is not None
     listener.enqueue(b"<14>queued", source, asnf.Transport.UDP)
@@ -309,7 +309,7 @@ def test_get_hub_needs_a_running_loop() -> None:
 
 async def test_socket_errors_and_maintenance_on_udp(udp_port: int) -> None:
     handle = await asnf.get_hub().subscribe(udp(udp_port), sub(Collector()))
-    listener: SyslogListener = handle._listener
+    listener: Listener = handle._listener
     try:
         listener._udp_protocol.error_received(ConnectionRefusedError())
         assert handle.stats()["listener"]["socket_errors"] == 1

@@ -15,7 +15,7 @@ import pytest
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow._budget import WorkBudget
 from aio_syslog_netflow._kernel import parse_drops, read_drops, socket_inode
-from aio_syslog_netflow._listener import SyslogListener
+from aio_syslog_netflow._listener import Listener
 from aio_syslog_netflow._localtime import LOCAL_TIME, LocalTime
 
 from .test_hub_udp import Collector, until
@@ -32,8 +32,8 @@ def sub(collector: Collector, sources: tuple[str, ...] = ("127.0.0.1",)) -> asnf
     return asnf.Subscription("test", sources, collector, timezone=UTC)
 
 
-async def _listener(port: int, collector: Collector, **options: object) -> SyslogListener:
-    listener = SyslogListener(udp(port), loop=asyncio.get_running_loop(), **options)  # type: ignore[arg-type]
+async def _listener(port: int, collector: Collector, **options: object) -> Listener:
+    listener = Listener(udp(port), loop=asyncio.get_running_loop(), **options)  # type: ignore[arg-type]
     await listener.start()
     subscription = sub(collector)
     listener.add(subscription, subscription.validate())

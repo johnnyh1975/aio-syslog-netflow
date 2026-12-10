@@ -96,3 +96,18 @@ After that, 1,207 killed or timed out (97 %). The 38 that survive:
 | `Allowlist(..., field="sources")` default | The default is `"sources"`. |
 | `read_text(encoding="ascii")` → locale default or `"ASCII"` | /proc tables are ASCII; codec names ignore case. |
 | `mktime` `tm_yday` 0 → 1, `tm_isdst` -1 → -2 | `mktime` ignores the day of the year, and every negative `tm_isdst` means "find out". |
+
+### M3a, NetFlow v5 (December 2026)
+
+585 mutants in `_netflow/` (parser, uptime clock, sequence tracking,
+decoder) and `_config.py` (NetFlow filter and payload checks); the other
+modules left out via `do_not_mutate`. 539 killed in the first run, 40 of
+the 46 survivors on recheck against the full suite. Of the 6 left:
+
+| Where | Outcome |
+|---|---|
+| `NetFlowFilter.validate` sorts with `key=None` | Killed by a new test: versions of mixed types. |
+| Port bounds 1 and 65535, field of the single-string `sources` error (4) | Killed by `tests/test_config_details.py` from the M1 part 2 run. |
+| `ListenerSpec.__post_init__` `and` → `or` | Equivalent: a value that is not a string is either refused by the enum or is already the enum member. |
+
+The NetFlow modules themselves have no surviving mutant.

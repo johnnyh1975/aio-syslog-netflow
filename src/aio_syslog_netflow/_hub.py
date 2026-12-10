@@ -15,7 +15,7 @@ from weakref import WeakKeyDictionary
 
 from ._allowlist import Allowlist
 from ._config import ListenerSpec, Subscription
-from ._listener import SyslogListener, _Member
+from ._listener import Listener, _Member
 from ._transport import Transport
 from .errors import ConfigError, ListenerConflictError
 
@@ -42,7 +42,7 @@ class Hub:
     """
 
     def __init__(self) -> None:
-        self._listeners: dict[tuple[Transport, int], SyslogListener] = {}
+        self._listeners: dict[tuple[Transport, int], Listener] = {}
         # A lock remembers its loop once someone waited on it, so it is
         # kept only while in use.
         self._locks: dict[tuple[Transport, int], tuple[asyncio.Lock, list[int]]] = {}
@@ -73,6 +73,7 @@ class Hub:
         """
         spec.validate()
         allowlist = subscription.validate()
+        subscription.check_payload(spec.payload)
         key = (spec.transport, spec.port)
         async with self._locked(key):
             listener = self._listeners.get(key)
@@ -83,13 +84,13 @@ class Hub:
                     owners=listener.owners,
                 )
             if listener is None:
-                listener = SyslogListener(spec, loop=asyncio.get_running_loop())
+                listener = Listener(spec, loop=asyncio.get_running_loop())
                 await listener.start()
                 self._listeners[key] = listener
             member = listener.add(subscription, allowlist)
         return SubscriptionHandle(self, listener, member)
 
-    async def _release(self, listener: SyslogListener, member: _Member) -> None:
+    async def _release(self, listener: Listener, member: _Member) -> None:
         """Take ``member`` off ``listener`` now, and close the listener if
         it was the last one. A cancelled caller does not stop the release:
         it runs to the end in a task of its own."""
@@ -99,7 +100,7 @@ class Hub:
         task.add_done_callback(self._releasing.discard)
         await asyncio.shield(task)
 
-    async def _close_if_unused(self, listener: SyslogListener) -> None:
+    async def _close_if_unused(self, listener: Listener) -> None:
         key = (listener.spec.transport, listener.spec.port)
         async with self._locked(key):
             if len(listener) == 0 and self._listeners.get(key) is listener:
@@ -124,7 +125,7 @@ class SubscriptionHandle:
 
     __slots__ = ("_closed", "_hub", "_listener", "_member")
 
-    def __init__(self, hub: Hub, listener: SyslogListener, member: _Member) -> None:
+    def __init__(self, hub: Hub, listener: Listener, member: _Member) -> None:
         self._hub = hub
         self._listener = listener
         self._member = member
@@ -156,6 +157,7 @@ class SubscriptionHandle:
         if self._closed:
             raise ConfigError("subscription", "is closed")
         allowlist: Allowlist = subscription.validate()
+        subscription.check_payload(self._listener.spec.payload)
         if subscription.owner != self._member.subscription.owner:
             raise ConfigError("owner", "cannot change; close and subscribe again")
         self._listener.replace(self._member, subscription, allowlist)

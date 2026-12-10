@@ -22,7 +22,7 @@ import pytest
 
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow._budget import ByteRing
-from aio_syslog_netflow._listener import SyslogListener, _Pending
+from aio_syslog_netflow._listener import Listener, _Pending
 
 from .test_hub_udp import Collector, flat, until
 
@@ -68,7 +68,7 @@ def flood_udp(port: int, count: int, size: int) -> threading.Thread:
 
 
 async def _settled(handle: asnf.SubscriptionHandle, sent: int) -> dict[str, object]:
-    listener: SyslogListener = handle._listener
+    listener: Listener = handle._listener
     for _ in range(300):
         await listener.update_kernel_drops()
         stats = flat(handle)

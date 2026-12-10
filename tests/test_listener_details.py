@@ -19,7 +19,7 @@ import aio_syslog_netflow as asnf
 from aio_syslog_netflow import _listener
 from aio_syslog_netflow._allowlist import IPAddress
 from aio_syslog_netflow._budget import ENTRY_OVERHEAD, WorkBudget
-from aio_syslog_netflow._listener import SyslogListener, _Member, _TcpConnection, _Throttle
+from aio_syslog_netflow._listener import Listener, _Member, _TcpConnection, _Throttle
 from aio_syslog_netflow._syslog.framing import MAX_MESSAGE
 
 from .conftest import send_udp
@@ -54,20 +54,20 @@ def subscription(
 
 async def started(
     listener_spec: asnf.ListenerSpec, *subscriptions: asnf.Subscription, **options: object
-) -> tuple[SyslogListener, list[_Member]]:
-    listener = SyslogListener(listener_spec, loop=asyncio.get_running_loop(), **options)  # type: ignore[arg-type]
+) -> tuple[Listener, list[_Member]]:
+    listener = Listener(listener_spec, loop=asyncio.get_running_loop(), **options)  # type: ignore[arg-type]
     await listener.start()
     members = [listener.add(s, s.validate()) for s in subscriptions]
     return listener, members
 
 
-def sender(listener: SyslogListener, host: str = "127.0.0.1") -> IPAddress:
+def sender(listener: Listener, host: str = "127.0.0.1") -> IPAddress:
     source = listener.admit(host)
     assert source is not None
     return source
 
 
-def only_connection(listener: SyslogListener) -> _TcpConnection:
+def only_connection(listener: Listener) -> _TcpConnection:
     (connection,) = listener._connections
     return connection
 
@@ -94,7 +94,7 @@ async def test_start_and_stop_are_logged_with_transport_and_port(
 
 
 async def test_a_listener_that_never_started_closes_cleanly(udp_port: int) -> None:
-    listener = SyslogListener(spec(UDP, udp_port), loop=asyncio.get_running_loop())
+    listener = Listener(spec(UDP, udp_port), loop=asyncio.get_running_loop())
     assert listener.admit("127.0.0.1") is None
     await listener.close()
     assert listener.closed
@@ -446,7 +446,7 @@ async def test_a_large_batch_goes_out_early(udp_port: int, monkeypatch: pytest.M
 
 async def _two_with_deliveries_at(
     port: int, clock: Clock, first_at: float, second_at: float
-) -> tuple[SyslogListener, Collector, Collector]:
+) -> tuple[Listener, Collector, Collector]:
     """Subscriptions for 127.0.0.1 and 127.0.0.2, each with one batch
     delivered at the given time."""
     first, second = Collector(), Collector()

@@ -22,9 +22,10 @@ try:
 except _PackageNotFoundError:  # pragma: no cover - only when run from a bare source tree
     __version__ = "0.0.0"
 
-from ._batch import Batch
-from ._config import ListenerSpec, Payload, Subscription
+from ._batch import Batch, FlowBatch
+from ._config import ListenerSpec, NetFlowFilter, Payload, Subscription
 from ._hub import Hub, SubscriptionHandle, get_hub
+from ._netflow.record import FlowRecord
 from ._syslog.message import Format, SyslogMessage
 from ._transport import Transport
 from .errors import (
@@ -44,10 +45,13 @@ __all__ = [
     "Batch",
     "BindError",
     "ConfigError",
+    "FlowBatch",
+    "FlowRecord",
     "Format",
     "Hub",
     "ListenerConflictError",
     "ListenerSpec",
+    "NetFlowFilter",
     "ParseError",
     "Payload",
     "PermissionDeniedError",

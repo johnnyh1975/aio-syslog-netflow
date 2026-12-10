@@ -31,13 +31,21 @@ versions follow [Semantic Versioning](https://semver.org/).
   the subscription separately; `close()` delivers what was queued when
   it was called unless `flush=False`, and still releases the port when
   it is cancelled. Coroutine callbacks are refused.
+- NetFlow v5 over UDP: a parser without I/O that accepts a datagram
+  only in its exact shape, flow stamps converted to absolute time across
+  the 49.7-day uptime wrap, missing flows estimated from sequence numbers
+  per exporting process (at most 256 tracked per port), and delivery as
+  `FlowBatch` of `FlowRecord` through the same hub, admission, budget
+  (one unit per flow) and loss accounting as syslog. `NetFlowFilter`
+  chooses versions (5 for now); options of the other payload are refused.
 - Tools as a separate distribution, `aio-syslog-netflow-tools`, as in
   roombapy-prime: `asnf-validate` checks the library on the machine
   without any device; `asnf-verify-syslog` reports what a device sends
   and can write an anonymised capture. The library registers no
   commands; the extra `[tools]` installs them. Both are released from
   one tag, and CI keeps their versions in step.
-- Public types so far: `SyslogMessage`, `Format`, `Transport`, the error
+- Public types so far: `SyslogMessage`, `FlowRecord`, `FlowBatch`,
+  `NetFlowFilter`, `Format`, `Transport`, the error
   classes including `ParseError`. The parsers live in private modules.
 - Test rigour: 100 % line and branch coverage required for every module
   that reads untrusted input, property tests with Hypothesis (200

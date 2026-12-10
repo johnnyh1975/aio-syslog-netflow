@@ -17,7 +17,18 @@ from aio_syslog_netflow._listener import Listener
 from aio_syslog_netflow._netflow.decoder import NetflowDecoder
 
 from .conftest import send_udp
-from .netflow import teaching_exports, v5_export, v5_record
+from .netflow import (
+    FLOW_FIELDS,
+    a_set,
+    flow,
+    ipfix,
+    options_template,
+    teaching_exports,
+    template,
+    v5_export,
+    v5_record,
+    v9,
+)
 from .test_hub_udp import Collector, until
 
 
@@ -165,7 +176,7 @@ async def test_bad_datagrams_are_losses_for_every_subscription(udp_port: int) ->
     got = Flows()
     handle = await asnf.get_hub().subscribe(netflow(udp_port), sub(got))
     try:
-        send_udp(udp_port, b"", v5_export()[:-1], b"\x00\x09" + bytes(30), v5_export())
+        send_udp(udp_port, b"", v5_export()[:-1], b"\x00\x07" + bytes(30), v5_export())
         await until(lambda: len(got.flows) == 1)
         await until(lambda: got.losses() == {"malformed": 2, "unsupported_version": 1})
         counters = stats(handle)
@@ -276,6 +287,31 @@ async def test_budget_units_are_flows(udp_port: int) -> None:
         await listener.close()
 
 
+async def test_a_templated_export_costs_a_unit_per_record(udp_port: int) -> None:
+    # The smallest record allowed, eight bytes: 6,000 flows in one datagram.
+    got = Flows()
+    listener = Listener(
+        netflow(udp_port),
+        loop=asyncio.get_running_loop(),
+        budget=WorkBudget(max_units=1000, max_seconds=1.0),
+    )
+    await listener.start()
+    try:
+        subscription = sub(got, netflow=asnf.NetFlowFilter([10]))
+        listener.add(subscription, subscription.validate())
+        source = listener.admit("127.0.0.1")
+        assert source is not None
+        pair = bytes([192, 0, 2, 1, 198, 51, 100, 2])
+        listener.enqueue(ipfix([template(256, [(8, 4), (12, 4)])]), source, asnf.Transport.UDP)
+        for _ in range(3):
+            data = ipfix([a_set(256, pair * 6000)])
+            listener.enqueue(data, source, asnf.Transport.UDP)
+        await until(lambda: len(got.flows) == 18_000)
+        assert listener.stats()["portions"] >= 3
+    finally:
+        await listener.close()
+
+
 async def test_exports_from_a_sender_nobody_accepts_any_more_are_unrouted(
     udp_port: int,
 ) -> None:
@@ -298,24 +334,54 @@ async def test_exports_from_a_sender_nobody_accepts_any_more_are_unrouted(
 
 
 async def test_a_subscription_gets_only_the_versions_it_wants(udp_port: int) -> None:
-    # Only version 5 can be asked for today; a member that wants another
-    # version stands in for a v9-only subscription.
-    v5, other = Flows(), Flows()
-    listener = Listener(netflow(udp_port), loop=asyncio.get_running_loop())
-    await listener.start()
+    v5, templated = Flows(), Flows()
+    hub = asnf.get_hub()
+    one = await hub.subscribe(netflow(udp_port), sub(v5, owner="v5"))
+    two = await hub.subscribe(
+        netflow(udp_port), sub(templated, owner="v9", netflow=asnf.NetFlowFilter([9, 10]))
+    )
     try:
-        for collector, owner in ((v5, "v5"), (other, "other")):
-            subscription = sub(collector, owner=owner)
-            listener.add(subscription, subscription.validate())
-        listener._members[1].versions = frozenset({9})
-        source = listener.admit("127.0.0.1")
-        assert source is not None
-        listener.enqueue(v5_export([v5_record()] * 3), source, asnf.Transport.UDP)
-        listener.flush()
-        assert (len(v5.flows), other.batches) == (3, [])
-        assert listener.member_stats(listener._members[1])["filtered"] == 3
+        send_udp(
+            udp_port,
+            v5_export([v5_record()] * 3),
+            ipfix([template(256, FLOW_FIELDS), a_set(256, flow() * 2)]),
+            v9([template(257, FLOW_FIELDS, v9=True), a_set(257, flow(dst_port=53))]),
+        )
+        await until(lambda: len(v5.flows) == 3 and len(templated.flows) == 3)
+        assert [f.version for f in templated.flows] == [10, 10, 9]
+        assert one.stats()["subscription"]["filtered"] == 3
+        assert two.stats()["subscription"]["filtered"] == 3
+        counters = stats(one)
+        assert (counters["templates"], counters["templates_learned"]) == (2, 2)
+        assert (counters["templates_rejected"], counters["missing_template"]) == (0, 0)
+        assert (counters["templates_evicted"], counters["templates_redefined"]) == (0, 0)
     finally:
-        await listener.close()
+        await one.close()
+        await two.close()
+
+
+async def test_template_trouble_is_counted(udp_port: int) -> None:
+    got = Flows()
+    handle = await asnf.get_hub().subscribe(
+        netflow(udp_port), sub(got, netflow=asnf.NetFlowFilter([10]))
+    )
+    try:
+        tiny = template(300, [(4, 1)])
+        options = options_template(301, [(149, 4)], [(34, 4)])
+        send_udp(
+            udp_port,
+            ipfix([a_set(256, flow())]),
+            ipfix([tiny, options, a_set(301, bytes(4) + (100).to_bytes(4))]),
+            ipfix([template(256, FLOW_FIELDS), a_set(256, flow())]),
+            ipfix([template(256, FLOW_FIELDS[:-1] + [(153, 4)])]),
+        )
+        await until(lambda: stats(handle)["templates_redefined"] == 1)
+        counters = stats(handle)
+        assert (counters["missing_template"], counters["templates_rejected"]) == (1, 1)
+        assert (counters["option_records"], counters["templates_learned"]) == (1, 3)
+        assert [f.sampling_rate for f in got.flows] == [100]
+    finally:
+        await handle.close()
 
 
 async def test_every_flow_is_delivered_or_counted_missing(udp_port: int) -> None:
@@ -405,7 +471,7 @@ async def test_an_update_must_fit_the_payload(udp_port: int) -> None:
     ("netflow_filter", "message"),
     [
         (asnf.NetFlowFilter([]), "at least one NetFlow version is required"),
-        (asnf.NetFlowFilter([5, 9]), "NetFlow version 9 is not supported"),
+        (asnf.NetFlowFilter([5, 7]), "NetFlow version 7 is not supported"),
         (asnf.NetFlowFilter(["5"]), "NetFlow version '5' is not supported"),  # type: ignore[list-item]
         (asnf.NetFlowFilter([5.0]), "NetFlow version 5.0 is not supported"),  # type: ignore[list-item]
         (asnf.NetFlowFilter([True]), "NetFlow version True is not supported"),

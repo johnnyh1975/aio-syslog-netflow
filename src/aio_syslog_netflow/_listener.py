@@ -175,6 +175,9 @@ _NETFLOW_COUNTERS = (
     "exporter_restarts",
     "trailing_bytes",
     "exporter_clock_off",
+    "option_records",
+    "templates_learned",
+    "missing_template",
     "unrouted",
     "portions",
     "portions_budget_exhausted",
@@ -601,6 +604,9 @@ class Listener:
         counters["exporter_restarts"] += export.restarted
         counters["trailing_bytes"] += bool(export.trailing_bytes)
         counters["exporter_clock_off"] += export.clock_off
+        counters["option_records"] += export.options
+        counters["templates_learned"] += export.templates_learned
+        counters["missing_template"] += export.missing_template
         for member in self._targets(item):
             if export.version not in member.versions:
                 member.filtered += len(flows)
@@ -610,8 +616,9 @@ class Listener:
             if export.missing:
                 missing = member.missing_exports if by_exports else member.missing
                 missing[exporter] = missing.get(exporter, 0) + export.missing
-        # An export of no flows still cost a decode and a sequence check.
-        return max(1, len(flows))
+        # An export of no flows still cost a decode and a sequence check;
+        # options records cost a decode like flows.
+        return max(1, len(flows) + export.options)
 
     def _route(self, item: _Pending) -> None:
         targets = self._targets(item)
@@ -887,6 +894,11 @@ class Listener:
             stats["exporters"] = len(self._decoder.tracker)
             stats["exporters_evicted"] = self._decoder.tracker.evicted
             stats["exporters_learning"] = self._decoder.tracker.learning
+            store = self._decoder.templates.store
+            stats["templates"] = len(store)
+            stats["templates_evicted"] = store.evicted
+            stats["templates_rejected"] = store.rejected
+            stats["templates_redefined"] = store.redefined
         return stats
 
     def member_stats(self, member: _Member) -> dict[str, Any]:

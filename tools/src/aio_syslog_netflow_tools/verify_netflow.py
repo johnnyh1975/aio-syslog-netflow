@@ -155,8 +155,8 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
     if capture.flows == 0:
         if refused.get("unsupported_version"):
             hint = (
-                "the device sends a NetFlow version this library does not decode yet "
-                "(only version 5 so far); switch the device to version 5 if it can"
+                "the device sends a NetFlow version this library does not decode "
+                "(only 5, 9 and IPFIX); switch the device to one of them if it can"
             )
         elif listener["rejected_acl"]:
             hint = (
@@ -304,7 +304,10 @@ async def receive(
     dump: Path | None,
 ) -> None:
     capture = Capture(exports if dump else 0)
-    subscription = asnf.Subscription(OWNER, sources, capture)
+    # Every version the library decodes: the device's choice is not known.
+    subscription = asnf.Subscription(
+        OWNER, sources, capture, netflow=asnf.NetFlowFilter([5, 9, 10])
+    )
     try:
         handle = await asnf.get_hub().subscribe(spec, subscription)
     except asnf.BindError as err:

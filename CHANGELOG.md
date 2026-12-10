@@ -103,15 +103,27 @@ versions follow [Semantic Versioning](https://semver.org/).
   sender without a client certificate must be refused. It also reports
   the certificate's validity dates and names, and warns 30 days before
   it expires.
+- NetFlow v9 and IPFIX: `NetFlowFilter([9, 10])` subscribes to them
+  (the default stays version 5). Records become `FlowRecord`s like v5
+  ones: the address family that is filled in, delta counts (total counts
+  if that is all there is), absolute flow times from whichever time
+  elements a record has, the sampling rate from options records (per
+  sampler), every other element in `extra` under its IANA name. A
+  datagram whose sets do not fit is refused whole. Data before its
+  template is counted (`missing_template`) and does not turn into a gap
+  in the sequence numbers. One budget unit per record. New statistics:
+  `templates`, `templates_learned`, `templates_rejected`,
+  `templates_redefined`, `templates_evicted`, `option_records`.
 - netflume 0.6.0 (MIT) embedded under `aio_syslog_netflow._vendor`
-  for the coming NetFlow v9 and IPFIX support, made only by
+  for NetFlow v9 and IPFIX, made only by
   `scripts/vendor_netflume.py` (tag and PyPI sdist checked against each
   other, collector left out, patches applied, upstream tests run with
   ours). CI remakes the copy and fails on a difference; a weekly
   workflow opens an issue for a new netflume release or advisory.
   Patched: the template store takes bounds per exporter (templates,
   observation domains) and per template (fields, shortest data record),
-  counts refused and redefined templates, and logs nothing.
+  counts refused and redefined templates, and logs nothing; the parser
+  takes a table of element names (the library passes IANA's).
 - Public types so far: `SyslogMessage`, `FlowRecord`, `FlowBatch`,
   `NetFlowFilter`, `Format`, `Transport`, the error
   classes including `ParseError`. The parsers live in private modules.

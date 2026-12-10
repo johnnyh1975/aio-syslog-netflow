@@ -1,0 +1,94 @@
+--- a/src/aio_syslog_netflow/_vendor/netflume/parse.py
++++ b/src/aio_syslog_netflow/_vendor/netflume/parse.py
+@@ -113,6 +113,14 @@
+             return raw.decode("utf-8", "replace").rstrip("\x00").strip()
+         if kind == "uint":
+             return int.from_bytes(raw, "big")
++        # aio-syslog-netflow: the abstract data types of IANA's registry
++        # that the kinds above do not cover, for a caller's own table.
++        if kind == "int" and 0 < len(raw) <= 8:
++            return int.from_bytes(raw, "big", signed=True)
++        if kind == "float" and len(raw) in (4, 8):
++            return struct.unpack("!f" if len(raw) == 4 else "!d", raw)[0]
++        if kind == "hex":
++            return raw.hex()
+     except Exception:
+         pass
+     # Fall back: small buffers are almost always integers, otherwise hex.
+@@ -332,7 +340,7 @@
+     return hdr, records, options
+ 
+ 
+-def read_template_fields(data, off, end, ipfix, count=None):
++def read_template_fields(data, off, end, ipfix, count=None, ie=IE):
+     """Read (name, kind, length) triples until `end`. Returns fields, new off.
+ 
+     `count`, when given, stops after that many field specifications even if
+@@ -344,6 +352,9 @@
+     truncated template rather than a short one, and the caller refuses to store
+     it: a template missing fields decodes every later record for that ID
+     wrongly.
++
++    `ie` is the table that names the elements (aio-syslog-netflow: a
++    caller may bring its own, with other names).
+     """
+     fields = []
+     while off + 4 <= end:
+@@ -358,7 +369,7 @@
+                 break
+             enterprise = struct.unpack_from("!I", data, off)[0]
+             off += 4
+-        name, kind = IE.get(eid, (f"ie{eid}", "auto"))
++        name, kind = ie.get(eid, (f"ie{eid}", "auto"))
+         if enterprise is not None:
+             name = f"e{enterprise}.{eid}"
+             kind = "auto"
+@@ -414,7 +425,7 @@
+     return rec, off
+ 
+ 
+-def parse_v9_or_ipfix(data, exporter, store, stats=None):
++def parse_v9_or_ipfix(data, exporter, store, stats=None, ie=IE):
+     """Returns (header, flow records, option records).
+ 
+     `store` is a :class:`TemplateStore` that must outlive the datagram:
+@@ -427,6 +438,8 @@
+     because its template has not been seen yet, and ``truncated``, once per
+     message, for one that ends before something it declared. Pass None to
+     discard them.
++
++    `ie` names the elements, as for :func:`read_template_fields`.
+     """
+     if stats is None:
+         stats = Counter()
+@@ -484,7 +497,7 @@
+                 if field_count == 0:
+                     continue
+                 fields, body = read_template_fields(data, body, set_end, ipfix,
+-                                                    count=field_count)
++                                                    count=field_count, ie=ie)
+                 if len(fields) != field_count:
+                     # The set ended mid-template. Storing what did arrive would
+                     # leave a template short of the fields the exporter
+@@ -505,7 +518,8 @@
+                         "!HHH", data, body)
+                     body += 6
+                     fields, body = read_template_fields(data, body, set_end,
+-                                                        True, count=field_count)
++                                                        True, count=field_count,
++                                                        ie=ie)
+                     if len(fields) != field_count:
+                         break               # truncated, as for a data template
+                 else:
+@@ -525,9 +539,9 @@
+                             or start + scope_len + opt_len > set_end):
+                         continue
+                     sfields, _ = read_template_fields(
+-                        data, start, start + scope_len, False)
++                        data, start, start + scope_len, False, ie=ie)
+                     ofields, _ = read_template_fields(
+-                        data, start + scope_len, body, False)
++                        data, start + scope_len, body, False, ie=ie)
+                     fields = sfields + ofields
+                 if not fields:
+                     break

@@ -21,6 +21,11 @@ and sdist hash are in `vendor.txt`.
     shortest data record (options templates may be shorter). Refused
     templates are counted in `rejected`, changed ones in `redefined`.
     The log line per learned template is gone: the library counts.
+  - `0003-bring-your-own-element-table.patch`: `parse_v9_or_ipfix` and
+    `read_template_fields` take the table that names the elements
+    (`ie=`, netflume's own by default); the library passes IANA's names.
+    `decode_value` knows three more kinds for such a table: signed
+    integers, floats, and octet arrays as hexadecimal text.
 - **Tests:** netflume's tests run with ours, imports pointed at this copy.
   Their made-up addresses are upstream's; the private-data check skips
   these paths for that reason.

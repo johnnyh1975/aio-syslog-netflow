@@ -398,3 +398,35 @@ def test_a_gap_after_an_export_of_one_flow_is_no_evidence_against_the_rule() -> 
     tracker.observe(A, 0, sequence, 1)
     assert tracker.observe(A, 0, sequence + 2, 3) == G(missing=1)
     assert tracker._states[(A, 0)].agreed == 0
+
+
+# --- exports whose flows could not all be counted ---------------------------
+
+
+def test_after_an_incomplete_export_the_next_number_is_taken_as_it_comes() -> None:
+    tracker = SequenceTracker()
+    sequence = teach(tracker, Numbering.FLOWS)
+    # A gap before the incomplete export is still a gap.
+    assert tracker.observe(A, 0, sequence + 2, 3, complete=False) == G(missing=2)
+    # It held more than 3 flows: where the next one starts is unknown.
+    assert tracker.observe(A, 0, sequence + 20, 4) == G()
+    assert tracker.observe(A, 0, sequence + 30, 4) == G(missing=6)
+
+
+def test_an_incomplete_export_changes_nothing_for_an_exporter_numbering_exports() -> None:
+    tracker = SequenceTracker()
+    sequence = teach(tracker, Numbering.EXPORTS)
+    assert tracker.observe(A, 0, sequence, 3, complete=False) == E()
+    assert tracker.observe(A, 0, sequence + 2, 4) == E(missing=1)
+
+
+def test_an_incomplete_export_teaches_nothing() -> None:
+    tracker = SequenceTracker()
+    tracker.observe(A, 0, 0, 5, complete=False)
+    tracker.observe(A, 0, 1, 2)
+    assert tracker.numbering(A, 0) is None
+    sequence = teach(tracker, Numbering.FLOWS, start=100)
+    # Incomplete right after a restart: the fresh state is the one marked.
+    assert tracker.observe(A, 0, sequence + 2**30, 2, complete=False).restarted
+    assert tracker._states[A, 0].unsure
+    assert tracker.observe(A, 0, 7, 2) == Gap()

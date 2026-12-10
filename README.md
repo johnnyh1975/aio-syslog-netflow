@@ -9,7 +9,7 @@ by several consumers in one process, such as several Home Assistant
 integrations.
 
 > **Status: in development.** Nothing is released yet. Syslog over UDP,
-> TCP and TLS and NetFlow v5 work; device parsers and NetFlow v9/IPFIX follow.
+> TCP and TLS and NetFlow v5, v9 and IPFIX work; device parsers follow.
 
 ## Why another receiver
 
@@ -148,8 +148,9 @@ A NetFlow port is a UDP port with `payload=asnf.Payload.NETFLOW`. Its
 subscriptions receive a `FlowBatch` of `FlowRecord`s, one shape for every
 NetFlow version: addresses, ports, protocol, packets, bytes, start and
 end as seconds since the epoch, interfaces, TCP flags, ToS, sampling
-rate, and further fields in `extra` under IANA IPFIX names. Version 5
-is decoded today (Sophos Firewall exports only v5); v9 and IPFIX follow.
+rate, and further fields in `extra` under IANA IPFIX names. Versions 5,
+9 and IPFIX (10) are decoded; a subscription gets version 5 unless its
+`NetFlowFilter` names others (Sophos Firewall exports only v5).
 
 ```python
 def on_flows(batch: asnf.FlowBatch) -> None:
@@ -190,6 +191,20 @@ those named `flows…` and `exports_…`; a subscription's `delivered`, `filtere
 `timezone`, `keep_raw`, `legacy_encoding`) are refused on a NetFlow port, and a
 `NetFlowFilter` on a syslog port, with `ConfigError`.
 
+Version 9 and IPFIX describe their records with templates the exporter
+sends every few minutes. Data that arrives before its template cannot
+be read and is counted (`missing_template`); after a restart of the
+listener, flows of these versions appear once each exporter has sent its
+templates again. Templates are bounded per port (256), per sender address
+(32, in at most 4 observation domains) and in size (at most 64 fields,
+records of at least 8 bytes; `templates_rejected` counts the others), so
+that no sender can push out another's templates or turn one datagram into
+tens of thousands of flows. Options records describe the exporter and are
+not delivered (`option_records`); the sampling rate and the exporter's
+start time are taken from them. `extra` holds every element that is not a
+field of `FlowRecord` under its IANA name, `ie<id>` for elements past
+IANA's 351, and `e<enterprise>.<id>` for enterprise elements.
+
 ## Test it on your machine and with your device
 
 The commands live in a separate distribution,
@@ -227,7 +242,7 @@ the whole UDP path; see [docs/performance.md](docs/performance.md).
 
 ### The embedded netflume
 
-NetFlow v9 and IPFIX will be decoded by
+NetFlow v9 and IPFIX are decoded by
 [netflume](https://github.com/mjaksn/netflume) (MIT), embedded under
 `aio_syslog_netflow._vendor.netflume` rather than installed, because the
 library has no runtime dependencies and Home Assistant ignores pip extras.

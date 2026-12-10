@@ -21,7 +21,7 @@ class FlowRecord:
     packet, converted to seconds since the epoch with the exporter's clock.
     ``exporter`` is the sender's address, ``observation_domain`` tells
     several exporting processes on one device apart (for version 5,
-    ``engine_type << 8 | engine_id``).
+    ``engine_type << 8 | engine_id``; for version 9 the source ID).
 
     ``None`` means the exporter did not send the value, never zero.
     ``extra`` holds further fields under IANA IPFIX information element

@@ -103,14 +103,17 @@ class NetFlowFilter:
     versions: frozenset[int]
 
     def __init__(self, versions: Iterable[int] = (5,)) -> None:
-        object.__setattr__(self, "versions", frozenset(versions))
+        try:
+            object.__setattr__(self, "versions", frozenset(versions))
+        except TypeError:
+            raise ConfigError("netflow", f"{versions!r} is not a list of versions") from None
 
     def validate(self) -> None:
         """Raise :class:`ConfigError` if a version cannot be decoded."""
         if not self.versions:
             raise ConfigError("netflow", "at least one NetFlow version is required")
         for version in sorted(self.versions, key=repr):
-            if version not in SUPPORTED_VERSIONS:
+            if type(version) is not int or version not in SUPPORTED_VERSIONS:
                 raise ConfigError("netflow", f"NetFlow version {version!r} is not supported")
 
 

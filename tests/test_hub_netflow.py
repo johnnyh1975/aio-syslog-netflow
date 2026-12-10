@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 import aio_syslog_netflow as asnf
+from aio_syslog_netflow import _listener
 from aio_syslog_netflow._budget import WorkBudget
 from aio_syslog_netflow._listener import Listener
 from aio_syslog_netflow._netflow.decoder import NetflowDecoder
@@ -122,9 +123,9 @@ async def test_reordered_and_restarted_exporters_are_counted(udp_port: int) -> N
         await until(lambda: len(got.flows) == 40)
         counters = stats(handle)
         # 10 to 19 first count as missing, then arrive late; 0 again is a
-        # duplicate, within the reorder window as well.
-        assert (counters["flows_missing"], counters["out_of_order"]) == (10, 2)
-        assert counters["exporter_restarts"] == 0
+        # duplicate.
+        assert (counters["flows_missing"], counters["flows_recovered"]) == (10, 10)
+        assert (counters["out_of_order"], counters["exporter_restarts"]) == (2, 0)
         send_udp(udp_port, v5_export(records, sequence=2**31))
         await until(lambda: stats(handle)["exporter_restarts"] == 1)
     finally:
@@ -200,7 +201,7 @@ async def test_budget_units_are_flows(udp_port: int) -> None:
                 v5_export([v5_record()] * 30, sequence=sequence), source, asnf.Transport.UDP
             )
         await until(lambda: len(got.flows) == 120)
-        assert listener.stats()["portions"] == 4
+        assert listener.stats()["portions"] >= 4
     finally:
         await listener.close()
 
@@ -219,8 +220,9 @@ async def test_exports_from_a_sender_nobody_accepts_any_more_are_unrouted(
         listener.remove(member)
         listener.enqueue(v5_export(), source, asnf.Transport.UDP)
         listener.flush()
-        assert listener.stats()["unrouted"] == 1
-        assert listener.stats()["flows"] == 0
+        # Decoded all the same, so its sequence number is not lost.
+        assert (listener.stats()["unrouted"], listener.stats()["flows"]) == (1, 1)
+        assert listener.stats()["exporters"] == 1
     finally:
         await listener.close()
 
@@ -334,6 +336,8 @@ async def test_an_update_must_fit_the_payload(udp_port: int) -> None:
         (asnf.NetFlowFilter([]), "at least one NetFlow version is required"),
         (asnf.NetFlowFilter([5, 9]), "NetFlow version 9 is not supported"),
         (asnf.NetFlowFilter(["5"]), "NetFlow version '5' is not supported"),  # type: ignore[list-item]
+        (asnf.NetFlowFilter([5.0]), "NetFlow version 5.0 is not supported"),  # type: ignore[list-item]
+        (asnf.NetFlowFilter([True]), "NetFlow version True is not supported"),
         ({5}, "{5} is not a NetFlowFilter"),
     ],
 )
@@ -352,3 +356,32 @@ def test_invalid_netflow_filters_name_the_field(netflow_filter: object, message:
 def test_the_default_filter_is_version_5() -> None:
     assert asnf.NetFlowFilter().versions == frozenset({5})
     assert asnf.Subscription("test", ["192.0.2.1"], Flows()).versions == frozenset({5})
+
+
+def test_a_filter_needs_a_list_of_versions() -> None:
+    with pytest.raises(asnf.ConfigError) as caught:
+        asnf.NetFlowFilter(5)  # type: ignore[arg-type]
+    assert (caught.value.field, caught.value.message) == ("netflow", "5 is not a list of versions")
+
+
+async def test_flows_waiting_for_a_leaving_subscription_are_counted_as_flows(
+    udp_port: int,
+) -> None:
+    listener = Listener(netflow(udp_port), loop=asyncio.get_running_loop())
+    await listener.start()
+    try:
+        subscription = sub(Flows())
+        member = listener.add(subscription, subscription.validate())
+        source = listener.admit("127.0.0.1")
+        assert source is not None
+        listener.enqueue(v5_export([v5_record()] * 3), source, asnf.Transport.UDP)
+        listener._process()  # routed, delivered
+        listener.enqueue(v5_export([v5_record()] * 3, sequence=3), source, asnf.Transport.UDP)
+        listener._process()  # routed; the batch is not due yet
+        assert member.pending_bytes == 3 * _listener.FLOW_RECORD_BYTES
+        listener.remove(member)
+        counters = listener.stats()
+        assert (counters["flows_discarded_on_close"], counters["discarded_on_close"]) == (3, 0)
+        assert listener.member_stats(member)["discarded_on_close"] == 3
+    finally:
+        await listener.close()

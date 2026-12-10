@@ -28,6 +28,7 @@ class Export:
     version: int
     records: list[FlowRecord]
     missing: int = 0
+    recovered: int = 0
     out_of_order: bool = False
     restarted: bool = False
 
@@ -56,4 +57,4 @@ class NetflowDecoder:
         gap = self._tracker.observe(
             exporter, header.observation_domain, header.flow_sequence, header.count
         )
-        return Export(version, records, gap.missing, gap.out_of_order, gap.restarted)
+        return Export(version, records, gap.missing, gap.recovered, gap.out_of_order, gap.restarted)

@@ -88,6 +88,10 @@ SLOW_CALLBACK = 0.020
 LOG_INTERVAL = 60.0
 #: The largest NetFlow datagram accepted, the most UDP can carry.
 MAX_NETFLOW_DATAGRAM = 65535
+#: What a decoded flow record costs in memory, about: the record, its
+#: ``extra`` mapping, three address strings and two floats. Counts
+#: towards MAX_BATCH_BYTES.
+FLOW_RECORD_BYTES = 800
 
 #: Messages lost before routing, reported to every subscription on the
 #: port in :attr:`Batch.losses`.
@@ -149,6 +153,8 @@ _NETFLOW_COUNTERS = (
     "discarded_on_close",
     "flows",
     "flows_missing",
+    "flows_recovered",
+    "flows_discarded_on_close",
     "out_of_order",
     "exporter_restarts",
     "unrouted",
@@ -385,7 +391,9 @@ class Listener:
     def remove(self, member: _Member) -> None:
         member.active = False
         member.discarded += len(member.pending)
-        self._counters["discarded_on_close"] += len(member.pending)
+        # The ring holds datagrams; a NetFlow subscription's batch, flows.
+        key = "flows_discarded_on_close" if self._netflow else "discarded_on_close"
+        self._counters[key] += len(member.pending)
         member.pending.clear()
         if member in self._members:
             self._members.remove(member)
@@ -538,9 +546,9 @@ class Listener:
         return targets
 
     def _route_netflow(self, item: _Pending) -> int:
-        targets = self._targets(item)
-        if not targets:
-            return 1
+        # Decoded even if nobody takes it any more (rare: a subscription
+        # left after admission), so that its sequence number is not
+        # later mistaken for lost flows.
         exporter = str(item.address)
         export = cast(NetflowDecoder, self._decoder).decode(
             item.data, exporter=exporter, received_at=item.received_at
@@ -552,14 +560,15 @@ class Listener:
         counters = self._counters
         counters["flows"] += len(flows)
         counters["flows_missing"] += export.missing
+        counters["flows_recovered"] += export.recovered
         counters["out_of_order"] += export.out_of_order
         counters["exporter_restarts"] += export.restarted
-        for member in targets:
+        for member in self._targets(item):
             if export.version not in member.versions:
                 member.filtered += len(flows)
                 continue
             member.pending.extend(flows)
-            member.pending_bytes += len(item.data)
+            member.pending_bytes += len(flows) * FLOW_RECORD_BYTES
             if export.missing:
                 member.missing[exporter] = member.missing.get(exporter, 0) + export.missing
         return len(flows)

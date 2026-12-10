@@ -57,6 +57,7 @@ from ._config import ListenerSpec, Payload, Subscription
 from ._kernel import read_drops, socket_inode
 from ._localtime import LOCAL_TIME
 from ._netflow.decoder import NetflowDecoder, Refusal
+from ._netflow.ipfix import TemplateDecoder
 from ._netflow.sequence import Numbering
 from ._syslog.framing import MAX_MESSAGE, TcpFramer, strip_datagram
 from ._syslog.message import SyslogMessage, decode_syslog
@@ -901,6 +902,23 @@ class Listener:
             stats["templates_redefined"] = store.redefined
         return stats
 
+    # --- NetFlow templates ---------------------------------------------------
+
+    def _templates(self) -> TemplateDecoder:
+        if self._decoder is None:
+            raise ConfigError("payload", "templates exist on NetFlow ports only")
+        return self._decoder.templates
+
+    def export_templates(self, member: _Member) -> dict[str, Any]:
+        return self._templates().export_state(_accepted_by(member), self._wall())
+
+    def import_templates(self, member: _Member, state: object) -> int:
+        templates = self._templates()
+        try:
+            return templates.import_state(state, _accepted_by(member), self._wall())
+        except ValueError as error:
+            raise ConfigError("templates", str(error)) from None
+
     def member_stats(self, member: _Member) -> dict[str, Any]:
         return {
             "delivered": member.delivered,
@@ -1149,3 +1167,14 @@ class _TcpConnection(asyncio.Protocol):
     def abort(self) -> None:
         if self._transport is not None:
             self._transport.abort()
+
+
+def _accepted_by(member: _Member) -> Callable[[str], str | None]:
+    """The exporter's address as the listener writes it, if the member
+    accepts it."""
+
+    def accepts(exporter: str) -> str | None:
+        address = member.allowlist.accepts(exporter)
+        return None if address is None else str(address)
+
+    return accepts

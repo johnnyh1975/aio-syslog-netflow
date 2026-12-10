@@ -114,6 +114,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   in the sequence numbers. One budget unit per record. New statistics:
   `templates`, `templates_learned`, `templates_rejected`,
   `templates_redefined`, `templates_evicted`, `option_records`.
+- `SubscriptionHandle.export_templates()` and `import_templates(state)`
+  keep v9 and IPFIX templates across a restart, as data JSON can hold,
+  limited to the exporters the subscription accepts. Templates not sent
+  for a day or learned anew since the start are not loaded; a loaded one
+  is replaced by the exporter's next copy without counting as redefined.
 - netflume 0.6.0 (MIT) embedded under `aio_syslog_netflow._vendor`
   for NetFlow v9 and IPFIX, made only by
   `scripts/vendor_netflume.py` (tag and PyPI sdist checked against each

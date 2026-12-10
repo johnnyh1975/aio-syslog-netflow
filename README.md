@@ -201,7 +201,25 @@ records of at least 8 bytes; `templates_rejected` counts the others), so
 that no sender can push out another's templates or turn one datagram into
 tens of thousands of flows. Options records describe the exporter and are
 not delivered (`option_records`); the sampling rate and the exporter's
-start time are taken from them. `extra` holds every element that is not a
+start time are taken from them.
+
+So that flows can be read right after a restart, keep the templates:
+`handle.export_templates()` gives those of the exporters the subscription
+accepts as data JSON can hold (in Home Assistant, put it in a `Store`, for
+example when the integration unloads), and `handle.import_templates(state)`
+loads them again after `subscribe`. Templates not sent for a day, or
+already learned anew, are left out; a loaded template is replaced by the
+exporter's next copy.
+
+```python
+handle = await hub.subscribe(spec, subscription)
+if saved := await store.async_load():
+    handle.import_templates(saved)
+...
+await store.async_save(handle.export_templates())
+```
+
+`extra` holds every element that is not a
 field of `FlowRecord` under its IANA name, `ie<id>` for elements past
 IANA's 351, and `e<enterprise>.<id>` for enterprise elements.
 

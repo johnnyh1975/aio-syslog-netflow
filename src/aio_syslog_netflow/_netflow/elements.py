@@ -353,3 +353,6 @@ ELEMENTS: Final[dict[int, tuple[str, str]]] = {
     350: ("virtualStationName", STRING),
     351: ("layer2SegmentId", UINT),
 }
+
+#: IANA name: element id, the other way round.
+IDS: Final[dict[str, int]] = {name: element for element, (name, _) in ELEMENTS.items()}

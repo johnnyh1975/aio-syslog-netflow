@@ -40,8 +40,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   chooses versions (5 for now); options of the other payload are refused.
 - `Subscription(legacy_encoding=...)`: messages that are not valid
   UTF-8 are decoded in that ASCII-compatible codec, e.g. `cp1252` for
-  older devices; counted as `not_utf8` (idea from
-  homeassistant-syslog-receiver).
+  older devices (idea from homeassistant-syslog-receiver). Messages that
+  are not valid UTF-8 are now counted as `not_utf8` and reported as
+  `Problem.NOT_UTF8` by `decode_syslog`, with or without a legacy codec.
 - `scripts/bench.py` and a Benchmark workflow: decoding speed of a pull
   request against its base, back to back on one runner, failing above
   20 % slower (idea from netflume).

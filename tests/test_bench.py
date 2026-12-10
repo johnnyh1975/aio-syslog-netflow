@@ -47,7 +47,7 @@ def test_the_comparison_judges_medians_against_the_tolerance() -> None:
     lines, within = bench.compare(base, head, 0.2)
     assert within is False  # a: median 309.5 against 100
     assert "slower than 1.20x allows" in lines[1]
-    assert lines[3].split() == ["c", "-", "5", "new"]
+    assert lines[3].split() == ["c", "-", "5", "n/a"]
     _, within = bench.compare(base, [{"a": 120.0, "b": 100.0}], 0.2)
     assert within is True
 
@@ -81,4 +81,30 @@ def test_ab_compares_two_trees_in_fresh_interpreters(capsys: pytest.CaptureFixtu
         ]
     )
     assert code == 0
-    assert "head/base" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "head/base" in out
+    assert out.startswith("```")
+
+
+def test_a_workload_the_base_cannot_run_is_reported_and_one_the_head_cannot_fails() -> None:
+    bench = _script()
+    lines, within = bench.compare([{"a": None}], [{"a": 10.0}], 0.2)
+    assert (lines[1].split(), within) == (["a", "-", "10", "n/a"], True)
+    lines, within = bench.compare([{"a": 10.0}], [{"a": None}], 0.2)
+    assert (lines[1].split(), within) == (["a", "failed"], False)
+
+
+def test_a_workload_that_raises_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    bench = _script()
+
+    def broken() -> object:
+        raise TypeError("decode() got an unexpected keyword argument")
+
+    monkeypatch.setattr(bench, "_workloads", lambda: {"a": (1, broken)})
+    assert bench.measure(target=0.001, repeats=1) == {"a": None}
+    monkeypatch.setattr(bench, "_workloads", lambda: (_ for _ in ()).throw(ImportError("gone")))
+    assert bench.measure(target=0.001, repeats=1) == dict.fromkeys(bench.WORKLOADS)
+
+
+def test_run_refuses_a_tree_it_did_not_import(tmp_path: Path) -> None:
+    assert _script().main(["run", "--src", str(tmp_path), "--target", "0.001"]) == 2

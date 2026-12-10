@@ -6,7 +6,7 @@
   "expected": {
     "facility": 20,
     "severity": 5,
-    "envelope": "rfc5424",
+    "format": "rfc5424",
     "timestamp": "2003-10-11T22:14:15.003000+00:00",
     "hostname": "mymachine.example.com",
     "app_name": "evntslog",
@@ -14,12 +14,20 @@
     "msgid": "ID47",
     "structured_data": {
       "exampleSDID@32473": {
-        "iut": "3",
-        "eventSource": "Application",
-        "eventID": "1011"
+        "iut": [
+          "3"
+        ],
+        "eventSource": [
+          "Application"
+        ],
+        "eventID": [
+          "1011"
+        ]
       },
       "examplePriority@32473": {
-        "class": "high"
+        "class": [
+          "high"
+        ]
       }
     },
     "msg": ""

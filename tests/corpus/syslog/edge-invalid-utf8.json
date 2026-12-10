@@ -6,7 +6,7 @@
   "expected": {
     "facility": 1,
     "severity": 6,
-    "envelope": "rfc3164",
+    "format": "rfc3164",
     "timestamp": "2026-12-10T07:58:01+00:00",
     "hostname": "host01",
     "app_name": "app",

@@ -6,8 +6,8 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from aio_syslog_netflow._syslog.framing import MAX_MESSAGE, TcpFramer, strip_datagram
 from aio_syslog_netflow.errors import FramingError
-from aio_syslog_netflow.syslog.framing import MAX_MESSAGE, TcpFramer, strip_datagram
 
 
 def _broken(framer: TcpFramer, data: bytes, match: str = "") -> FramingError:

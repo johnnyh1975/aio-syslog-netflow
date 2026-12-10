@@ -15,11 +15,12 @@ from datetime import UTC, datetime
 
 import pytest
 
+from aio_syslog_netflow._syslog.framing import TcpFramer
+from aio_syslog_netflow._syslog.message import decode_syslog
+from aio_syslog_netflow._syslog.rfc3164 import parse_rfc3164
+from aio_syslog_netflow._syslog.rfc5424 import parse_rfc5424
+from aio_syslog_netflow._transport import Transport
 from aio_syslog_netflow.errors import ParseError
-from aio_syslog_netflow.syslog.framing import TcpFramer
-from aio_syslog_netflow.syslog.message import decode_syslog
-from aio_syslog_netflow.syslog.rfc3164 import parse_rfc3164
-from aio_syslog_netflow.syslog.rfc5424 import parse_rfc5424
 
 SMALL = 20_000
 FACTOR = 8
@@ -111,7 +112,7 @@ def test_decode_syslog_is_linear() -> None:
             lambda: decode_syslog(
                 b"<14>" + b"\xff" * n * 4,
                 source="192.0.2.1",
-                transport="udp",
+                transport=Transport.UDP,
                 received_at=0.0,
                 zone=UTC,
             )

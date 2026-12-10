@@ -16,6 +16,10 @@ from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_add
 
 from .errors import ConfigError
 
+#: The widest network an entry may name, per IP version. A home or office
+#: network is far narrower; anything wider is a mistake or an open door.
+MIN_PREFIX = {4: 8, 6: 16}
+
 type IPAddress = IPv4Address | IPv6Address
 type IPNetwork = IPv4Network | IPv6Network
 
@@ -43,8 +47,12 @@ def _normalise_network(entry: object, field: str) -> IPNetwork:
         mapped = network.network_address.ipv4_mapped
         if mapped is not None:
             network = IPv4Network(f"{mapped}/{network.prefixlen - 96}", strict=False)
-    if network.prefixlen == 0:
-        raise ConfigError(field, f"{entry!r} would accept every sender")
+    shortest = MIN_PREFIX[network.version]
+    if network.prefixlen < shortest:
+        # Not only /0: 0.0.0.0/1 and 128.0.0.0/1 together accept everyone too.
+        raise ConfigError(
+            field, f"{entry!r} is wider than /{shortest}: list the networks the senders are in"
+        )
     return network
 
 

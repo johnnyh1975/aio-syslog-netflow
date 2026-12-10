@@ -6,7 +6,7 @@
   "expected": {
     "facility": 23,
     "severity": 5,
-    "envelope": "rfc3164",
+    "format": "rfc3164",
     "timestamp": "2026-12-01T07:58:01+00:00",
     "hostname": "switch01",
     "app_name": "LINEPROTO-5-UPDOWN",

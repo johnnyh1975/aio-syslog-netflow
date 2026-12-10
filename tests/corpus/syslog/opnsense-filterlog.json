@@ -6,7 +6,7 @@
   "expected": {
     "facility": 16,
     "severity": 6,
-    "envelope": "rfc5424",
+    "format": "rfc5424",
     "timestamp": "2026-12-10T07:58:01+01:00",
     "hostname": "OPNsense.localdomain",
     "app_name": "filterlog",
@@ -14,7 +14,9 @@
     "msgid": null,
     "structured_data": {
       "meta": {
-        "sequenceId": "17"
+        "sequenceId": [
+          "17"
+        ]
       }
     },
     "msg": "96,,,0,igb0,match,pass,out,4,0x0,,64,0,0,DF,6,tcp,60,192.0.2.10,198.51.100.5,52000,443,0,S,1,,64240,,mss"

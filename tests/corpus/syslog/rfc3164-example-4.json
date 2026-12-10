@@ -6,7 +6,7 @@
   "expected": {
     "facility": 0,
     "severity": 0,
-    "envelope": "none",
+    "format": "none",
     "timestamp": null,
     "hostname": null,
     "app_name": null,

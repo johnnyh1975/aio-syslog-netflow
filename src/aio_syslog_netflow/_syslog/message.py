@@ -9,21 +9,22 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Final
 
+from .._transport import Transport
 from ..errors import ParseError
 from .pri import split_pri
 from .rfc3164 import parse_rfc3164
-from .rfc5424 import parse_rfc5424
+from .rfc5424 import StructuredData, parse_rfc5424
 
 _EMPTY: Final[Mapping[str, str]] = MappingProxyType({})
-_EMPTY_SD: Final[Mapping[str, Mapping[str, str]]] = MappingProxyType({})
+_EMPTY_SD: Final[StructuredData] = MappingProxyType({})
 _BOM = "﻿"
 
 #: Longest ``raw`` kept when a consumer asks for it.
 RAW_LIMIT = 1024
 
 
-class Envelope(StrEnum):
-    """Which header a message carried."""
+class Format(StrEnum):
+    """Which syslog header a message carried."""
 
     RFC5424 = "rfc5424"
     RFC3164 = "rfc3164"
@@ -48,16 +49,16 @@ class SyslogMessage:
 
     received_at: float
     source: str
-    transport: str
+    transport: Transport
     facility: int | None
     severity: int | None
-    envelope: Envelope
+    format: Format
     timestamp: datetime | None
     hostname: str | None
     app_name: str | None
     procid: str | None
     msgid: str | None
-    structured_data: Mapping[str, Mapping[str, str]]
+    structured_data: StructuredData
     msg: str
     fields: Mapping[str, str] = _EMPTY
     parser: str | None = None
@@ -71,7 +72,7 @@ def decode_syslog(
     data: bytes,
     *,
     source: str,
-    transport: str,
+    transport: Transport,
     received_at: float,
     zone: tzinfo,
     keep_raw: bool = False,
@@ -107,7 +108,7 @@ def decode_syslog(
                 transport=transport,
                 facility=facility,
                 severity=severity,
-                envelope=Envelope.RFC5424,
+                format=Format.RFC5424,
                 timestamp=modern.timestamp,
                 hostname=modern.hostname,
                 app_name=modern.app_name,
@@ -126,7 +127,7 @@ def decode_syslog(
         transport=transport,
         facility=facility,
         severity=severity,
-        envelope=Envelope.NONE if legacy is None else Envelope.RFC3164,
+        format=Format.NONE if legacy is None else Format.RFC3164,
         timestamp=None if legacy is None else legacy.timestamp,
         hostname=None if legacy is None else legacy.hostname,
         app_name=None if legacy is None else legacy.app_name,

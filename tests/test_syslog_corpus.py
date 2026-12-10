@@ -21,7 +21,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from aio_syslog_netflow.syslog.message import SyslogMessage, decode_syslog
+from aio_syslog_netflow._syslog.message import SyslogMessage, decode_syslog
+from aio_syslog_netflow._transport import Transport
 
 CORPUS = Path(__file__).parent / "corpus" / "syslog"
 CASES = sorted(CORPUS.glob("*.json"))
@@ -31,13 +32,15 @@ def _as_dict(message: SyslogMessage) -> dict[str, Any]:
     return {
         "facility": message.facility,
         "severity": message.severity,
-        "envelope": str(message.envelope),
+        "format": str(message.format),
         "timestamp": None if message.timestamp is None else message.timestamp.isoformat(),
         "hostname": message.hostname,
         "app_name": message.app_name,
         "procid": message.procid,
         "msgid": message.msgid,
-        "structured_data": {k: dict(v) for k, v in message.structured_data.items()},
+        "structured_data": {
+            k: {n: list(vs) for n, vs in v.items()} for k, v in message.structured_data.items()
+        },
         "msg": message.msg,
     }
 
@@ -57,7 +60,7 @@ def test_corpus_case(path: Path) -> None:
     message, problems = decode_syslog(
         data,
         source="192.0.2.1",
-        transport="udp",
+        transport=Transport.UDP,
         received_at=datetime.fromisoformat(case["received"]).timestamp(),
         zone=ZoneInfo(case["zone"]),
     )

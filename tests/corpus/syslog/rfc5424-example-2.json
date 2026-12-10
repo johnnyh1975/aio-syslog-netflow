@@ -6,7 +6,7 @@
   "expected": {
     "facility": 20,
     "severity": 5,
-    "envelope": "rfc5424",
+    "format": "rfc5424",
     "timestamp": "2003-08-24T05:14:15.000003-07:00",
     "hostname": "192.0.2.1",
     "app_name": "myproc",

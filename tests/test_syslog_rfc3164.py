@@ -7,7 +7,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from aio_syslog_netflow.syslog.rfc3164 import Envelope3164, parse_rfc3164
+from aio_syslog_netflow._syslog.rfc3164 import Envelope3164, parse_rfc3164
 
 BERLIN = ZoneInfo("Europe/Berlin")
 NOW = datetime(2026, 12, 10, 7, 30, tzinfo=UTC)  # 08:30 in Berlin

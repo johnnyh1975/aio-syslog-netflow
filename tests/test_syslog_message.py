@@ -8,8 +8,8 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from aio_syslog_netflow import Envelope, SyslogMessage
-from aio_syslog_netflow.syslog.message import RAW_LIMIT, Problem, decode_syslog
+from aio_syslog_netflow import Format, SyslogMessage, Transport
+from aio_syslog_netflow._syslog.message import RAW_LIMIT, Problem, decode_syslog
 
 RECEIVED = datetime(2026, 12, 10, 7, 30, tzinfo=UTC).timestamp()
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -19,7 +19,7 @@ def decode(data: bytes, *, keep_raw: bool = False) -> tuple[SyslogMessage, list[
     return decode_syslog(
         data,
         source="192.0.2.1",
-        transport="udp",
+        transport=Transport.UDP,
         received_at=RECEIVED,
         zone=BERLIN,
         keep_raw=keep_raw,
@@ -29,11 +29,11 @@ def decode(data: bytes, *, keep_raw: bool = False) -> tuple[SyslogMessage, list[
 def test_rfc5424() -> None:
     message, problems = decode(b'<165>1 2026-12-10T07:29:00Z fw.example app - ID1 [a@1 k="v"] hi')
     assert problems == []
-    assert message.envelope is Envelope.RFC5424
+    assert message.format is Format.RFC5424
     assert (message.facility, message.severity) == (20, 5)
     assert message.hostname == "fw.example"
     assert message.msgid == "ID1"
-    assert message.structured_data == {"a@1": {"k": "v"}}
+    assert message.structured_data == {"a@1": {"k": ("v",)}}
     assert message.msg == "hi"
     assert (message.source, message.transport, message.received_at) == (
         "192.0.2.1",
@@ -48,7 +48,7 @@ def test_rfc5424() -> None:
 def test_rfc3164() -> None:
     message, problems = decode(b"<38>Dec 10 08:29:00 fw.example sshd[7]: Accepted")
     assert problems == []
-    assert message.envelope is Envelope.RFC3164
+    assert message.format is Format.RFC3164
     assert (message.facility, message.severity) == (4, 6)
     assert message.timestamp == datetime(2026, 12, 10, 8, 29, tzinfo=BERLIN)
     assert (message.hostname, message.app_name, message.procid) == ("fw.example", "sshd", "7")
@@ -61,7 +61,7 @@ def test_headerless_key_value_line_stays_whole() -> None:
     line = b'<30>device="SFW" date=2026-12-10 time=08:29:00 log_type="Firewall" src_ip=192.0.2.9'
     message, problems = decode(line)
     assert problems == []
-    assert message.envelope is Envelope.NONE
+    assert message.format is Format.NONE
     assert message.timestamp is None
     assert message.msg == line.decode()[4:]
 
@@ -69,7 +69,7 @@ def test_headerless_key_value_line_stays_whole() -> None:
 def test_invalid_rfc5424_is_kept_as_text_and_reported() -> None:
     message, problems = decode(b"<14>1 not-a-timestamp host app - - - text")
     assert problems == [Problem.RFC5424_INVALID]
-    assert message.envelope is Envelope.NONE
+    assert message.format is Format.NONE
     assert message.msg == "1 not-a-timestamp host app - - - text"
     assert message.severity == 6
 
@@ -78,13 +78,13 @@ def test_missing_pri_is_reported_and_message_kept() -> None:
     message, problems = decode(b"Dec 10 08:29:00 host x: y")
     assert problems == [Problem.NO_PRI]
     assert (message.facility, message.severity) == (None, None)
-    assert message.envelope is Envelope.RFC3164
+    assert message.format is Format.RFC3164
 
 
 def test_without_pri_a_leading_version_is_not_rfc5424() -> None:
     message, problems = decode(b"1 - - - - - - hi")
     assert problems == [Problem.NO_PRI]
-    assert message.envelope is Envelope.NONE
+    assert message.format is Format.NONE
 
 
 def test_invalid_utf8_is_replaced_and_bom_removed() -> None:
@@ -112,9 +112,11 @@ def test_any_bytes_decode_without_raising(data: bytes) -> None:
 
 def test_raw_is_off_by_default_and_kept_for_rfc5424_when_asked() -> None:
     data = b"<14>1 - host app - - - hello"
-    plain, _ = decode_syslog(data, source="192.0.2.1", transport="tcp", received_at=0.0, zone=UTC)
+    plain, _ = decode_syslog(
+        data, source="192.0.2.1", transport=Transport.TCP, received_at=0.0, zone=UTC
+    )
     kept, _ = decode_syslog(
-        data, source="192.0.2.1", transport="tcp", received_at=0.0, zone=UTC, keep_raw=True
+        data, source="192.0.2.1", transport=Transport.TCP, received_at=0.0, zone=UTC, keep_raw=True
     )
     assert plain.raw is None
     assert kept.raw == "1 - host app - - - hello"
@@ -123,7 +125,7 @@ def test_raw_is_off_by_default_and_kept_for_rfc5424_when_asked() -> None:
 def test_metadata_is_kept_on_every_path() -> None:
     for data in (b"<14>1 - host app - - - x", b"<14>Dec 10 07:58:01 host app: x", b"no pri"):
         message, _ = decode_syslog(
-            data, source="198.51.100.7", transport="tcp", received_at=12.5, zone=UTC
+            data, source="198.51.100.7", transport=Transport.TCP, received_at=12.5, zone=UTC
         )
         assert (message.source, message.transport, message.received_at) == (
             "198.51.100.7",
@@ -144,7 +146,7 @@ def test_bsd_year_does_not_depend_on_the_host_time_zone(monkeypatch: pytest.Monk
         message, _ = decode_syslog(
             b"<14>Jan  1 00:10:00 host app: x",
             source="192.0.2.1",
-            transport="udp",
+            transport=Transport.UDP,
             received_at=received,
             zone=ZoneInfo("UTC"),
         )
@@ -156,10 +158,10 @@ def test_bsd_year_does_not_depend_on_the_host_time_zone(monkeypatch: pytest.Monk
 
 def test_messages_compare_but_do_not_hash() -> None:
     first, _ = decode_syslog(
-        b"<14>x", source="192.0.2.1", transport="udp", received_at=0.0, zone=UTC
+        b"<14>x", source="192.0.2.1", transport=Transport.UDP, received_at=0.0, zone=UTC
     )
     second, _ = decode_syslog(
-        b"<14>x", source="192.0.2.1", transport="udp", received_at=0.0, zone=UTC
+        b"<14>x", source="192.0.2.1", transport=Transport.UDP, received_at=0.0, zone=UTC
     )
     assert first == second
     with pytest.raises(TypeError, match="unhashable"):

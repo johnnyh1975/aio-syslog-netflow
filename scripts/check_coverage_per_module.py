@@ -45,7 +45,7 @@ _CONDITION = re.compile(r"\((\d+)/(\d+)\)")
 def module_coverage(xml_path: Path) -> dict[str, tuple[int, int]]:
     """Covered and total statement lines per module, keyed by the path
     coverage.xml gives. With the editable install CI uses, that is the
-    path from the repository root, e.g. "src/aio_syslog_netflow/syslog/rfc5424.py";
+    path from the repository root, e.g. "src/aio_syslog_netflow/_syslog/rfc5424.py";
     a strict pattern that stops matching fails the check loudly.
     Test modules are left out."""
     counts: dict[str, tuple[int, int]] = {}

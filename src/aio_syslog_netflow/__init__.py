@@ -22,26 +22,30 @@ try:
 except _PackageNotFoundError:  # pragma: no cover - only when run from a bare source tree
     __version__ = "0.0.0"
 
+from ._syslog.message import Format, SyslogMessage
+from ._transport import Transport
 from .errors import (
     AddressNotAvailableError,
     AioSyslogNetflowError,
     BindError,
     ConfigError,
     ListenerConflictError,
+    ParseError,
     PermissionDeniedError,
     PortInUseError,
 )
-from .syslog.message import Envelope, SyslogMessage
 
 __all__ = [
     "AddressNotAvailableError",
     "AioSyslogNetflowError",
     "BindError",
     "ConfigError",
-    "Envelope",
+    "Format",
     "ListenerConflictError",
+    "ParseError",
     "PermissionDeniedError",
     "PortInUseError",
     "SyslogMessage",
+    "Transport",
     "__version__",
 ]

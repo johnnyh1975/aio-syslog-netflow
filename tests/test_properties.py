@@ -20,17 +20,18 @@ from hypothesis import strategies as st
 
 from aio_syslog_netflow._allowlist import Allowlist
 from aio_syslog_netflow._budget import ENTRY_OVERHEAD, ByteRing
-from aio_syslog_netflow.syslog.framing import TcpFramer
-from aio_syslog_netflow.syslog.message import Envelope, decode_syslog
-from aio_syslog_netflow.syslog.pri import split_pri
-from aio_syslog_netflow.syslog.rfc3164 import parse_rfc3164
-from aio_syslog_netflow.syslog.rfc5424 import (
+from aio_syslog_netflow._syslog.framing import TcpFramer
+from aio_syslog_netflow._syslog.message import Format, decode_syslog
+from aio_syslog_netflow._syslog.pri import split_pri
+from aio_syslog_netflow._syslog.rfc3164 import parse_rfc3164
+from aio_syslog_netflow._syslog.rfc5424 import (
     MAX_APP_NAME,
     MAX_HOSTNAME,
     MAX_MSGID,
     MAX_PROCID,
     parse_rfc5424,
 )
+from aio_syslog_netflow._transport import Transport
 
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
@@ -59,7 +60,7 @@ _SD_VALUE = st.text(
 )
 _SD = st.dictionaries(
     _SD_NAME,
-    st.dictionaries(_SD_NAME, _SD_VALUE, max_size=4),
+    st.dictionaries(_SD_NAME, st.lists(_SD_VALUE, min_size=1, max_size=3), max_size=4),
     max_size=4,
 )
 
@@ -81,11 +82,16 @@ def _escape(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"').replace("]", "\\]")
 
 
-def _format_sd(sd: dict[str, dict[str, str]]) -> str:
+def _format_sd(sd: dict[str, dict[str, list[str]]]) -> str:
     if not sd:
         return "-"
     return "".join(
-        "[" + sd_id + "".join(f' {name}="{_escape(value)}"' for name, value in params.items()) + "]"
+        "["
+        + sd_id
+        + "".join(
+            f' {name}="{_escape(value)}"' for name, values in params.items() for value in values
+        )
+        + "]"
         for sd_id, params in sd.items()
     )
 
@@ -117,7 +123,7 @@ def test_rfc5424_round_trips(
     app_name: str | None,
     procid: str | None,
     msgid: str | None,
-    sd: dict[str, dict[str, str]],
+    sd: dict[str, dict[str, list[str]]],
     msg: str,
 ) -> None:
     # A message that itself starts with a BOM loses it: the BOM marks UTF-8.
@@ -143,7 +149,9 @@ def test_rfc5424_round_trips(
         procid,
         msgid,
     )
-    assert {k: dict(v) for k, v in parsed.structured_data.items()} == sd
+    assert {
+        k: {n: list(vs) for n, vs in v.items()} for k, v in parsed.structured_data.items()
+    } == sd
     assert parsed.msg == msg
 
 
@@ -157,11 +165,11 @@ def test_well_formed_rfc5424_decodes_without_problems(pri: int, hostname: str, m
     data = f"<{pri}>1 - {hostname} app - - - {msg}".encode()
 
     message, problems = decode_syslog(
-        data, source="192.0.2.1", transport="udp", received_at=0.0, zone=UTC
+        data, source="192.0.2.1", transport=Transport.UDP, received_at=0.0, zone=UTC
     )
 
     assert problems == []
-    assert message.envelope is Envelope.RFC5424
+    assert message.format is Format.RFC5424
     assert message.hostname == hostname
     assert message.msg == msg
 
@@ -322,7 +330,7 @@ def test_messages_before_garbage_survive(messages: list[bytes], garbage: bytes) 
 _V4_NETWORK = st.builds(
     lambda address, prefix: IPv4Network(f"{IPv4Address(address)}/{prefix}", strict=False),
     st.integers(0, 2**32 - 1),
-    st.integers(1, 32),
+    st.integers(8, 32),
 )
 _V4_ADDRESS = st.builds(IPv4Address, st.integers(0, 2**32 - 1))
 

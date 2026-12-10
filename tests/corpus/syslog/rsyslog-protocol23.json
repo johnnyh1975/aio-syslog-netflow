@@ -6,7 +6,7 @@
   "expected": {
     "facility": 3,
     "severity": 6,
-    "envelope": "rfc5424",
+    "format": "rfc5424",
     "timestamp": "2026-12-10T07:58:01.123456+01:00",
     "hostname": "nas01",
     "app_name": "systemd",

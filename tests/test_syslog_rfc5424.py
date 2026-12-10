@@ -6,8 +6,8 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from aio_syslog_netflow._syslog.rfc5424 import MAX_SD_ELEMENTS, MAX_SD_PARAMS, parse_rfc5424
 from aio_syslog_netflow.errors import ParseError
-from aio_syslog_netflow.syslog.rfc5424 import MAX_SD_ELEMENTS, MAX_SD_PARAMS, parse_rfc5424
 
 
 def test_full_message_from_rfc_example() -> None:
@@ -23,7 +23,7 @@ def test_full_message_from_rfc_example() -> None:
     assert env.procid is None
     assert env.msgid == "ID47"
     assert env.structured_data == {
-        "exampleSDID@32473": {"iut": "3", "eventSource": "Application", "eventID": "1011"}
+        "exampleSDID@32473": {"iut": ("3",), "eventSource": ("Application",), "eventID": ("1011",)}
     }
     assert env.msg == "An application event log entry..."
 
@@ -40,14 +40,19 @@ def test_offset_timestamp_and_several_elements() -> None:
         '1 2026-12-10T08:00:00+01:00 fw.example app 42 - [a@1 x="1"][b@1] hello world'
     )
     assert env.timestamp == datetime(2026, 12, 10, 8, tzinfo=timezone(timedelta(hours=1)))
-    assert env.structured_data == {"a@1": {"x": "1"}, "b@1": {}}
+    assert env.structured_data == {"a@1": {"x": ("1",)}, "b@1": {}}
     assert env.procid == "42"
     assert env.msg == "hello world"
 
 
 def test_escapes_in_param_values() -> None:
     env = parse_rfc5424(r'1 - - - - - [a@1 q="say \"hi\"" b="x\\y" c="[\]" d="\n"]')
-    assert env.structured_data["a@1"] == {"q": 'say "hi"', "b": "x\\y", "c": "[]", "d": "\\n"}
+    assert env.structured_data["a@1"] == {
+        "q": ('say "hi"',),
+        "b": ("x\\y",),
+        "c": ("[]",),
+        "d": ("\\n",),
+    }
 
 
 def test_result_is_read_only() -> None:
@@ -55,7 +60,7 @@ def test_result_is_read_only() -> None:
     with pytest.raises(TypeError):
         env.structured_data["b"] = {}  # type: ignore[index]
     with pytest.raises(TypeError):
-        env.structured_data["a@1"]["y"] = "2"  # type: ignore[index]
+        env.structured_data["a@1"]["y"] = ("2",)  # type: ignore[index]
 
 
 @pytest.mark.parametrize(
@@ -153,7 +158,7 @@ def test_error_reasons_say_what_is_wrong() -> None:
 def test_sd_name_of_32_characters_is_accepted() -> None:
     name = "n" * 32
     parsed = parse_rfc5424(f'1 - - - - - [{name} {name}="v"]')
-    assert dict(parsed.structured_data[name]) == {name: "v"}
+    assert dict(parsed.structured_data[name]) == {name: ("v",)}
 
 
 def test_param_name_with_a_space_is_rejected() -> None:
@@ -163,7 +168,7 @@ def test_param_name_with_a_space_is_rejected() -> None:
 
 def test_backslash_before_other_characters_is_kept() -> None:
     parsed = parse_rfc5424(r'1 - - - - - [id a="\X\n"]')
-    assert parsed.structured_data["id"]["a"] == r"\X\n"
+    assert parsed.structured_data["id"]["a"] == (r"\X\n",)
 
 
 def test_backslash_at_the_end_is_an_unterminated_value() -> None:
@@ -185,3 +190,11 @@ def test_exactly_max_params_are_accepted_across_elements() -> None:
 def test_timestamp_that_cannot_be_converted_to_utc_is_rejected(stamp: str) -> None:
     with pytest.raises(ParseError, match="not a valid date and time"):
         parse_rfc5424(f"1 {stamp} - - - - -")
+
+
+def test_repeated_param_keeps_every_value_in_order() -> None:
+    """RFC 5424 section 6.3.3 allows a PARAM-NAME more than once, e.g. several ip= in origin."""
+    env = parse_rfc5424('1 - - - - - [origin ip="192.0.2.1" software="x" ip="2001:db8::1"]')
+    assert env.structured_data == {
+        "origin": {"ip": ("192.0.2.1", "2001:db8::1"), "software": ("x",)}
+    }

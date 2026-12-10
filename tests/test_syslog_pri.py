@@ -4,7 +4,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from aio_syslog_netflow.syslog.pri import split_pri
+from aio_syslog_netflow._syslog.pri import split_pri
 
 
 @pytest.mark.parametrize(

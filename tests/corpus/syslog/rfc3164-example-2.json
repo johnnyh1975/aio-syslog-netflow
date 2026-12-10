@@ -6,7 +6,7 @@
   "expected": {
     "facility": 1,
     "severity": 5,
-    "envelope": "rfc3164",
+    "format": "rfc3164",
     "timestamp": "2027-02-05T17:32:18+00:00",
     "hostname": "192.0.2.99",
     "app_name": null,

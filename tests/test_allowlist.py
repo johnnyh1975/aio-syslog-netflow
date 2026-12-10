@@ -67,10 +67,29 @@ def test_empty_list_is_a_config_error(entries: list[str]) -> None:
     assert caught.value.field == "sources"
 
 
-@pytest.mark.parametrize("entry", ["0.0.0.0/0", "::/0", "::ffff:0.0.0.0/96"])
-def test_catch_all_is_a_config_error(entry: str) -> None:
-    with pytest.raises(ConfigError, match="every sender"):
+@pytest.mark.parametrize(
+    ("entry", "shortest"),
+    [
+        ("0.0.0.0/0", 8),
+        ("::/0", 16),
+        ("::ffff:0.0.0.0/96", 8),
+        ("0.0.0.0/1", 8),
+        ("128.0.0.0/1", 8),
+        ("192.0.0.0/7", 8),
+        ("::/1", 16),
+        ("2000::/15", 16),
+        ("::ffff:192.0.0.0/103", 8),
+    ],
+)
+def test_too_wide_networks_are_a_config_error(entry: str, shortest: int) -> None:
+    """Not only /0: two /1 networks together accept every sender too."""
+    with pytest.raises(ConfigError, match=f"is wider than /{shortest}"):
         Allowlist([entry])
+
+
+@pytest.mark.parametrize("entry", ["198.0.0.0/8", "2001:db8::/16", "::ffff:198.0.0.0/104"])
+def test_widest_allowed_networks_are_accepted(entry: str) -> None:
+    assert len(Allowlist([entry]).entries) == 1
 
 
 @pytest.mark.parametrize("entry", ["firewall.example", "192.0.2.300", "192.0.2.0/33", ""])
@@ -106,7 +125,7 @@ def test_only_the_first_scope_separator_counts() -> None:
 
 
 def test_catch_all_error_names_the_field_and_the_entry() -> None:
-    with pytest.raises(ConfigError, match="would accept every sender") as caught:
+    with pytest.raises(ConfigError, match="is wider than /8") as caught:
         Allowlist(["0.0.0.0/0"], field="tcp_sources")
     assert caught.value.field == "tcp_sources"
 

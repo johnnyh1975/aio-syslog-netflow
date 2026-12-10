@@ -18,6 +18,11 @@ from ..errors import ParseError
 NILVALUE = "-"
 _BOM = "﻿"
 
+#: SD-ID to PARAM-NAME to its values, in the order sent. A PARAM-NAME may
+#: appear more than once in an element (RFC 5424 section 6.3.3), so every
+#: value is kept; most have exactly one.
+type StructuredData = Mapping[str, Mapping[str, tuple[str, ...]]]
+
 # Field lengths from the ABNF in RFC 5424 section 6.
 MAX_HOSTNAME = 255
 MAX_APP_NAME = 48
@@ -51,7 +56,7 @@ class Envelope5424:
     app_name: str | None
     procid: str | None
     msgid: str | None
-    structured_data: Mapping[str, Mapping[str, str]]
+    structured_data: StructuredData
     msg: str
 
 
@@ -126,11 +131,11 @@ def _param_value(scanner: _Scanner) -> str:
             scanner.pos += 1
 
 
-def _structured_data(scanner: _Scanner) -> dict[str, dict[str, str]]:
+def _structured_data(scanner: _Scanner) -> dict[str, dict[str, list[str]]]:
     if scanner.peek() == NILVALUE:
         scanner.pos += 1
         return {}
-    elements: dict[str, dict[str, str]] = {}
+    elements: dict[str, dict[str, list[str]]] = {}
     params = 0
     while scanner.peek() == "[":
         scanner.pos += 1
@@ -141,7 +146,7 @@ def _structured_data(scanner: _Scanner) -> dict[str, dict[str, str]]:
             raise ParseError("invalid SD-ID")
         if sd_id in elements:
             raise ParseError(f"SD-ID {sd_id!r} appears twice")
-        element: dict[str, str] = {}
+        element: dict[str, list[str]] = {}
         while scanner.peek() == " ":
             scanner.pos += 1
             name = scanner.until("=", MAX_SD_NAME)
@@ -151,7 +156,8 @@ def _structured_data(scanner: _Scanner) -> dict[str, dict[str, str]]:
             params += 1
             if params > MAX_SD_PARAMS:
                 raise ParseError(f"more than {MAX_SD_PARAMS} structured data parameters")
-            element[name] = _param_value(scanner)
+            # RFC 5424 6.3.3: a PARAM-NAME may repeat within an element.
+            element.setdefault(name, []).append(_param_value(scanner))
         scanner.expect("]")
         elements[sd_id] = element
     if not elements:
@@ -183,7 +189,10 @@ def parse_rfc5424(text: str) -> Envelope5424:
         procid=procid,
         msgid=msgid,
         structured_data=MappingProxyType(
-            {key: MappingProxyType(value) for key, value in structured.items()}
+            {
+                sd_id: MappingProxyType({name: tuple(values) for name, values in params.items()})
+                for sd_id, params in structured.items()
+            }
         ),
         msg=msg,
     )

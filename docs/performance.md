@@ -69,11 +69,12 @@ flows/s) without loss, where it lost 13 % before.
 
 ## Fewer objects for the garbage collector
 
-Each flow used to leave two objects the collector tracks: the record and
-the read-only proxy around its `extra` dict. The record now keeps
-`extra` as a plain dict of numbers and strings, which the collector
-does not track, and `FlowRecord.extra` wraps it read-only on access. At
-10,000 exports/s (300,000 flows/s) over 2 s:
+Each flow used to leave three objects for the collector: the record, its
+`extra` dict and the read-only proxy around it. The record now keeps
+the dict itself, and `FlowRecord.extra` wraps it read-only on access.
+On Python 3.13 a dict of numbers and strings is not tracked at all; on
+3.14 it is, and the gain is about the same. At 10,000 exports/s
+(300,000 flows/s) over 2 s, both versions:
 
 | | before | after |
 | --- | ---: | ---: |

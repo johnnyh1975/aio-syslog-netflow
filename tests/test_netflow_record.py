@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import copy
 import dataclasses
-import gc
 import pickle
+from types import MappingProxyType
 from typing import Any
 
 import pytest
@@ -70,8 +70,9 @@ def test_extra_defaults_to_empty() -> None:
     assert FlowRecord(**values).extra == {}
 
 
-def test_decoded_v5_extras_are_not_tracked_by_the_garbage_collector() -> None:
-    # One tracked object per flow, not two: at hundreds of thousands of
-    # flows a second that decides how often the collector runs.
+def test_a_decoded_v5_record_holds_its_extra_as_a_plain_dict() -> None:
+    # One object per flow fewer for the garbage collector than a proxy
+    # kept in the record; the proxy is made only when extra is read.
     _, records = parse_v5(v5_export([v5_record()]), exporter="192.0.2.1", received_at=0.0)
-    assert not gc.is_tracked(records[0]._extra)
+    assert type(records[0]._extra) is dict
+    assert isinstance(records[0].extra, MappingProxyType)

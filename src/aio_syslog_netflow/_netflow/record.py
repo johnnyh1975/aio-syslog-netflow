@@ -46,9 +46,9 @@ class FlowRecord:
     tos: int | None
     sampling_rate: int | None
     # The extra fields live in a plain dict, shown read-only through
-    # ``extra``. A dict of numbers and strings is not tracked by the
-    # garbage collector; a mapping proxy per flow was, and at hundreds of
-    # thousands of flows a second it more than tripled collections.
+    # ``extra``. A mapping proxy per flow was one more object for the
+    # garbage collector to count and walk; at hundreds of thousands of
+    # flows a second it multiplied the collections (docs/performance.md).
     _extra: dict[str, object] = field(repr=False)
 
     # Comparable, but not hashable: the mapping inside is not.

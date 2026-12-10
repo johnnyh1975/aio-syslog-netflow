@@ -186,11 +186,19 @@ jobs:
 
       # ORDER MATTERS: the tools depend on the library, so the library
       # has to be on the index before the tools arrive.
+      #
+      # skip-existing on the library steps lets a run be started again
+      # when only the tools upload failed. That happens once, at the
+      # first release: PyPI refuses two pending trusted publishers with
+      # the same workflow and environment, so the tools' publisher can
+      # only be added after the library exists. The tag and the GitHub
+      # release steps above are safe to repeat as well.
       - name: Publish the library to TestPyPI
         if: steps.resolve.outputs.index == 'testpypi'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
+          skip-existing: true
 
       - name: Publish the tools to TestPyPI
         if: steps.resolve.outputs.index == 'testpypi'
@@ -203,6 +211,8 @@ jobs:
       - name: Publish the library to PyPI
         if: steps.resolve.outputs.index == 'pypi'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          skip-existing: true
 
       - name: Publish the tools to PyPI
         if: steps.resolve.outputs.index == 'pypi'

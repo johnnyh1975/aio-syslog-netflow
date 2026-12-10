@@ -185,3 +185,21 @@ def test_crlf_line_of_exactly_the_limit_is_accepted() -> None:
 
 def test_line_one_over_the_limit_is_an_error_even_with_its_line_feed() -> None:
     _broken(TcpFramer(max_message=10), b"<1>45678901\n", "longer than 10")
+
+
+def test_nul_ends_a_line_framed_message() -> None:
+    # Sophos firmware 19.5 MR-3 and 20.0 GA end messages with NUL (NC-120503).
+    framer = TcpFramer()
+    assert framer.feed(b"<14>one\x00<14>two\x00<14>th") == [b"<14>one", b"<14>two"]
+    assert framer.feed(b"ree\n<14>four\x00") == [b"<14>three", b"<14>four"]
+    assert framer.buffered == 0
+
+
+def test_nul_inside_a_counted_frame_is_part_of_the_message() -> None:
+    assert TcpFramer().feed(b"9 <14>a\x00bcd") == [b"<14>a\x00bcd"]
+
+
+def test_nul_found_after_a_long_line_arrives_in_pieces() -> None:
+    framer = TcpFramer(max_message=20)
+    assert framer.feed(b"<14>" + b"x" * 10) == []
+    assert framer.feed(b"y" * 5 + b"\x00") == [b"<14>" + b"x" * 10 + b"y" * 5]

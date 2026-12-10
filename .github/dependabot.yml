@@ -1,0 +1,24 @@
+version: 2
+updates:
+  # Test dependencies (pytest and friends); there are no runtime ones
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    # A new release waits a week before it is proposed: time for a broken
+    # or malicious one to be found and pulled first.
+    cooldown:
+      default-days: 7
+
+  # The GitHub Actions used by ci.yml/release.yml themselves
+  # (actions/checkout, actions/setup-python, softprops/action-gh-release, etc.)
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    # A new release waits a week before it is proposed: time for a broken
+    # or malicious one to be found and pulled first.
+    cooldown:
+      default-days: 7

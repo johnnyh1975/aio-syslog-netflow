@@ -1,0 +1,85 @@
+[project]
+name = "aio-syslog-netflow"
+authors = [{ name = "Jean-Christoph" }]
+version = "0.0.0"
+description = "Async Syslog (RFC 5424/3164) and NetFlow v5/v9/IPFIX receiver, shareable by several Home Assistant integrations through one listener per port; no runtime dependencies"
+readme = "README.md"
+requires-python = ">=3.13"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["syslog", "netflow", "ipfix", "asyncio", "home-assistant"]
+classifiers = [
+    "Development Status :: 1 - Planning",
+    "Framework :: AsyncIO",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Home Automation",
+    "Topic :: System :: Logging",
+    "Topic :: System :: Networking :: Monitoring",
+    "Typing :: Typed",
+]
+# NO RUNTIME DEPENDENCIES, on purpose: every Home Assistant integration
+# that uses this library shares one Python environment, and a pinned
+# dependency here would be one more thing that can clash. NetFlow v9 and
+# IPFIX come from a vendored, hardened copy of netflume (MIT), not from
+# a dependency. CI fails if anything appears here.
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/johnnyh1975/aio-syslog-netflow"
+Repository = "https://github.com/johnnyh1975/aio-syslog-netflow"
+Issues = "https://github.com/johnnyh1975/aio-syslog-netflow/issues"
+Changelog = "https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/CHANGELOG.md"
+
+[project.optional-dependencies]
+test = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=5.0",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+# src layout: the tests live outside the package and cannot end up in
+# the wheel, and they run against the installed package, not the tree.
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["aio_syslog_netflow*"]
+
+[tool.setuptools.package-data]
+aio_syslog_netflow = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# A warning in our own code is a bug; third-party warnings are not ours.
+filterwarnings = ["error::DeprecationWarning:aio_syslog_netflow.*"]
+
+[tool.coverage.run]
+branch = true
+source = ["aio_syslog_netflow"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+# As in roombapy-prime: F = pyflakes, B = bugbear, C4 = comprehensions,
+# UP = pyupgrade; plus S = bandit (this library parses untrusted network
+# input), ASYNC (blocking calls in coroutines), PT (pytest style).
+select = ["F", "B", "C4", "UP", "S", "ASYNC", "PT", "E", "W", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+# assert is how pytest checks; binding 0.0.0.0/:: in tests is the point.
+"tests/**" = ["S101", "S104"]
+"scripts/**" = ["S603", "S607"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+warn_unreachable = true

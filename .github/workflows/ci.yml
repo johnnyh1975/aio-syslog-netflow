@@ -1,0 +1,171 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Taken over from roombapy-prime: actions pinned by commit, tools pinned
+# by version, credentials not kept on the checkout.
+
+jobs:
+  test:
+    name: Test (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # requires-python is ">=3.13": 3.13 keeps older Home Assistant
+        # releases open, 3.14 is what Home Assistant runs now.
+        python-version: ["3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install package + test dependencies
+        run: pip install -e ".[test]"
+
+      - name: Compile check (all modules)
+        run: python -m compileall -q src
+
+      - name: Check the library text for development history
+        run: python scripts/check_history_markers.py
+
+      # Real sockets on the loopback interface; no mocks for what is
+      # under test.
+      - name: Run test suite with coverage
+        run: pytest -v --cov --cov-report=term-missing --cov-report=xml --cov-report=html
+
+      # 95 % per module, except what coverage_floors.json names.
+      - name: Check line coverage per module
+        run: python scripts/check_coverage_per_module.py coverage.xml
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-html-py${{ matrix.python-version }}
+          path: htmlcov/
+
+  lint:
+    name: Lint (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      # PINNED, as in roombapy-prime: an unpinned ruff can turn CI red
+      # with nothing changed here. Raise it on purpose.
+      - name: Install ruff
+        run: pip install "ruff==0.17.3"
+
+      - name: Ruff check
+        run: ruff check src tests scripts --output-format=github
+
+      - name: Ruff format check
+        run: ruff format --check src tests scripts
+
+  typing:
+    name: Typing (mypy --strict)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      # mypy IS PINNED: a new release adds checks, and an unpinned gate
+      # turns that into a red build on an unrelated change.
+      - name: Install package + typing dependencies
+        run: |
+          pip install -e ".[test]"
+          pip install "mypy==2.4.1"
+
+      # Strict from the first line on, for the library, the tests and
+      # the scripts alike (settings in pyproject.toml).
+      - name: mypy --strict
+        run: mypy src tests scripts
+
+  private-data:
+    name: No private data
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      # Every tracked file: test fixtures will come from real syslog
+      # lines and flow exports, which carry home addresses and names.
+      - name: Check every tracked file
+        run: python3 scripts/check_private_data.py --all
+
+  build:
+    name: Build package (sdist + wheel)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install build tooling
+        run: pip install build "twine==7.0.0"
+
+      - name: Build sdist + wheel
+        run: python -m build
+
+      - name: Check the distribution metadata
+        run: twine check --strict dist/*
+
+      - name: Verify the wheel installs cleanly in an isolated venv
+        run: |
+          python -m venv /tmp/install-check
+          /tmp/install-check/bin/pip install dist/*.whl
+          /tmp/install-check/bin/python -c "import aio_syslog_netflow as asnf; print(asnf.__version__)"
+
+      # The promise to every Home Assistant integration that uses this
+      # library: it brings nothing else into the shared environment.
+      - name: Verify the wheel has no runtime dependencies
+        run: |
+          /tmp/install-check/bin/python - <<'PY'
+          from importlib.metadata import requires
+          runtime = [r for r in (requires("aio-syslog-netflow") or []) if "extra ==" not in r]
+          if runtime:
+              raise SystemExit(f"::error::runtime dependencies found: {runtime}")
+          print("OK: no runtime dependencies")
+          PY
+
+      - name: Verify the tests are not in the wheel
+        run: |
+          if unzip -l dist/*.whl | grep -q "tests/"; then
+            echo "::error::tests/ ended up in the wheel"
+            exit 1
+          fi

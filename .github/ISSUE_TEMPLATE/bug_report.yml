@@ -1,0 +1,53 @@
+name: Bug report
+description: The library receives, parses or reports something wrong.
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before you paste log lines or flow data, **replace real IP addresses,
+        MAC addresses, host names and user names** with placeholders
+        (192.0.2.x, aa:bb:cc:dd:ee:ff, host.example, user@example.com).
+  - type: input
+    id: version
+    attributes:
+      label: aio-syslog-netflow version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: python
+    attributes:
+      label: Python version
+      placeholder: "3.14"
+  - type: input
+    id: sender
+    attributes:
+      label: Sending device and firmware
+      placeholder: "Sophos XGS 2100, SFOS 22.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: protocol
+    attributes:
+      label: Protocol
+      options: [Syslog over UDP, Syslog over TCP, NetFlow v5, NetFlow v9, IPFIX, other]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: sample
+    attributes:
+      label: A sample line or datagram (anonymised)
+      render: text
+  - type: textarea
+    id: stats
+    attributes:
+      label: Statistics or traceback
+      description: The subscription's stats() output helps most.
+      render: text

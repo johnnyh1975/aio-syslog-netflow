@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import shutil
 from pathlib import Path
 from types import ModuleType
 
@@ -27,6 +28,20 @@ def test_a_slow_rate_arrives_whole(kind: str) -> None:
     assert result["lost_share"] == 0
     assert result["ring_overflow"] == 0
     assert result["delivered"] > 0
+
+
+def test_a_slow_stream_arrives_whole() -> None:
+    result = asyncio.run(_script()._one_rate("tcp", 200, 0.2))
+    assert result["lost_share"] == 0
+    assert result["delivered"] == 40
+
+
+@pytest.mark.skipif(shutil.which("openssl") is None, reason="needs the openssl command")
+def test_a_slow_tls_stream_arrives_whole(tmp_path: Path) -> None:
+    script = _script()
+    result = asyncio.run(script._one_rate("tls", 200, 0.2, script._certificate(tmp_path)))
+    assert result["lost_share"] == 0
+    assert result["delivered"] == 40
 
 
 def test_the_table_is_printed(capsys: pytest.CaptureFixture[str]) -> None:

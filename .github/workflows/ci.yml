@@ -32,14 +32,24 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install package + test dependencies
-        run: pip install -e ".[test]"
+      # --no-deps: the tools pin the library by exact version, which is
+      # not on PyPI for an unreleased checkout; pip would otherwise fetch
+      # another copy of the library and shadow the editable one.
+      - name: Install package + test dependencies, and the tools
+        run: |
+          pip install -e ".[test]"
+          pip install -e ./tools --no-deps
 
       - name: Compile check (all modules)
-        run: python -m compileall -q src
+        run: python -m compileall -q src tools/src
 
-      - name: Check the library text for development history
-        run: python scripts/check_history_markers.py
+      - name: Check the library and tools text for development history
+        run: |
+          python scripts/check_history_markers.py
+          python scripts/check_history_markers.py tools/src/aio_syslog_netflow_tools
+
+      - name: Check the tools pin this library version (never a mismatched pair)
+        run: python scripts/check_version_pin.py
 
       # Real sockets on the loopback interface; no mocks for what is
       # under test.
@@ -55,6 +65,10 @@ jobs:
         with:
           name: coverage-html-py${{ matrix.python-version }}
           path: htmlcov/
+
+      # The commands run end to end on the loopback interface.
+      - name: Run the tools' tests
+        run: pytest tools/tests -v --cov=aio_syslog_netflow_tools --cov-report=term-missing
 
   lint:
     name: Lint (ruff)
@@ -75,10 +89,10 @@ jobs:
         run: pip install "ruff==0.17.3"
 
       - name: Ruff check
-        run: ruff check src tests scripts --output-format=github
+        run: ruff check src tests scripts tools --output-format=github
 
       - name: Ruff format check
-        run: ruff format --check src tests scripts
+        run: ruff format --check src tests scripts tools
 
   typing:
     name: Typing (mypy --strict)
@@ -98,12 +112,16 @@ jobs:
       - name: Install package + typing dependencies
         run: |
           pip install -e ".[test]"
+          pip install -e ./tools --no-deps
           pip install "mypy==2.4.1"
 
-      # Strict from the first line on, for the library, the tests and
-      # the scripts alike (settings in pyproject.toml).
+      # Strict from the first line on, for the library, the tests, the
+      # scripts and the tools alike (settings in pyproject.toml). Two
+      # runs: both test folders are packages named "tests".
       - name: mypy --strict
-        run: mypy src tests scripts
+        run: |
+          mypy src tests scripts
+          mypy tools/src tools/tests
 
   private-data:
     name: No private data
@@ -139,11 +157,13 @@ jobs:
       - name: Install build tooling
         run: pip install build "twine==7.0.0"
 
-      - name: Build sdist + wheel
-        run: python -m build
+      - name: Build sdist + wheel (library and tools)
+        run: |
+          python -m build
+          python -m build ./tools --outdir dist-tools
 
       - name: Check the distribution metadata
-        run: twine check --strict dist/*
+        run: twine check --strict dist/* dist-tools/*
 
       - name: Verify the wheel installs cleanly in an isolated venv
         run: |
@@ -163,9 +183,27 @@ jobs:
           print("OK: no runtime dependencies")
           PY
 
-      - name: Verify the tests are not in the wheel
+      - name: Verify the tests are not in the wheels
         run: |
-          if unzip -l dist/*.whl | grep -q "tests/"; then
-            echo "::error::tests/ ended up in the wheel"
+          if unzip -l dist/*.whl | grep -q "tests/" || unzip -l dist-tools/*.whl | grep -q "tests/"; then
+            echo "::error::tests/ ended up in a wheel"
             exit 1
           fi
+
+      # The library is installed into Home Assistant: it must not put a
+      # single command on the PATH. Every command belongs to the tools.
+      - name: Verify the library wheel registers no commands
+        run: |
+          if unzip -p dist/*.whl '*.dist-info/entry_points.txt' 2>/dev/null | grep -q console_scripts; then
+            echo "::error::The library wheel registers console scripts; they belong in tools/ only."
+            exit 1
+          fi
+
+      - name: Verify the tools wheel installs and provides its commands
+        run: |
+          python -m venv /tmp/install-check-tools
+          /tmp/install-check-tools/bin/pip install dist/*.whl
+          /tmp/install-check-tools/bin/pip install dist-tools/*.whl --no-deps
+          /tmp/install-check-tools/bin/asnf-validate --help > /dev/null
+          /tmp/install-check-tools/bin/asnf-verify-syslog --help > /dev/null
+          /tmp/install-check-tools/bin/asnf-validate --skip-port-check

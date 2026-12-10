@@ -1,0 +1,73 @@
+"""Small helpers the commands share. Deliberately not a framework: each
+removes one piece of code that would otherwise be copied."""
+
+from __future__ import annotations
+
+import asyncio
+import socket
+import sys
+from collections.abc import Callable, Coroutine
+from typing import Any
+
+import aio_syslog_netflow as asnf
+
+
+def explain_bind_error(err: asnf.BindError, port: int) -> str:
+    """What went wrong binding ``port``, and what to do about it."""
+    if isinstance(err, asnf.PortInUseError):
+        return (
+            f"port {port} is already in use. Often that is Home Assistant itself (an "
+            "integration receiving syslog) or a syslog daemon. Stop it for the test, or "
+            "choose another port with --port"
+        )
+    if isinstance(err, asnf.PermissionDeniedError):
+        return (
+            f"no permission to bind port {port}. Ports below 1024 need root or "
+            "CAP_NET_BIND_SERVICE; use a port such as 5140 and point the device there"
+        )
+    if isinstance(err, asnf.AddressNotAvailableError):
+        return f"{err}. Check --bind: it must be an address of this machine"
+    return str(err)
+
+
+def free_port(kind: socket.SocketKind, host: str = "127.0.0.1") -> int:
+    """A port that was free on ``host`` a moment ago."""
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    with socket.socket(family, kind) as sock:
+        sock.bind((host, 0))
+        port: int = sock.getsockname()[1]
+    return port
+
+
+async def until(condition: Callable[[], bool], seconds: float) -> bool:
+    """Wait until ``condition`` holds; ``False`` after ``seconds``."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
+    while not condition():
+        if loop.time() > deadline:
+            return False
+        await asyncio.sleep(0.01)
+    return True
+
+
+async def settled(read: Callable[[], int], quiet: float = 0.3, seconds: float = 10.0) -> None:
+    """Wait until ``read()`` has not changed for ``quiet`` seconds."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
+    last, since = read(), loop.time()
+    while loop.time() < deadline:
+        await asyncio.sleep(0.05)
+        now = read()
+        if now != last:
+            last, since = now, loop.time()
+        elif loop.time() - since >= quiet:
+            return
+
+
+def run(main: Callable[[], Coroutine[Any, Any, int]]) -> int:
+    """Run a command's coroutine; Ctrl-C ends it with exit code 130."""
+    try:
+        return asyncio.run(main())
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        return 130

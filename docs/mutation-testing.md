@@ -57,6 +57,46 @@ After that, 718 killed (96 %). The 30 that survive are equivalent:
 | TIMESTAMP limit 32 → 33 | A 33-character value fails the timestamp pattern anyway. |
 | `WorkBudget._deadline` initial `0.0` → `1.0` | Either way the budget is exhausted until `start()`. |
 
+### M1 part 2, hub and listeners (December 2026)
+
+1,245 mutants in the hub, the listeners, the configuration, binding,
+kernel drops and local time (the modules of part 1 left out via
+`do_not_mutate`). The first run left 251 survivors (80 %); the full suite
+killed 38 of them on recheck. Tests were added for the real gaps
+(`tests/test_listener_details.py`, `tests/test_config_details.py`): the
+exact text of every log message and configuration error, counters that
+must keep adding up (empty, unrouted, problems, pause, idle closes,
+internal errors, discarded on close), losses as differences and only
+from when a subscription joined, the delivery timer (earliest due batch,
+moved forward, never in the past, a due batch behind one that waits),
+batches due exactly on time or exactly at the byte limit, callback time
+and the slow-callback threshold on a clock of the test's own, `drain()`
+delivering only what was queued, kernel drops counted from the start and
+refreshed by maintenance, keepalive on accepted connections, the bind
+address of a TCP listener, the high-water mark exactly, pause after
+resume, the largest datagram, port 1 and 65535, and a /proc line without
+the drops column.
+
+After that, 1,207 killed or timed out (97 %). The 38 that survive:
+
+| Where | Why no test can tell |
+|---|---|
+| IPv6 binding: `has_ipv6` check, dual-stack flag, `IPV6_V6ONLY` value (6) | Only a host with IPv6 can tell; the IPv6 tests run in CI, not on the machine this run used. Not rechecked there. |
+| `_locked(key)` → `_locked(None)` in `subscribe` and `_close_if_unused` | One lock for every port is slower, not wrong. |
+| Throttle keys spelled differently or `None` (5) | A key only has to differ from the other kinds' keys. |
+| Initial values `False` → `None`, `0` → `1`, `None` → `""` (6) | `None` is as false as `False`; the kernel base is set by `start()`; the timer's time is read only once a timer exists; a rejected connection's source is never used. |
+| Low-water mark `// 4` → `// 5` | Reading resumes a little later; nothing is lost either way. |
+| `_losses_since` defaults for `get(name, 0)` (4) | `add()` fills in every loss counter, so the default is never used. |
+| `_process` resume condition `and` → `or` (2) | The extra resumes happen only when reading is not paused or the ring is full, where resuming does nothing or `_drain_backlogs` just failed. |
+| `remove()` sets `active = True` | `remove()` also empties the pending list and takes the member off the list; a member left active has nothing to deliver. |
+| `pause`/`resume` guards `and` → `or` (3) | A transport that is closing or already in the requested state ignores the call. |
+| `SO_KEEPALIVE` 1 → 2 | Any non-zero value turns keepalive on. |
+| `start_serving=False` dropped | Serving starts one call earlier; `start_serving()` then does nothing. |
+| `getattr(on_batch, "__call__", None)` default dropped | `callable()` was checked first, so `__call__` exists. |
+| `Allowlist(..., field="sources")` default | The default is `"sources"`. |
+| `read_text(encoding="ascii")` → locale default or `"ASCII"` | /proc tables are ASCII; codec names ignore case. |
+| `mktime` `tm_yday` 0 → 1, `tm_isdst` -1 → -2 | `mktime` ignores the day of the year, and every negative `tm_isdst` means "find out". |
+
 ### M3a, NetFlow v5 (December 2026)
 
 585 mutants in `_netflow/` (parser, uptime clock, sequence tracking,
@@ -67,7 +107,7 @@ the 46 survivors on recheck against the full suite. Of the 6 left:
 | Where | Outcome |
 |---|---|
 | `NetFlowFilter.validate` sorts with `key=None` | Killed by a new test: versions of mixed types. |
-| Port bounds 1 and 65535, field of the single-string `sources` error (4) | Killed by `tests/test_config_details.py` from the M1 part 2 mutation PR, not yet on this branch. |
+| Port bounds 1 and 65535, field of the single-string `sources` error (4) | Killed by `tests/test_config_details.py` from the M1 part 2 run. |
 | `ListenerSpec.__post_init__` `and` → `or` | Equivalent: a value that is not a string is either refused by the enum or is already the enum member. |
 
 The NetFlow modules themselves have no surviving mutant.

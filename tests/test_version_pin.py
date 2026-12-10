@@ -1,0 +1,60 @@
+"""scripts/check_version_pin.py: the library and its tools as one pair."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "check_version_pin.py"
+
+
+def _script() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("check_version_pin", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _pair(
+    core: str = "1.2.0", tools: str = "1.2.0", pin: str = "1.2.0", extra: str = "1.2.0"
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    return (
+        {
+            "version": core,
+            "optional-dependencies": {"tools": [f"aio-syslog-netflow-tools=={extra}"]},
+        },
+        {"version": tools, "dependencies": [f"aio-syslog-netflow=={pin}"]},
+    )
+
+
+def test_the_repository_is_in_step() -> None:
+    assert _script().main() == 0
+
+
+def test_a_pair_in_step_has_no_problems() -> None:
+    assert _script().problems(*_pair()) == []
+
+
+def test_every_mismatch_is_named() -> None:
+    problems = _script().problems(*_pair(tools="1.1.0", pin="1.1.0", extra="1.1.0"))
+    assert len(problems) == 3
+    assert "aio-syslog-netflow-tools is 1.1.0, the library is 1.2.0" in problems[0]
+
+
+def test_a_range_or_a_missing_pin_is_not_a_pin() -> None:
+    core, tools = _pair()
+    tools["dependencies"] = ["aio-syslog-netflow>=1.2.0"]
+    core["optional-dependencies"] = {}
+    problems = _script().problems(core, tools)
+    assert len(problems) == 2
+    assert all("found none" in problem for problem in problems)
+
+
+def test_an_extra_or_a_marker_does_not_hide_the_pin() -> None:
+    core, tools = _pair()
+    tools["dependencies"] = ['aio-syslog-netflow[x]==1.2.0; python_version >= "3.13"']
+    assert _script().problems(core, tools) == []

@@ -38,6 +38,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   `FlowBatch` of `FlowRecord` through the same hub, admission, budget
   (one unit per flow) and loss accounting as syslog. `NetFlowFilter`
   chooses versions (5 for now); options of the other payload are refused.
+- Tools as a separate distribution, `aio-syslog-netflow-tools`, as in
+  roombapy-prime: `asnf-validate` checks the library on the machine
+  without any device; `asnf-verify-syslog` reports what a device sends
+  and can write an anonymised capture. The library registers no
+  commands; the extra `[tools]` installs them. Both are released from
+  one tag, and CI keeps their versions in step.
 - Public types so far: `SyslogMessage`, `FlowRecord`, `FlowBatch`,
   `NetFlowFilter`, `Format`, `Transport`, the error
   classes including `ParseError`. The parsers live in private modules.

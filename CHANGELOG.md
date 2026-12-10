@@ -62,6 +62,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   at 300,000 flows/s full collections stop and collector time drops by
   about 85 %. Records can now be copied and
   pickled.
+- TCP: a NUL ends a line-framed message like a line feed, for Sophos
+  firmware that ended messages with NUL (19.5 MR-3, 20.0 GA; Sophos
+  NC-120503).
 - `scripts/bench_listener.py`: end-to-end UDP throughput of a listener at
   fixed rates, with a baseline in `docs/performance.md`.
 - `scripts/bench.py` and a Benchmark workflow: decoding speed of a pull

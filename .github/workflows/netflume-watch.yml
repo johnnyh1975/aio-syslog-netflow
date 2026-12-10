@@ -1,0 +1,65 @@
+name: netflume watch
+
+# The library embeds netflume (scripts/vendor_netflume.py). Dependabot and
+# pip-audit do not see an embedded copy, so this asks PyPI for a newer
+# release and GitHub for advisories once a week, and opens an issue when
+# there is something to look at. An open issue with the same title is
+# not opened twice.
+
+on:
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    name: New netflume release or advisory
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Ask PyPI and GitHub
+        id: watch
+        run: |
+          set +e
+          python3 scripts/vendor_netflume.py --watch > findings.txt
+          code=$?
+          set -e
+          cat findings.txt
+          if [ "$code" -ne 0 ] && [ "$code" -ne 10 ]; then exit "$code"; fi
+          echo "found=$code" >> "$GITHUB_OUTPUT"
+
+      - name: Open an issue
+        if: steps.watch.outputs.found == '10'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          title="netflume: new release or advisory"
+          open=$(gh issue list --repo "$REPO" --state open --search "\"$title\" in:title" --json number --jq length)
+          if [ "$open" != "0" ]; then
+            echo "An issue is already open."
+            exit 0
+          fi
+          {
+            echo "The weekly check found:"
+            echo
+            sed 's/^/- /' findings.txt
+            echo
+            echo "Update with \`python scripts/vendor_netflume.py <version> --commit <sha> --sdist-sha256 <hash>\`,"
+            echo "check that the patches in scripts/netflume-patches/ still apply, and run the tests."
+          } > body.md
+          gh issue create --repo "$REPO" --title "$title" --body-file body.md

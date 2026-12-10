@@ -225,6 +225,21 @@ base on the same runner (`scripts/bench.py ab`) and fails if a workload
 got more than 20 % slower. `python scripts/bench_listener.py` measures
 the whole UDP path; see [docs/performance.md](docs/performance.md).
 
+### The embedded netflume
+
+NetFlow v9 and IPFIX will be decoded by
+[netflume](https://github.com/mjaksn/netflume) (MIT), embedded under
+`aio_syslog_netflow._vendor.netflume` rather than installed, because the
+library has no runtime dependencies and Home Assistant ignores pip extras.
+`scripts/vendor_netflume.py` is the only way the copy changes: it takes
+the release tag, checks it against the sdist on PyPI, applies the patches
+in `scripts/netflume-patches/` and rewrites netflume's tests, which run
+with ours. CI remakes the copy and fails on any difference, and a weekly
+workflow opens an issue for a new release or a security advisory. See
+[UPSTREAM.md](src/aio_syslog_netflow/_vendor/UPSTREAM.md).
+
 ## Licence
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The embedded netflume is MIT as well; its
+licence is in `src/aio_syslog_netflow/_vendor/netflume/LICENSE` and in
+the wheel.

@@ -103,6 +103,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   sender without a client certificate must be refused. It also reports
   the certificate's validity dates and names, and warns 30 days before
   it expires.
+- netflume 0.6.0 (MIT) embedded under `aio_syslog_netflow._vendor`
+  for the coming NetFlow v9 and IPFIX support, made only by
+  `scripts/vendor_netflume.py` (tag and PyPI sdist checked against each
+  other, collector left out, patches applied, upstream tests run with
+  ours). CI remakes the copy and fails on a difference; a weekly
+  workflow opens an issue for a new netflume release or advisory.
 - Public types so far: `SyslogMessage`, `FlowRecord`, `FlowBatch`,
   `NetFlowFilter`, `Format`, `Transport`, the error
   classes including `ParseError`. The parsers live in private modules.

@@ -1,0 +1,21 @@
+--- a/src/aio_syslog_netflow/_vendor/netflume/__init__.py
++++ b/src/aio_syslog_netflow/_vendor/netflume/__init__.py
+@@ -40,7 +40,6 @@
+ 
+ import logging
+ 
+-from .collector import DEFAULT_PORT, DEFAULT_RCVBUF, Collector
+ from .decoder import Decoder, Message
+ from .events import DecodeError, ExportGap, SamplingChange, TemplateLearned
+ from .flow import METADATA_KEYS, MODELLED_FIELDS, Flow
+@@ -73,8 +72,8 @@
+ logging.getLogger(__name__).addHandler(logging.NullHandler())
+ 
+ __all__ = [
+-    # collection
+-    "Collector", "DEFAULT_PORT", "DEFAULT_RCVBUF", "Decoder", "Message",
++    # collection (the Collector and its socket are not embedded)
++    "Decoder", "Message",
+     # the flow shape
+     "Flow", "MODELLED_FIELDS", "METADATA_KEYS",
+     # parsing

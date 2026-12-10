@@ -13,6 +13,7 @@ a config flow can check user input before anything is bound.
 
 from __future__ import annotations
 
+import codecs
 import inspect
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -117,6 +118,24 @@ class NetFlowFilter:
                 raise ConfigError("netflow", f"NetFlow version {version!r} is not supported")
 
 
+_ASCII = bytes(range(128))
+
+
+def _check_encoding(name: object) -> None:
+    """Raise :class:`ConfigError` unless ``name`` is an ASCII-compatible codec."""
+    if not isinstance(name, str):
+        raise ConfigError("legacy_encoding", f"{name!r} is not the name of a codec")
+    try:
+        codec = codecs.lookup(name)
+        compatible = codec.decode(_ASCII)[0] == _ASCII.decode("ascii")
+    except LookupError:
+        raise ConfigError("legacy_encoding", f"{name!r} is not a known codec") from None
+    except (ValueError, TypeError):  # bytes-to-bytes codecs such as hex
+        compatible = False
+    if not compatible or not codec._is_text_encoding:
+        raise ConfigError("legacy_encoding", f"{name!r} is not an ASCII-compatible text codec")
+
+
 #: What a NetFlow subscription gets without a filter of its own.
 DEFAULT_NETFLOW = NetFlowFilter()
 
@@ -139,6 +158,13 @@ class Subscription:
 
     ``keep_raw`` keeps the text after PRI, cut to 1 KiB, in each message.
 
+    ``legacy_encoding`` is the character set of senders that do not send
+    UTF-8, such as older devices writing ``cp1252`` or ``latin-1``.
+    Messages that are valid UTF-8 are always read as UTF-8; only the
+    others are decoded in this codec. ``None`` replaces their invalid
+    bytes with U+FFFD. The codec must be ASCII-compatible, since the
+    syslog header is ASCII.
+
     The options above are for syslog. A subscription to a NetFlow port
     leaves them as they are and may pass ``netflow``, a
     :class:`NetFlowFilter`; its callback then receives a
@@ -153,6 +179,7 @@ class Subscription:
     include_no_pri: bool = True
     timezone: tzinfo | None = None
     keep_raw: bool = False
+    legacy_encoding: str | None = None
     netflow: NetFlowFilter | None = None
 
     def __init__(
@@ -165,6 +192,7 @@ class Subscription:
         include_no_pri: bool = True,
         timezone: tzinfo | None = None,
         keep_raw: bool = False,
+        legacy_encoding: str | None = None,
         netflow: NetFlowFilter | None = None,
     ) -> None:
         if isinstance(sources, str | bytes):
@@ -176,6 +204,7 @@ class Subscription:
         object.__setattr__(self, "include_no_pri", include_no_pri)
         object.__setattr__(self, "timezone", timezone)
         object.__setattr__(self, "keep_raw", keep_raw)
+        object.__setattr__(self, "legacy_encoding", legacy_encoding)
         object.__setattr__(self, "netflow", netflow)
 
     def validate(self) -> Allowlist:
@@ -203,6 +232,8 @@ class Subscription:
             raise ConfigError("max_severity", f"{self.max_severity!r} is not between 0 and 7")
         if self.timezone is not None and not isinstance(self.timezone, tzinfo):
             raise ConfigError("timezone", f"{self.timezone!r} is not a tzinfo")
+        if self.legacy_encoding is not None:
+            _check_encoding(self.legacy_encoding)
         if self.netflow is not None:
             if not isinstance(self.netflow, NetFlowFilter):
                 raise ConfigError("netflow", f"{self.netflow!r} is not a NetFlowFilter")
@@ -224,6 +255,7 @@ class Subscription:
             ("include_no_pri", True),
             ("timezone", None),
             ("keep_raw", False),
+            ("legacy_encoding", None),
         ):
             if getattr(self, name) != default:
                 raise ConfigError(name, "applies to syslog ports only")

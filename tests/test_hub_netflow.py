@@ -315,6 +315,7 @@ async def test_netflow_and_syslog_on_one_udp_port_conflict(udp_port: int) -> Non
         ({"include_no_pri": False}, "include_no_pri"),
         ({"timezone": UTC}, "timezone"),
         ({"keep_raw": True}, "keep_raw"),
+        ({"legacy_encoding": "cp1252"}, "legacy_encoding"),
     ],
 )
 async def test_syslog_options_are_refused_on_a_netflow_port(

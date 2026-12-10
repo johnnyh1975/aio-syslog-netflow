@@ -43,6 +43,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   reported until it is known; losses from exporters that number
   datagrams arrive as `FlowBatch.missing_exports` and `exports_missing`
   (idea from netflume's `SequenceWatch`).
+- `Subscription(legacy_encoding=...)`: messages that are not valid
+  UTF-8 are decoded in that ASCII-compatible codec, e.g. `cp1252` for
+  older devices; counted as `not_utf8` (idea from
+  homeassistant-syslog-receiver).
 - `scripts/bench.py` and a Benchmark workflow: decoding speed of a pull
   request against its base, back to back on one runner, failing above
   20 % slower (idea from netflume).

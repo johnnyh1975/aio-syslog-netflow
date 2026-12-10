@@ -136,6 +136,7 @@ _COUNTERS = (
     "paused_reading",
     "no_pri",
     "rfc5424_invalid",
+    "not_utf8",
     "unrouted",
     "portions",
     "portions_budget_exhausted",
@@ -586,11 +587,11 @@ class Listener:
         targets = self._targets(item)
         if not targets:
             return
-        decoded: dict[tuple[int, bool], SyslogMessage] = {}
+        decoded: dict[tuple[int, bool, str | None], SyslogMessage] = {}
         counted = False
         for member in targets:
             subscription = member.subscription
-            key = (id(member.zone), subscription.keep_raw)
+            key = (id(member.zone), subscription.keep_raw, subscription.legacy_encoding)
             message = decoded.get(key)
             if message is None:
                 message, problems = decode_syslog(
@@ -600,6 +601,7 @@ class Listener:
                     received_at=item.received_at,
                     zone=member.zone,
                     keep_raw=subscription.keep_raw,
+                    legacy_encoding=subscription.legacy_encoding,
                 )
                 decoded[key] = message
                 if not counted:

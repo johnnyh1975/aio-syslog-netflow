@@ -27,7 +27,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   loop turn, gather batches per subscription (at most ten a second),
   stop reading TCP instead of dropping, limit TCP connections (32, 4 per
   sender), close idle ones after an hour, and count every loss,
-  including kernel drops on Linux.
+  including kernel drops on Linux. `stats()` reports the shared port and
+  the subscription separately; `close()` delivers what is still queued
+  unless `flush=False`.
 - Public types so far: `SyslogMessage`, `Format`, `Transport`, the error
   classes including `ParseError`. The parsers live in private modules.
 - Test rigour: 100 % line and branch coverage required for every module

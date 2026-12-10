@@ -39,7 +39,7 @@ def _bind_error(err: OSError, port: int, where: str) -> BindError:
             f"no permission to bind port {port} ({where}); ports below 1024 need privileges",
             port=port,
         )
-    if err.errno == errno.EADDRNOTAVAIL:
+    if err.errno in (errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT):
         return AddressNotAvailableError(
             f"{where} is not an address of this host (port {port})", port=port
         )
@@ -60,7 +60,10 @@ def _family_and_address(bind: str | None) -> tuple[socket.AddressFamily, str, bo
 def bind_socket(kind: socket.SocketKind, port: int, bind: str | None) -> socket.socket:
     """A bound, non-blocking socket; raises a :class:`BindError` subclass."""
     family, address, dual_stack = _family_and_address(bind)
-    sock = socket.socket(family, kind)
+    try:
+        sock = socket.socket(family, kind)
+    except OSError as err:  # an IPv6 address on a host without IPv6
+        raise _bind_error(err, port, address) from err
     try:
         if family == socket.AF_INET6:
             sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0 if dual_stack else 1)

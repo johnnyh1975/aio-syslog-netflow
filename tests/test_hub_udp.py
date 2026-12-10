@@ -6,6 +6,7 @@ import asyncio
 import socket
 from collections.abc import Callable
 from datetime import UTC
+from typing import Any
 
 import pytest
 
@@ -27,6 +28,12 @@ class Collector:
     @property
     def messages(self) -> list[asnf.SyslogMessage]:
         return [m for b in self.batches for m in b.messages]
+
+
+def flat(handle: asnf.SubscriptionHandle) -> dict[str, Any]:
+    """Listener and subscription counters in one mapping, for assertions."""
+    stats = handle.stats()
+    return {**stats["listener"], **stats["subscription"]}
 
 
 async def until(condition: Callable[[], bool], seconds: float = 3.0) -> None:
@@ -62,7 +69,7 @@ async def test_a_message_arrives_decoded(udp_port: int) -> None:
         assert (message.facility, message.severity, message.hostname) == (20, 5, "fw")
         assert message.structured_data == {"a@1": {"k": ("v",)}}
         assert message.msg == "hello"
-        stats = handle.stats()
+        stats = flat(handle)
         assert (stats["rx_datagrams"], stats["delivered"], stats["batches"]) == (1, 1, 1)
         assert stats["rcvbuf_effective"] > 0
     finally:
@@ -84,7 +91,7 @@ async def test_two_subscriptions_share_the_port_and_get_only_their_senders(
         send_udp(udp_port, b"<14>for b", source="127.0.0.2")
         send_udp(udp_port, b"<14>for nobody", source="127.0.0.3")
         await until(lambda: len(first.messages) == 1 and len(second.messages) == 1)
-        await until(lambda: a.stats()["rejected_acl"] == 1)
+        await until(lambda: a.stats()["listener"]["rejected_acl"] == 1)
         assert [m.msg for m in first.messages] == ["for a"]
         assert [m.msg for m in second.messages] == ["for b"]
     finally:
@@ -181,7 +188,7 @@ async def test_update_changes_sources_without_rebinding(udp_port: int) -> None:
         send_udp(udp_port, b"<14>old", source="127.0.0.1")
         send_udp(udp_port, b"<14>new", source="127.0.0.2")
         await until(lambda: len(got.messages) == 1)
-        await until(lambda: handle.stats()["rejected_acl"] == 1)
+        await until(lambda: handle.stats()["listener"]["rejected_acl"] == 1)
         assert got.messages[0].msg == "new"
         with pytest.raises(asnf.ConfigError, match="owner"):
             handle.update(sub(got, owner="someone else"))
@@ -203,8 +210,8 @@ async def test_severity_filter_and_messages_without_pri(udp_port: int) -> None:
         await until(lambda: len(lenient.messages) == 2)
         assert [m.msg for m in strict.messages] == ["error"]
         assert [m.msg for m in lenient.messages] == ["error", "no pri at all"]
-        assert a.stats()["filtered"] == 2
-        assert a.stats()["no_pri"] == 1
+        assert a.stats()["subscription"]["filtered"] == 2
+        assert a.stats()["listener"]["no_pri"] == 1
     finally:
         await a.close()
         await b.close()
@@ -225,7 +232,7 @@ async def test_a_failing_callback_is_counted_and_does_not_stop_others(
         await until(lambda: len(good.messages) == 1)
         send_udp(udp_port, b"<14>two")
         await until(lambda: len(good.messages) == 2)
-        assert a.stats()["callback_errors"] == 2
+        assert a.stats()["subscription"]["callback_errors"] == 2
         # Logged once, not per failure.
         assert caplog.text.count("Syslog callback of broken failed") == 1
     finally:
@@ -239,7 +246,7 @@ async def test_oversize_and_empty_datagrams_are_counted(udp_port: int) -> None:
     try:
         send_udp(udp_port, b"<14>" + b"x" * 9000, b"\n", b"<14>fine")
         await until(lambda: len(got.messages) == 1)
-        stats = handle.stats()
+        stats = flat(handle)
         assert (stats["oversize"], stats["empty"]) == (1, 1)
         assert got.batches[0].losses == {"oversize": 1}
     finally:
@@ -305,9 +312,9 @@ async def test_socket_errors_and_maintenance_on_udp(udp_port: int) -> None:
     listener: SyslogListener = handle._listener
     try:
         listener._udp_protocol.error_received(ConnectionRefusedError())
-        assert handle.stats()["socket_errors"] == 1
+        assert handle.stats()["listener"]["socket_errors"] == 1
         listener._maintain()
-        await until(lambda: handle.stats()["kernel_drops"] == 0)
+        await until(lambda: handle.stats()["listener"]["kernel_drops"] == 0)
         assert handle.port == udp_port
     finally:
         await handle.close()

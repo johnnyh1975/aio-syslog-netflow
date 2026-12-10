@@ -25,15 +25,19 @@ def get_hub() -> Hub:
     loop = asyncio.get_running_loop()
     hub = _HUBS.get(loop)
     if hub is None:
-        hub = _HUBS[loop] = Hub(loop)
+        hub = _HUBS[loop] = Hub()
     return hub
 
 
 class Hub:
-    """Listeners of one event loop, keyed by transport and port."""
+    """Listeners of one event loop, keyed by transport and port.
 
-    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
-        self._loop = loop
+    Get it from :func:`get_hub`; a second hub in the same process would
+    find its ports taken by the first. It holds no reference to its loop,
+    so a loop that ends is released with its hub.
+    """
+
+    def __init__(self) -> None:
         self._listeners: dict[tuple[Transport, int], SyslogListener] = {}
         self._locks: dict[tuple[Transport, int], asyncio.Lock] = {}
 
@@ -63,7 +67,7 @@ class Hub:
                     owners=listener.owners,
                 )
             if listener is None:
-                listener = SyslogListener(spec, loop=self._loop)
+                listener = SyslogListener(spec, loop=asyncio.get_running_loop())
                 await listener.start()
                 self._listeners[key] = listener
             member = listener.add(subscription, allowlist)
@@ -120,8 +124,9 @@ class SubscriptionHandle:
     def update(self, subscription: Subscription) -> None:
         """Replace the settings of this subscription without binding again.
 
-        The owner cannot change. Messages already queued are routed by the
-        new settings.
+        The owner cannot change. Messages still in the listener's queue are
+        routed by the new settings; messages already routed to this
+        subscription and waiting for their batch keep the old ones.
         """
         if self._closed:
             raise ConfigError("subscription", "is closed")
@@ -130,9 +135,13 @@ class SubscriptionHandle:
             raise ConfigError("owner", "cannot change; close and subscribe again")
         self._listener.replace(self._member, subscription, allowlist)
 
-    def stats(self) -> dict[str, Any]:
-        """Counters of the listener and of this subscription. No addresses."""
-        return self._listener.member_stats(self._member)
+    def stats(self) -> dict[str, dict[str, Any]]:
+        """Counters, without addresses: ``"listener"`` for the port, shared
+        by every subscription on it, and ``"subscription"`` for this one."""
+        return {
+            "listener": self._listener.stats(),
+            "subscription": self._listener.member_stats(self._member),
+        }
 
     async def close(self, *, flush: bool = True) -> None:
         """Stop receiving. With ``flush``, deliver what is already queued first.
@@ -144,5 +153,5 @@ class SubscriptionHandle:
             return
         self._closed = True
         if flush:
-            self._listener.flush()
+            await self._listener.drain()
         await self._hub._release(self._listener, self._member)

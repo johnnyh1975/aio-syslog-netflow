@@ -9,12 +9,15 @@ The path of a datagram or TCP chunk, cheapest step first:
    :class:`TcpFramer`.
 3. **Ring**: messages wait in a byte-bounded ring. UDP drops and counts
    what does not fit; TCP stops reading before it gets there.
-4. **Processing**, scheduled on the event loop: messages are decoded once
-   per sender and time zone and routed to the subscriptions that accept
-   the sender and the severity. A portion ends when the ring is empty or
-   the work budget is spent; the callbacks run at its end and their time
-   counts against the budget, so a slow consumer slows the listener
-   rather than the event loop.
+4. **Processing**, scheduled on the event loop in portions: messages are
+   decoded once per sender and time zone and routed to the subscriptions
+   that accept the sender and the severity. A portion ends when the ring
+   is empty or the work budget (units and time) is spent; the rest waits
+   for the next loop turn.
+5. **Delivery**: each subscription gets its messages as a batch at most
+   every DELIVERY_INTERVAL, earlier when the batch is large. A slow
+   callback therefore runs at most ten times a second, whatever the rate
+   of messages, and its time is measured per subscription.
 
 Every message that is not delivered is counted under the reason it was
 lost (see :data:`LOSS_COUNTERS`).
@@ -53,6 +56,8 @@ MAX_CONNECTIONS = 32
 MAX_CONNECTIONS_PER_SOURCE = 4
 #: A TCP connection that sends nothing this long is closed.
 IDLE_TIMEOUT = 3600.0
+#: Seconds of silence before TCP keepalive probes a connection.
+KEEPALIVE_IDLE = 300
 #: How often idle connections and kernel drops are checked.
 MAINTENANCE_INTERVAL = 30.0
 #: How long a closing listener waits for TCP connections to end.
@@ -71,7 +76,15 @@ LOG_INTERVAL = 60.0
 
 #: Counters that are messages or connections lost, as reported in
 #: :attr:`Batch.losses`.
-LOSS_COUNTERS = ("oversize", "framing_errors", "ring_overflow", "kernel_drops")
+LOSS_COUNTERS = (
+    "oversize",
+    "framing_errors",
+    "truncated",
+    "ring_overflow",
+    "kernel_drops",
+    "unrouted",
+    "discarded_on_close",
+)
 
 _COUNTERS = (
     "rx_datagrams",
@@ -80,8 +93,10 @@ _COUNTERS = (
     "oversize",
     "empty",
     "framing_errors",
+    "truncated",
     "ring_overflow",
     "kernel_drops",
+    "discarded_on_close",
     "connections_open",
     "connections_rejected",
     "connections_idle_closed",
@@ -180,35 +195,54 @@ class SyslogListener:
         self._paused = False
         self._maintenance: asyncio.TimerHandle | None = None
         self._delivery_timer: asyncio.TimerHandle | None = None
-        self._maintenance_task: asyncio.Future[int | None] | None = None
+        self._maintenance_task: asyncio.Task[None] | None = None
         self._high_water = ring_bytes // 2
         self._low_water = ring_bytes // 4
 
     # --- lifecycle -----------------------------------------------------------
 
     async def start(self) -> None:
-        """Bind the port and start receiving. Raises a ``BindError`` subclass."""
+        """Bind the port and start receiving. Raises a ``BindError`` subclass.
+
+        Cancelled or failed half-way, it releases what it bound: a
+        consumer whose setup is cancelled must not leave the port taken.
+        """
         if self.spec.transport is Transport.UDP:
             sock = bind_socket(socket.SOCK_DGRAM, self.spec.port, self.spec.bind)
-            self._rcvbuf = receive_buffer(sock)
             try:
+                self._rcvbuf = receive_buffer(sock)
                 self._kernel_inode = socket_inode(sock)
-            except OSError:  # pragma: no cover - fstat on a fresh socket does not fail
-                self._kernel_inode = None
+                # A fresh socket starts at zero, but read it so a reused
+                # inode number can never count someone else's drops.
+                self._kernel_base = await self._read_kernel_drops() or 0
+            except BaseException:
+                sock.close()
+                raise
+            # Closes the transport itself if cancelled while connecting.
             transport, protocol = await self._loop.create_datagram_endpoint(
                 lambda: _UdpProtocol(self), sock=sock
             )
             self._udp = transport
             self._udp_protocol = protocol
-            if self._kernel_inode is not None:
-                # A fresh socket starts at zero, but read it so a reused
-                # inode number can never count someone else's drops.
-                self._kernel_base = await self._read_kernel_drops() or 0
         else:
             sock = bind_socket(socket.SOCK_STREAM, self.spec.port, self.spec.bind)
-            self._server = await self._loop.create_server(
-                lambda: _TcpConnection(self), sock=sock, backlog=MAX_CONNECTIONS
-            )
+            try:
+                # Without start_serving this does not suspend, so the server
+                # object is ours before anything can be cancelled.
+                self._server = await self._loop.create_server(
+                    lambda: _TcpConnection(self),
+                    sock=sock,
+                    backlog=MAX_CONNECTIONS,
+                    start_serving=False,
+                )
+            except BaseException:
+                sock.close()
+                raise
+            try:
+                await self._server.start_serving()
+            except BaseException:
+                self._server.close()
+                raise
         self._schedule_maintenance()
         _LOGGER.info(
             "Listening for syslog on %s port %s", self.spec.transport.upper(), self.spec.port
@@ -221,6 +255,8 @@ class SyslogListener:
         self._closed = True
         if self._maintenance is not None:
             self._maintenance.cancel()
+        if self._maintenance_task is not None:
+            self._maintenance_task.cancel()
         if self._delivery_timer is not None:
             self._delivery_timer.cancel()
         if self._udp is not None:
@@ -237,7 +273,11 @@ class SyslogListener:
             except TimeoutError:
                 for connection in list(self._connections):
                     connection.abort()
-        self._ring.clear()
+        discarded = self._ring.clear()
+        for connection in self._backlogged:
+            discarded += connection.discard()
+        self._backlogged.clear()
+        self._counters["discarded_on_close"] += discarded
         _LOGGER.info(
             "Stopped listening for syslog on %s port %s",
             self.spec.transport.upper(),
@@ -273,6 +313,7 @@ class SyslogListener:
 
     def remove(self, member: _Member) -> None:
         member.active = False
+        self._counters["discarded_on_close"] += len(member.pending)
         member.pending.clear()
         if member in self._members:
             self._members.remove(member)
@@ -338,16 +379,20 @@ class SyslogListener:
         budget = self._budget
         budget.start()
         self._counters["portions"] += 1
-        while self._ring and not budget.exhausted:
-            self._route(self._ring.pop())
-            budget.spend(1)
-        self._deliver()
-        if self._ring:
-            self._counters["portions_budget_exhausted"] += 1
-            self._schedule()
-        self._drain_backlogs()
-        if self._paused and not self._backlogged and self._ring.used_bytes <= self._low_water:
-            self._resume_tcp()
+        try:
+            while self._ring and not budget.exhausted:
+                self._route(self._ring.pop())
+                budget.spend(1)
+            self._deliver()
+        finally:
+            # Whatever went wrong above, the listener keeps going: work
+            # left is scheduled again and TCP never stays paused.
+            if self._ring:
+                self._counters["portions_budget_exhausted"] += 1
+                self._schedule()
+            self._drain_backlogs()
+            if self._paused and not self._backlogged and self._ring.used_bytes <= self._low_water:
+                self._resume_tcp()
 
     def flush(self) -> None:
         """Process and deliver everything queued, ignoring the budget."""
@@ -357,6 +402,19 @@ class SyslogListener:
                 break
             while self._ring:
                 self._route(self._ring.pop())
+        self._deliver(force=True)
+
+    async def drain(self) -> None:
+        """Process and deliver everything queued, one budgeted portion per
+        loop turn, so that a full ring does not block the loop on close."""
+        while not self._closed and (self._ring or self._backlogged):
+            self._drain_backlogs()
+            budget = self._budget
+            budget.start()
+            while self._ring and not budget.exhausted:
+                self._route(self._ring.pop())
+                budget.spend(1)
+            await asyncio.sleep(0)
         self._deliver(force=True)
 
     def backlogged(self, connection: _TcpConnection) -> None:
@@ -425,7 +483,10 @@ class SyslogListener:
             started = self._clock()
             try:
                 member.subscription.on_batch(batch)
-            except Exception:  # a consumer's bug must not stop the listener
+            except (KeyboardInterrupt, SystemExit):
+                raise
+            except BaseException:  # a consumer's bug must not stop the listener;
+                # a CancelledError from a synchronous callback is its own bug too
                 member.callback_errors += 1
                 if self._throttle.allow(f"callback:{member.subscription.owner}"):
                     _LOGGER.exception("Syslog callback of %s failed", member.subscription.owner)
@@ -521,8 +582,10 @@ class SyslogListener:
 
     def _maintain(self) -> None:
         self.close_idle_connections()
-        if self._kernel_inode is not None:
-            self._loop.create_task(self.update_kernel_drops())
+        if self._kernel_inode is not None and (
+            self._maintenance_task is None or self._maintenance_task.done()
+        ):
+            self._maintenance_task = self._loop.create_task(self.update_kernel_drops())
         self._schedule_maintenance()
 
     def close_idle_connections(self, now: float | None = None) -> int:
@@ -557,16 +620,15 @@ class SyslogListener:
         return stats
 
     def member_stats(self, member: _Member) -> dict[str, Any]:
-        stats = self.stats()
-        stats.update(
-            delivered=member.delivered,
-            filtered=member.filtered,
-            batches=member.batches,
-            callback_errors=member.callback_errors,
-            callback_ms_max=round(member.callback_seconds_max * 1000, 3),
-            callback_ms_total=round(member.callback_seconds_total * 1000, 3),
-        )
-        return stats
+        return {
+            "delivered": member.delivered,
+            "filtered": member.filtered,
+            "pending": len(member.pending),
+            "batches": member.batches,
+            "callback_errors": member.callback_errors,
+            "callback_ms_max": round(member.callback_seconds_max * 1000, 3),
+            "callback_ms_total": round(member.callback_seconds_total * 1000, 3),
+        }
 
 
 class _UdpProtocol(asyncio.DatagramProtocol):
@@ -628,6 +690,9 @@ class _TcpConnection(asyncio.Protocol):
         if sock is not None:
             try:
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+                if hasattr(socket, "TCP_KEEPIDLE"):
+                    # Linux waits two hours by default, longer than the idle timeout.
+                    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, KEEPALIVE_IDLE)
             except OSError:  # pragma: no cover - a socket that refuses keeps working
                 pass
 
@@ -661,8 +726,33 @@ class _TcpConnection(asyncio.Protocol):
             self._backlog.popleft()
         return True
 
+    def eof_received(self) -> bool | None:
+        self._take_partial()
+        return None  # close the connection
+
     def connection_lost(self, exc: Exception | None) -> None:
+        self._take_partial()
         self._listener.connection_closed(self)
+
+    def _take_partial(self) -> None:
+        """At the end of the stream, a last line without its line feed still
+        counts as a message (as rsyslog does); an unfinished counted frame
+        is counted as truncated."""
+        if self.source is None:
+            return
+        partial, truncated = self._framer.finish()
+        if truncated:
+            self._listener.count("truncated")
+        if partial:
+            self._backlog.append(partial)
+            if not self.drain():
+                self._listener.backlogged(self)
+
+    def discard(self) -> int:
+        """Drop held messages; returns how many."""
+        count = len(self._backlog)
+        self._backlog.clear()
+        return count
 
     def pause(self) -> None:
         if self._reading and self._transport is not None and not self._transport.is_closing():

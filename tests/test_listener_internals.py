@@ -51,9 +51,9 @@ async def test_a_small_budget_splits_the_work_into_portions(udp_port: int) -> No
         stats = listener.stats()
         assert stats["portions"] == 4
         assert stats["portions_budget_exhausted"] == 3
-        # The first portion's messages go out at once; the rest are
-        # gathered until the delivery interval has passed.
-        assert [len(b) for b in got.batches] == [10, 25]
+        # Batches are gathered across portions, so their split depends on
+        # timing; their sum and order do not.
+        assert [m.msg for m in got.messages] == [f"m{i}" for i in range(35)]
     finally:
         await listener.close()
 
@@ -151,8 +151,8 @@ async def test_kernel_drops_are_none_for_tcp(tcp_port: int) -> None:
         asnf.ListenerSpec(asnf.Transport.TCP, tcp_port), sub(Collector())
     )
     try:
-        assert handle.stats()["kernel_drops"] is None
-        assert handle.stats()["rcvbuf_effective"] is None
+        assert handle.stats()["listener"]["kernel_drops"] is None
+        assert handle.stats()["listener"]["rcvbuf_effective"] is None
     finally:
         await handle.close()
 
@@ -243,3 +243,193 @@ async def test_batches_are_gathered_but_go_out_early_when_large(
         assert [m.msg for m in got.batches[3].messages] == ["held"]
     finally:
         await listener.close()
+
+
+async def test_each_time_zone_gets_its_own_decoding(udp_port: int) -> None:
+    from zoneinfo import ZoneInfo
+
+    from .conftest import send_udp
+
+    in_utc, in_berlin = Collector(), Collector()
+    hub = asnf.get_hub()
+    a = await hub.subscribe(
+        udp(udp_port), asnf.Subscription("a", ["127.0.0.1"], in_utc, timezone=UTC)
+    )
+    b = await hub.subscribe(
+        udp(udp_port),
+        asnf.Subscription("b", ["127.0.0.1"], in_berlin, timezone=ZoneInfo("Europe/Berlin")),
+    )
+    try:
+        now = datetime.now(UTC)
+        send_udp(udp_port, b"<14>" + now.strftime("%b %d %H:%M:%S").encode() + b" host app: x")
+        await until(lambda: len(in_utc.messages) == len(in_berlin.messages) == 1)
+        utc_stamp, berlin_stamp = in_utc.messages[0].timestamp, in_berlin.messages[0].timestamp
+        assert utc_stamp is not None
+        assert berlin_stamp is not None
+        assert utc_stamp.utcoffset() == timedelta(0)
+        assert berlin_stamp.utcoffset() in (timedelta(hours=1), timedelta(hours=2))
+        assert utc_stamp - berlin_stamp == berlin_stamp.utcoffset()
+    finally:
+        await a.close()
+        await b.close()
+
+
+async def test_update_can_change_the_time_zone(udp_port: int) -> None:
+    from zoneinfo import ZoneInfo
+
+    from .conftest import send_udp
+
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(udp(udp_port), sub(got))
+    try:
+        handle.update(
+            asnf.Subscription("test", ["127.0.0.1"], got, timezone=ZoneInfo("Asia/Tokyo"))
+        )
+        send_udp(udp_port, b"<14>Dec 10 08:00:00 host app: x")
+        await until(lambda: len(got.messages) == 1)
+        stamp = got.messages[0].timestamp
+        assert stamp is not None
+        assert stamp.utcoffset() == timedelta(hours=9)
+    finally:
+        await handle.close()
+
+
+@pytest.mark.parametrize("exception", [asyncio.CancelledError, RuntimeError])
+async def test_any_exception_from_a_callback_is_counted_and_the_listener_goes_on(
+    udp_port: int, exception: type[BaseException]
+) -> None:
+    from .conftest import send_udp
+
+    calls: list[int] = []
+
+    def failing(batch: asnf.Batch) -> None:
+        calls.append(len(batch))
+        raise exception
+
+    handle = await asnf.get_hub().subscribe(udp(udp_port), sub(failing))  # type: ignore[arg-type]
+    try:
+        send_udp(udp_port, b"<14>one")
+        await until(lambda: len(calls) == 1)
+        send_udp(udp_port, b"<14>two")
+        await until(lambda: len(calls) == 2)
+        assert handle.stats()["subscription"]["callback_errors"] == 2
+    finally:
+        await handle.close()
+
+
+async def test_a_bug_while_routing_does_not_stop_the_listener(
+    udp_port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    got = Collector()
+    listener = await _listener(udp_port, got)
+    try:
+        source = listener.admit("127.0.0.1")
+        assert source is not None
+        real_route = listener._route
+        failures = [1]
+
+        def route_once_broken(item: object) -> None:
+            if failures:
+                failures.pop()
+                raise RuntimeError("bug")
+            real_route(item)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(listener, "_route", route_once_broken)
+        listener.enqueue(b"<14>lost to the bug", source, asnf.Transport.UDP)
+        listener.enqueue(b"<14>still delivered", source, asnf.Transport.UDP)
+        with pytest.raises(RuntimeError):
+            listener._process()
+        assert listener._scheduled  # the rest is scheduled again
+        await until(lambda: len(got.messages) == 1)
+        assert got.messages[0].msg == "still delivered"
+    finally:
+        await listener.close()
+
+
+async def test_a_callback_may_update_and_close_its_own_subscription(udp_port: int) -> None:
+    from .conftest import send_udp
+
+    seen: list[str] = []
+    handles: list[asnf.SubscriptionHandle] = []
+
+    def callback(batch: asnf.Batch) -> None:
+        seen.extend(m.msg for m in batch.messages)
+        handles[0].update(asnf.Subscription("test", ["127.0.0.2"], callback, timezone=UTC))
+        asyncio.get_running_loop().create_task(handles[0].close())
+
+    handles.append(await asnf.get_hub().subscribe(udp(udp_port), sub(callback)))  # type: ignore[arg-type]
+    send_udp(udp_port, b"<14>only")
+    await until(lambda: handles[0].closed and asnf.get_hub().listeners() == [])
+    assert seen == ["only"]
+
+
+async def test_cancelled_subscribe_does_not_keep_the_port(udp_port: int, tcp_port: int) -> None:
+    hub = asnf.get_hub()
+    for spec in (udp(udp_port), asnf.ListenerSpec(asnf.Transport.TCP, tcp_port)):
+        for turns in range(4):
+            task = asyncio.get_running_loop().create_task(hub.subscribe(spec, sub(Collector())))
+            for _ in range(turns):
+                await asyncio.sleep(0)
+            task.cancel()
+            try:
+                handle = await task
+            except asyncio.CancelledError:
+                pass
+            else:
+                await handle.close()
+            await asyncio.sleep(0.01)
+            # The port is free again: subscribing works.
+            handle = await hub.subscribe(spec, sub(Collector()))
+            await handle.close()
+
+
+async def test_close_without_flush_counts_what_it_discards(udp_port: int) -> None:
+    got = Collector()
+    listener = await _listener(udp_port, got)
+    source = listener.admit("127.0.0.1")
+    assert source is not None
+    listener.enqueue(b"<14>a", source, asnf.Transport.UDP)
+    listener.enqueue(b"<14>b", source, asnf.Transport.UDP)
+    await listener.close()
+    assert listener.stats()["discarded_on_close"] == 2
+
+
+def test_hubs_of_finished_loops_are_released() -> None:
+    import gc
+
+    from aio_syslog_netflow import _hub
+
+    async def touch() -> None:
+        asnf.get_hub()
+
+    for _ in range(5):
+        asyncio.run(touch())
+    gc.collect()
+    assert len(_hub._HUBS) <= 1
+
+
+@pytest.mark.usefixtures("berlin")
+def test_local_time_converts_the_hour_the_clocks_go_back() -> None:
+
+    instant = datetime(2026, 10, 25, 1, 30, tzinfo=UTC)  # 02:30 CET, after the change
+    local = instant.astimezone(LOCAL_TIME)
+    assert (local.hour, local.minute) == (2, 30)
+    earlier = datetime(2026, 10, 25, 0, 30, tzinfo=UTC)  # 02:30 CEST, before it
+    assert earlier.astimezone(LOCAL_TIME).hour == 2
+    assert UTC == UTC
+
+
+@pytest.mark.usefixtures("berlin")
+def test_bsd_timestamps_in_local_time_keep_their_instant(monkeypatch: pytest.MonkeyPatch) -> None:
+    from aio_syslog_netflow._syslog.rfc3164 import parse_rfc3164
+
+    parsed = parse_rfc3164(
+        "Dec 10 08:00:00 host app: x",
+        received=datetime(2026, 12, 10, 7, tzinfo=UTC),
+        zone=LOCAL_TIME,
+    )
+    assert parsed is not None
+    instant = parsed.timestamp.astimezone(UTC)
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    assert parsed.timestamp.astimezone(UTC) == instant == datetime(2026, 12, 10, 7, tzinfo=UTC)

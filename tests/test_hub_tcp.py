@@ -12,7 +12,7 @@ import aio_syslog_netflow as asnf
 from aio_syslog_netflow import _listener
 from aio_syslog_netflow._listener import SyslogListener
 
-from .test_hub_udp import Collector, until
+from .test_hub_udp import Collector, flat, until
 
 
 def tcp(port: int) -> asnf.ListenerSpec:
@@ -46,9 +46,9 @@ async def test_both_framings_on_one_connection(tcp_port: int) -> None:
         await until(lambda: len(got.messages) == 3)
         assert [m.msg for m in got.messages] == ["line one", "count", "line two"]
         assert got.messages[0].transport is asnf.Transport.TCP
-        assert handle.stats()["connections_open"] == 1
+        assert handle.stats()["listener"]["connections_open"] == 1
         writer.close()
-        await until(lambda: handle.stats()["connections_open"] == 0)
+        await until(lambda: handle.stats()["listener"]["connections_open"] == 0)
     finally:
         await handle.close()
 
@@ -64,7 +64,7 @@ async def test_a_framing_error_closes_the_connection_after_the_good_messages(
         await writer.drain()
         assert await closed_by_peer(reader)
         await until(lambda: len(got.messages) == 1)
-        assert handle.stats()["framing_errors"] == 1
+        assert handle.stats()["listener"]["framing_errors"] == 1
         writer.close()
     finally:
         await handle.close()
@@ -77,7 +77,7 @@ async def test_a_stranger_is_disconnected_before_anything_is_read(tcp_port: int)
         reader, writer = await connect(tcp_port, source="127.0.0.9")
         writer.write(b"<14>from a stranger\n")
         assert await closed_by_peer(reader)
-        stats = handle.stats()
+        stats = flat(handle)
         assert (stats["rejected_acl"], stats["connections_rejected"]) == (1, 1)
         assert got.messages == []
         writer.close()
@@ -92,17 +92,23 @@ async def test_connections_per_sender_are_limited(tcp_port: int) -> None:
         for _ in range(_listener.MAX_CONNECTIONS_PER_SOURCE):
             writers.append((await connect(tcp_port))[1])
         await until(
-            lambda: handle.stats()["connections_open"] == _listener.MAX_CONNECTIONS_PER_SOURCE
+            lambda: (
+                handle.stats()["listener"]["connections_open"]
+                == _listener.MAX_CONNECTIONS_PER_SOURCE
+            )
         )
         reader, writer = await connect(tcp_port)
         writers.append(writer)
         assert await closed_by_peer(reader)
-        assert handle.stats()["connections_rejected"] == 1
+        assert handle.stats()["listener"]["connections_rejected"] == 1
         # Another sender still gets in.
         handle.update(sub(Collector(), ("127.0.0.1", "127.0.0.2")))
         writers.append((await connect(tcp_port, source="127.0.0.2"))[1])
         await until(
-            lambda: handle.stats()["connections_open"] == _listener.MAX_CONNECTIONS_PER_SOURCE + 1
+            lambda: (
+                handle.stats()["listener"]["connections_open"]
+                == _listener.MAX_CONNECTIONS_PER_SOURCE + 1
+            )
         )
     finally:
         for writer in writers:
@@ -119,7 +125,7 @@ async def test_connections_in_total_are_limited(
     try:
         for source in ("127.0.0.1", "127.0.0.2"):
             writers.append((await connect(tcp_port, source))[1])
-        await until(lambda: handle.stats()["connections_open"] == 2)
+        await until(lambda: handle.stats()["listener"]["connections_open"] == 2)
         reader, writer = await connect(tcp_port, "127.0.0.3")
         writers.append(writer)
         assert await closed_by_peer(reader)
@@ -145,7 +151,7 @@ async def test_back_pressure_pauses_reading_and_loses_nothing(tcp_port: int) -> 
         writer.write(b"".join(b"<14>message %d\n" % i for i in range(total)))
         await writer.drain()
         await until(lambda: len(got.messages) == total, seconds=10)
-        stats = handle.stats()
+        stats = flat(handle)
         assert stats["paused_reading"] >= 1
         assert stats["ring_overflow"] == 0
         assert [m.msg for m in got.messages] == [f"message {i}" for i in range(total)]
@@ -158,13 +164,13 @@ async def test_idle_connections_are_closed(tcp_port: int) -> None:
     handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(Collector()))
     try:
         reader, writer = await connect(tcp_port)
-        await until(lambda: handle.stats()["connections_open"] == 1)
+        await until(lambda: handle.stats()["listener"]["connections_open"] == 1)
         listener: SyslogListener = handle._listener
         assert listener.close_idle_connections() == 0
         later = listener._clock() + _listener.IDLE_TIMEOUT + 1
         assert listener.close_idle_connections(now=later) == 1
         assert await closed_by_peer(reader)
-        assert handle.stats()["connections_idle_closed"] == 1
+        assert handle.stats()["listener"]["connections_idle_closed"] == 1
         writer.close()
     finally:
         await handle.close()
@@ -175,7 +181,7 @@ async def test_connection_of_a_sender_removed_by_update_is_closed(tcp_port: int)
     handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
     try:
         reader, writer = await connect(tcp_port)
-        await until(lambda: handle.stats()["connections_open"] == 1)
+        await until(lambda: handle.stats()["listener"]["connections_open"] == 1)
         handle.update(sub(got, ("127.0.0.2",)))
         writer.write(b"<14>after removal\n")
         assert await closed_by_peer(reader)
@@ -188,7 +194,7 @@ async def test_connection_of_a_sender_removed_by_update_is_closed(tcp_port: int)
 async def test_closing_the_listener_ends_open_connections(tcp_port: int) -> None:
     handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(Collector()))
     reader, writer = await connect(tcp_port)
-    await until(lambda: handle.stats()["connections_open"] == 1)
+    await until(lambda: handle.stats()["listener"]["connections_open"] == 1)
     await handle.close()
     assert await closed_by_peer(reader)
     writer.close()
@@ -219,10 +225,10 @@ async def test_reading_pauses_at_the_high_water_mark(tcp_port: int) -> None:
     try:
         _, first = await connect(tcp_port)
         first.write(b"<14>one\n")
-        await until(lambda: handle.stats()["paused_reading"] == 1)
+        await until(lambda: handle.stats()["listener"]["paused_reading"] == 1)
         # A connection that opens while reading is paused starts paused.
         _, second = await connect(tcp_port)
-        await until(lambda: handle.stats()["connections_open"] == 2)
+        await until(lambda: handle.stats()["listener"]["connections_open"] == 2)
         await until(lambda: len(got.messages) == 1)
         first.close()
         second.close()
@@ -236,7 +242,7 @@ async def test_connections_that_do_not_close_in_time_are_aborted(
     monkeypatch.setattr(_listener, "CLOSE_GRACE", 0)
     handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(Collector()))
     reader, writer = await connect(tcp_port)
-    await until(lambda: handle.stats()["connections_open"] == 1)
+    await until(lambda: handle.stats()["listener"]["connections_open"] == 1)
     await handle.close()
     assert await closed_by_peer(reader)
     writer.close()
@@ -253,7 +259,7 @@ async def test_handle_properties_and_maintenance(tcp_port: int) -> None:
         assert listener.closed is False
         listener._maintain()  # idle check; no kernel drops for TCP
         await listener.update_kernel_drops()
-        assert handle.stats()["kernel_drops"] is None
+        assert handle.stats()["listener"]["kernel_drops"] is None
     finally:
         await handle.close()
     assert _is_closed(listener)
@@ -263,3 +269,67 @@ async def test_handle_properties_and_maintenance(tcp_port: int) -> None:
 
 def _is_closed(listener: SyslogListener) -> bool:
     return listener.closed
+
+
+async def test_a_last_line_without_line_feed_is_delivered_at_end_of_stream(
+    tcp_port: int,
+) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
+    try:
+        _, writer = await connect(tcp_port)
+        writer.write(b"<14>first\n<14>last without newline")
+        await writer.drain()
+        writer.close()
+        await until(lambda: len(got.messages) == 2)
+        assert [m.msg for m in got.messages] == ["first", "last without newline"]
+        _, writer = await connect(tcp_port)
+        writer.write(b"20 <14>cut short")
+        await writer.drain()
+        writer.close()
+        await until(lambda: handle.stats()["listener"]["truncated"] == 1)
+    finally:
+        await handle.close()
+
+
+async def test_a_connection_opened_while_paused_reads_nothing_until_resumed(
+    tcp_port: int,
+) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
+    listener: SyslogListener = handle._listener
+    try:
+        listener.pause_tcp()
+        _, writer = await connect(tcp_port)
+        await until(lambda: handle.stats()["listener"]["connections_open"] == 1)
+        writer.write(b"<14>waiting\n")
+        await writer.drain()
+        await asyncio.sleep(0.1)
+        assert got.messages == []
+        listener._resume_tcp()
+        await until(lambda: len(got.messages) == 1)
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_close_with_flush_delivers_held_tcp_messages(tcp_port: int) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
+    listener: SyslogListener = handle._listener
+    listener._ring.max_bytes = 4096
+    listener._high_water = 2048
+    listener._low_water = 1024
+    # Hold processing, so that the ring fills and the rest waits in the
+    # connection's backlog, as it does when the loop is busy.
+    listener._scheduled = True
+    total = 500
+    _, writer = await connect(tcp_port)
+    writer.write(b"".join(b"<14>m%d\n" % i for i in range(total)))
+    await writer.drain()
+    await until(lambda: bool(listener._backlogged))
+    assert not got.messages
+    await handle.close(flush=True)
+    writer.close()
+    assert len(got.messages) == total
+    assert listener.stats()["discarded_on_close"] == 0

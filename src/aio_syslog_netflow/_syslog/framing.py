@@ -87,6 +87,24 @@ class TcpFramer:
             self._buffer.clear()
         return messages
 
+    def finish(self) -> tuple[bytes | None, bool]:
+        """The stream has ended: ``(last line, truncated)``.
+
+        A last line without its line feed is a message; senders such as
+        ``printf ... | nc`` end that way, and rsyslog accepts it. An
+        unfinished octet-counted frame cannot be, and is reported as
+        truncated. The framer is empty afterwards.
+        """
+        buffered = bytes(self._buffer).lstrip(_SEPARATORS)
+        self._buffer.clear()
+        self._scanned = 0
+        if self._error is not None or not buffered:
+            return None, False
+        line = buffered.rstrip(_SEPARATORS)
+        if 0x30 <= buffered[0] <= 0x39 or len(line) > self.max_message:
+            return None, True
+        return line, False
+
     def _octet_counted(self) -> bytes | None:
         space = self._buffer.find(b" ", 0, _MAX_LENGTH_DIGITS + 1)
         if space == -1:

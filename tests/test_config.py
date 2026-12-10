@@ -20,8 +20,8 @@ def _noop(batch: asnf.Batch) -> None:
 @pytest.mark.parametrize(
     ("changes", "field", "reason"),
     [
-        ({"transport": "udp"}, "transport", "not one of udp, tcp"),
-        ({"payload": "syslog"}, "payload", "not one of syslog, netflow"),
+        ({"transport": "smtp"}, "transport", "not one of udp, tcp"),
+        ({"payload": "snmp"}, "payload", "not one of syslog, netflow"),
         ({"payload": asnf.Payload.NETFLOW}, "payload", "not supported yet"),
         ({"port": True}, "port", "not a port number"),
         ({"port": "514"}, "port", "not a port number"),
@@ -73,11 +73,20 @@ def test_a_single_string_as_sources_is_refused_at_once() -> None:
         asnf.Subscription("test", "192.0.2.1", _noop)
 
 
-def test_subscriptions_compare_without_their_callback() -> None:
+def test_subscriptions_compare_with_their_callback() -> None:
     first = asnf.Subscription("test", ["192.0.2.1"], _noop, timezone=UTC)
-    second = asnf.Subscription("test", ("192.0.2.1",), lambda b: None, timezone=UTC)
-    assert first == second
+    same = asnf.Subscription("test", ("192.0.2.1",), _noop, timezone=UTC)
+    other = asnf.Subscription("test", ("192.0.2.1",), lambda b: None, timezone=UTC)
+    assert first == same
+    assert first != other
     assert first.sources == ("192.0.2.1",)
+
+
+def test_strings_from_a_config_entry_are_accepted() -> None:
+    spec = asnf.ListenerSpec("tcp", 5140, "syslog")  # type: ignore[arg-type]
+    assert (spec.transport, spec.payload) == (asnf.Transport.TCP, asnf.Payload.SYSLOG)
+    assert spec == asnf.ListenerSpec(asnf.Transport.TCP, 5140)
+    spec.validate()
 
 
 @pytest.mark.parametrize(
@@ -139,3 +148,18 @@ def test_ipv6_is_unusable_when_the_socket_cannot_be_made(
     monkeypatch.setattr(socket, "has_ipv6", True)
     monkeypatch.setattr(socket, "socket", refuse)
     assert not _bind._ipv6_usable()
+
+
+def test_an_ipv6_bind_without_ipv6_is_address_not_available(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real = socket.socket
+
+    def no_ipv6(family: int = socket.AF_INET, *args: object, **kwargs: object) -> socket.socket:
+        if family == socket.AF_INET6:
+            raise OSError(errno.EAFNOSUPPORT, "Address family not supported by protocol")
+        return real(family, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(socket, "socket", no_ipv6)
+    with pytest.raises(asnf.AddressNotAvailableError):
+        _bind.bind_socket(socket.SOCK_DGRAM, 5140, "::1")

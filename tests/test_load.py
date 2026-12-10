@@ -24,7 +24,7 @@ import aio_syslog_netflow as asnf
 from aio_syslog_netflow._budget import ByteRing
 from aio_syslog_netflow._listener import SyslogListener, _Pending
 
-from .test_hub_udp import Collector, until
+from .test_hub_udp import Collector, flat, until
 
 #: Longest the loop may be unresponsive during a flood.
 MAX_LATENESS = 0.25
@@ -71,12 +71,12 @@ async def _settled(handle: asnf.SubscriptionHandle, sent: int) -> dict[str, obje
     listener: SyslogListener = handle._listener
     for _ in range(300):
         await listener.update_kernel_drops()
-        stats = handle.stats()
+        stats = flat(handle)
         if stats["rx_datagrams"] + stats["kernel_drops"] == sent and not listener._ring:
             break
         await asyncio.sleep(0.01)
     await until(lambda: not listener._ring and not any(m.pending for m in listener._members))
-    return handle.stats()
+    return flat(handle)
 
 
 def _sub(callback: Callable[[asnf.Batch], object]) -> asnf.Subscription:
@@ -149,7 +149,7 @@ async def test_tcp_flood_from_several_connections_is_delivered_completely(
             await until(lambda: len(got.messages) == per_connection * len(sources), seconds=30)
         for writer in writers:
             writer.close()
-        assert handle.stats()["ring_overflow"] == 0
+        assert handle.stats()["listener"]["ring_overflow"] == 0
         # Order is kept per connection.
         for source in sources:
             mine = [m.msg for m in got.messages if m.source == source]

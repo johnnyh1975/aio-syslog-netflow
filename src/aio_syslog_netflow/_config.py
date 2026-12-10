@@ -14,7 +14,7 @@ a config flow can check user input before anything is bound.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import tzinfo
 from enum import StrEnum
 from ipaddress import ip_address
@@ -50,6 +50,16 @@ class ListenerSpec:
     port: int
     payload: Payload = Payload.SYSLOG
     bind: str | None = None
+
+    def __post_init__(self) -> None:
+        # Config entries store strings: "udp" is taken for Transport.UDP.
+        for name, kind in (("transport", Transport), ("payload", Payload)):
+            value = getattr(self, name)
+            if isinstance(value, str) and not isinstance(value, kind):
+                try:
+                    object.__setattr__(self, name, kind(value))
+                except ValueError:
+                    pass  # validate() names the field
 
     def validate(self) -> None:
         """Raise :class:`ConfigError` naming the first invalid field."""
@@ -96,7 +106,7 @@ class Subscription:
 
     owner: str
     sources: tuple[str, ...]
-    on_batch: Callable[[Batch], object] = field(compare=False)
+    on_batch: Callable[[Batch], object]
     max_severity: int | None = None
     include_no_pri: bool = True
     timezone: tzinfo | None = None

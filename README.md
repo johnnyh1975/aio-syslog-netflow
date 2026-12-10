@@ -41,6 +41,7 @@ import aio_syslog_netflow as asnf
 ```python
 import aio_syslog_netflow as asnf
 
+
 def on_batch(batch: asnf.Batch) -> None:
     # Runs in the event loop: count and buffer, never block.
     for message in batch.messages:
@@ -48,14 +49,15 @@ def on_batch(batch: asnf.Batch) -> None:
     if batch.losses:
         ...  # e.g. {"ring_overflow": 12} since the previous batch
 
+
 hub = asnf.get_hub()
 handle = await hub.subscribe(
     asnf.ListenerSpec(asnf.Transport.UDP, 5140),
     asnf.Subscription("my_integration", ["192.0.2.1"], on_batch, max_severity=4),
 )
 ...
-print(handle.stats())          # counters, no addresses
-await handle.close()           # the last subscription releases the port
+print(handle.stats())  # {"listener": {...}, "subscription": {...}}, no addresses
+await handle.close()  # the last subscription releases the port
 ```
 
 A second consumer that subscribes to the same `ListenerSpec` shares the
@@ -65,8 +67,17 @@ process raises `PortInUseError`.
 
 Batches reach a subscription at most ten times a second, earlier when
 1,000 messages or 1 MiB are waiting. Everything not delivered is counted
-by reason: `oversize`, `framing_errors`, `ring_overflow` and, on Linux,
-`kernel_drops` read from `/proc/net/udp`.
+by reason: `oversize`, `framing_errors`, `truncated` (a TCP connection
+ended mid-message), `ring_overflow` (UDP only; TCP stops reading
+instead), `unrouted`, `discarded_on_close` and, on Linux, `kernel_drops`
+read from `/proc/net/udp`. Losses are counted per port, so every
+subscription on a port sees them.
+
+`handle.stats()` returns two groups: `listener` (counters of the shared
+port) and `subscription` (`delivered`, `filtered`, `pending`, `batches`,
+`callback_errors`, and how long the callback took). `handle.close()`
+delivers what is still queued first; `close(flush=False)` counts it as
+`discarded_on_close` instead.
 
 ## Development
 

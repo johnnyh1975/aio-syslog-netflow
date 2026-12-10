@@ -204,3 +204,17 @@ def test_a_message_marked_utf8_stays_utf8() -> None:
     data = b"<165>1 2026-12-10T07:29:00Z fw app - - - \xef\xbb\xbfok \xfc"
     message, problems = decode(data, legacy_encoding="latin-1")
     assert (message.msg, problems) == ("ok \ufffd", [Problem.NOT_UTF8])
+
+
+@pytest.mark.parametrize("legacy_encoding", [None, "cp1252"])
+def test_utf8_cut_inside_its_last_character_stays_utf8(legacy_encoding: str | None) -> None:
+    data = "<13>Dec 10 07:29:00 host app: Grüße €".encode()[:-1]
+    message, problems = decode(data, legacy_encoding=legacy_encoding)
+    assert (message.msg, problems) == ("Grüße �", [Problem.NOT_UTF8])
+
+
+def test_a_bad_byte_before_a_cut_character_still_means_the_legacy_encoding() -> None:
+    data = "<13>Dec 10 07:29:00 host app: Grüße ".encode("cp1252") + "€".encode()[:2]
+    message, problems = decode(data, legacy_encoding="cp1252")
+    assert message.msg.startswith("Grüße ")
+    assert problems == [Problem.NOT_UTF8]

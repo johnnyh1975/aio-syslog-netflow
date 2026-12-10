@@ -25,7 +25,12 @@ type IPNetwork = IPv4Network | IPv6Network
 
 
 def _without_scope(text: str) -> str:
-    return text.split("%", 1)[0] if ":" in text else text
+    """``fe80::1%eth0`` without ``%eth0``; a prefix after the scope stays."""
+    if ":" not in text or "%" not in text:
+        return text
+    address, _, rest = text.partition("%")
+    _, slash, prefix = rest.partition("/")
+    return f"{address}{slash}{prefix}"
 
 
 def normalise_address(host: str) -> IPAddress:

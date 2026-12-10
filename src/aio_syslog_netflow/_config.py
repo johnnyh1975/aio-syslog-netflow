@@ -21,19 +21,17 @@ from dataclasses import dataclass
 from datetime import tzinfo
 from enum import StrEnum
 from ipaddress import ip_address
-from typing import TYPE_CHECKING
 
 from ._allowlist import Allowlist
+from ._batch import Batch, FlowBatch
 from ._netflow.decoder import SUPPORTED_VERSIONS
 from ._tls import TlsSettings
 from ._transport import Transport
 from .errors import ConfigError
 
-if TYPE_CHECKING:
-    from ._batch import Batch, FlowBatch
-
-    #: The callback of a syslog or of a NetFlow subscription.
-    OnBatch = Callable[[Batch], object] | Callable[[FlowBatch], object]
+#: The callback of a syslog or of a NetFlow subscription. Defined at
+#: run time, so that typing.get_type_hints(Subscription) works.
+type OnBatch = Callable[[Batch], object] | Callable[[FlowBatch], object]
 
 #: Ports below this need privileges on most systems.
 _PRIVILEGED_BELOW = 1024
@@ -51,7 +49,9 @@ class ListenerSpec:
     """How a port is bound. Equal specs share one listener.
 
     ``bind`` is the local address; ``None`` binds every address, IPv6 and
-    IPv4 alike where the host has IPv6. ``tls`` is required for
+    IPv4 alike where the host has IPv6. An explicit address binds that
+    family only: ``"::"`` accepts IPv6 senders alone, ``"0.0.0.0"`` IPv4
+    senders alone. ``tls`` is required for
     :attr:`Transport.TLS` and refused for the others.
     """
 
@@ -261,6 +261,10 @@ class Subscription:
             or not 0 <= self.max_severity <= 7
         ):
             raise ConfigError("max_severity", f"{self.max_severity!r} is not between 0 and 7")
+        for name in ("include_no_pri", "keep_raw"):
+            # A truthy string such as "false" would quietly mean True.
+            if not isinstance(getattr(self, name), bool):
+                raise ConfigError(name, f"{getattr(self, name)!r} is not True or False")
         if self.timezone is not None and not isinstance(self.timezone, tzinfo):
             raise ConfigError("timezone", f"{self.timezone!r} is not a tzinfo")
         if self.legacy_encoding is not None:

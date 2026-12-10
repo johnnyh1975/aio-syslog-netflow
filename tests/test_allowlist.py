@@ -164,3 +164,9 @@ def test_scope_is_ignored_on_both_sides() -> None:
 def test_compatible_and_nat64_forms_are_not_taken_for_ipv4(host: str) -> None:
     """Fail closed: only the mapped form is the same sender."""
     assert Allowlist(["192.0.2.1"]).accepts(host) is None
+
+
+def test_a_scoped_network_keeps_its_prefix() -> None:
+    allowlist = Allowlist(["fe80::%eth0/64"])
+    assert allowlist.accepts("fe80::1234%eth1") == IPv6Address("fe80::1234")
+    assert allowlist.accepts("fe80:0:0:1::1") is None

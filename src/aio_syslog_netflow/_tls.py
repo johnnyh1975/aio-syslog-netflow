@@ -15,6 +15,9 @@ from enum import StrEnum
 
 from .errors import ConfigError
 
+#: A file name: a string or a path object. Stored as the string.
+type StrPath = str | os.PathLike[str]
+
 #: Seconds a sender has to finish the TLS handshake after connecting.
 HANDSHAKE_TIMEOUT = 10.0
 
@@ -32,7 +35,12 @@ _VERSIONS = {
 }
 
 
-@dataclass(frozen=True, slots=True)
+def _as_str[T](path: StrPath | T) -> str | T:
+    """A path object as its string; anything else as given, for validate()."""
+    return os.fspath(path) if isinstance(path, os.PathLike) else path
+
+
+@dataclass(frozen=True, slots=True, init=False)
 class TlsSettings:
     """The certificate a TLS port presents, and whom it lets in.
 
@@ -42,14 +50,27 @@ class TlsSettings:
     one of the CAs in that PEM file (mutual TLS); without, any sender the
     subscriptions allow may connect. A renewed certificate is picked up
     without rebinding, within the listener's maintenance interval.
+
+    The files may be given as strings or path objects; they are kept as
+    strings, so that settings compare equal and stay JSON-friendly.
     """
 
     certfile: str
-    keyfile: str | None = None
-    client_ca: str | None = None
-    min_version: TlsVersion = TlsVersion.TLS_1_2
+    keyfile: str | None
+    client_ca: str | None
+    min_version: TlsVersion
 
-    def __post_init__(self) -> None:
+    def __init__(
+        self,
+        certfile: StrPath,
+        keyfile: StrPath | None = None,
+        client_ca: StrPath | None = None,
+        min_version: TlsVersion = TlsVersion.TLS_1_2,
+    ) -> None:
+        object.__setattr__(self, "certfile", _as_str(certfile))
+        object.__setattr__(self, "keyfile", _as_str(keyfile))
+        object.__setattr__(self, "client_ca", _as_str(client_ca))
+        object.__setattr__(self, "min_version", min_version)
         # Config entries store strings: "1.3" is taken for TlsVersion.TLS_1_3.
         value: object = self.min_version
         if isinstance(value, str) and not isinstance(value, TlsVersion):

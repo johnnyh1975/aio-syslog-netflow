@@ -1,0 +1,46 @@
+name: Benchmark
+
+# Decoding speed of a pull request against its base, measured back to
+# back on the same runner (scripts/bench.py ab): a shared runner's
+# absolute numbers mean little, a ratio taken minutes apart does. Fails
+# when a workload is more than 20 % slower than on the base. Idea from
+# netflume, which keeps its parse speed under watch the same way.
+
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "scripts/bench.py"
+      - ".github/workflows/bench.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: Head against base
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out the base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.base_ref || 'main' }}
+          path: base
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      # No install: both trees are measured from their src folders, and
+      # the library has no runtime dependencies.
+      - name: Compare
+        run: python scripts/bench.py ab --base base/src --head src | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash

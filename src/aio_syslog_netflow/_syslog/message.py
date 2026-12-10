@@ -18,6 +18,7 @@ from .rfc5424 import StructuredData, parse_rfc5424
 _EMPTY: Final[Mapping[str, str]] = MappingProxyType({})
 _EMPTY_SD: Final[StructuredData] = MappingProxyType({})
 _BOM = "﻿"
+_BOM_BYTES = _BOM.encode()
 
 #: Longest ``raw`` kept when a consumer asks for it.
 RAW_LIMIT = 1024
@@ -36,6 +37,7 @@ class Problem(StrEnum):
 
     NO_PRI = "no_pri"
     RFC5424_INVALID = "rfc5424_invalid"
+    NOT_UTF8 = "not_utf8"
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +78,7 @@ def decode_syslog(
     received_at: float,
     zone: tzinfo,
     keep_raw: bool = False,
+    legacy_encoding: str | None = None,
 ) -> tuple[SyslogMessage, list[Problem]]:
     """Decode one message. Never raises for bad input: problems are returned instead.
 
@@ -83,6 +86,11 @@ def decode_syslog(
     zone RFC 3164 timestamps are read in. ``received_at`` is the arrival
     time as a POSIX timestamp from the receiver's own clock, never from
     the sender; it must be finite and within the years 1 to 9999.
+
+    Text is UTF-8. A message that is not valid UTF-8 is decoded in
+    ``legacy_encoding`` (an ASCII-compatible codec such as ``cp1252``),
+    or with U+FFFD for each invalid byte if there is none or the message
+    carries the UTF-8 byte order mark, which RFC 5424 reserves for UTF-8.
     """
     problems: list[Problem] = []
     pri = split_pri(data)
@@ -93,7 +101,14 @@ def decode_syslog(
     else:
         facility, severity, offset = pri
         body = data[offset:]
-    text = body.decode("utf-8", errors="replace")
+    try:
+        text = body.decode("utf-8")
+    except UnicodeDecodeError:
+        problems.append(Problem.NOT_UTF8)
+        if legacy_encoding is None or _BOM_BYTES in body:
+            text = body.decode("utf-8", errors="replace")
+        else:
+            text = body.decode(legacy_encoding, errors="replace")
     raw = text[:RAW_LIMIT] if keep_raw else None
 
     if pri is not None and text.startswith("1 "):

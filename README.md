@@ -65,6 +65,13 @@ port and receives only its own senders. Different settings for a port
 already in use raise `ListenerConflictError`; a port held by another
 process raises `PortInUseError`.
 
+Text is read as UTF-8. Older devices that send another character set
+are read correctly with `legacy_encoding`, for example
+`Subscription(..., legacy_encoding="cp1252")`: messages that are valid
+UTF-8 stay UTF-8, only the others are decoded in that codec (counted as
+`not_utf8`). Without it, their invalid bytes become U+FFFD. The codec
+must be ASCII-compatible, since the syslog header is ASCII.
+
 Batches reach a subscription at most ten times a second, earlier when
 1,000 messages or 1 MiB are waiting. The callback must be a plain
 function: it runs in the event loop and is never awaited, so a coroutine
@@ -77,6 +84,10 @@ TCP connection ended mid-message), `ring_overflow` (UDP only; TCP stops
 reading instead), `internal_errors` and, on Linux, `kernel_drops` read
 from `/proc/net/udp`. Losses that concern no current subscription
 (`unrouted`, `discarded_on_close`) appear only in the statistics.
+
+Every limit (ring, connections, batch size, tracked exporters) is
+listed with what happens when it is reached in
+[docs/limits.md](docs/limits.md).
 
 `handle.stats()` returns two groups: `listener` (counters of the shared
 port) and `subscription` (`delivered`, `filtered`, `pending`, `batches`,
@@ -117,16 +128,21 @@ are padding some exporters add and are ignored (`trailing_bytes` counts
 such datagrams), and an export of no records is valid. An exporter whose
 clock is more than a day away from the arrival time (no NTP) has its
 flows dated from the arrival time instead (`exporter_clock_off`). Exporters number
-their flows; a gap becomes `batch.missing` for the subscriptions that
-accept that exporter, and `flows_missing` in the statistics. It is an
-estimate: an export that arrives late was counted missing first and is
-then counted in `flows_recovered`; `out_of_order` and
+their flows, as v5 specifies, or some their export datagrams instead; the
+listener learns which per exporter from the first exports whose numbers
+fit only one rule, learns again after a restart or when the other rule
+keeps fitting, and reports no gap before it knows (`exporters_learning` in the statistics). A gap
+becomes `batch.missing` (flows) or `batch.missing_exports` (datagrams,
+never converted into flows) for the subscriptions that accept that
+exporter, and `flows_missing` or `exports_missing` in the statistics. It
+is an estimate: an export that arrives late was counted missing first and is
+then counted in `flows_recovered` (`exports_recovered`); `out_of_order` and
 `exporter_restarts` (a large jump, or three exports in a row behind)
 count the rest. Up to 256 exporting processes are tracked per port, 16
 per sender address. The listener's counters count datagrams, except
-those named `flows…`; a subscription's `delivered`, `filtered` and
+those named `flows…` and `exports_…`; a subscription's `delivered`, `filtered` and
 `discarded_on_close` count flows. Syslog options (`max_severity`, `include_no_pri`,
-`timezone`, `keep_raw`) are refused on a NetFlow port, and a
+`timezone`, `keep_raw`, `legacy_encoding`) are refused on a NetFlow port, and a
 `NetFlowFilter` on a syslog port, with `ConfigError`.
 
 ## Test it on your machine and with your device
@@ -156,6 +172,11 @@ pytest tools/tests
 Tests use real sockets on the loopback interface. Addresses in tests and
 documentation come from the documentation ranges (192.0.2.0/24,
 198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32).
+
+`python scripts/bench.py run` prints the decoding speed per flow and per
+message. Every pull request that touches `src/` is measured against its
+base on the same runner (`scripts/bench.py ab`) and fails if a workload
+got more than 20 % slower.
 
 ## Licence
 

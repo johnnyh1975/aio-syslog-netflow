@@ -7,7 +7,7 @@ from enum import StrEnum
 
 from ..errors import ParseError
 from .record import FlowRecord
-from .sequence import SequenceTracker
+from .sequence import Numbering, SequenceTracker
 from .v5 import clock_is_off, parse_v5
 
 #: NetFlow versions this library decodes.
@@ -23,7 +23,8 @@ class Refusal(StrEnum):
 
 @dataclass(slots=True)
 class Export:
-    """The flows of one datagram and what its sequence number says."""
+    """The flows of one datagram and what its sequence number says;
+    ``missing`` and ``recovered`` are in ``numbering``'s unit."""
 
     version: int
     records: list[FlowRecord]
@@ -31,6 +32,7 @@ class Export:
     recovered: int = 0
     out_of_order: bool = False
     restarted: bool = False
+    numbering: Numbering | None = None
     trailing_bytes: int = 0
     clock_off: bool = False
 
@@ -66,6 +68,7 @@ class NetflowDecoder:
             gap.recovered,
             gap.out_of_order,
             gap.restarted,
+            gap.numbering,
             header.trailing_bytes,
             clock_is_off(header, received_at),
         )

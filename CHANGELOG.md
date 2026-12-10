@@ -38,6 +38,18 @@ versions follow [Semantic Versioning](https://semver.org/).
   `FlowBatch` of `FlowRecord` through the same hub, admission, budget
   (one unit per flow) and loss accounting as syslog. `NetFlowFilter`
   chooses versions (5 for now); options of the other payload are refused.
+- What an exporter's sequence numbers count, flows or export datagrams,
+  is learned per exporting process instead of assumed, and no gap is
+  reported until it is known; losses from exporters that number
+  datagrams arrive as `FlowBatch.missing_exports` and `exports_missing`
+  (idea from netflume's `SequenceWatch`).
+- `Subscription(legacy_encoding=...)`: messages that are not valid
+  UTF-8 are decoded in that ASCII-compatible codec, e.g. `cp1252` for
+  older devices; counted as `not_utf8` (idea from
+  homeassistant-syslog-receiver).
+- `scripts/bench.py` and a Benchmark workflow: decoding speed of a pull
+  request against its base, back to back on one runner, failing above
+  20 % slower (idea from netflume).
 - NetFlow v5 tolerates what real exporters send (ideas from netflume):
   padding after the last record is ignored and counted
   (`trailing_bytes`), an export of no records is valid, and an exporter

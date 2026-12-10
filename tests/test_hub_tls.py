@@ -1,0 +1,441 @@
+"""Syslog over TLS on real sockets: handshake, mutual TLS, failures, renewal.
+
+Certificates are made for each test session with the openssl command
+line tool, so no key is ever committed. Names are from example.org.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import shutil
+import ssl
+import subprocess
+from dataclasses import dataclass
+from datetime import UTC
+from pathlib import Path
+
+import pytest
+
+import aio_syslog_netflow as asnf
+from aio_syslog_netflow import _listener
+from aio_syslog_netflow._listener import Listener
+
+from .test_hub_udp import Collector, flat, until
+
+pytestmark = pytest.mark.skipif(shutil.which("openssl") is None, reason="needs openssl")
+
+
+def _openssl(*args: str | Path) -> None:
+    subprocess.run(["openssl", *map(str, args)], check=True, capture_output=True)  # noqa: S603, S607
+
+
+def _key(path: Path) -> None:
+    _openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", path)
+
+
+def _ca(directory: Path, name: str) -> tuple[Path, Path]:
+    key, cert = directory / f"{name}.key", directory / f"{name}.pem"
+    _key(key)
+    _openssl(
+        "req", "-x509", "-new", "-key", key, "-out", cert, "-days", "2", "-subj", f"/CN={name}",
+        "-addext", "basicConstraints=critical,CA:TRUE",
+        "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+    )  # fmt: skip
+    return cert, key
+
+
+def _issue(directory: Path, name: str, ca: tuple[Path, Path], extensions: str) -> tuple[Path, Path]:
+    key, csr, cert = directory / f"{name}.key", directory / f"{name}.csr", directory / f"{name}.pem"
+    ext = directory / f"{name}.ext"
+    # What Python's strict verification asks of a leaf certificate.
+    ext.write_text(
+        "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\n"
+        "authorityKeyIdentifier=keyid,issuer\nsubjectKeyIdentifier=hash\n" + extensions
+    )
+    _key(key)
+    _openssl("req", "-new", "-key", key, "-out", csr, "-subj", f"/CN={name}")
+    _openssl(
+        "x509", "-req", "-in", csr, "-CA", ca[0], "-CAkey", ca[1], "-CAcreateserial",
+        "-out", cert, "-days", "2", "-extfile", ext,
+    )  # fmt: skip
+    return cert, key
+
+
+def _overwrite(path: str, text: str) -> None:
+    """Stand in for a renewal that went wrong half-way."""
+    Path(path).write_text(text)
+
+
+@dataclass(frozen=True)
+class Pki:
+    directory: Path
+    server_ca: Path
+    server: tuple[Path, Path]
+    client_ca: Path
+    client: tuple[Path, Path]
+    stranger: tuple[Path, Path]
+
+    def server_files(self, into: Path) -> asnf.TlsSettings:
+        """A fresh copy of the server certificate and key, for one test."""
+        cert, key = into / "server.pem", into / "server.key"
+        shutil.copy(self.server[0], cert)
+        shutil.copy(self.server[1], key)
+        return asnf.TlsSettings(certfile=str(cert), keyfile=str(key))
+
+
+@pytest.fixture(scope="session")
+def pki(tmp_path_factory: pytest.TempPathFactory) -> Pki:
+    directory = tmp_path_factory.mktemp("pki")
+    server_ca = _ca(directory, "server-ca")
+    client_ca = _ca(directory, "client-ca")
+    other_ca = _ca(directory, "other-ca")
+    server = _issue(
+        directory, "server", server_ca, "subjectAltName=DNS:syslog.example.org,IP:127.0.0.1\n"
+    )
+    client = _issue(directory, "client", client_ca, "extendedKeyUsage=clientAuth\n")
+    stranger = _issue(directory, "stranger", other_ca, "extendedKeyUsage=clientAuth\n")
+    return Pki(directory, server_ca[0], server, client_ca[0], client, stranger)
+
+
+@pytest.fixture
+def tls_files(pki: Pki, tmp_path: Path) -> asnf.TlsSettings:
+    return pki.server_files(tmp_path)
+
+
+@pytest.fixture
+def short_handshake(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_listener, "HANDSHAKE_TIMEOUT", 0.3)
+
+
+def tls(port: int, settings: asnf.TlsSettings) -> asnf.ListenerSpec:
+    return asnf.ListenerSpec(asnf.Transport.TLS, port, tls=settings)
+
+
+def sub(collector: Collector, sources: tuple[str, ...] = ("127.0.0.1",)) -> asnf.Subscription:
+    return asnf.Subscription("test", sources, collector, timezone=UTC)
+
+
+def client_context(pki: Pki, cert: tuple[Path, Path] | None = None) -> ssl.SSLContext:
+    context = ssl.create_default_context(cafile=str(pki.server_ca))
+    if cert is not None:
+        context.load_cert_chain(str(cert[0]), str(cert[1]))
+    return context
+
+
+async def connect_tls(
+    port: int, context: ssl.SSLContext
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    return await asyncio.open_connection(
+        "127.0.0.1", port, ssl=context, server_hostname="syslog.example.org"
+    )
+
+
+async def refused(port: int, context: ssl.SSLContext) -> bool:
+    """Whether the server ends the connection during or right after the
+    handshake (TLS 1.3 reports a refused client certificate on first read)."""
+    try:
+        reader, writer = await connect_tls(port, context)
+        writer.write(b"<14>x\n")
+        await writer.drain()
+        return await asyncio.wait_for(reader.read(), 2.0) == b""
+    except (ssl.SSLError, ConnectionError):
+        return True
+
+
+async def test_messages_arrive_over_tls_in_both_framings(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int
+) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, tls_files), sub(got))
+    try:
+        _, writer = await connect_tls(tcp_port, client_context(pki))
+        writer.write(b"<14>line one\n9 <14>count<14>sophos\x00")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 3)
+        assert [m.msg for m in got.messages] == ["line one", "count", "sophos"]
+        assert {m.transport for m in got.messages} == {asnf.Transport.TLS}
+        assert flat(handle)["connections_open"] == 1
+        writer.close()
+        await until(lambda: flat(handle)["connections_open"] == 0)
+        assert flat(handle)["tls_handshake_failures"] == 0
+    finally:
+        await handle.close()
+
+
+async def test_a_plain_tcp_sender_fails_the_handshake_and_frees_its_slot(
+    tls_files: asnf.TlsSettings, tcp_port: int
+) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, tls_files), sub(got))
+    try:
+        reader, writer = await asyncio.open_connection("127.0.0.1", tcp_port)
+        writer.write(b"<14>in the clear\n")
+        await writer.drain()
+        await until(lambda: flat(handle)["tls_handshake_failures"] == 1)
+        await until(lambda: flat(handle)["connections_open"] == 0)
+        assert got.messages == []
+        writer.close()
+    finally:
+        await handle.close()
+
+
+@pytest.mark.usefixtures("short_handshake")
+async def test_a_silent_sender_times_out_and_frees_its_slot(
+    tls_files: asnf.TlsSettings, tcp_port: int
+) -> None:
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, tls_files), sub(Collector()))
+    try:
+        reader, writer = await asyncio.open_connection("127.0.0.1", tcp_port)
+        await until(lambda: flat(handle)["connections_open"] == 1)
+        await until(lambda: flat(handle)["tls_handshake_failures"] == 1)
+        await until(lambda: flat(handle)["connections_open"] == 0)
+        assert await asyncio.wait_for(reader.read(), 2.0) == b""
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_a_sender_no_subscription_wants_costs_no_handshake(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int
+) -> None:
+    handle = await asnf.get_hub().subscribe(
+        tls(tcp_port, tls_files), sub(Collector(), ("192.0.2.10",))
+    )
+    try:
+        assert await refused(tcp_port, client_context(pki))
+        stats = flat(handle)
+        assert stats["rejected_acl"] == 1
+        assert stats["tls_handshake_failures"] == 0
+    finally:
+        await handle.close()
+
+
+async def test_mutual_tls_lets_in_only_certificates_of_the_client_ca(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int
+) -> None:
+    settings = dataclasses.replace(tls_files, client_ca=str(pki.client_ca))
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(got))
+    try:
+        assert await refused(tcp_port, client_context(pki))
+        assert await refused(tcp_port, client_context(pki, pki.stranger))
+        _, writer = await connect_tls(tcp_port, client_context(pki, pki.client))
+        writer.write(b"<14>trusted\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 1)
+        assert got.messages[0].msg == "trusted"
+        assert flat(handle)["tls_handshake_failures"] == 2
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_minimum_tls_1_3_refuses_a_tls_1_2_sender(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int
+) -> None:
+    settings = dataclasses.replace(tls_files, min_version=asnf.TlsVersion.TLS_1_3)
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(Collector()))
+    try:
+        old = client_context(pki)
+        old.maximum_version = ssl.TLSVersion.TLSv1_2
+        assert await refused(tcp_port, old)
+        await until(lambda: flat(handle)["tls_handshake_failures"] == 1)
+    finally:
+        await handle.close()
+
+
+async def test_reading_paused_during_the_handshake_stays_paused_after_it(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int
+) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, tls_files), sub(got))
+    listener: Listener = handle._listener
+    try:
+        _, writer = await asyncio.open_connection("127.0.0.1", tcp_port)
+        await until(lambda: flat(handle)["connections_open"] == 1)
+        (connection,) = listener._connections
+        # Pausing must not touch the transport under the handshake, or the
+        # handshake would stall.
+        listener.pause_tcp()
+        await writer.start_tls(client_context(pki), server_hostname="syslog.example.org")
+        await until(lambda: not connection._handshaking)
+        assert connection._transport is not None
+        assert not connection._transport.is_reading()
+        listener._resume_tcp()
+        assert connection._transport.is_reading()
+        writer.write(b"<14>after resume\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 1)
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_closing_during_a_handshake_counts_no_failure(
+    tls_files: asnf.TlsSettings, tcp_port: int
+) -> None:
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, tls_files), sub(Collector()))
+    listener: Listener = handle._listener
+    _, writer = await asyncio.open_connection("127.0.0.1", tcp_port)
+    await until(lambda: flat(handle)["connections_open"] == 1)
+    await handle.close()
+    assert listener.stats()["tls_handshake_failures"] == 0
+    assert listener.stats()["connections_open"] == 0
+    writer.close()
+
+
+async def test_a_renewed_certificate_is_used_for_new_connections(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int, tmp_path: Path
+) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, tls_files), sub(got))
+    listener: Listener = handle._listener
+    try:
+        assert not await listener.reload_tls()  # nothing changed
+        before = listener.tls_context
+        renewed = _issue(
+            tmp_path, "renewed", (pki.server_ca, pki.directory / "server-ca.key"),
+            "subjectAltName=DNS:syslog.example.org\n",
+        )  # fmt: skip
+        shutil.copy(renewed[0], tls_files.certfile)
+        assert tls_files.keyfile is not None
+        shutil.copy(renewed[1], tls_files.keyfile)
+        assert await listener.reload_tls()
+        assert listener.tls_context is not before
+        _, writer = await connect_tls(tcp_port, client_context(pki))
+        peer = writer.get_extra_info("peercert")
+        assert dict(item[0] for item in peer["subject"])["commonName"] == "renewed"
+        writer.write(b"<14>after renewal\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 1)
+        assert flat(handle)["tls_reloads"] == 1
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_a_broken_renewal_keeps_the_old_certificate(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, tls_files), sub(got))
+    listener: Listener = handle._listener
+    try:
+        before = listener.tls_context
+        _overwrite(tls_files.certfile, "half written\n")
+        assert not await listener.reload_tls()
+        assert listener.tls_context is before
+        assert flat(handle)["tls_reload_failures"] == 1
+        assert "keeps its certificate" in caplog.text
+        _, writer = await connect_tls(tcp_port, client_context(pki))
+        writer.write(b"<14>still served\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 1)
+        writer.close()
+        # Once the renewal is complete, the next check takes it.
+        shutil.copy(pki.server[0], tls_files.certfile)
+        assert await listener.reload_tls()
+    finally:
+        await handle.close()
+
+
+async def test_maintenance_checks_the_certificate(
+    tls_files: asnf.TlsSettings, tcp_port: int
+) -> None:
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, tls_files), sub(Collector()))
+    listener: Listener = handle._listener
+    try:
+        _overwrite(tls_files.certfile, "broken\n")
+        listener._maintain()
+        await until(lambda: flat(handle)["tls_reload_failures"] == 1)
+    finally:
+        await handle.close()
+
+
+# --- settings ----------------------------------------------------------------
+
+
+async def test_a_certificate_that_cannot_be_loaded_is_a_config_error_and_binds_nothing(
+    pki: Pki, tmp_path: Path, tcp_port: int
+) -> None:
+    hub = asnf.get_hub()
+    missing = asnf.TlsSettings(certfile=str(tmp_path / "missing.pem"))
+    with pytest.raises(asnf.ConfigError, match="does not exist") as caught:
+        await hub.subscribe(tls(tcp_port, missing), sub(Collector()))
+    assert caught.value.field == "tls.certfile"
+    mismatched = asnf.TlsSettings(certfile=str(pki.server[0]), keyfile=str(pki.client[1]))
+    with pytest.raises(asnf.ConfigError, match="cannot be used"):
+        await hub.subscribe(tls(tcp_port, mismatched), sub(Collector()))
+    no_ca = asnf.TlsSettings(
+        certfile=str(pki.server[0]), keyfile=str(pki.server[1]), client_ca=str(tmp_path / "no")
+    )
+    with pytest.raises(asnf.ConfigError, match="does not exist") as caught:
+        await hub.subscribe(tls(tcp_port, no_ca), sub(Collector()))
+    assert caught.value.field == "tls.client_ca"
+    bad_ca = dataclasses.replace(no_ca, client_ca=str(pki.server[1]))
+    with pytest.raises(asnf.ConfigError, match="CA file cannot be used"):
+        await hub.subscribe(tls(tcp_port, bad_ca), sub(Collector()))
+    unreadable = asnf.TlsSettings(certfile=str(tmp_path))
+    with pytest.raises(asnf.ConfigError, match="cannot read"):
+        await hub.subscribe(tls(tcp_port, unreadable), sub(Collector()))
+    assert hub.listeners() == []
+
+
+async def test_an_encrypted_key_is_refused_without_asking_for_a_password(
+    pki: Pki, tmp_path: Path, tcp_port: int
+) -> None:
+    key = tmp_path / "encrypted.key"
+    _openssl("pkey", "-in", pki.server[1], "-aes256", "-passout", "pass:secret", "-out", key)
+    settings = asnf.TlsSettings(certfile=str(pki.server[0]), keyfile=str(key))
+    with pytest.raises(asnf.ConfigError, match="encrypted") as caught:
+        await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(Collector()))
+    assert caught.value.field == "tls.keyfile"
+
+
+@pytest.mark.parametrize(
+    ("spec", "field"),
+    [
+        (asnf.ListenerSpec(asnf.Transport.TLS, 6514), "tls"),
+        (asnf.ListenerSpec(asnf.Transport.TCP, 6514, tls=asnf.TlsSettings("c.pem")), "tls"),
+        (asnf.ListenerSpec("tls", 6514, tls=asnf.TlsSettings("")), "tls.certfile"),  # type: ignore[arg-type]
+        (asnf.ListenerSpec("tls", 6514, tls=asnf.TlsSettings("c.pem", keyfile="")), "tls.keyfile"),  # type: ignore[arg-type]
+        (
+            asnf.ListenerSpec("tls", 6514, tls=asnf.TlsSettings("c.pem", min_version="1.1")),  # type: ignore[arg-type]
+            "tls.min_version",
+        ),
+        (
+            asnf.ListenerSpec(
+                asnf.Transport.TLS, 6514, asnf.Payload.NETFLOW, tls=asnf.TlsSettings("c.pem")
+            ),
+            "transport",
+        ),
+    ],
+)
+def test_invalid_tls_settings_name_their_field(spec: asnf.ListenerSpec, field: str) -> None:
+    with pytest.raises(asnf.ConfigError) as caught:
+        spec.validate()
+    assert caught.value.field == field
+
+
+def test_settings_from_a_config_entry_are_taken_as_typed() -> None:
+    spec = asnf.ListenerSpec("tls", 6514, tls=asnf.TlsSettings("c.pem", min_version="1.3"))  # type: ignore[arg-type]
+    spec.validate()
+    assert spec.transport is asnf.Transport.TLS
+    assert spec.tls is not None
+    assert spec.tls.min_version is asnf.TlsVersion.TLS_1_3
+
+
+async def test_tls_and_plain_tcp_on_one_port_conflict(
+    tls_files: asnf.TlsSettings, tcp_port: int
+) -> None:
+    hub = asnf.get_hub()
+    handle = await hub.subscribe(tls(tcp_port, tls_files), sub(Collector()))
+    try:
+        with pytest.raises(asnf.ListenerConflictError):
+            await hub.subscribe(asnf.ListenerSpec(asnf.Transport.TCP, tcp_port), sub(Collector()))
+        # The same settings share the port.
+        second = await hub.subscribe(tls(tcp_port, tls_files), sub(Collector()))
+        await second.close()
+    finally:
+        await handle.close()

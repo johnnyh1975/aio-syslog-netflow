@@ -68,8 +68,9 @@ process raises `PortInUseError`.
 Text is read as UTF-8. Older devices that send another character set
 are read correctly with `legacy_encoding`, for example
 `Subscription(..., legacy_encoding="cp1252")`: messages that are valid
-UTF-8 stay UTF-8, only the others are decoded in that codec (counted as
-`not_utf8`). Without it, their invalid bytes become U+FFFD. The codec
+UTF-8 stay UTF-8, only the others are decoded in that codec. Without it,
+their invalid bytes become U+FFFD. Either way, messages that are not
+valid UTF-8 are counted as `not_utf8`. The codec
 must be ASCII-compatible, since the syslog header is ASCII.
 
 Batches reach a subscription at most ten times a second, earlier when

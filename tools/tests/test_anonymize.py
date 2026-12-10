@@ -15,10 +15,12 @@ HOME_TWO = ".".join(("10", "0", "0", "7"))
 MAC = ":".join(("a4", "83", "e7", "12", "34", "56"))
 MAC_DASHED = MAC.replace(":", "-").upper()
 MAIL = "anna" + "@" + "mailbox.org"
+REMOTE = ".".join(("93", "184", "216", "34"))
+REMOTE_V6 = ":".join(("2a02", "810d", "", "5"))
 SOPHOS = (
     'device="SFW" date=2026-12-10 time=11:00:00 timezone="CET" device_name="XGS2100" '
     'device_id=C010ABCDEF log_type="Firewall" log_component="Firewall Rule" '
-    f'status="Allow" user_name="anna" src_ip={HOME} src_mac={MAC} dst_ip=93.184.216.34 '
+    f'status="Allow" user_name="anna" src_ip={HOME} src_mac={MAC} dst_ip={REMOTE} '
     f'dst_port=443 email={MAIL} url="https://nas.home/login"'
 )
 DOCUMENTATION = (
@@ -37,7 +39,7 @@ def _addresses(text: str) -> list[ipaddress.IPv4Address]:
 
 def test_a_sophos_line_keeps_its_shape_and_loses_what_identifies() -> None:
     out = Anonymizer().text(SOPHOS)
-    for gone in (HOME, MAC, MAIL, "anna", "XGS2100", "C010ABCDEF", "nas.home", "93.184.216.34"):
+    for gone in (HOME, MAC, MAIL, "anna", "XGS2100", "C010ABCDEF", "nas.home", REMOTE):
         assert gone not in out
     # Keys, quoting and the values a parser needs are untouched.
     for kept in (
@@ -89,7 +91,7 @@ def test_addresses_that_say_nothing_about_a_home_stay(kept: str) -> None:
 
 def test_ipv6_with_and_without_zone_and_mapped_ipv4() -> None:
     anonymizer = Anonymizer()
-    out = anonymizer.text(f"a fe80::1%eth0 b 2a02:810d::5 c ::ffff:{HOME} d 2a02:810d::5")
+    out = anonymizer.text(f"a fe80::1%eth0 b {REMOTE_V6} c ::ffff:{HOME} d {REMOTE_V6}")
     assert out == "a 2001:db8::1 b 2001:db8::2 c ::ffff:192.0.2.1 d 2001:db8::2"
 
 

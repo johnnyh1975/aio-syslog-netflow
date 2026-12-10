@@ -1,0 +1,10 @@
+# The sdist carries everything its tests need, so that it can be tested
+# on its own (distributions build and test from the sdist). Tests that
+# check the repository as a whole -- the tools' version pin, the vendored
+# copy against its git history -- skip themselves when that is missing.
+include CHANGELOG.md CONTRIBUTING.md SECURITY.md
+graft docs
+graft tests
+graft scripts
+graft release-notes
+global-exclude __pycache__ *.py[cod]

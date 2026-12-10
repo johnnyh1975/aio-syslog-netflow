@@ -48,10 +48,12 @@ class Collector:
         self.messages.extend(batch.messages)
 
 
-def _send_udp(port: int, *datagrams: bytes, host: str = "127.0.0.1", source: str = "") -> None:
+def _send_udp(
+    port: int, *datagrams: bytes, host: str = "127.0.0.1", source: str | None = None
+) -> None:
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     with socket.socket(family, socket.SOCK_DGRAM) as sock:
-        if source:
+        if source is not None:  # a loopback address, to play another sender
             sock.bind((source, 0))
         for datagram in datagrams:
             sock.sendto(datagram, (host, port))

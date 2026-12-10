@@ -197,9 +197,11 @@ be read and is counted (`missing_template`); after a restart of the
 listener, flows of these versions appear once each exporter has sent its
 templates again. Templates are bounded per port (256), per sender address
 (32, in at most 4 observation domains) and in size (at most 64 fields,
-records of at least 8 bytes; `templates_rejected` counts the others), so
-that no sender can push out another's templates or turn one datagram into
-tens of thousands of flows. Options records describe the exporter and are
+records of at least 8 bytes, no field of 0 bytes; `templates_rejected`
+counts the others), so that no sender can push out another's templates;
+when the port is full, the address holding the most templates gives one
+up. At most 8,192 records are read from one datagram (`records_capped`
+counts datagrams cut short). Options records describe the exporter and are
 not delivered (`option_records`); the sampling rate and the exporter's
 start time are taken from them.
 
@@ -208,8 +210,10 @@ So that flows can be read right after a restart, keep the templates:
 accepts as data JSON can hold (in Home Assistant, put it in a `Store`, for
 example when the integration unloads), and `handle.import_templates(state)`
 loads them again after `subscribe`. Templates not sent for a day, or
-already learned anew, are left out; a loaded template is replaced by the
-exporter's next copy.
+already learned anew, are left out, and so are those that would push out
+a live one; a loaded template is replaced by the exporter's next copy.
+Options (sampling rate, start time) are not saved; they are read again
+from the exporter's next options records.
 
 ```python
 handle = await hub.subscribe(spec, subscription)

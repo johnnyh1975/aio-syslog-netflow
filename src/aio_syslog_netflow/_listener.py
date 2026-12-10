@@ -179,6 +179,7 @@ _NETFLOW_COUNTERS = (
     "option_records",
     "templates_learned",
     "missing_template",
+    "records_capped",
     "unrouted",
     "portions",
     "portions_budget_exhausted",
@@ -608,18 +609,24 @@ class Listener:
         counters["option_records"] += export.options
         counters["templates_learned"] += export.templates_learned
         counters["missing_template"] += export.missing_template
+        counters["records_capped"] += export.capped
+        # A v9 or IPFIX record may carry long text and octet arrays (as hex,
+        # twice their size): charged by the datagram it came from, too.
+        cost = len(flows) * FLOW_RECORD_BYTES
+        if export.version != 5 and flows:  # noqa: PLR2004 -- the version
+            cost = max(cost, 4 * len(item.data))
         for member in self._targets(item):
             if export.version not in member.versions:
                 member.filtered += len(flows)
                 continue
             member.pending.extend(flows)
-            member.pending_bytes += len(flows) * FLOW_RECORD_BYTES
+            member.pending_bytes += cost
             if export.missing:
                 missing = member.missing_exports if by_exports else member.missing
                 missing[exporter] = missing.get(exporter, 0) + export.missing
         # An export of no flows still cost a decode and a sequence check;
-        # options records cost a decode like flows.
-        return max(1, len(flows) + export.options)
+        # options records and templates cost a decode like flows.
+        return max(1, len(flows) + export.options + export.templates_seen)
 
     def _route(self, item: _Pending) -> None:
         targets = self._targets(item)

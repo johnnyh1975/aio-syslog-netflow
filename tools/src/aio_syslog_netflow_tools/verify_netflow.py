@@ -159,14 +159,18 @@ def _address(anonymizer: Anonymizer, text: str) -> str:
 def _extra(anonymizer: Anonymizer, name: str, value: object) -> object:
     """An element of ``extra`` without what identifies a network or a person.
 
-    Numbers stay. Addresses and MAC addresses get stand-ins, names (an
-    interface, an SSID, a user) a stand-in named after the element, and
-    every other text, octet arrays above all (packet sections,
-    certificates) and elements the library has no name for, only its length.
+    Numbers of known elements stay. Addresses and MAC addresses get
+    stand-ins, names (an interface, an SSID, a user) a stand-in named after
+    the element. Every other text, octet arrays above all (packet sections,
+    certificates), keeps only its length, and so does any value of an
+    element the library has no name for (an enterprise's, which may be an
+    address or a name in a number) or of an address or name element that
+    came in an unusual length.
     """
-    if not isinstance(value, str):
-        return value
     kind = KINDS.get(name)
+    if not isinstance(value, str):
+        hidden = kind is None or kind in ("ipv4", "ipv6", "mac", "string")
+        return "[number]" if hidden else value
     if kind in ("ipv4", "ipv6"):
         return _address(anonymizer, value)
     if kind == "mac":

@@ -26,6 +26,14 @@ and sdist hash are in `vendor.txt`.
     (`ie=`, netflume's own by default); the library passes IANA's names.
     `decode_value` knows three more kinds for such a table: signed
     integers, floats, and octet arrays as hexadecimal text.
+  - `0004-harden-after-review.patch`: with bounds set, fields of no
+    bytes and options records shorter than `min_options_record` are
+    refused; `max_records` caps the records read from one datagram
+    (`capped`); past the domain bound the least recently used domain
+    goes whole, and a full store evicts from the exporter holding the
+    most templates; a refused redefinition drops the old template; the
+    parser counts templates it read (`templates_seen`); unsigned values
+    longer than 8 bytes become hexadecimal text instead of failing.
 - **Tests:** netflume's tests run with ours, imports pointed at this copy.
   Their made-up addresses are upstream's; the private-data check skips
   these paths for that reason.

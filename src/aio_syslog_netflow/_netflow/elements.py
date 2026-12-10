@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import Final
 
-UINT: Final = "uint"
+UINT: Final = "unsigned"
 IPV4: Final = "ipv4"
 IPV6: Final = "ipv6"
 MAC: Final = "mac"

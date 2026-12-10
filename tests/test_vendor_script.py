@@ -118,6 +118,51 @@ def test_watch_reports_a_newer_release_and_advisories(
     assert script.main(["--watch"]) == 0
 
 
+def _advisory(*ranges: str, package: str = "netflume") -> dict[str, object]:
+    return {
+        "vulnerabilities": [
+            {"package": {"name": package}, "vulnerable_version_range": text} for text in ranges
+        ]
+    }
+
+
+@pytest.mark.parametrize(
+    ("advisory", "expected"),
+    [
+        (_advisory(">= 0.5.0, < 0.6.1"), True),
+        (_advisory("< 0.6.0"), False),
+        (_advisory("> 0.6.0"), False),
+        (_advisory("<= 0.6.0"), True),
+        (_advisory("= 0.6.0"), True),
+        (_advisory("< 0.5.0", ">= 0.6.0"), True),
+        (_advisory("~ 0.6"), True),  # not understood: reported
+        (_advisory(""), True),  # no range: reported
+        (_advisory("< 0.1.0", package="other"), True),  # nothing for netflume
+        ({}, True),
+    ],
+)
+def test_advisories_are_filtered_by_the_embedded_version(
+    advisory: dict[str, object], expected: bool
+) -> None:
+    assert _script().affects(advisory, "0.6.0") is expected
+
+
+def test_watch_skips_an_advisory_fixed_before_the_embedded_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    script = _script()
+    current = script.read_pins()["version"]
+    answers = {
+        "https://pypi.org/pypi/netflume/json": {"info": {"version": current}},
+        "https://api.github.com/advisories?ecosystem=pip&affects=netflume": [
+            {"ghsa_id": "GHSA-old", "summary": "old", "html_url": "https://x"}
+            | _advisory("< 0.0.1")
+        ],
+    }
+    monkeypatch.setattr(script, "_fetch", lambda url: json.dumps(answers[url]).encode())
+    assert script.main(["--watch"]) == 0
+
+
 def test_an_update_needs_its_pins(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit):
         _script().main(["0.7.0"])

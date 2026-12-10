@@ -118,7 +118,7 @@ def test_the_element_table_has_unique_names_and_known_kinds() -> None:
     names = [name for name, _ in ELEMENTS.values()]
     assert len(names) == len(set(names))
     kinds = {kind for _, kind in ELEMENTS.values()}
-    assert kinds == {"uint", "ipv4", "ipv6", "mac", "string", "hex", "ntp", "float"}
+    assert kinds == {"unsigned", "ipv4", "ipv6", "mac", "string", "hex", "ntp", "float"}
     assert ELEMENTS[8] == ("sourceIPv4Address", "ipv4")
     assert ELEMENTS[156] == ("flowStartNanoseconds", "ntp")
 
@@ -132,6 +132,8 @@ def test_the_element_table_has_unique_names_and_known_kinds() -> None:
         (struct.pack("!f", 0.25), "float", 0.25),
         (b"\x01\x02\x03", "float", 0x010203),
         (b"\x01\x02", "hex", "0102"),
+        (b"\x01" * 8, "unsigned", 0x0101010101010101),
+        (b"\x01" * 9, "unsigned", "01" * 9),
     ],
 )
 def test_the_kinds_added_to_netflume_decode(raw: bytes, kind: str, value: object) -> None:
@@ -172,15 +174,16 @@ def test_an_ipv6_flow_gives_ipv6_addresses() -> None:
 
 
 def test_values_of_an_unusual_length_stay_in_extra() -> None:
-    # Addresses of two and ten bytes: not taken, not lost. An integer of
-    # any length is an integer.
+    # Addresses of two and ten bytes and an integer of nine: not taken, not
+    # lost. No unsigned element has more than eight bytes.
     fields: list[Field] = [(8, 2), (12, 10), (10, 9), (2, 8)]
     payload = u(0x0102, 2) + bytes(range(10)) + u(2**64, 9) + u(5, 8)
     (record,) = records(fields, payload).records
-    assert (record.src, record.dst, record.input_if, record.packets) == (None, None, 2**64, 5)
+    assert (record.src, record.dst, record.input_if, record.packets) == (None, None, None, 5)
     assert dict(record.extra) == {
         "sourceIPv4Address": 0x0102,
         "destinationIPv4Address": bytes(range(10)).hex(),
+        "ingressInterface": "01" + "00" * 8,
     }
 
 
@@ -528,3 +531,71 @@ def test_any_bytes_after_a_header_are_decoded_or_refused(tail: bytes, version: i
     data = head + tail
     result = NetflowDecoder().decode(data, exporter=EXPORTER, received_at=RECEIVED)
     assert isinstance(result, Export) or result is Refusal.MALFORMED
+
+
+# --- bounds found by the review of the milestone ----------------------------
+
+
+def test_fields_of_no_bytes_and_tiny_options_templates_are_refused() -> None:
+    decoder = TemplateDecoder()
+    hollow: list[Field] = [(1, 8)]
+    hollow += [(400 + n, 0) for n in range(63)]
+    hollow_options = options_template(300, [(149, 1)], [(400 + n, 0) for n in range(63)])
+    tiny_options = options_template(301, [(149, 1)], [(34, 2)])
+    parse(decoder, ipfix([template(256, hollow), hollow_options, tiny_options]))
+    assert (len(decoder.store), decoder.store.rejected) == (0, 3)
+    parse(decoder, ipfix([options_template(302, [(149, 2)], [(34, 2)])]))
+    assert len(decoder.store) == 1  # four bytes are enough for options
+
+
+def test_one_message_yields_at_most_max_records() -> None:
+    # Options records of four bytes: a 64 KiB message could hold 16,000.
+    decoder = NetflowDecoder()
+    export(decoder, ipfix([options_template(300, [(149, 2)], [(34, 2)])]))
+    result = export(decoder, ipfix([a_set(300, bytes(4) * (module.MAX_RECORDS + 5))]))
+    assert (result.options, result.capped) == (module.MAX_RECORDS, True)
+
+
+def test_the_worst_datagram_decodes_quickly() -> None:
+    # The most records and fields the bounds allow in 64 KiB: one-byte fields.
+    import time  # noqa: PLC0415
+
+    decoder = TemplateDecoder()
+    fields: list[Field] = [(400 + n, 1) for n in range(8)]
+    parse(decoder, ipfix([template(256, fields)]))
+    data = ipfix([a_set(256, bytes(range(8)) * 8180)])
+    started = time.perf_counter()
+    assert len(parse(decoder, data).records) == 8180
+    assert time.perf_counter() - started < 2.0
+
+
+def test_a_refused_redefinition_takes_the_old_template_with_it() -> None:
+    decoder = TemplateDecoder()
+    parse(decoder, ipfix([template(256, FLOW_FIELDS)]))
+    parse(decoder, ipfix([template(256, [(4, 1)] * (MAX_TEMPLATE_FIELDS + 1))]))
+    result = parse(decoder, ipfix([a_set(256, flow())]))
+    assert (result.records, result.missing_template) == ([], 1)
+
+
+def test_many_addresses_cannot_push_out_one_that_holds_few() -> None:
+    decoder = TemplateDecoder()
+    fields: list[Field] = [(8, 4), (12, 4)]
+    decoder.decode(ipfix([template(256, fields)]), exporter="192.0.2.200", received_at=RECEIVED)
+    sets = [template(256 + n, fields) for n in range(module.MAX_TEMPLATES_PER_EXPORTER)]
+    for host in range(9):
+        decoder.decode(ipfix(sets), exporter=f"198.51.100.{host}", received_at=RECEIVED)
+    assert len(decoder.store) == module.MAX_TEMPLATES
+    assert ("192.0.2.200", 0, 256) in decoder.store.templates
+
+
+def test_past_its_domains_an_exporter_gives_up_the_one_used_least() -> None:
+    decoder = TemplateDecoder()
+    fields: list[Field] = [(8, 4), (12, 4)]
+    for round_ in range(8):
+        for domain in range(module.MAX_DOMAINS_PER_EXPORTER):
+            parse(decoder, ipfix([template(256 + round_, fields)], domain=domain))
+    # Domain 0 was used least recently: it goes whole, the others stay.
+    parse(decoder, ipfix([template(256, fields)], domain=9))
+    domains = sorted({domain for _, domain, _ in decoder.store.templates})
+    assert domains == [1, 2, 3, 9]
+    assert len(decoder.store) == 3 * 8 + 1

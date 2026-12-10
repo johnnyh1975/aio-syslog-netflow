@@ -44,6 +44,7 @@ import tarfile
 import tempfile
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 VENDOR = ROOT / "src" / "aio_syslog_netflow" / "_vendor"
@@ -193,6 +194,41 @@ def check() -> int:
     return 0
 
 
+def _release(text: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in re.findall(r"\d+", text)[:3])
+
+
+def _within(version: str, ranges: str) -> bool:
+    """Whether ``version`` meets every constraint of a GitHub advisory's
+    ``vulnerable_version_range``, such as ">= 0.5.0, < 0.6.1"."""
+    have = _release(version)
+    checks = {
+        ">=": lambda a, b: a >= b,
+        "<=": lambda a, b: a <= b,
+        ">": lambda a, b: a > b,
+        "<": lambda a, b: a < b,
+        "=": lambda a, b: a == b,
+    }
+    for constraint in ranges.split(","):
+        match = re.fullmatch(r"\s*(>=|<=|>|<|=)\s*(\S+)\s*", constraint)
+        if match is None:
+            return True  # a range not understood counts as affecting
+        if not checks[match[1]](have, _release(match[2])):
+            return False
+    return True
+
+
+def affects(advisory: dict[str, Any], version: str) -> bool:
+    """Whether an advisory concerns the embedded release. One without a
+    range for netflume is reported, to be safe."""
+    ranges = [
+        item.get("vulnerable_version_range") or ""
+        for item in advisory.get("vulnerabilities") or []
+        if (item.get("package") or {}).get("name") == NAME
+    ]
+    return not ranges or any(not text or _within(version, text) for text in ranges)
+
+
 def watch() -> int:
     """Print what is newer than the embedded copy; FOUND if anything is."""
     pins = read_pins()
@@ -205,6 +241,8 @@ def watch() -> int:
         _fetch(f"https://api.github.com/advisories?ecosystem=pip&affects={NAME}")
     )
     for advisory in advisories:
+        if not affects(advisory, pins["version"]):
+            continue  # fixed before the embedded release
         ghsa, summary, url = advisory["ghsa_id"], advisory["summary"], advisory["html_url"]
         findings.append(f"Advisory {ghsa}: {summary} ({url})")
     for finding in findings:

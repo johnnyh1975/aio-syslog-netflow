@@ -1,0 +1,151 @@
+--- a/src/aio_syslog_netflow/_vendor/netflume/parse.py
++++ b/src/aio_syslog_netflow/_vendor/netflume/parse.py
+@@ -115,6 +115,10 @@
+             return int.from_bytes(raw, "big")
+         # aio-syslog-netflow: the abstract data types of IANA's registry
+         # that the kinds above do not cover, for a caller's own table.
++        if kind == "unsigned":
++            # IANA's widest unsigned type has eight bytes; a longer value
++            # would be an integer no float can hold.
++            return int.from_bytes(raw, "big") if len(raw) <= 8 else raw.hex()
+         if kind == "int" and 0 < len(raw) <= 8:
+             return int.from_bytes(raw, "big", signed=True)
+         if kind == "float" and len(raw) in (4, 8):
+@@ -151,7 +155,8 @@
+ 
+     def __init__(self, max_templates=MAX_TEMPLATES,
+                  max_pending=MAX_PENDING_TEMPLATES, max_per_exporter=None,
+-                 max_domains=None, max_fields=None, min_data_record=None):
++                 max_domains=None, max_fields=None, min_data_record=None,
++                 min_options_record=None, max_records=None):
+         self.templates = OrderedDict()
+         self.learned = 0
+         self.evicted = 0
+@@ -167,6 +172,10 @@
+         self.max_domains = max_domains
+         self.max_fields = max_fields
+         self.min_data_record = min_data_record
++        # aio-syslog-netflow: the same for options templates, which may be
++        # shorter, and a ceiling on the records one message may yield.
++        self.min_options_record = min_options_record
++        self.max_records = max_records
+         self.rejected = 0
+         self.redefined = 0
+         self._per_exporter = Counter()
+@@ -175,38 +184,70 @@
+         """Whether a template passes the bounds set on this store."""
+         if self.max_fields is not None and len(fields) > self.max_fields:
+             return False
+-        return (options or self.min_data_record is None
+-                or record_min_length(fields) >= self.min_data_record)
++        least = self.min_options_record if options else self.min_data_record
++        if least is None:
++            return True
++        # A field of no bytes would make a record of many fields cost
++        # nothing on the wire: refused wherever a minimum is set.
++        if any(flen == 0 for _name, _kind, flen in fields):
++            return False
++        return record_min_length(fields) >= least
+ 
+-    def _forget(self, key):
++    def _drop(self, key):
+         del self.templates[key]
+         self._per_exporter[key[0]] -= 1
+         if not self._per_exporter[key[0]]:
+             del self._per_exporter[key[0]]
++
++    def _forget(self, key):
++        self._drop(key)
+         self.evicted += 1
+ 
+     def _make_room(self, exporter, domain):
+-        """Evict this exporter's least recently used templates while it is
+-        over its quota, then anyone's while the store is over its total."""
+-        mine = [k for k in self.templates if k[0] == exporter] \
+-            if self.max_per_exporter or self.max_domains else []
+-        domains = {k[1] for k in mine} | {domain}
+-        while mine and (
+-                (self.max_per_exporter is not None
+-                 and len(mine) >= self.max_per_exporter)
+-                or (self.max_domains is not None
+-                    and len(domains) > self.max_domains)):
+-            self._forget(mine.pop(0))
+-            domains = {k[1] for k in mine} | {domain}
++        """Make room for one more template of this exporter in this domain.
++
++        With quotas set: past its domains, the exporter's domain used least
++        recently goes whole; past its templates, its template used least
++        recently. While the store is full, the template used least recently
++        of the exporter holding the most goes, so that many addresses
++        cannot push out one that holds few. Without quotas, the template
++        used least recently goes.
++        """
++        quotas = self.max_per_exporter or self.max_domains
++        if quotas:
++            mine = [k for k in self.templates if k[0] == exporter]
++            if self.max_domains is not None:
++                last_use = {}
++                for index, key in enumerate(mine):
++                    last_use[key[1]] = index
++                stale = sorted(last_use, key=last_use.get)
++                while domain not in last_use and len(stale) >= self.max_domains:
++                    gone = stale.pop(0)
++                    for key in [k for k in mine if k[1] == gone]:
++                        self._forget(key)
++                        mine.remove(key)
++            while (self.max_per_exporter is not None
++                   and len(mine) >= self.max_per_exporter):
++                self._forget(mine.pop(0))
+         while len(self.templates) >= self.max_templates:
+-            self._forget(next(iter(self.templates)))
++            if quotas:
++                most = max(self._per_exporter.values())
++                victim = next(k for k in self.templates
++                              if self._per_exporter[k[0]] == most)
++            else:
++                victim = next(iter(self.templates))
++            self._forget(victim)
+ 
+     def put(self, exporter, domain, tid, fields, options=False):
+         """Record a template. Returns True when it is new or has changed."""
++        key = (exporter, domain, tid)
+         if not self.acceptable(fields, options):
+             self.rejected += 1
++            # A redefinition refused: data for this ID must not be cut up
++            # by the layout it replaced.
++            if key in self.templates:
++                self._drop(key)
+             return False
+-        key = (exporter, domain, tid)
+         old = self.templates.get(key)
+         if old is None:
+             self._make_room(exporter, domain)
+@@ -506,6 +547,7 @@
+                     # reach the caller as genuine traffic. Nothing after a
+                     # truncated template is trustworthy either.
+                     break
++                stats["templates_seen"] += 1
+                 if store.put(exporter, hdr["domain"], tid, fields):
+                     stats["templates_new"] += 1
+ 
+@@ -545,6 +587,7 @@
+                     fields = sfields + ofields
+                 if not fields:
+                     break
++                stats["templates_seen"] += 1
+                 if store.put(exporter, hdr["domain"], tid, fields, options=True):
+                     stats["templates_new"] += 1
+ 
+@@ -559,7 +602,12 @@
+             # template repeats a key, and this is the hot path.
+             names = [f[0] for f in fields]
+             dedupe = len(set(names)) != len(names)
++            limit = store.max_records
+             while set_end - body >= min_len:
++                if limit is not None and len(records) + len(options) >= limit:
++                    # aio-syslog-netflow: the rest of the message is left.
++                    stats["capped"] += 1
++                    break
+                 rec, new_body = parse_data_record(data, body, set_end, fields,
+                                                   ipfix, dedupe)
+                 if rec is None or new_body <= body:

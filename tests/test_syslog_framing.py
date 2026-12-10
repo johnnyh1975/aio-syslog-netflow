@@ -203,3 +203,21 @@ def test_nul_found_after_a_long_line_arrives_in_pieces() -> None:
     framer = TcpFramer(max_message=20)
     assert framer.feed(b"<14>" + b"x" * 10) == []
     assert framer.feed(b"y" * 5 + b"\x00") == [b"<14>" + b"x" * 10 + b"y" * 5]
+
+
+def test_the_earlier_of_nul_and_line_feed_ends_the_line() -> None:
+    assert TcpFramer().feed(b"<14>a\n<14>b\x00") == [b"<14>a", b"<14>b"]
+    assert TcpFramer().feed(b"<14>a\x00<14>b\n") == [b"<14>a", b"<14>b"]
+
+
+def test_nul_inside_a_line_splits_it() -> None:
+    # A line-framed message cannot carry NUL: the rest is the next frame,
+    # and a rest that starts with a digit is read as octet counting.
+    framer = TcpFramer()
+    assert framer.feed(b"<14>a\x00b c\n") == [b"<14>a", b"b c"]
+    assert framer.feed(b"<14>a\x001x\n") == [b"<14>a"]
+    assert isinstance(framer.error, FramingError)
+
+
+def test_a_line_without_any_end_names_both() -> None:
+    _broken(TcpFramer(max_message=10), b"x" * 12, "no line feed or NUL within 10 bytes")

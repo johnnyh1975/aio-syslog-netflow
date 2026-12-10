@@ -8,7 +8,7 @@ so nothing is lost to strictness.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Container, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from types import MappingProxyType
@@ -156,7 +156,7 @@ def _structured_data(scanner: _Scanner) -> dict[str, dict[str, list[str]]]:
             raise ParseError(f"more than {MAX_SD_ELEMENTS} structured data elements")
         match = _SD_ID.match(text, pos)
         if match is None:
-            raise _sd_id_error(text, pos + 1)
+            raise _sd_id_error(text, pos + 1, elements)
         sd_id = match.group(1)
         if sd_id in elements:
             raise ParseError(f"SD-ID {sd_id!r} appears twice")
@@ -170,7 +170,7 @@ def _structured_data(scanner: _Scanner) -> dict[str, dict[str, list[str]]]:
             # RFC 5424 6.3.3: a PARAM-NAME may repeat within an element.
             element.setdefault(match.group(1), []).append(value)
         if not text.startswith("]", pos):
-            raise _element_error(text, pos)
+            raise _element_error(text, pos, params)
         pos += 1
         elements[sd_id] = element
     if not elements:
@@ -189,15 +189,17 @@ def _name_run(text: str, start: int, stops: str) -> str:
     return text[start:end]
 
 
-def _sd_id_error(text: str, start: int) -> ParseError:
+def _sd_id_error(text: str, start: int, elements: Container[str]) -> ParseError:
     """Why no SD-ID matched at ``start``; only runs on failure."""
     name = _name_run(text, start, " ]")
     if _SD_NAME_RUN.fullmatch(name) is None:
         return ParseError("invalid SD-ID")
+    if name in elements:  # the grammar finds the repeat before the end
+        return ParseError(f"SD-ID {name!r} appears twice")
     return ParseError(f"expected ']' at offset {start + len(name)}")
 
 
-def _element_error(text: str, pos: int) -> ParseError:
+def _element_error(text: str, pos: int, params: int) -> ParseError:
     """Why an element does not go on at ``pos``; only runs on failure.
 
     The fast path matched what is valid; this reads the rest as the
@@ -211,6 +213,8 @@ def _element_error(text: str, pos: int) -> ParseError:
         return ParseError("invalid PARAM-NAME")
     if end == len(text):
         return ParseError(f"expected '=' at offset {end}")
+    if params >= MAX_SD_PARAMS:  # the grammar counts a parameter at its '='
+        return ParseError(f"more than {MAX_SD_PARAMS} structured data parameters")
     return ParseError(f"expected '\"' at offset {end + 1}")
 
 

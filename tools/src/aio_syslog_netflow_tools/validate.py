@@ -436,6 +436,41 @@ def check_tls_support(report: Report) -> None:
         report.add(name, WARN, f"{ssl.OPENSSL_VERSION} has no TLS 1.3; senders must use TLS 1.2")
 
 
+#: A certificate that runs out sooner than this is reported as a warning.
+EXPIRY_WARNING_DAYS = 30
+
+
+def check_certificate_dates(report: Report, certfile: str, now: float | None = None) -> None:
+    """When the certificate is valid, and for which names: the TLS check
+    below proves only that it can be served, not that a device trusts it."""
+    name = "TLS: certificate validity"
+    try:
+        # The standard library reads a certificate only here; the function
+        # is private but has been there since Python 3.3.
+        decoded = ssl._ssl._test_decode_cert(certfile)  # type: ignore[attr-defined]  # noqa: SLF001
+        not_before = ssl.cert_time_to_seconds(decoded["notBefore"])
+        not_after = ssl.cert_time_to_seconds(decoded["notAfter"])
+    except (AttributeError, KeyError, ValueError, ssl.SSLError, OSError) as err:
+        report.add(name, SKIPPED, f"cannot read the dates: {err}")
+        return
+    names = [
+        value for kind, value in decoded.get("subjectAltName", ()) if kind in ("DNS", "IP Address")
+    ]
+    shown = ", ".join(names) if names else "no subjectAltName (devices that check names refuse it)"
+    until = time.strftime("%Y-%m-%d", time.gmtime(not_after))
+    now = time.time() if now is None else now
+    if now < not_before:
+        report.add(
+            name, FAILED, f"not valid before {time.strftime('%Y-%m-%d', time.gmtime(not_before))}"
+        )
+    elif now > not_after:
+        report.add(name, FAILED, f"expired on {until}")
+    elif not_after - now < EXPIRY_WARNING_DAYS * 86400:
+        report.add(name, WARN, f"expires on {until}; names: {shown}")
+    else:
+        report.add(name, OK, f"valid until {until}; names: {shown}")
+
+
 def _tls_client() -> ssl.SSLContext:
     # The check is about the listener's side: whether it serves the
     # certificate at all, not whether a sender would trust it.
@@ -460,6 +495,7 @@ async def check_tls(report: Report, tls: asnf.TlsSettings | None) -> None:
     except asnf.ConfigError as err:
         report.add(name, FAILED, str(err))
         return
+    check_certificate_dates(report, tls.certfile)
     try:
         with contextlib.suppress(OSError):  # a refused client certificate ends it
             _, writer = await asyncio.wait_for(

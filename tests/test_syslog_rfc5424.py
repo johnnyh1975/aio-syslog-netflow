@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
@@ -208,3 +209,20 @@ def test_many_escaped_quotes_are_read_in_linear_time() -> None:
     value = '\\"' * 4000
     parsed = parse_rfc5424(f'1 - - - - - [id a="{value}"]')
     assert parsed.structured_data["id"]["a"] == ('"' * 4000,)
+
+
+@pytest.mark.parametrize(
+    ("structured", "error"),
+    [
+        # The grammar sees the repeated SD-ID before the missing ']'.
+        ("[a][a", "SD-ID 'a' appears twice"),
+        # ... and counts a parameter at its '=', before the missing '"'.
+        (
+            "[x " + " ".join(f'p{i}="v"' for i in range(MAX_SD_PARAMS)) + " a=x]",
+            f"more than {MAX_SD_PARAMS} structured data parameters",
+        ),
+    ],
+)
+def test_the_first_error_the_grammar_meets_is_reported(structured: str, error: str) -> None:
+    with pytest.raises(ParseError, match=re.escape(error)):
+        parse_rfc5424("1 - host app - - " + structured)

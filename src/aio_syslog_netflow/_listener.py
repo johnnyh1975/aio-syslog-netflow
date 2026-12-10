@@ -69,8 +69,9 @@ _LOGGER = logging.getLogger("aio_syslog_netflow")
 #: Bytes the ring may hold per listener.
 RING_BYTES = 4 << 20
 #: Datagrams read straight from the socket after each one asyncio hands
-#: over, while more are waiting. Reading is cheap (no decoding), so this
-#: holds the loop well under a millisecond.
+#: over, while more are waiting. Reading is cheap (no decoding): about
+#: 0.1 to 0.2 ms for a burst of syslog messages or v5 exports, about
+#: 1 ms for one of 64 KiB NetFlow datagrams.
 READ_BURST = 64
 #: TCP connections in total and per sender.
 MAX_CONNECTIONS = 32
@@ -770,7 +771,8 @@ class Listener:
             self._counters["connections_rejected"] += 1
             if self._throttle.allow("connections_rejected"):
                 _LOGGER.warning(
-                    "Syslog TCP port %s refused a connection: limit of %s in total, %s per sender",
+                    "Syslog %s port %s refused a connection: limit of %s in total, %s per sender",
+                    self.spec.transport.upper(),
                     self.spec.port,
                     MAX_CONNECTIONS,
                     MAX_CONNECTIONS_PER_SOURCE,
@@ -844,9 +846,10 @@ class Listener:
     def handshake_failed(self, source: IPAddress, error: BaseException) -> None:
         self._counters["tls_handshake_failures"] += 1
         if self._throttle.allow("tls_handshake_failures"):
-            reason = (
-                "timed out" if isinstance(error, TimeoutError | ConnectionAbortedError) else error
-            )
+            if isinstance(error, TimeoutError | ConnectionAbortedError):
+                reason = "timed out"
+            else:  # a reset has no text of its own
+                reason = str(error) or type(error).__name__
             _LOGGER.warning(
                 "TLS handshake with %s on port %s failed: %s", source, self.spec.port, reason
             )
@@ -964,7 +967,11 @@ class _TcpConnection(asyncio.Protocol):
         self._kind = listener.spec.transport
         self._transport: asyncio.Transport | None = None
         # While the TLS handshake runs, the transport underneath belongs to
-        # asyncio's TLS layer: pausing it would stall the handshake.
+        # asyncio's TLS layer: pausing it would stall the handshake. Data
+        # that came with the handshake's last flight can reach
+        # data_received before the handshake task resumes; it is taken like
+        # any other, and a pause asked for meanwhile is applied once the
+        # task has the upgraded transport.
         self._handshaking = False
         self._framer = TcpFramer()
         self._backlog: deque[bytes] = deque()
@@ -1032,7 +1039,9 @@ class _TcpConnection(asyncio.Protocol):
             listener.connection_closed(self)
             return
         self._handshaking = False
-        if upgraded is None:  # pragma: no cover - only for a protocol that wants no TLS
+        if upgraded is None:
+            # The connection was closed while the handshake ran (the
+            # listener closing, or the sender giving up): nothing to upgrade.
             transport.abort()
             listener.connection_closed(self)
             return

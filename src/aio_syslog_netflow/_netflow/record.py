@@ -8,6 +8,8 @@ from types import MappingProxyType
 from typing import Final
 
 _EMPTY: Final[Mapping[str, object]] = MappingProxyType({})
+#: Tells an ``extra`` not given apart from an empty one.
+_UNSET: Final[Mapping[str, object]] = MappingProxyType({})
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -53,6 +55,12 @@ class FlowRecord:
 
     # Comparable, but not hashable: the mapping inside is not.
     __hash__ = None  # type: ignore[assignment]
+    # Positional patterns bind the read-only view, not the dict behind it.
+    __match_args__ = (
+        "received_at", "exporter", "observation_domain", "version", "src", "dst",
+        "src_port", "dst_port", "protocol", "packets", "bytes", "start", "end",
+        "input_if", "output_if", "tcp_flags", "tos", "sampling_rate", "extra",
+    )  # fmt: skip
 
     def __init__(  # noqa: PLR0913 -- one parameter per field, as the dataclass had
         self,
@@ -74,11 +82,14 @@ class FlowRecord:
         tcp_flags: int | None,
         tos: int | None,
         sampling_rate: int | None,
-        extra: Mapping[str, object] = _EMPTY,
+        extra: Mapping[str, object] = _UNSET,
         *,
         _extra: Mapping[str, object] | None = None,
     ) -> None:
-        # ``_extra`` is how dataclasses.replace() hands the fields over.
+        # ``_extra`` is how dataclasses.replace() hands the fields over;
+        # an ``extra`` given to replace() as well wins over it.
+        if extra is _UNSET:
+            extra = _EMPTY if _extra is None else _extra
         _fill(
             self,
             received_at,
@@ -99,7 +110,7 @@ class FlowRecord:
             tcp_flags,
             tos,
             sampling_rate,
-            dict(extra if _extra is None else _extra),
+            dict(extra),
         )
 
     @property

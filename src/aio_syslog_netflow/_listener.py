@@ -65,6 +65,10 @@ _LOGGER = logging.getLogger("aio_syslog_netflow")
 
 #: Bytes the ring may hold per listener.
 RING_BYTES = 4 << 20
+#: Datagrams read straight from the socket after each one asyncio hands
+#: over, while more are waiting. Reading is cheap (no decoding), so this
+#: holds the loop well under a millisecond.
+READ_BURST = 64
 #: TCP connections in total and per sender.
 MAX_CONNECTIONS = 32
 MAX_CONNECTIONS_PER_SOURCE = 4
@@ -299,7 +303,7 @@ class Listener:
                 raise
             # Closes the transport itself if cancelled while connecting.
             transport, protocol = await self._loop.create_datagram_endpoint(
-                lambda: _UdpProtocol(self), sock=sock
+                lambda: _UdpProtocol(self, sock), sock=sock
             )
             self._udp = transport
             self._udp_protocol = protocol
@@ -825,10 +829,18 @@ class Listener:
 
 
 class _UdpProtocol(asyncio.DatagramProtocol):
-    __slots__ = ("_listener", "lost")
+    """Takes the datagram asyncio read, then reads on while more are waiting.
 
-    def __init__(self, listener: Listener) -> None:
+    asyncio reads one datagram per loop turn. Under load the socket buffer
+    fills faster than that, so each wake-up also drains up to
+    ``READ_BURST`` further datagrams straight from the non-blocking socket.
+    """
+
+    __slots__ = ("_listener", "_sock", "lost")
+
+    def __init__(self, listener: Listener, sock: socket.socket) -> None:
         self._listener = listener
+        self._sock = sock
         self.lost: asyncio.Future[None] = listener._loop.create_future()
 
     def connection_lost(self, exc: Exception | None) -> None:
@@ -836,6 +848,22 @@ class _UdpProtocol(asyncio.DatagramProtocol):
             self.lost.set_result(None)
 
     def datagram_received(self, data: bytes, addr: tuple[Any, ...]) -> None:
+        self._take(data, addr)
+        recvfrom = self._sock.recvfrom
+        size = self._listener.max_datagram + 1
+        for _ in range(READ_BURST):
+            try:
+                data, addr = recvfrom(size)
+            except (BlockingIOError, InterruptedError):
+                return
+            except OSError:
+                # As asyncio does: an ICMP error from an earlier send
+                # surfaces here; the next read goes on.
+                self._listener.count("socket_errors")
+                return
+            self._take(data, addr)
+
+    def _take(self, data: bytes, addr: tuple[Any, ...]) -> None:
         listener = self._listener
         listener.count("rx_datagrams")
         listener.count("rx_bytes", len(data))

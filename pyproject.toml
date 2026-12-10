@@ -41,6 +41,16 @@ test = [
     "hypothesis>=6.100",
 ]
 
+# The commands live in a distribution of their own (tools/), so that the
+# library itself registers none: it is installed into Home Assistant,
+# where commands that bind ports have no business on the PATH.
+# `pip install aio-syslog-netflow[tools]` brings them along. The tools
+# pin this library exactly; scripts/check_version_pin.py keeps the two
+# in step.
+tools = [
+    "aio-syslog-netflow-tools==0.0.0",
+]
+
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
@@ -78,6 +88,7 @@ select = ["F", "B", "C4", "UP", "S", "ASYNC", "PT", "E", "W", "I"]
 [tool.ruff.lint.per-file-ignores]
 # assert is how pytest checks; binding 0.0.0.0/:: in tests is the point.
 "tests/**" = ["S101", "S104"]
+"tools/tests/**" = ["S101", "S104"]
 "scripts/**" = ["S603", "S607"]
 
 [tool.mypy]

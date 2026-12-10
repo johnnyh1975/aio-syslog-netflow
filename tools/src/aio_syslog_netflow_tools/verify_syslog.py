@@ -1,0 +1,336 @@
+"""asnf-verify-syslog: receive syslog from your own device and report on it.
+
+Point a device (a firewall, a router, a NAS) at this machine, run this
+for a minute or two, and it tells you what arrives: how many messages,
+in which format, how fast, whether headers parse, whether anything is
+lost and whether the device's clock agrees with this one.
+
+It only receives. It accepts nothing from senders other than --source,
+and decodes nothing from them either.
+
+With --dump it writes anonymised sample lines to a file. Addresses,
+MAC addresses, e-mail addresses, user, host and device names are
+replaced; free text can still name something, so read the file before
+you share it. Those samples are what the library's device parsers are
+tested against.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import re
+import statistics
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import aio_syslog_netflow as asnf
+
+from ._anonymize import Anonymizer
+from ._cli import explain_bind_error, run
+from ._report import FAILED, OK, SKIPPED, WARN, Report
+
+OWNER = "asnf-verify-syslog"
+DEFAULT_PORT = 5140
+DEFAULT_DURATION = 120.0
+PROGRESS_EVERY = 10.0
+#: A device clock further off than this is reported.
+MAX_SKEW = 120.0
+#: At most this many samples share one kind (format, app, log type).
+SAMPLES_PER_KIND = 5
+
+SEVERITIES = ("emerg", "alert", "crit", "err", "warning", "notice", "info", "debug")
+_SOPHOS_KIND = re.compile(r'\blog_(?:type|component|subtype)="([^"]*)"')
+
+
+class Capture:
+    """The callback: counts everything, keeps a varied set of samples."""
+
+    def __init__(self, samples: int) -> None:
+        self.max_samples = samples
+        self.count = 0
+        self.formats: Counter[str] = Counter()
+        self.severities: Counter[str] = Counter()
+        self.apps: Counter[str] = Counter()
+        self.per_second: Counter[int] = Counter()
+        self.skews: list[float] = []
+        self.sophos = 0
+        self.samples: list[asnf.SyslogMessage] = []
+        self._kinds: Counter[tuple[str, ...]] = Counter()
+        self._seen: set[str] = set()
+
+    def __call__(self, batch: asnf.Batch) -> None:
+        for message in batch.messages:
+            self._take(message)
+
+    def _take(self, message: asnf.SyslogMessage) -> None:
+        self.count += 1
+        self.formats[str(message.format)] += 1
+        self.severities[
+            SEVERITIES[message.severity] if message.severity is not None else "none"
+        ] += 1
+        if message.app_name:
+            self.apps[message.app_name] += 1
+        self.per_second[int(message.received_at)] += 1
+        if message.timestamp is not None:
+            self.skews.append(message.received_at - message.timestamp.timestamp())
+        if 'device="SFW"' in message.msg:
+            self.sophos += 1
+        if len(self.samples) < self.max_samples and message.msg not in self._seen:
+            kind = (str(message.format), message.app_name or "", *_SOPHOS_KIND.findall(message.msg))
+            if self._kinds[kind] < SAMPLES_PER_KIND:
+                self._kinds[kind] += 1
+                self._seen.add(message.msg)
+                self.samples.append(message)
+
+
+def write_dump(path: Path, samples: list[asnf.SyslogMessage]) -> int:
+    """Anonymised samples as JSON lines; returns how many."""
+    anonymizer = Anonymizer()
+    records = [_record(anonymizer, message) for message in samples]
+    # Second pass: names learnt from any line, replaced in every line.
+    for record in records:
+        for key in ("msg", "raw"):
+            if record[key] is not None:
+                record[key] = anonymizer.scrub(record[key])
+    with path.open("w", encoding="utf-8") as file:
+        file.write(
+            json.dumps(
+                {
+                    "_note": "Anonymised by asnf-verify-syslog. Review every line before "
+                    "sharing: free text can still name people, places or devices.",
+                    "library": asnf.__version__,
+                }
+            )
+            + "\n"
+        )
+        for record in records:
+            file.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return len(records)
+
+
+def _record(anonymizer: Anonymizer, message: asnf.SyslogMessage) -> dict[str, Any]:
+    return {
+        "format": str(message.format),
+        "transport": str(message.transport),
+        "facility": message.facility,
+        "severity": message.severity,
+        "timestamp": message.timestamp.isoformat() if message.timestamp else None,
+        # The header's host name is learnt here, so that scrub() also
+        # replaces it inside raw, where it appears again.
+        "hostname": anonymizer.host(message.hostname),
+        "app_name": message.app_name,
+        "procid": message.procid,
+        "msgid": message.msgid,
+        "msg": anonymizer.text(message.msg),
+        "raw": anonymizer.text(message.raw) if message.raw is not None else None,
+    }
+
+
+def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: float) -> None:
+    """Turn what was received into the report's checks."""
+    listener = stats["listener"]
+    if capture.count == 0:
+        hint = "check the device's syslog target (this machine's address, port, protocol)"
+        if listener["rejected_acl"]:
+            hint = (
+                f"{listener['rejected_acl']} packets came from other senders: check --source "
+                "(the device may send from another interface's address)"
+            )
+        report.add("Messages from the device", FAILED, f"none in {seconds:.0f} s; {hint}")
+        return
+    peak = max(capture.per_second.values())
+    report.add(
+        "Messages from the device",
+        OK,
+        f"{capture.count} in {seconds:.0f} s, {capture.count / seconds:.1f}/s on average, "
+        f"{peak}/s at most",
+    )
+    report.fact("formats", dict(capture.formats))
+    report.fact("severities", dict(capture.severities))
+    report.fact("most frequent app names", dict(capture.apps.most_common(10)))
+    if capture.sophos:
+        report.fact("Sophos Firewall lines", capture.sophos)
+
+    problems = {
+        name: listener[name] for name in ("no_pri", "rfc5424_invalid") if listener.get(name)
+    }
+    if problems:
+        report.add("Headers", WARN, f"{problems}; those messages arrived with what could be read")
+    else:
+        report.add("Headers", OK, "every header parsed")
+
+    lost = {
+        name: listener[name]
+        for name in (
+            "oversize",
+            "framing_errors",
+            "truncated",
+            "ring_overflow",
+            "kernel_drops",
+            "internal_errors",
+        )
+        if listener.get(name)
+    }
+    if lost:
+        report.add("Losses", WARN, f"{lost}")
+    elif listener.get("kernel_drops") is None:
+        report.add("Losses", OK, "none counted (kernel drops cannot be read on this system)")
+    else:
+        report.add("Losses", OK, "none")
+
+    if not capture.skews:
+        report.add("Device clock", SKIPPED, "the messages carry no time stamp")
+    else:
+        skew = statistics.median(capture.skews)
+        if abs(skew) > MAX_SKEW:
+            report.add(
+                "Device clock",
+                WARN,
+                f"time stamps are {skew:+.0f} s off. Either the device's clock is wrong, or, "
+                "for RFC 3164 messages, which carry no time zone, --timezone is not the "
+                "device's zone",
+            )
+        else:
+            report.add("Device clock", OK, f"{skew:+.1f} s from this machine")
+    report.fact("slowest batch handling (ms)", stats["subscription"]["callback_ms_max"])
+
+
+async def receive(
+    report: Report,
+    spec: asnf.ListenerSpec,
+    sources: list[str],
+    *,
+    duration: float,
+    zone: ZoneInfo | None,
+    samples: int,
+    dump: Path | None,
+) -> None:
+    capture = Capture(samples if dump else 0)
+    subscription = asnf.Subscription(
+        OWNER, sources, capture, timezone=zone, keep_raw=dump is not None
+    )
+    try:
+        handle = await asnf.get_hub().subscribe(spec, subscription)
+    except asnf.BindError as err:
+        report.add("Listening", FAILED, explain_bind_error(err, spec.port))
+        return
+    except asnf.ConfigError as err:
+        report.add("Listening", FAILED, str(err))
+        return
+    report.add(
+        "Listening",
+        OK,
+        f"{spec.transport.upper()} port {spec.port}, accepting {', '.join(sources)}"
+        + (f" for {duration:.0f} s; Ctrl-C ends early" if duration else "; Ctrl-C ends"),
+    )
+    started = time.monotonic()
+    try:
+        await _wait(duration, capture, started, report)
+    finally:
+        await handle.close()
+    seconds = max(time.monotonic() - started, 1e-3)
+    assess(report, capture, handle.stats(), seconds)
+    if dump is not None and capture.samples:
+        written = write_dump(dump, capture.samples)
+        report.fact("capture", f"{written} anonymised lines in {dump}; review before sharing")
+
+
+async def _wait(duration: float, capture: Capture, started: float, report: Report) -> None:
+    """Wait ``duration`` seconds (0: until Ctrl-C), showing progress.
+    Ctrl-C ends the wait, not the command, so the report still comes."""
+    try:
+        while not duration or time.monotonic() - started < duration:
+            left = duration - (time.monotonic() - started) if duration else PROGRESS_EVERY
+            await asyncio.sleep(min(PROGRESS_EVERY, max(left, 0)))
+            elapsed = time.monotonic() - started
+            report.out.write(f"      ... {capture.count} messages after {elapsed:.0f} s\n")
+            report.out.flush()
+    except asyncio.CancelledError:
+        task = asyncio.current_task()
+        if task is None or task.uncancel() > 0:  # cancelled by something else
+            raise
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="asnf-verify-syslog",
+        description=__doc__.split("\n\n", 1)[0] if __doc__ else None,
+    )
+    parser.add_argument(
+        "--source",
+        action="append",
+        required=True,
+        help="the device's address (or a network such as 192.0.2.0/24); repeat for several",
+    )
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"default {DEFAULT_PORT}")
+    parser.add_argument(
+        "--transport", choices=("udp", "tcp"), default="udp", help="what the device sends over"
+    )
+    parser.add_argument("--bind", help="this machine's address to listen on; default: all of them")
+    parser.add_argument(
+        "--duration",
+        type=float,
+        default=DEFAULT_DURATION,
+        help=f"seconds to listen, default {DEFAULT_DURATION:.0f}; 0 listens until Ctrl-C",
+    )
+    parser.add_argument(
+        "--timezone",
+        help="the device's time zone (e.g. Europe/Berlin), for RFC 3164 time stamps; "
+        "default: this machine's",
+    )
+    parser.add_argument(
+        "--dump", type=Path, help="write anonymised sample lines (JSON lines) to this file"
+    )
+    parser.add_argument(
+        "--samples", type=int, default=200, help="at most this many sample lines, default 200"
+    )
+    parser.add_argument("--report", type=Path, help="also write the report as JSON to this file")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    zone = None
+    if args.timezone:
+        try:
+            zone = ZoneInfo(args.timezone)
+        except (ZoneInfoNotFoundError, ValueError):
+            parser.error(f"unknown time zone {args.timezone!r}")
+    if args.duration < 0 or args.samples < 0:
+        parser.error("--duration and --samples cannot be negative")
+    spec = asnf.ListenerSpec(asnf.Transport(args.transport), args.port, bind=args.bind)
+    try:
+        spec.validate()
+    except asnf.ConfigError as err:
+        parser.error(str(err))
+    report = Report("asnf-verify-syslog: what your device sends")
+
+    async def body() -> int:
+        report.header()
+        await receive(
+            report,
+            spec,
+            args.source,
+            duration=args.duration,
+            zone=zone,
+            samples=args.samples,
+            dump=args.dump,
+        )
+        report.summary()
+        if args.report:
+            report.write_json(args.report)
+            print(f"Report written to {args.report}")
+        return report.exit_code()
+
+    return run(body)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

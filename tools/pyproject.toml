@@ -1,0 +1,73 @@
+[project]
+name = "aio-syslog-netflow-tools"
+version = "0.0.0"
+description = "Self-test and field-test commands for aio-syslog-netflow: check the library on your machine and against your own devices"
+readme = "README.md"
+requires-python = ">=3.13"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Jean-Christoph" }]
+classifiers = [
+    "Development Status :: 1 - Planning",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Home Automation",
+    "Topic :: System :: Logging",
+    "Topic :: System :: Networking :: Monitoring",
+    "Typing :: Typed",
+]
+
+# Pinned to the exact library version on purpose. The commands check
+# the library's behaviour in detail, so a mismatched pair would report
+# failures that are not there, or miss ones that are.
+# scripts/check_version_pin.py keeps this pin and the library's own
+# version in step. A bare pin, not a git URL: PyPI rejects a
+# distribution with a direct-URL dependency.
+dependencies = ["aio-syslog-netflow==0.0.0"]
+
+[project.optional-dependencies]
+test = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=5.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/johnnyh1975/aio-syslog-netflow"
+Repository = "https://github.com/johnnyh1975/aio-syslog-netflow"
+Issues = "https://github.com/johnnyh1975/aio-syslog-netflow/issues"
+
+# EVERY console script of the project lives here, and nowhere else. The
+# library registers none: it is installed into Home Assistant, and these
+# commands, which bind ports, have no business on the PATH of every
+# installation that merely uses it.
+[project.scripts]
+asnf-validate = "aio_syslog_netflow_tools.validate:main"
+asnf-verify-syslog = "aio_syslog_netflow_tools.verify_syslog:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["aio_syslog_netflow_tools*"]
+
+[tool.setuptools.package-data]
+aio_syslog_netflow_tools = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = [
+    "error::DeprecationWarning:aio_syslog_netflow_tools.*",
+    "error:.*never awaited:RuntimeWarning",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["aio_syslog_netflow_tools"]

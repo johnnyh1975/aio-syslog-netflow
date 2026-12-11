@@ -78,7 +78,8 @@ async def test_a_stranger_is_disconnected_before_anything_is_read(tcp_port: int)
         writer.write(b"<14>from a stranger\n")
         assert await closed_by_peer(reader)
         stats = flat(handle)
-        assert (stats["rejected_acl"], stats["connections_rejected"]) == (1, 1)
+        # Counted once, as a stranger; connections_rejected is the limit only.
+        assert (stats["rejected_acl"], stats["connections_rejected"]) == (1, 0)
         assert got.messages == []
         writer.close()
     finally:

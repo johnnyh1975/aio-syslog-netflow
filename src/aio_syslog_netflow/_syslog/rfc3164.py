@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, tzinfo
+from ipaddress import IPv6Address
 from zoneinfo import ZoneInfo
 
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -74,6 +75,14 @@ def _closest_year(
     return stamp
 
 
+def _is_ipv6(text: str) -> bool:
+    try:
+        IPv6Address(text)
+    except ValueError:
+        return False
+    return True
+
+
 def parse_rfc3164(text: str, *, received: datetime, zone: tzinfo) -> Envelope3164 | None:
     """The header of ``text`` (after PRI), or ``None`` if it has none that is well-formed.
 
@@ -96,8 +105,13 @@ def parse_rfc3164(text: str, *, received: datetime, zone: tzinfo) -> Envelope316
     pos = header.end()
     hostname: str | None = None
     host = _HOSTNAME.match(text, pos)
-    # "host: msg" without a host name reads as a tag, not as a host.
-    if host is not None and not host.group().endswith(":") and "[" not in host.group():
+    # "host: msg" without a host name reads as a tag, not as a host --
+    # unless it is an IPv6 address that happens to end in "::".
+    if (
+        host is not None
+        and "[" not in host.group()
+        and (not host.group().endswith(":") or _is_ipv6(host.group()))
+    ):
         hostname = host.group()
         pos = host.end() + 1
     app_name = procid = None

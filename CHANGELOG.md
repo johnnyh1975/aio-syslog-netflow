@@ -5,36 +5,28 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Fixed
+### Added
 
-- NetFlow v9/IPFIX: a refused template redefinition no longer leaves an
-  entry behind in the record of when templates were sent (a sender could
-  grow it without bound).
-- IPFIX flow times from `flowStartSysUpTime`/`flowEndSysUpTime` with the
-  exporter's start time are right after its 32-bit uptime wraps (49.7
-  days).
-- One datagram adds at most 32 new template IDs (a datagram packed with
-  thousands held the event loop for about 0.2 s); template IDs below 256
-  are refused.
-- Options (sampling rate, start time) are kept for at most 4 exporting
-  processes per sender address, so one address cannot push out the
-  others'.
-- Saved v9 templates with field types of 32768 and above (Cisco NSEL)
-  are loaded again.
+- `FlowBatch.recovered` and `FlowBatch.recovered_exports`: late flows
+  (or exports) per exporter that filled a gap an earlier batch reported
+  as missing, so a subscription can tell reordering from loss.
+- `SyslogMessage`, `Batch` and `FlowBatch` can be pickled and
+  deep-copied; their mappings stay read-only.
+- `TlsSettings` takes `pathlib.Path` for its files (stored as strings).
 
-### Fixed (tools)
+### Changed
 
-- `--dump` anonymises much more: keys are matched by the stems they
-  contain (CEF `suser`/`dvchost`/`fname`, Fortinet `devname`/`unauthuser`,
-  Sophos `device_serial_id`/`ep_uuid`/`override_authorizer`/`user_gp`),
-  quoted values with escaped quotes, JSON pairs, the Sophos UTM header
-  host, IPv6 after a colon, zero-padded IPv4, IPv4 after a letter or
-  `_`, dotted and bare MACs. Sophos' `SFW` product marker stays.
-- `asnf-verify-syslog` recognises the Sophos Firewall standard format
-  (v19 and later, `device_name=` first) as Sophos.
-- The JSON report replaces addresses like a capture.
-- An unwritable `--dump` or `--report` path stops the command before it
-  listens, not after.
+- No batch holds more than 1,000 messages or flows: more waiting go out
+  as several batches in a row, losses and gaps with the first. A
+  callback that closes its own subscription ends the series; the rest
+  is counted as `discarded_on_close`.
+- Messages admitted only for a subscription that leaves without
+  flushing are counted as `discarded_on_close` (listener and
+  subscription), not later as `unrouted`.
+- A TCP connection from a sender no subscription accepts counts under
+  `rejected_acl` only; `connections_rejected` now means the connection
+  limits alone.
+- `Hub()` raises `TypeError`: hubs come from `get_hub()`.
 
 ### Changed (release and packaging)
 
@@ -54,6 +46,51 @@ versions follow [Semantic Versioning](https://semver.org/).
   is no longer fooled by an added line that starts with "++", and fails
   when the base revision is missing.
 
+### Fixed
+
+- NetFlow v9/IPFIX: a refused template redefinition no longer leaves an
+  entry behind in the record of when templates were sent (a sender could
+  grow it without bound).
+- IPFIX flow times from `flowStartSysUpTime`/`flowEndSysUpTime` with the
+  exporter's start time are right after its 32-bit uptime wraps (49.7
+  days).
+- One datagram adds at most 32 new template IDs (a datagram packed with
+  thousands held the event loop for about 0.2 s); template IDs below 256
+  are refused.
+- Options (sampling rate, start time) are kept for at most 4 exporting
+  processes per sender address, so one address cannot push out the
+  others'.
+- Saved v9 templates with field types of 32768 and above (Cisco NSEL)
+  are loaded again.
+- With `legacy_encoding`, UTF-8 text cut inside its last character (a
+  sender's size limit) stays UTF-8 instead of becoming mojibake.
+- An allowlist entry `fe80::%eth0/64` keeps its prefix instead of
+  becoming the single host `fe80::`.
+- RFC 3164: an IPv6 host name ending in `::` is read as the host, not
+  as the tag.
+- `include_no_pri` and `keep_raw` must be `True` or `False`; a string
+  such as `"false"` is refused instead of meaning true.
+- `typing.get_type_hints(Subscription)` works (`OnBatch` exists at run
+  time).
+- Docs: `ListenerSpec.bind` says that `"::"` binds IPv6 only; SECURITY.md
+  describes `SO_REUSEADDR` on TCP correctly; README links work on PyPI
+  and no longer promise device parsers as present; CHANGELOG names only
+  public API.
+
+### Fixed (tools)
+
+- `--dump` anonymises much more: keys are matched by the stems they
+  contain (CEF `suser`/`dvchost`/`fname`, Fortinet `devname`/`unauthuser`,
+  Sophos `device_serial_id`/`ep_uuid`/`override_authorizer`/`user_gp`),
+  quoted values with escaped quotes, JSON pairs, the Sophos UTM header
+  host, IPv6 after a colon, zero-padded IPv4, IPv4 after a letter or
+  `_`, dotted and bare MACs. Sophos' `SFW` product marker stays.
+- `asnf-verify-syslog` recognises the Sophos Firewall standard format
+  (v19 and later, `device_name=` first) as Sophos.
+- The JSON report replaces addresses like a capture.
+- An unwritable `--dump` or `--report` path stops the command before it
+  listens, not after.
+
 ## [0.1.0] - 2026-12-10
 
 ### Added
@@ -68,8 +105,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   byte-bounded ring and work budget, PRI parsing, UDP and TCP framing
   (line feed and octet counting; a bad frame does not take the good ones
   before it along), strict RFC 5424 with repeated SD parameters kept,
-  well-formed RFC 3164, and `decode_syslog`, which never raises for bad
-  input.
+  well-formed RFC 3164, and a decoder that never raises for bad input.
 - Hub with one listener per transport and port, shared by every
   subscription in the event loop: `get_hub`, `ListenerSpec`,
   `Subscription`, `SubscriptionHandle` (`update`, `stats`, `close`),
@@ -88,7 +124,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   per exporting process (at most 256 tracked per port), and delivery as
   `FlowBatch` of `FlowRecord` through the same hub, admission, budget
   (one unit per flow) and loss accounting as syslog. `NetFlowFilter`
-  chooses versions (5 for now); options of the other payload are refused.
+  chooses versions (5 by default; 9 and 10 below); options of the other
+  payload are refused.
 - What an exporter's sequence numbers count, flows or export datagrams,
   is learned per exporting process instead of assumed, and no gap is
   reported until it is known; losses from exporters that number
@@ -97,8 +134,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `Subscription(legacy_encoding=...)`: messages that are not valid
   UTF-8 are decoded in that ASCII-compatible codec, e.g. `cp1252` for
   older devices (idea from homeassistant-syslog-receiver). Messages that
-  are not valid UTF-8 are now counted as `not_utf8` and reported as
-  `Problem.NOT_UTF8` by `decode_syslog`, with or without a legacy codec.
+  are not valid UTF-8 are counted as `not_utf8`, with or without a
+  legacy codec.
 - UDP listeners read up to 64 further datagrams per wake-up instead of
   one per event-loop turn, which doubles what a listener takes without
   loss.
@@ -179,8 +216,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   limited to the exporters the subscription accepts. Templates not sent
   for a day or learned anew since the start are not loaded; a loaded one
   is replaced by the exporter's next copy without counting as redefined.
-- netflume 0.6.0 (MIT) embedded under `aio_syslog_netflow._vendor`
-  for NetFlow v9 and IPFIX, made only by
+- netflume 0.6.0 (MIT) embedded, in a private module, for NetFlow v9
+  and IPFIX, made only by
   `scripts/vendor_netflume.py` (tag and PyPI sdist checked against each
   other, collector left out, patches applied, upstream tests run with
   ours). CI remakes the copy and fails on a difference; a weekly
@@ -191,9 +228,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   takes a table of element names (the library passes IANA's).
   The weekly watch reports only advisories that affect the embedded
   version.
-- Public types so far: `SyslogMessage`, `FlowRecord`, `FlowBatch`,
-  `NetFlowFilter`, `Format`, `Transport`, the error
-  classes including `ParseError`. The parsers live in private modules.
+- Public API: `get_hub`, `Hub`, `ListenerSpec`, `Subscription`,
+  `SubscriptionHandle`, `Batch`, `SyslogMessage`, `FlowBatch`,
+  `FlowRecord`, `NetFlowFilter`, `TlsSettings`, `TlsVersion`, `Format`,
+  `Payload`, `Transport` and the error classes (`AioSyslogNetflowError`,
+  `ConfigError`, `ParseError`, `BindError` and its kinds). Everything
+  else, the parsers included, is private and may change.
 - Test rigour: 100 % line and branch coverage required for every module
   that reads untrusted input, property tests with Hypothesis (200
   examples per push, 20,000 in a nightly run), a corpus of RFC examples

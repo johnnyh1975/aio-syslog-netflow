@@ -251,3 +251,11 @@ def test_a_wall_time_the_clocks_skip_is_read_as_summer_time() -> None:
     # library reads it as 03:30 summer time when left to decide.
     skipped = datetime(2026, 3, 29, 2, 30, tzinfo=LOCAL_TIME)
     assert skipped.utcoffset() == timedelta(hours=2)
+
+
+@pytest.mark.parametrize("name", ["include_no_pri", "keep_raw"])
+@pytest.mark.parametrize("value", ["false", 0, 1, None])
+def test_switches_must_be_bools(name: str, value: object) -> None:
+    with pytest.raises(asnf.ConfigError) as caught:
+        asnf.Subscription("test", ["192.0.2.1"], _noop, **{name: value}).validate()  # type: ignore[arg-type]
+    assert (caught.value.field, caught.value.message) == (name, f"{value!r} is not True or False")

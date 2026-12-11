@@ -22,12 +22,16 @@ from .errors import ConfigError, ListenerConflictError
 _HUBS: WeakKeyDictionary[asyncio.AbstractEventLoop, Hub] = WeakKeyDictionary()
 
 
+#: Only get_hub() makes hubs; the type is public for annotations.
+_TOKEN = object()
+
+
 def get_hub() -> Hub:
     """The hub of the running event loop. Call it from inside the loop."""
     loop = asyncio.get_running_loop()
     hub = _HUBS.get(loop)
     if hub is None:
-        hub = _HUBS[loop] = Hub()
+        hub = _HUBS[loop] = Hub(_token=_TOKEN)
     return hub
 
 
@@ -49,7 +53,9 @@ class Hub:
     bound until the process exits: close every handle before that.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, _token: object = None) -> None:
+        if _token is not _TOKEN:
+            raise TypeError("use get_hub(): a second hub would find its ports taken")
         self._listeners: dict[tuple[Transport, int], Listener] = {}
         # A lock remembers its loop once someone waited on it, so it is
         # kept only while in use.

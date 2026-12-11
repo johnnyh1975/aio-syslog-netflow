@@ -1,7 +1,7 @@
 # aio-syslog-netflow
 
 [![CI](https://github.com/johnnyh1975/aio-syslog-netflow/actions/workflows/ci.yml/badge.svg)](https://github.com/johnnyh1975/aio-syslog-netflow/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/LICENSE)
 
 An async Python library that receives **Syslog** (RFC 5424 and RFC 3164,
 over UDP, TCP and TLS) and **NetFlow** (v5, v9 and IPFIX), made to be shared
@@ -23,11 +23,10 @@ integrations.
   per message.
 - **No runtime dependencies**, so it cannot clash with anything else in a
   shared environment such as Home Assistant.
-- **Device parsers.** Sophos Firewall (SFOS) key=value logs first.
+- **Device parsers (planned).** Sophos Firewall (SFOS) key=value logs
+  first; today messages arrive as RFC 5424, RFC 3164 or plain text.
 
 ## Install
-
-Not on PyPI yet. Once released:
 
 ```bash
 pip install aio-syslog-netflow
@@ -89,7 +88,7 @@ from `/proc/net/udp`. Losses that concern no current subscription
 
 Every limit (ring, connections, batch size, tracked exporters) is
 listed with what happens when it is reached in
-[docs/limits.md](docs/limits.md).
+[docs/limits.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/limits.md).
 
 `handle.stats()` returns two groups: `listener` (counters of the shared
 port) and `subscription` (`delivered`, `filtered`, `pending`, `batches`,
@@ -231,7 +230,7 @@ IANA's 351, and `e<enterprise>.<id>` for enterprise elements.
 ## Test it on your machine and with your device
 
 The commands live in a separate distribution,
-[aio-syslog-netflow-tools](tools/README.md), so that the library itself puts
+[aio-syslog-netflow-tools](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/tools/README.md), so that the library itself puts
 nothing on the PATH of the Home Assistant installations it is used in:
 
 ```bash
@@ -261,7 +260,7 @@ documentation come from the documentation ranges (192.0.2.0/24,
 message. Every pull request that touches `src/` is measured against its
 base on the same runner (`scripts/bench.py ab`) and fails if a workload
 got more than 20 % slower. `python scripts/bench_listener.py` measures
-the whole UDP path; see [docs/performance.md](docs/performance.md).
+the whole UDP path; see [docs/performance.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/performance.md).
 
 ### The embedded netflume
 
@@ -274,10 +273,10 @@ the release tag, checks it against the sdist on PyPI, applies the patches
 in `scripts/netflume-patches/` and rewrites netflume's tests, which run
 with ours. CI remakes the copy and fails on any difference, and a weekly
 workflow opens an issue for a new release or a security advisory. See
-[UPSTREAM.md](src/aio_syslog_netflow/_vendor/UPSTREAM.md).
+[UPSTREAM.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/src/aio_syslog_netflow/_vendor/UPSTREAM.md).
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The embedded netflume is MIT as well; its
+MIT, see [LICENSE](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/LICENSE). The embedded netflume is MIT as well; its
 licence is in `src/aio_syslog_netflow/_vendor/netflume/LICENSE` and in
 the wheel.

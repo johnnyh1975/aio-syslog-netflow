@@ -240,11 +240,18 @@ MAX_SENDERS_SEEN = 64
 
 
 def _seen(member: _Member, source: str, at: float) -> None:
-    """Note that ``source`` sent to ``member`` at ``at`` (wall clock)."""
+    """Note that ``source`` sent to ``member`` at ``at`` (listener clock).
+
+    The first MAX_SENDERS_SEEN senders are kept, not the latest: a sender
+    that went quiet must stay to be counted as quiet. Messages of senders
+    beyond them are counted in ``senders_not_tracked``.
+    """
+    member.heard_at = at
     seen = member.last_seen
-    if seen.pop(source, None) is None and len(seen) >= MAX_SENDERS_SEEN:
-        del seen[next(iter(seen))]
-    seen[source] = at
+    if source in seen or len(seen) < MAX_SENDERS_SEEN:
+        seen[source] = at
+    else:
+        member.senders_not_tracked += 1
 
 
 @dataclass(slots=True)
@@ -287,9 +294,12 @@ class _Member:
     active: bool = True
     # When it joined, by the listener's clock, for silence before any message.
     joined_at: float = 0.0
-    # Senders' last message or export, wall clock, oldest first; at most
-    # MAX_SENDERS_SEEN, the one heard from longest ago leaves first.
+    # Senders' last message or export, by the listener's clock; the first
+    # MAX_SENDERS_SEEN senders, the messages of others only counted.
     last_seen: dict[str, float] = field(default_factory=dict)
+    senders_not_tracked: int = 0
+    # Any sender's last message, tracked or not (listener clock).
+    heard_at: float | None = None
     # Counters at each maintenance turn of about the last HEALTH_WINDOW.
     samples: deque[Sample] = field(default_factory=lambda: deque(maxlen=_SAMPLES))
 
@@ -482,6 +492,10 @@ class Listener:
         member.allowlist = allowlist
         member.zone = subscription.timezone or LOCAL_TIME
         member.versions = subscription.versions
+        # Senders the new list refuses can no longer be heard from: they
+        # must not count as quiet.
+        for source in [s for s in member.last_seen if allowlist.accepts(s) is None]:
+            del member.last_seen[source]
         self._rebuild_allowlist()
 
     def remove(self, member: _Member) -> None:
@@ -715,8 +729,9 @@ class Listener:
             cost += EXTRA_FIELD_BYTES * sum(len(flow._extra) for flow in flows)
         if export.version != 5 and flows:  # noqa: PLR2004 -- the version
             cost = max(cost, 4 * len(item.data))
+        now = self._clock()
         for member in self._targets(item):
-            _seen(member, exporter, item.received_at)
+            _seen(member, exporter, now)
             if export.version not in member.versions:
                 member.filtered += len(flows)
                 continue
@@ -742,6 +757,7 @@ class Listener:
         decoded: dict[tuple[object, ...], SyslogMessage] = {}
         parsed: dict[tuple[object, ...], _Decoded] = {}
         counted = False
+        now = self._clock()
         for member in targets:
             subscription = member.subscription
             key = (
@@ -773,7 +789,7 @@ class Listener:
                 entry = _parse(message, subscription.parser, member.zone)
                 parsed[parser_key] = entry
             message, failed, duplicates = entry
-            _seen(member, message.source, item.received_at)
+            _seen(member, message.source, now)
             member.parse_errors += failed
             member.duplicate_keys += duplicates
             if subscription.wants(message.severity):
@@ -1168,11 +1184,15 @@ class Listener:
         after = member.subscription.silent_after
         if after is None:
             return False, 0
-        if not member.last_seen:
+        if member.heard_at is None:
             return now - member.joined_at >= after, 0
-        wall = self._wall()
-        quiet = sum(1 for at in member.last_seen.values() if wall - at >= after)
-        return quiet == len(member.last_seen), quiet
+        quiet = sum(1 for at in member.last_seen.values() if now - at >= after)
+        return now - member.heard_at >= after, quiet
+
+    def last_seen(self, member: _Member) -> dict[str, float]:
+        """Each tracked sender's last message or export, wall clock."""
+        offset = self._wall() - self._clock()
+        return {source: at + offset for source, at in member.last_seen.items()}
 
     def member_stats(self, member: _Member) -> dict[str, Any]:
         stats: dict[str, Any] = {
@@ -1185,7 +1205,8 @@ class Listener:
             "callback_ms_max": round(member.callback_seconds_max * 1000, 3),
             "callback_ms_total": round(member.callback_seconds_total * 1000, 3),
         }
-        stats["last_seen"] = dict(member.last_seen)
+        stats["senders_tracked"] = len(member.last_seen)
+        stats["senders_not_tracked"] = member.senders_not_tracked
         if member.subscription.parser is not None:
             stats["parse_errors"] = member.parse_errors
             stats["duplicate_keys"] = member.duplicate_keys

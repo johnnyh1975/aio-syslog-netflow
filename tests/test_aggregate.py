@@ -11,7 +11,6 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import aio_syslog_netflow as asnf
-from aio_syslog_netflow import _aggregate as aggregate
 from aio_syslog_netflow._aggregate import FOLD_SHARE, MAX_ENTRIES, MIN_ENTRIES
 
 
@@ -159,10 +158,18 @@ def test_a_full_table_folds_its_smallest_tenth_into_other() -> None:
             st.sampled_from([None, 1, 3]),
         ),
         max_size=300,
-    )
+    ),
+    st.booleans(),
 )
-def test_sums_are_kept_whatever_is_folded(items: list[tuple[int, int, Any, Any, Any]]) -> None:
-    agg = asnf.FlowAggregator(max_pairs=MIN_ENTRIES, max_hosts=MIN_ENTRIES)
+def test_sums_are_kept_whatever_is_folded(
+    items: list[tuple[int, int, Any, Any, Any]], by_port: bool
+) -> None:
+    agg = asnf.FlowAggregator(
+        max_pairs=MIN_ENTRIES,
+        max_hosts=MIN_ENTRIES,
+        by_port=by_port,
+        local_networks=["192.0.2.0/28", "198.51.100.8/29"],
+    )
     flows = [
         flow(
             f"192.0.2.{s}" if s else None,
@@ -170,6 +177,7 @@ def test_sums_are_kept_whatever_is_folded(items: list[tuple[int, int, Any, Any, 
             nbytes=b,
             packets=p,
             sampling_rate=r,
+            dst_port=d % 3,
         )
         for s, d, b, p, r in items
     ]
@@ -191,6 +199,11 @@ def test_sums_are_kept_whatever_is_folded(items: list[tuple[int, int, Any, Any, 
     assert [p.bytes for p in summary.pairs] == sorted(
         (p.bytes for p in summary.pairs), reverse=True
     )
+    assert summary.directions is not None
+    for field in ("bytes", "packets", "flows"):
+        d = summary.directions
+        ways = sum(getattr(w, field) for w in (d.outbound, d.inbound, d.internal, d.external))
+        assert ways == getattr(summary.total, field) - getattr(summary.unaddressed, field)
 
 
 def test_the_largest_talker_stays_exact_under_churn() -> None:
@@ -271,17 +284,56 @@ def test_without_local_networks_there_are_no_directions() -> None:
     assert {h.local for h in summary.hosts} == {None}
 
 
-def test_the_local_cache_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(aggregate, "LOCAL_CACHE", 2)
-    agg = asnf.FlowAggregator(local_networks=["192.0.2.0/24"])
-    agg.add([flow("192.0.2.1", "198.51.100.1"), flow("192.0.2.3", "198.51.100.3")])
-    assert len(agg._is_local) <= 2
-    assert agg.rotate().directions.outbound.flows == 2  # type: ignore[union-attr]
+def test_local_networks_may_be_wide_and_match_mapped_and_scoped_addresses() -> None:
+    # Unique local and link-local IPv6 are wider than a sender list allows.
+    agg = asnf.FlowAggregator(local_networks=["fc00::/7", "fe80::/10", "192.0.2.0/24"])
+    agg.add(
+        [
+            flow("fd00::1", "2001:db8::1"),
+            flow("fe80::1%eth0", "::ffff:192.0.2.7"),
+            flow("192.0.2.9", "::ffff:198.51.100.1"),
+            flow("not an address", "198.51.100.2"),
+        ]
+    )
+    summary = agg.rotate()
+    local = {h.address: h.local for h in summary.hosts}
+    assert local == {
+        "fd00::1": True,
+        "2001:db8::1": False,
+        "fe80::1%eth0": True,
+        "::ffff:192.0.2.7": True,
+        "192.0.2.9": True,
+        "::ffff:198.51.100.1": False,
+        "not an address": False,
+        "198.51.100.2": False,
+    }
+    assert summary.directions is not None
+    assert (summary.directions.outbound.flows, summary.directions.internal.flows) == (2, 1)
+
+
+def test_a_failing_record_keeps_the_sums() -> None:
+    def records() -> Any:
+        yield flow()
+        raise RuntimeError("broken source")
+
+    agg = asnf.FlowAggregator()
+    with pytest.raises(RuntimeError):
+        agg.add(records())
+    summary = agg.rotate()
+    assert summary.total.flows == sum(p.flows for p in summary.pairs) == 1
+
+
+def test_a_window_never_ends_before_it_starts() -> None:
+    clock = Clock()
+    agg = asnf.FlowAggregator(clock=clock)
+    clock.now -= 5  # the wall clock stepped back
+    summary = agg.rotate()
+    assert summary.end == summary.start == 1000.0
 
 
 def test_local_networks_are_checked() -> None:
     with pytest.raises(asnf.ConfigError) as raised:
-        asnf.FlowAggregator(local_networks=["0.0.0.0/0"])
+        asnf.FlowAggregator(local_networks=["192.0.2.0/33"])
     assert raised.value.field == "local_networks"
     with pytest.raises(asnf.ConfigError):
         asnf.FlowAggregator(local_networks="192.0.2.0/24")

@@ -33,8 +33,8 @@ an issue.
 | `_listener.IDLE_TIMEOUT` | 1 hour | a TCP connection that sends nothing | closed, `connections_idle_closed` |
 | `_listener.FIRST_MESSAGE_TIMEOUT` | 60 s | a TCP or TLS connection that has not sent a complete message since it opened | closed at the next maintenance (within 90 s), `connections_idle_closed`. With every slot taken, the connection silent longest gives its slot to a new one once it has been silent this long, `connections_evicted` |
 | `_listener.ADMISSION_CACHE` | 4,096 | senders whose admission and routing are remembered per listener | emptied and built again; a change of subscriptions empties it too |
-| `_listener.MAX_SENDERS_SEEN` | 64 | senders whose last message each subscription remembers (`last_seen`, `sender_silent`) | the one heard from longest ago is forgotten; it no longer counts for `sender_silent` |
-| `FlowAggregator(max_pairs=, max_hosts=)` | 4,096 / 1,024 (16 to 1,000,000) | pairs and addresses one aggregator sums per window | the smallest tenth by bytes is folded into `other_pairs` / `other_hosts` |
+| `_listener.MAX_SENDERS_SEEN` | 64 | senders whose last message each subscription remembers (`last_seen()`, `sender_silent`) | the first 64 stay; messages of further senders are only counted (`senders_not_tracked`) and those senders do not count for `sender_silent` |
+| `FlowAggregator(max_pairs=, max_hosts=)` | 4,096 / 1,024 (16 to 100,000) | pairs and addresses one aggregator sums per window | the smallest tenth by bytes is folded into `other_pairs` / `other_hosts` |
 | `_budget.WorkBudget` | 2,000 units or 5 ms | work in one event-loop turn (one unit per message or flow, per v9/IPFIX template, options record and data set, at least one per datagram). One datagram is never split across turns: its worst case is bounded by `MAX_RECORDS` | the rest waits for the next turn, `portions_budget_exhausted` |
 | `_listener.LOG_INTERVAL` | 60 s | log lines per kind of problem | further ones are not logged; the counters still count |
 

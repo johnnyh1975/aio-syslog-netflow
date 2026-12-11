@@ -15,10 +15,11 @@ it was folded starts again from zero; its earlier traffic stays in
 
 from __future__ import annotations
 
+import socket
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import cast
+from typing import Any
 
 from ._allowlist import Allowlist
 from ._batch import FlowBatch
@@ -28,17 +29,18 @@ from .errors import ConfigError
 
 #: Bounds of ``max_pairs`` and ``max_hosts``.
 MIN_ENTRIES = 16
-MAX_ENTRIES = 1_000_000
+MAX_ENTRIES = 100_000
 #: Share of the entries folded into ``other`` when a table is full.
 FOLD_SHARE = 0.1
-#: Addresses whose local-or-not answer is remembered; emptied when full.
-LOCAL_CACHE = 4096
+#: First 12 bytes of an IPv4-mapped IPv6 address (::ffff:a.b.c.d).
+_MAPPED = bytes(10) + b"\xff\xff"
 
 #: (source local, destination local) -> outbound, inbound, internal, external.
 _WAY = {(True, False): 0, (False, True): 1, (True, True): 2, (False, False): 3}
 
 # Per entry: [bytes, packets, flows], or for hosts
-# [bytes_out, packets_out, flows_out, bytes_in, packets_in, flows_in].
+# [bytes_out, packets_out, flows_out, bytes_in, packets_in, flows_in, local]
+# with local True, False or (without local networks) None.
 _Pair = tuple[str, str, int | None, int | None]
 
 
@@ -145,6 +147,38 @@ class FlowSummary:
         return self.hosts[: max(count, 0)]
 
 
+class _LocalNetworks:
+    """Whether an address (as text) is in the local networks: integer
+    masks instead of ``ipaddress`` objects, a tenth of the cost, since
+    every new host is looked up once."""
+
+    __slots__ = ("_v4", "_v6")
+
+    def __init__(self, allowlist: Allowlist) -> None:
+        self._v4: list[tuple[int, int]] = []
+        self._v6: list[tuple[int, int]] = []
+        for network in allowlist.networks():
+            bits = 32 if network.version == 4 else 128  # noqa: PLR2004 -- the version
+            mask = ((1 << bits) - 1) ^ ((1 << (bits - network.prefixlen)) - 1)
+            table = self._v4 if bits == 32 else self._v6  # noqa: PLR2004 -- IPv4 width
+            table.append((int(network.network_address), mask))
+
+    def __call__(self, address: str) -> bool:
+        try:
+            packed = socket.inet_pton(socket.AF_INET, address)
+        except OSError:
+            # IPv6, or text with a scope (fe80::1%eth0): without the scope.
+            try:
+                packed = socket.inet_pton(socket.AF_INET6, address.partition("%")[0])
+            except OSError:
+                return False
+            if packed[:12] == _MAPPED:
+                packed = packed[12:]
+        value = int.from_bytes(packed)
+        table = self._v4 if len(packed) == 4 else self._v6  # noqa: PLR2004 -- IPv4 width
+        return any(value & mask == network for network, mask in table)
+
+
 class FlowAggregator:
     """Sums flow records per (source, destination, protocol) and per
     address, within ``max_pairs`` and ``max_hosts`` entries.
@@ -179,16 +213,19 @@ class FlowAggregator:
         self.max_hosts = max_hosts
         self.by_port = by_port
         self._local = (
-            None if local_networks is None else Allowlist(local_networks, field="local_networks")
+            None
+            if local_networks is None
+            else _LocalNetworks(
+                Allowlist(local_networks, field="local_networks", limit_width=False)
+            )
         )
-        self._is_local: dict[str, bool] = {}
         self._clock = clock
         self._reset(clock())
 
     def _reset(self, start: float) -> None:
         self._start = start
         self._pairs: dict[_Pair, list[int]] = {}
-        self._hosts: dict[str, list[int]] = {}
+        self._hosts: dict[str, list[Any]] = {}
         self._total = [0, 0, 0]
         self._other_pairs = [0, 0, 0]
         self._other_hosts = [0, 0, 0]
@@ -205,86 +242,73 @@ class FlowAggregator:
         by_port = self.by_port
         max_pairs = self.max_pairs
         max_hosts = self.max_hosts
-        local = self._local_check if self._local is not None else None
+        local = self._local
         directions = self._directions
-        is_local = self._is_local
         added_bytes = added_packets = added_flows = 0
-        for flow in records:
-            octets = flow.bytes or 0
-            packets = flow.packets or 0
-            rate = flow.sampling_rate
-            if rate is not None and rate > 1:
-                octets *= rate
-                packets *= rate
-            added_bytes += octets
-            added_packets += packets
-            added_flows += 1
-            src = flow.src
-            dst = flow.dst
-            if src is None or dst is None:
-                unaddressed = self._unaddressed
-                unaddressed[0] += octets
-                unaddressed[1] += packets
-                unaddressed[2] += 1
-                continue
-            key = (src, dst, flow.protocol, flow.dst_port if by_port else None)
-            entry = pairs.get(key)
-            if entry is not None:
-                entry[0] += octets
-                entry[1] += packets
-                entry[2] += 1
-            else:
-                if len(pairs) >= max_pairs:
-                    _fold(pairs, self._other_pairs)
-                pairs[key] = [octets, packets, 1]
-            host = hosts.get(src)
-            if host is None:
-                if len(hosts) >= max_hosts:
-                    _fold(hosts, self._other_hosts, hosts=True)
-                host = hosts[src] = [0, 0, 0, 0, 0, 0]
-            host[0] += octets
-            host[1] += packets
-            host[2] += 1
-            host = hosts.get(dst)
-            if host is None:
-                if len(hosts) >= max_hosts:
-                    _fold(hosts, self._other_hosts, hosts=True)
-                host = hosts[dst] = [0, 0, 0, 0, 0, 0]
-            host[3] += octets
-            host[4] += packets
-            host[5] += 1
-            if local is not None:
-                src_local = is_local.get(src)
-                if src_local is None:
-                    src_local = local(src)
-                dst_local = is_local.get(dst)
-                if dst_local is None:
-                    dst_local = local(dst)
-                way = directions[_WAY[src_local, dst_local]]
-                way[0] += octets
-                way[1] += packets
-                way[2] += 1
-        total[0] += added_bytes
-        total[1] += added_packets
-        total[2] += added_flows
-
-    def _local_check(self, address: str) -> bool:
-        known = self._is_local.get(address)
-        if known is None:
-            if len(self._is_local) >= LOCAL_CACHE:
-                self._is_local.clear()
-            known = self._is_local[address] = (
-                cast(Allowlist, self._local).accepts(address) is not None
-            )
-        return known
+        try:
+            for flow in records:
+                octets = flow.bytes or 0
+                packets = flow.packets or 0
+                rate = flow.sampling_rate
+                if rate is not None and rate > 1:
+                    octets *= rate
+                    packets *= rate
+                src = flow.src
+                dst = flow.dst
+                # Counted in total only once the flow is in: a failure
+                # half way through a batch keeps the sums matching.
+                if src is None or dst is None:
+                    unaddressed = self._unaddressed
+                    unaddressed[0] += octets
+                    unaddressed[1] += packets
+                    unaddressed[2] += 1
+                else:
+                    key = (src, dst, flow.protocol, flow.dst_port if by_port else None)
+                    entry = pairs.get(key)
+                    if entry is not None:
+                        entry[0] += octets
+                        entry[1] += packets
+                        entry[2] += 1
+                    else:
+                        if len(pairs) >= max_pairs:
+                            _fold(pairs, self._other_pairs)
+                        pairs[key] = [octets, packets, 1]
+                    out = hosts.get(src)
+                    if out is None:
+                        if len(hosts) >= max_hosts:
+                            _fold(hosts, self._other_hosts, hosts=True)
+                        out = hosts[src] = [0, 0, 0, 0, 0, 0, local and local(src)]
+                    out[0] += octets
+                    out[1] += packets
+                    out[2] += 1
+                    into = hosts.get(dst)
+                    if into is None:
+                        if len(hosts) >= max_hosts:
+                            _fold(hosts, self._other_hosts, hosts=True)
+                        into = hosts[dst] = [0, 0, 0, 0, 0, 0, local and local(dst)]
+                    into[3] += octets
+                    into[4] += packets
+                    into[5] += 1
+                    if local is not None:
+                        way = directions[_WAY[out[6], into[6]]]
+                        way[0] += octets
+                        way[1] += packets
+                        way[2] += 1
+                added_bytes += octets
+                added_packets += packets
+                added_flows += 1
+        finally:
+            total[0] += added_bytes
+            total[1] += added_packets
+            total[2] += added_flows
 
     def summary(self) -> FlowSummary:
         """The window so far, without closing it."""
-        return self._summary(self._clock())
+        return self._summary(max(self._clock(), self._start))
 
     def rotate(self) -> FlowSummary:
         """Close the window: its summary, and a new empty window begins."""
-        end = self._clock()
+        end = max(self._clock(), self._start)
         summary = self._summary(end)
         self._reset(end)
         return summary
@@ -297,7 +321,6 @@ class FlowAggregator:
             ),
             key=lambda pair: (-pair.bytes, -pair.flows),
         )
-        local = self._local_check if self._local is not None else None
         hosts = sorted(
             (
                 HostTotals(
@@ -308,7 +331,7 @@ class FlowAggregator:
                     values[3],
                     values[4],
                     values[5],
-                    None if local is None else local(address),
+                    values[6],
                 )
                 for address, values in self._hosts.items()
             ),
@@ -329,7 +352,7 @@ class FlowAggregator:
         )
 
 
-def _fold[K](table: dict[K, list[int]], other: list[int], *, hosts: bool = False) -> None:
+def _fold[K](table: dict[K, list[Any]], other: list[int], *, hosts: bool = False) -> None:
     """Fold the smallest FOLD_SHARE of ``table`` (at least one entry) into
     ``other``, by bytes. A host's traffic counts in both directions, as
     it did for the host."""

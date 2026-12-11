@@ -171,6 +171,12 @@ def _flow(anonymizer: Anonymizer, flow: asnf.FlowRecord) -> dict[str, Any]:
     }
 
 
+def _protocol(number: int | None) -> str:
+    if number is None:
+        return "-"
+    return PROTOCOLS.get(number, str(number))
+
+
 def _address(anonymizer: Anonymizer, text: str) -> str:
     """A stand-in for an address; anything that is not one (an address
     element of an unusual length arrives as hex) keeps only its length."""
@@ -265,9 +271,7 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
     report.fact(
         "largest pairs (bytes, flows)",
         {
-            f"{pair.src} -> {pair.dst} {PROTOCOLS.get(pair.protocol or 0, str(pair.protocol))}": (
-                f"{pair.bytes} / {pair.flows}"
-            )
+            f"{pair.src} -> {pair.dst} {_protocol(pair.protocol)}": (f"{pair.bytes} / {pair.flows}")
             for pair in talkers.top_pairs(TOP_TALKERS)
         },
     )
@@ -278,7 +282,8 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
             for host in talkers.top_hosts(TOP_TALKERS)
         },
     )
-    report.fact("pairs", len(talkers.pairs))
+    folded = " and more, summed as other" if talkers.other_pairs.flows else ""
+    report.fact("pairs", f"{len(talkers.pairs)}{folded}")
 
     if refused:
         report.add("Exports", WARN, f"refused: {refused}")

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import pickle
+import time
 from dataclasses import replace
 from datetime import UTC
 
@@ -232,6 +233,9 @@ async def test_a_handle_reports_its_health(udp_port: int) -> None:
         health = handle.health()
         assert health.status is S.FAILING
         assert dict(health.problems) == {P.CALLBACK_FAILING: 1}
+        # The handle hands out when each sender was last heard from.
+        assert list(handle.last_seen()) == ["127.0.0.1"]
+        assert abs(handle.last_seen()["127.0.0.1"] - time.time()) < 60
     finally:
         await handle.close()
     assert P.CLOSED in handle.health().problems
@@ -280,35 +284,51 @@ async def test_a_listener_tells_silent_senders_and_silence(udp_port: int) -> Non
             # Filtered by severity, still a sign of life.
             listener.enqueue(b"<14>hello", source, asnf.Transport.UDP)
         await until(lambda: member.filtered == 2)
-        assert listener.member_stats(member)["last_seen"] == {
-            "127.0.0.1": 5000.0,
-            "127.0.0.2": 5000.0,
-        }
+        assert listener.last_seen(member) == {"127.0.0.1": 5000.0, "127.0.0.2": 5000.0}
+        stats = listener.member_stats(member)
+        assert (stats["senders_tracked"], stats["senders_not_tracked"]) == (2, 0)
+        # stats() stays free of addresses.
+        assert "127.0.0.1" not in repr(stats)
         assert listener.health(member, closed=False).status is S.OK
+        mono[0] += 30
         wall[0] += 30
         source = listener.admit("127.0.0.2")
         assert source is not None
         listener.enqueue(b"<14>again", source, asnf.Transport.UDP)
         await until(lambda: member.filtered == 3)
-        wall[0] += 30
+        # The wall clock stepping (NTP on a device without a clock) does
+        # not make anyone look quiet or alive.
+        wall[0] += 10_000
+        assert listener.health(member, closed=False).status is S.OK
+        assert listener.last_seen(member)["127.0.0.2"] == 15_030.0
+        mono[0] += 30
         health = listener.health(member, closed=False)
         assert dict(health.problems) == {P.SENDER_SILENT: 1}
-        wall[0] += 30
+        mono[0] += 30
+        assert dict(listener.health(member, closed=False).problems) == {P.SILENT: 1}
+        # A sender the subscription no longer accepts cannot count as quiet.
+        narrower = asnf.Subscription("test", ("127.0.0.2",), got, silent_after=60)
+        listener.replace(member, narrower, narrower.validate())
+        assert list(listener.last_seen(member)) == ["127.0.0.2"]
         assert dict(listener.health(member, closed=False).problems) == {P.SILENT: 1}
     finally:
         await listener.close()
 
 
-def test_a_subscription_remembers_the_senders_heard_from_last() -> None:
+def test_a_subscription_keeps_the_first_senders_it_heard_from() -> None:
     subscription = asnf.Subscription("test", ("127.0.0.1",), Collector())
     member = _Member(subscription, subscription.validate(), UTC, frozenset())
     for i in range(MAX_SENDERS_SEEN):
         _seen(member, f"s{i}", float(i))
-    _seen(member, "s0", 100.0)  # heard again: now the newest
-    _seen(member, "new", 101.0)  # s1, heard from longest ago, leaves
+    _seen(member, "s0", 100.0)  # heard again
+    _seen(member, "new", 101.0)  # beyond the limit: only counted
+    _seen(member, "new", 102.0)
     assert len(member.last_seen) == MAX_SENDERS_SEEN
-    assert "s1" not in member.last_seen
-    assert list(member.last_seen)[-2:] == ["s0", "new"]
+    assert member.last_seen["s0"] == 100.0
+    # s1 went quiet longest ago and stays, to be counted as quiet.
+    assert member.last_seen["s1"] == 1.0
+    assert "new" not in member.last_seen
+    assert member.senders_not_tracked == 2
 
 
 @pytest.mark.parametrize("value", [59, 86_401, True, "60", float("nan")])

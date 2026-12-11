@@ -123,12 +123,16 @@ by itself after the window, so wait for it to persist across a few
 updates before raising an issue.
 
 A device that simply stops sending loses nothing and refuses nothing.
-To hear about that, give the subscription `silent_after` (seconds, at
-least 60): the health turns `failing` with `silent` when nothing came
+To hear about that, give the subscription `silent_after` (seconds, 60
+to 86,400): the health turns `failing` with `silent` when nothing came
 from any sender for that long, and `degraded` with `sender_silent` when
-some senders that sent before went quiet. `stats()["subscription"]["last_seen"]`
-maps each sender (the 64 heard from last) to the wall-clock time of its
-last message or export. A Sophos Firewall sending over TLS needs this:
+some senders that sent before went quiet. Silence is measured with a
+monotonic clock, so a wall clock set by NTP after boot does not fake it.
+`handle.last_seen()` maps each sender to the wall-clock time of its last
+message or export. It holds addresses, unlike `stats()`, so keep it out
+of diagnostics users share. The first 64 senders are tracked; messages
+of others are counted in `stats()["subscription"]["senders_not_tracked"]`.
+`update()` forgets senders the new `sources` no longer accept. A Sophos Firewall sending over TLS needs this:
 it does not reconnect by itself after the receiver restarted
 ([docs/sophos-tls.md](docs/sophos-tls.md)).
 
@@ -276,7 +280,10 @@ IANA's 351, and `e<enterprise>.<id>` for enterprise elements.
 `FlowAggregator` sums flows per pair (source, destination, protocol) and
 per address, for "how much flows" and "who talks to whom" views. It has
 no socket of its own: feed it in the callback, which stays cheap (about
-0.4 to 0.7 µs per flow), and close a window on your own schedule.
+0.4 to 0.8 µs per flow while the talkers repeat; 4 to 10 µs per flow
+when nearly every flow brings new addresses, as in a scan), and close a
+window on your own schedule. `summary()` and `rotate()` build objects for
+every entry, a few µs each: keep `max_pairs` modest (at most 100,000).
 
 ```python
 aggregator = asnf.FlowAggregator(max_pairs=4096, max_hosts=1024)
@@ -294,12 +301,15 @@ for host in summary.top_hosts(10):
 
 Memory is bounded by `max_pairs` and `max_hosts`. A full table folds its
 smallest tenth (by bytes) into `other_pairs` or `other_hosts`, so the
-large talkers stay exact and the sums still add up: `total` is the sum
+large talkers stay exact unless they had been folded away earlier in the
+window (a pair that comes back starts again from zero), and the sums
+still add up: `total` is the sum
 of `pairs`, `other_pairs` and `unaddressed` (flows without addresses).
 `by_port=True` adds the destination port to a pair. Sampled flows count
 with bytes and packets multiplied by their sampling rate.
 
-With `local_networks=["192.0.2.0/24", ...]` (your own networks), each
+With `local_networks=["192.0.2.0/24", "fc00::/7", ...]` (your own
+networks, any width), each
 host says whether it is `local`, and `summary.directions` splits the
 traffic into `outbound`, `inbound`, `internal` and `external`.
 

@@ -34,6 +34,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 from zoneinfo import ZoneInfo
@@ -54,6 +55,7 @@ WORKLOADS = (
     "tcp_framing",
     "sfos_tokenize",
     "flow_aggregate",
+    "flow_aggregate_churn",
 )
 
 _RECEIVED = 1_796_889_601.5
@@ -166,6 +168,25 @@ def _workloads() -> dict[str, tuple[int, Callable[[], object]]]:
         aggregator.add(flows)
         return aggregator
 
+    # Every flow a new pair and two new hosts, as in a scan: the tables
+    # fold all the time and each new address is checked against the
+    # local networks once.
+    churn = [
+        replace(
+            flow,
+            src=f"10.{i >> 16 & 255}.{i >> 8 & 255}.{i & 255}",
+            dst=f"172.16.{i >> 8 & 255}.{i & 255}",
+        )
+        for i, flow in enumerate(flows)
+    ]
+
+    def flow_aggregate_churn() -> object:
+        from aio_syslog_netflow import FlowAggregator
+
+        aggregator = FlowAggregator(local_networks=["10.0.0.0/8"])
+        aggregator.add(churn)
+        return aggregator
+
     return {
         "netflow_v5": (30, netflow_v5),
         "syslog_rfc5424": (1, syslog(_RFC5424)),
@@ -173,6 +194,7 @@ def _workloads() -> dict[str, tuple[int, Callable[[], object]]]:
         "tcp_framing": (100, tcp_framing),
         "sfos_tokenize": (1, sfos_tokenize),
         "flow_aggregate": (len(flows), flow_aggregate),
+        "flow_aggregate_churn": (len(churn), flow_aggregate_churn),
     }
 
 

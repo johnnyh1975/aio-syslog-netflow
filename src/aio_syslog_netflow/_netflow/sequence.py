@@ -226,7 +226,18 @@ class SequenceTracker:
             del self._states[same_address[0]]
             self.evicted += 1
         elif len(self._states) >= self._limit:
-            self._states.popitem(last=False)
+            # An exporter whose numbering was learned has sent a run of
+            # exports that follow each other: it goes last. Addresses
+            # that only ever sent a few exports, or forged ones, go first.
+            unproven = None
+            if self._fixed is None:
+                unproven = next(
+                    (k for k, known in self._states.items() if known.numbering is None), None
+                )
+            if unproven is None:
+                self._states.popitem(last=False)
+            else:
+                del self._states[unproven]
             self.evicted += 1
         self._states[key] = state
 

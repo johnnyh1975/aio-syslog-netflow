@@ -49,6 +49,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- When the exporter table is full, an exporter whose sequence numbering
+  was learned is forgotten last: senders of a few (or forged) exports
+  make room among themselves first.
 - No batch holds more than 1,000 messages or flows: more waiting go out
   as several batches in a row, losses and gaps with the first. A
   callback that closes its own subscription ends the series; the rest

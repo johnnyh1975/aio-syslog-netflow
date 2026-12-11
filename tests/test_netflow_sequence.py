@@ -158,6 +158,28 @@ def test_the_exporter_heard_from_least_recently_is_forgotten() -> None:
     assert tracker.evicted == 2
 
 
+def test_an_exporter_with_a_learned_numbering_is_forgotten_last() -> None:
+    tracker = SequenceTracker(limit=2)
+    # A follows its own numbering long enough to have it learned.
+    for n in range(LEARN_AFTER_SAME_COUNT + 1):
+        tracker.observe(A, 0, n * 10, 10)
+    assert tracker.numbering(A, 0) is Numbering.FLOWS
+    tracker.observe(B, 0, 0, 10)  # one export: unproven
+    # A newcomer evicts B, although A was heard from longer ago.
+    tracker.observe("192.0.2.3", 0, 0, 10)
+    assert tracker.evicted == 1
+    assert tracker.numbering(A, 0) is Numbering.FLOWS
+    assert tracker.observe(A, 0, (LEARN_AFTER_SAME_COUNT + 1) * 10, 10) == G(
+        numbering=Numbering.FLOWS
+    )
+    # With only learned exporters left, the least recent one goes.
+    for n in range(LEARN_AFTER_SAME_COUNT + 1):
+        tracker.observe("192.0.2.3", 0, n * 10 + 10, 10)
+    tracker.observe("192.0.2.4", 0, 0, 10)
+    assert tracker.numbering(A, 0) is None
+    assert tracker.numbering("192.0.2.3", 0) is Numbering.FLOWS
+
+
 def test_one_address_cannot_push_other_exporters_out() -> None:
     tracker = flows()
     tracker.observe(B, 0, 0, 1)

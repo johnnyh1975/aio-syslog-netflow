@@ -337,3 +337,71 @@ def test_silent_after_is_checked(value: object) -> None:
     with pytest.raises(asnf.ConfigError) as raised:
         subscription.validate()
     assert raised.value.field == "silent_after"
+
+
+# --- differences, not totals (mutation test of the silence round) -------------
+
+_COUNTERS = (
+    "losses",
+    "delivered",
+    "filtered",
+    "batches",
+    "callback_errors",
+    "paused_reading",
+    "connections_rejected",
+    "tls_handshake_failures",
+    "tls_reload_failures",
+    "missing",
+    "missing_template",
+)
+
+
+def test_counters_that_did_not_move_are_no_problem() -> None:
+    then = replace(ZERO, **dict.fromkeys(_COUNTERS, 5))
+    now = replace(then, at=TEMPLATE_GRACE + 10)
+    health = assess(now, then, closed=False, started_at=0.0, window=10.0)
+    assert health.status is S.OK
+
+
+def test_problems_count_what_happened_in_the_window() -> None:
+    then = replace(ZERO, **dict.fromkeys(_COUNTERS, 5))
+    now = replace(
+        then,
+        at=TEMPLATE_GRACE + 10,
+        losses=6,
+        delivered=6,
+        batches=8,
+        callback_errors=6,
+        paused_reading=6,
+        connections_rejected=6,
+        tls_handshake_failures=6,
+        tls_reload_failures=6,
+        missing=6,
+        missing_template=6,
+    )
+    health = assess(now, then, closed=False, started_at=0.0, window=10.0)
+    assert dict(health.problems) == {
+        P.LOSSES: 1,
+        P.CALLBACK_ERRORS: 1,
+        P.BACKPRESSURE: 1,
+        P.CONNECTIONS_REJECTED: 1,
+        P.TLS_HANDSHAKE_FAILURES: 1,
+        P.TLS_RELOAD_FAILED: 1,
+        P.FLOWS_MISSING: 1,
+        P.MISSING_TEMPLATES: 1,
+    }
+    assert health.status is S.DEGRADED
+
+
+def test_nothing_received_in_the_window_is_all_lost() -> None:
+    then = replace(ZERO, **dict.fromkeys(_COUNTERS, 5))
+    now = replace(then, losses=7)
+    health = assess(now, then, closed=False, started_at=0.0, window=10.0)
+    assert dict(health.problems) == {P.ALL_LOST: 2}
+
+
+def test_every_batch_of_the_window_raising_is_failing() -> None:
+    then = replace(ZERO, **dict.fromkeys(_COUNTERS, 5))
+    now = replace(then, delivered=6, batches=6, callback_errors=6)
+    health = assess(now, then, closed=False, started_at=0.0, window=10.0)
+    assert dict(health.problems) == {P.CALLBACK_FAILING: 1}

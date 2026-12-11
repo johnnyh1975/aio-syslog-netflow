@@ -174,8 +174,8 @@ def _workloads() -> dict[str, tuple[int, Callable[[], object]]]:
     churn = [
         replace(
             flow,
-            src=f"10.{i >> 16 & 255}.{i >> 8 & 255}.{i & 255}",
-            dst=f"172.16.{i >> 8 & 255}.{i & 255}",
+            src=f"2001:db8:1::{i:x}",
+            dst=f"2001:db8:2::{i:x}",
         )
         for i, flow in enumerate(flows)
     ]
@@ -183,7 +183,7 @@ def _workloads() -> dict[str, tuple[int, Callable[[], object]]]:
     def flow_aggregate_churn() -> object:
         from aio_syslog_netflow import FlowAggregator
 
-        aggregator = FlowAggregator(local_networks=["10.0.0.0/8"])
+        aggregator = FlowAggregator(local_networks=["2001:db8:1::/48"])
         aggregator.add(churn)
         return aggregator
 

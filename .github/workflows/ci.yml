@@ -173,7 +173,9 @@ jobs:
           python-version: "3.13"
 
       - name: Install build tooling
-        run: pip install -r build-requirements.txt "twine==7.0.0"
+        run: |
+          pip install --require-hashes -r build-requirements.txt
+          pip install "twine==7.0.0"
 
       # As release.yml builds: files dated at the commit, pinned build
       # tools, sdists normalised. Built twice, the bytes must agree, so a
@@ -181,6 +183,7 @@ jobs:
       - name: Build sdist + wheel (library and tools), twice, and compare
         env:
           PIP_CONSTRAINT: ${{ github.workspace }}/build-requirements.txt
+          PIP_REQUIRE_HASHES: "1"
         run: |
           export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           git ls-files -z | xargs -0 touch -h -d "@$SOURCE_DATE_EPOCH"

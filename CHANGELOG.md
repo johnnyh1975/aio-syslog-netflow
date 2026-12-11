@@ -66,6 +66,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed (release and packaging)
 
+- Release and CI build tools are pinned by hash: `build-requirements.txt`
+  lists build, setuptools and their dependencies with hashes, and the
+  build checks the setuptools of its isolated environment against them.
 - Release builds are reproducible: files dated at the commit
   (`SOURCE_DATE_EPOCH`), build tools pinned in `build-requirements.txt`,
   sdists normalised by `scripts/normalize_sdist.py`. CI builds twice and

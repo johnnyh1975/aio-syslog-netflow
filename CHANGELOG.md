@@ -57,6 +57,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed (tools)
 
+- `asnf-verify-syslog` broke its own callback rule under load (24 ms
+  for a burst of Sophos lines over TLS): its callback now only counts
+  and buffers, the analysis runs in slices between batches. Its report
+  also says when mutual TLS (a client CA) was on.
 - `asnf-validate` on macOS says how to add the second loopback address
   its shared-port check needs, and its kernel-drop check is skipped there
   instead of claiming `/proc/net/udp`.

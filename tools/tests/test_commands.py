@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 from aio_syslog_netflow_tools import validate, verify_netflow, verify_syslog
-from aio_syslog_netflow_tools._cli import explain_bind_error, free_port
+from aio_syslog_netflow_tools._cli import explain_bind_error, free_port, until
 from aio_syslog_netflow_tools._report import FAILED, OK, SKIPPED, WARN, Report
 
 import aio_syslog_netflow as asnf
@@ -701,3 +701,55 @@ def test_verify_counts_unread_sophos_lines_per_message() -> None:
     verify_syslog.assess(report, capture, stats, seconds=10)
     result = next(r for r in report.results if r.name == "Sophos parser")
     assert (result.status, result.detail[:40]) == (WARN, "1 of 1 Sophos lines could not be read in")
+
+
+def test_the_capture_callback_only_counts_and_buffers(monkeypatch: pytest.MonkeyPatch) -> None:
+    capture = verify_syslog.Capture(samples=0)
+    line = _line('device_name="fw" log_type="Event" log_component="API"')
+    capture(asnf.Batch((line,) * 120, {}))
+    assert (capture.count, capture.sophos.lines) == (120, 0)
+    assert capture.digest(verify_syslog.DIGEST_SLICE) == verify_syslog.DIGEST_SLICE
+    assert capture.sophos.lines == verify_syslog.DIGEST_SLICE
+    capture.finish()
+    assert capture.sophos.lines == 120
+    monkeypatch.setattr(verify_syslog, "MAX_PENDING", 10)
+    capture(asnf.Batch((line,) * 15, {}))
+    assert (capture.count, capture.not_analysed) == (135, 5)
+    report = _report()
+    stats = {
+        "listener": {"rejected_acl": 0, "kernel_drops": None},
+        "subscription": {"callback_ms_max": 0.1},
+    }
+    verify_syslog.assess(report, capture, stats, seconds=10)
+    assert capture.sophos.lines == 130
+    assert dict(report.facts)["messages counted but not analysed (too many at once)"] == 5
+
+
+async def test_the_capture_digests_while_listening() -> None:
+    capture = verify_syslog.Capture(samples=0)
+    capture(asnf.Batch((_line("x"),) * 120, {}))
+    running = True
+    task = asyncio.create_task(capture.digest_while(lambda: running))
+    await until(lambda: not capture._pending, 2)
+    running = False
+    await task
+    assert sum(capture.formats.values()) == 120
+
+
+@needs_openssl
+async def test_verify_syslog_names_mutual_tls_in_its_report(
+    certificate: tuple[Path, Path],
+) -> None:
+    cert, key = certificate
+    report = _report()
+    spec = asnf.ListenerSpec(
+        asnf.Transport.TLS,
+        free_port(socket.SOCK_STREAM),
+        bind="127.0.0.1",
+        tls=asnf.TlsSettings(cert, key, client_ca=cert),
+    )
+    await verify_syslog.receive(
+        report, spec, ["127.0.0.1"], duration=0.1, zone=None, samples=0, dump=None
+    )
+    assert "mutual TLS (client CA)" in report.results[0].detail
+    assert "no connection reached this port" in report.results[-1].detail

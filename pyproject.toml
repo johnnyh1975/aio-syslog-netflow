@@ -52,7 +52,7 @@ tools = [
 ]
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 # src layout: the tests live outside the package and cannot end up in

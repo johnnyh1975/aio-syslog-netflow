@@ -36,6 +36,24 @@ versions follow [Semantic Versioning](https://semver.org/).
 - An unwritable `--dump` or `--report` path stops the command before it
   listens, not after.
 
+### Changed (release and packaging)
+
+- The release workflow runs as four jobs: build and test with read
+  access only, attest and publish in the protected environment, then
+  push the tag, then create the GitHub release. A failed upload leaves
+  no tag and no release behind, and no job holds both the OIDC token and
+  write access to the repository.
+- A release for a tag that already exists builds that tag, not the head
+  of the branch the run was started on.
+- The sdists carry their tests, docs and scripts (MANIFEST.in) and their
+  tests pass from the unpacked sdist; the build needs setuptools 77 or
+  newer for the licence fields (PEP 639).
+- The private-data check also flags public and carrier-grade NAT IPv4
+  addresses, unique local and global IPv6 addresses and MAC addresses in
+  dotted form, reads files that are not UTF-8 instead of skipping them,
+  is no longer fooled by an added line that starts with "++", and fails
+  when the base revision is missing.
+
 ## [0.1.0] - 2026-12-10
 
 ### Added

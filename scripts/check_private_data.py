@@ -10,10 +10,14 @@ this reads for what must never be published.
 WHAT IT LOOKS AT. Only lines a change adds, so data already in the
 history does not fail every run, and a new leak cannot hide behind it:
 
-  - private IPv4 addresses (10/8, 172.16/12, 192.168/16) -- tests use
-    the documentation ranges 192.0.2.0/24, 198.51.100.0/24 and
-    203.0.113.0/24 instead (RFC 5737)
-  - MAC addresses, except obvious placeholders
+  - private IPv4 addresses (10/8, 172.16/12, 192.168/16), shared
+    carrier-grade NAT addresses (100.64/10) and public IPv4 addresses
+    -- tests use the documentation ranges 192.0.2.0/24, 198.51.100.0/24
+    and 203.0.113.0/24 instead (RFC 5737)
+  - unique local (fc00 to fdff) and global unicast IPv6 addresses --
+    tests use 2001:db8::/32 instead (RFC 3849)
+  - MAC addresses, also in the dotted form aabb.ccdd.eeff, except
+    obvious placeholders
   - e-mail addresses outside example domains and noreply addresses
   - AWS access keys, GitHub tokens, JWTs and bearer tokens
 
@@ -21,7 +25,12 @@ WHICH LINES. `--base REV` compares against REV (CI passes the pushed
 range or the pull request's base); `--staged` checks what is about to
 be committed; `--all` checks every tracked file, for an audit. With no
 option it compares against `origin/main`, which is what a release
-package will add on GitHub.
+package will add on GitHub. A revision that cannot be found is an
+error, not a pass: a check that silently checks nothing is worse than
+none.
+
+Files that are not valid UTF-8 are read with replacement characters,
+not skipped, so a stray Latin-1 byte cannot hide a whole file.
 
 A line that must keep such a value -- a third-party licence, say -- is
 let through by a path in ALLOWED_PATHS, not by a marker in the line:
@@ -59,7 +68,19 @@ _PRIVATE_NETS = tuple(
     ipaddress.ip_network(".".join(parts))
     for parts in (("10", "0", "0", "0/8"), ("172", "16", "0", "0/12"), ("192", "168", "0", "0/16"))
 )
+_CGNAT = ipaddress.ip_network(".".join(("100", "64", "0", "0/10")))
+#: The ranges RFC 5737 and RFC 3849 set aside for documentation.
+_DOC_NETS = tuple(
+    ipaddress.ip_network(n)
+    for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32")
+)
+#: Candidates only; ipaddress decides. Needs "::" or eight groups, so
+#: times such as 12:30:45 never qualify.
+_IPV6 = re.compile(r"(?<![\w.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])")
+_ULA = ipaddress.ip_network(":".join(("fc00", "", "/7")))
+_GLOBAL_UNICAST = ipaddress.ip_network(":".join(("2000", "", "/3")))
 _MAC = re.compile(r"(?i)(?<![0-9a-f:])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![0-9a-f:-])")
+_DOTTED_MAC = re.compile(r"(?i)(?<![0-9a-f.])(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}(?![0-9a-f.])")
 _PLACEHOLDER_MACS = (
     re.compile(r"(?i)^00([:-]00){5}$"),
     re.compile(r"(?i)^ff([:-]ff){5}$"),
@@ -94,21 +115,65 @@ class Finding:
     category: str
 
 
+#: A prefix this short names a slice of the internet, not a household:
+#: "128.0.0.0/1" in an allowlist test is not a leak.
+_WIDE_PREFIX = re.compile(r"/(?:[0-9]|1[0-6])(?!\d)")
+
+
+def _is_wide_network(match: re.Match[str]) -> bool:
+    return _WIDE_PREFIX.match(match.string, match.end()) is not None
+
+
+def _ipv4_category(match: re.Match[str]) -> str | None:
+    try:
+        address = ipaddress.IPv4Address(match.group(0))
+    except ValueError:
+        return None
+    if any(address in net for net in _DOC_NETS):
+        return None
+    if any(address in net for net in _PRIVATE_NETS):
+        return "private IPv4 address"
+    if address in _CGNAT:
+        return "carrier-grade NAT address"
+    if address.is_global and not address.is_multicast and not _is_wide_network(match):
+        return "public IPv4 address"
+    return None
+
+
+def _ipv6_category(match: re.Match[str]) -> str | None:
+    raw = match.group(0)
+    if "::" not in raw and raw.count(":") != 7:
+        return None
+    try:
+        address = ipaddress.IPv6Address(raw)
+    except ValueError:
+        return None
+    if any(address in net for net in _DOC_NETS):
+        return None
+    if address in _ULA:
+        return "unique local IPv6 address"
+    if address in _GLOBAL_UNICAST and not _is_wide_network(match):
+        return "public IPv6 address"
+    return None
+
+
+def _first(values: Iterable[str | None]) -> str | None:
+    return next((v for v in values if v is not None), None)
+
+
 def categories(text: str) -> list[str]:
     """The kinds of private data in one line, in a stable order."""
     found: list[str] = []
-    for raw in _IPV4.findall(text):
-        try:
-            address = ipaddress.ip_address(raw)
-        except ValueError:
-            continue
-        if any(address in net for net in _PRIVATE_NETS):
-            found.append("private IPv4 address")
-            break
-    for mac in _MAC.finditer(text):
-        if not any(p.match(mac.group(0)) for p in _PLACEHOLDER_MACS):
-            found.append("MAC address")
-            break
+    for category in (
+        _first(_ipv4_category(m) for m in _IPV4.finditer(text)),
+        _first(_ipv6_category(m) for m in _IPV6.finditer(text)),
+    ):
+        if category is not None:
+            found.append(category)
+    macs = [m.group(0) for m in _MAC.finditer(text)]
+    macs += [_colon_form(m.group(0)) for m in _DOTTED_MAC.finditer(text)]
+    if any(not any(p.match(mac) for p in _PLACEHOLDER_MACS) for mac in macs):
+        found.append("MAC address")
     if any(
         not _EXAMPLE_DOMAINS.search(d) and d.rsplit(".", 1)[-1].lower() not in _FILE_SUFFIXES
         for d in _EMAIL.findall(text)
@@ -118,18 +183,33 @@ def categories(text: str) -> list[str]:
     return found
 
 
+def _colon_form(dotted: str) -> str:
+    digits = dotted.replace(".", "")
+    return ":".join(digits[i : i + 2] for i in range(0, 12, 2))
+
+
 def added_lines(diff: str) -> Iterator[tuple[str, int, str]]:
-    """(path, line number, text) for every line a unified diff adds."""
+    """(path, line number, text) for every line a unified diff adds.
+
+    A "+++ " row is a file header only between "diff --git" and the
+    first hunk: inside a hunk it is an added line that starts with
+    "++", and taking it for a header would skip the rest of the file.
+    """
     path: str | None = None
     line = 0
+    in_header = False
     for row in diff.splitlines():
-        if row.startswith("+++ "):
+        if row.startswith("diff --git "):
+            in_header = True
+            path = None
+        elif in_header and row.startswith("+++ "):
             target = row[4:]
             path = target[2:] if target.startswith("b/") else None
         elif row.startswith("@@"):
+            in_header = False
             match = re.search(r"\+(\d+)", row)
             line = int(match.group(1)) if match else 0
-        elif path is None:
+        elif in_header or path is None:
             continue
         elif row.startswith("+"):
             yield path, line, row[1:]
@@ -157,10 +237,10 @@ def _all_lines() -> Iterator[tuple[str, int, str]]:
         if path.startswith(ALLOWED_PATHS) or path.endswith(_BINARY_SUFFIXES):
             continue
         try:
-            with open(path, encoding="utf-8") as handle:
+            with open(path, encoding="utf-8", errors="replace") as handle:
                 for number, text in enumerate(handle, start=1):
                     yield path, number, text
-        except (OSError, UnicodeDecodeError):
+        except OSError:
             continue
 
 
@@ -183,8 +263,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             diff = _git("diff", "--unified=0", "--no-color", f"{base}...HEAD")
         except subprocess.CalledProcessError:
-            print(f"::warning::{base} is not available; nothing was checked")
-            return 0
+            print(f"::error::{base} is not available; nothing could be checked")
+            return 2
         lines = added_lines(diff)
         what = f"lines added since {base}"
 

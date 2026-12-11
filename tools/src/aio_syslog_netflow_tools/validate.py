@@ -27,7 +27,7 @@ from pathlib import Path
 
 import aio_syslog_netflow as asnf
 
-from ._cli import explain_bind_error, free_port, run, settled, until
+from ._cli import check_writable, explain_bind_error, free_port, run, settled, until
 from ._report import FAILED, OK, SKIPPED, WARN, Report
 
 OWNER = "asnf-validate"
@@ -588,8 +588,12 @@ def check_certificate_dates(report: Report, certfile: str, now: float | None = N
     except (AttributeError, KeyError, ValueError, ssl.SSLError, OSError) as err:
         report.add(name, SKIPPED, f"cannot read the dates: {err}")
         return
+    # The names often hold the home's own domain: they get stand-ins, as
+    # in a capture. That the certificate has names is what the check shows.
     names = [
-        value for kind, value in decoded.get("subjectAltName", ()) if kind in ("DNS", "IP Address")
+        report.anonymizer.host(value) or value
+        for kind, value in decoded.get("subjectAltName", ())
+        if kind in ("DNS", "IP Address")
     ]
     shown = ", ".join(names) if names else "no subjectAltName (devices that check names refuse it)"
     until = time.strftime("%Y-%m-%d", time.gmtime(not_after))
@@ -738,6 +742,7 @@ def main(argv: list[str] | None = None) -> int:
             str(args.tls_key) if args.tls_key else None,
             str(args.tls_client_ca) if args.tls_client_ca else None,
         )
+    check_writable(parser, args.report)
     report = Report("asnf-validate: the library on this machine")
 
     async def body() -> int:

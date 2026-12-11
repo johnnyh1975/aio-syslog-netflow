@@ -21,6 +21,7 @@ are what the library's NetFlow tests are checked against.
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import statistics
 import sys
@@ -109,9 +110,11 @@ class Capture:
             self.kept.setdefault(export, []).append(flow)
 
 
-def write_dump(path: Path, kept: dict[_Export, list[asnf.FlowRecord]]) -> int:
+def write_dump(
+    path: Path, kept: dict[_Export, list[asnf.FlowRecord]], anonymizer: Anonymizer | None = None
+) -> int:
     """Anonymised exports as JSON lines; returns how many."""
-    anonymizer = Anonymizer()
+    anonymizer = anonymizer or Anonymizer()
     first = min((received for _, _, received in kept), default=0.0)
     with path.open("w", encoding="utf-8") as file:
         file.write(
@@ -162,6 +165,12 @@ def _flow(anonymizer: Anonymizer, flow: asnf.FlowRecord) -> dict[str, Any]:
 
 
 def _address(anonymizer: Anonymizer, text: str) -> str:
+    """A stand-in for an address; anything that is not one (an address
+    element of an unusual length arrives as hex) keeps only its length."""
+    try:
+        ipaddress.ip_address(text)
+    except ValueError:
+        return f"[{len(text) // 2} bytes]"
     return anonymizer.ipv6(text) if ":" in text else anonymizer.ipv4(text)
 
 
@@ -428,8 +437,8 @@ async def receive(
     seconds = max(time.monotonic() - started, 1e-3)
     assess(report, capture, {**handle.stats(), "numbering": numbering}, seconds)
     if dump is not None and capture.kept:
-        written = write_dump(dump, capture.kept)
-        report.fact("capture", f"{written} anonymised exports in {dump}")
+        written = write_dump(dump, capture.kept, report.anonymizer)
+        report.fact("capture", f"{written} anonymised exports in {dump.name}")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -467,6 +476,8 @@ def main(argv: list[str] | None = None) -> int:
     check_writable(parser, args.dump, args.report)
     if args.duration < 0 or args.exports < 0:
         parser.error("--duration and --exports cannot be negative")
+    if args.dump is not None and args.exports == 0:
+        parser.error("--dump with --exports 0 would write nothing")
     spec = asnf.ListenerSpec(asnf.Transport.UDP, args.port, asnf.Payload.NETFLOW, bind=args.bind)
     try:
         spec.validate()

@@ -97,6 +97,28 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed (tools)
 
+- `--dump` and `--report` no longer leave addresses in place that end a
+  sentence (`… from 192.0.2.7.`), or IPv6 addresses before a colon.
+- A long run of hex digits and colons no longer stalls the anonymiser
+  (IPv6 is now found in linear time), and scrubbing many names no longer
+  takes minutes.
+- A quoted value cut off at the end of a long raw line, CEF values with
+  spaces, single-quoted values, and a path ending in a backslash are
+  replaced whole; more identifying keys count (NT domains, SIDs, CEF custom
+  strings, serial numbers, LDAP names, IPsec and RADIUS ids, certificate
+  issuers, phone numbers, groups).
+- URLs in free text, case variants of replaced names, a host's first label
+  and its domain are replaced; numbers are no longer scrubbed.
+- The host after an RFC 3339 time stamp (rsyslog's forward format) is
+  replaced.
+- The printed and the JSON report replace names and addresses with the same
+  stand-ins as the capture, give a certificate's names stand-ins, and show
+  only file names, not paths.
+- NetFlow address elements of an unusual length keep only their length.
+- IPv6 addresses get one stand-in however they are spelled.
+- `asnf-validate --report` is checked before the run; `--dump` and
+  `--report` must differ; `--dump` with `--samples 0` or `--exports 0` is
+  refused.
 - `--dump` anonymises much more: keys are matched by the stems they
   contain (CEF `suser`/`dvchost`/`fname`, Fortinet `devname`/`unauthuser`,
   Sophos `device_serial_id`/`ep_uuid`/`override_authorizer`/`user_gp`),

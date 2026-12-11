@@ -509,6 +509,7 @@ def test_an_output_file_that_cannot_be_written_stops_before_listening(
     for argv, reason in (
         (["--dump", str(tmp_path / "missing" / "x.jsonl")], "does not exist"),
         (["--report", str(tmp_path)], "is a folder"),
+        (["--dump", str(tmp_path / "a"), "--report", str(tmp_path / "a")], "different files"),
     ):
         started = time.monotonic()
         with pytest.raises(SystemExit) as raised:
@@ -526,3 +527,51 @@ def test_the_json_report_carries_no_real_address(tmp_path: Path) -> None:
     text = (tmp_path / "r.json").read_text()
     assert HOME not in text
     assert "192.0.2.1" in text
+
+
+def test_validate_report_that_cannot_be_written_stops_first(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as raised:
+        validate.main(["--report", str(tmp_path / "missing" / "r.json")])
+    assert raised.value.code == 2
+    assert "does not exist" in capsys.readouterr().err
+
+
+def test_dump_with_no_samples_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
+    for main, flag in ((verify_syslog.main, "--samples"), (verify_netflow.main, "--exports")):
+        with pytest.raises(SystemExit):
+            main(["--source", "127.0.0.1", "--dump", "x.jsonl", flag, "0"])
+        assert "would write nothing" in capsys.readouterr().err
+
+
+def test_the_report_hides_paths_and_names(tmp_path: Path) -> None:
+    out = io.StringIO()
+    report = Report("t", out=out)
+    report.anonymizer.host("nas.home.example")
+    report.add("TLS", FAILED, "tls.keyfile: /home/jdoe/certs/nokey.pem does not exist")
+    report.add("Names", OK, "names: nas.home.example, C:\\Users\\jdoe\\x.pem")
+    report.fact("capture", f"on {HOME}")
+    report.write_json(tmp_path / "r.json")
+    for text in (out.getvalue(), (tmp_path / "r.json").read_text()):
+        assert "jdoe" not in text
+        assert "nas.home" not in text
+        assert HOME not in text
+        assert "nokey.pem" in text
+
+
+def test_certificate_names_get_stand_ins(tmp_path: Path) -> None:
+    openssl = shutil.which("openssl")
+    if openssl is None:
+        pytest.skip("needs the openssl command")
+    key, cert = tmp_path / "k.pem", tmp_path / "c.pem"
+    subprocess.run(  # noqa: S603
+        [openssl, "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+         "-nodes", "-keyout", str(key), "-out", str(cert), "-days", "400", "-subj", "/CN=x",
+         "-addext", "subjectAltName=DNS:ha.jdoe-family.example"],
+        check=True, capture_output=True,
+    )  # fmt: skip
+    report = _report()
+    validate.check_certificate_dates(report, str(cert))
+    assert "jdoe" not in report.results[0].detail
+    assert "names: host1" in report.results[0].detail

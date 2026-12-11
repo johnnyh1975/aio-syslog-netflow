@@ -91,9 +91,11 @@ class Capture:
                 self.samples.append(message)
 
 
-def write_dump(path: Path, samples: list[asnf.SyslogMessage]) -> int:
+def write_dump(
+    path: Path, samples: list[asnf.SyslogMessage], anonymizer: Anonymizer | None = None
+) -> int:
     """Anonymised samples as JSON lines; returns how many."""
-    anonymizer = Anonymizer()
+    anonymizer = anonymizer or Anonymizer()
     records = [_record(anonymizer, message) for message in samples]
     # Second pass: names learnt from any line, replaced in every line.
     for record in records:
@@ -297,8 +299,8 @@ async def receive(
     seconds = max(time.monotonic() - started, 1e-3)
     assess(report, capture, handle.stats(), seconds)
     if dump is not None and capture.samples:
-        written = write_dump(dump, capture.samples)
-        report.fact("capture", f"{written} anonymised lines in {dump}; review before sharing")
+        written = write_dump(dump, capture.samples, report.anonymizer)
+        report.fact("capture", f"{written} anonymised lines in {dump.name}; review before sharing")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -365,6 +367,8 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(f"unknown time zone {args.timezone!r}")
     if args.duration < 0 or args.samples < 0:
         parser.error("--duration and --samples cannot be negative")
+    if args.dump is not None and args.samples == 0:
+        parser.error("--dump with --samples 0 would write nothing")
     tls = None
     if args.transport == "tls":
         if args.tls_cert is None:

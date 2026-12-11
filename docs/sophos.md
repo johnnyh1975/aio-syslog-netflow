@@ -54,8 +54,14 @@ What the tokenizer accepts:
 - values in quotes (`log_type="Firewall"`) and without (`log_version=1`,
   `system=5.30%`, `interface=PortA`); a value without quotes runs to the
   next ` key=`, so `ether_type=Unknown (0x0000)` of older firmware stays whole
-- one or more spaces between pairs (the capture has double spaces)
-- `\"` and `\\` inside quotes, although Sophos documents no escaping
+- one or more spaces between pairs (the capture has double spaces); a
+  tab is part of a value, not a separator
+- quotes inside a quoted value: Sophos documents no escaping, so a
+  quoted value ends only at the quote that ends the line or is followed
+  by spaces and the next `key=`. `message="User "admin" failed"` reads as
+  `User "admin" failed`, and backslashes are text (`path="C:\dir\"`). A
+  value that itself holds `" key=` is cut there; no rule can tell that
+  from the next pair
 - repeated keys (Sophos NC-118327): the first value wins, and the
   subscription counts the others in `duplicate_keys`
 - at most 256 fields, keys of 64 and values of 8,192 characters
@@ -63,6 +69,13 @@ What the tokenizer accepts:
 A line that breaks these rules, starts with something other than
 `device_name=` or `device="SFW"`, or carries a syslog header is
 delivered unchanged and counted in `parse_errors`.
+Both counters count every message from the subscription's senders,
+also those its `max_severity` then filters out, and also lines from
+other programs on the same address.
+
+A time stamp that a consumer could not convert to UTC (year 1 or 9999
+at the edge of the range) is left out (`None`). Legacy lines read in
+the host's local time keep the offset that applied when they were read.
 
 ## Two formats
 

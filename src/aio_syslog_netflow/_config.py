@@ -22,13 +22,14 @@ from datetime import tzinfo
 from enum import StrEnum
 from ipaddress import ip_address
 
+from . import parsers
 from ._allowlist import Allowlist
 from ._batch import Batch, FlowBatch
 from ._netflow.decoder import SUPPORTED_VERSIONS
 from ._tls import TlsSettings
 from ._transport import Transport
 from .errors import ConfigError
-from .parsers import Parser
+from .parsers import PARSERS
 
 #: The callback of a syslog or of a NetFlow subscription. Defined at
 #: run time, so that typing.get_type_hints(Subscription) works.
@@ -222,7 +223,7 @@ class Subscription:
     legacy_encoding: str | None = None
     netflow: NetFlowFilter | None = None
     strip_control: bool = False
-    parser: Parser | None = None
+    parser: parsers.Parser | None = None
 
     def __init__(
         self,
@@ -237,7 +238,7 @@ class Subscription:
         legacy_encoding: str | None = None,
         netflow: NetFlowFilter | None = None,
         strip_control: bool = False,
-        parser: Parser | None = None,
+        parser: parsers.Parser | None = None,
     ) -> None:
         if isinstance(sources, str | bytes):
             raise ConfigError("sources", "expected a list of addresses, not a single string")
@@ -284,7 +285,7 @@ class Subscription:
             raise ConfigError("timezone", f"{self.timezone!r} is not a tzinfo")
         if self.legacy_encoding is not None:
             _check_encoding(self.legacy_encoding)
-        if self.parser is not None and not isinstance(self.parser, Parser):
+        if self.parser is not None and not any(self.parser is known for known in PARSERS):
             raise ConfigError("parser", f"{self.parser!r} is not one of aio_syslog_netflow.parsers")
         if self.netflow is not None:
             if not isinstance(self.netflow, NetFlowFilter):

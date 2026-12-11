@@ -122,6 +122,16 @@ integration can use as repair-issue keys. A problem that stops drops out
 by itself after the window, so wait for it to persist across a few
 updates before raising an issue.
 
+A device that simply stops sending loses nothing and refuses nothing.
+To hear about that, give the subscription `silent_after` (seconds, at
+least 60): the health turns `failing` with `silent` when nothing came
+from any sender for that long, and `degraded` with `sender_silent` when
+some senders that sent before went quiet. `stats()["subscription"]["last_seen"]`
+maps each sender (the 64 heard from last) to the wall-clock time of its
+last message or export. A Sophos Firewall sending over TLS needs this:
+it does not reconnect by itself after the receiver restarted
+([docs/sophos-tls.md](docs/sophos-tls.md)).
+
 `handle.close()` delivers what was queued when it was called;
 `close(flush=False)`, or a close that is cancelled, counts it as
 `discarded_on_close` instead. Close every handle before the event loop

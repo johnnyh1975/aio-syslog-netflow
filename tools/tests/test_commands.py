@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 import pytest
-from aio_syslog_netflow_tools import validate, verify_syslog
+from aio_syslog_netflow_tools import validate, verify_netflow, verify_syslog
 from aio_syslog_netflow_tools._cli import explain_bind_error, free_port
 from aio_syslog_netflow_tools._report import FAILED, OK, SKIPPED, WARN, Report
 
@@ -385,3 +385,50 @@ def test_verify_command_line_run(udp_port: int, tmp_path: Path) -> None:
     assert code == 1  # nothing was sent
     results = json.loads((tmp_path / "r.json").read_text())["results"]
     assert [r["status"] for r in results] == [OK, FAILED]
+
+
+# --- found by the review of 0.1.0 --------------------------------------------
+
+
+@pytest.mark.parametrize("command", [verify_syslog.main, verify_netflow.main])
+def test_an_output_file_that_cannot_be_written_stops_before_listening(
+    command: object, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    main = command  # a command's main(argv)
+    for argv, reason in (
+        (["--dump", str(tmp_path / "missing" / "x.jsonl")], "does not exist"),
+        (["--report", str(tmp_path)], "is a folder"),
+    ):
+        started = time.monotonic()
+        with pytest.raises(SystemExit) as raised:
+            main(["--source", "127.0.0.1", "--duration", "30", *argv])  # type: ignore[operator]
+        assert raised.value.code == 2
+        assert time.monotonic() - started < 5
+        assert reason in capsys.readouterr().err
+
+
+def test_the_json_report_carries_no_real_address(tmp_path: Path) -> None:
+    report = _report()
+    report.add("Listening", OK, f"UDP port 5140, accepting {HOME}")
+    report.fact("exporters", {f"{HOME} domain 0": 3})
+    report.write_json(tmp_path / "r.json")
+    text = (tmp_path / "r.json").read_text()
+    assert HOME not in text
+    assert "192.0.2.1" in text
+
+
+@pytest.mark.parametrize(
+    ("msg", "sophos"),
+    [
+        ('device="SFW" date=2026-12-10 log_type="Firewall"', True),
+        (
+            'device_name="fw-home" timestamp="2026-12-10T07:58:01+0100" log_type="Firewall" '
+            'log_component="Firewall Rule"',
+            True,
+        ),
+        ('device_name="fw-home" status="up"', False),
+        ("sshd[42]: Accepted password", False),
+    ],
+)
+def test_both_sophos_formats_are_recognised(msg: str, sophos: bool) -> None:
+    assert verify_syslog._is_sophos(msg) is sophos

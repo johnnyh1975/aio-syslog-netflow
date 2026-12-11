@@ -49,6 +49,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Release and CI build tools are pinned by hash: `build-requirements.txt`
+  lists build, setuptools and their dependencies with hashes, and the
+  build checks the setuptools of its isolated environment against them.
 - No batch holds more than 1,000 messages or flows: more waiting go out
   as several batches in a row, losses and gaps with the first. A
   callback that closes its own subscription ends the series; the rest

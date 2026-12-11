@@ -106,7 +106,7 @@ IDs are stable; reference them in issues and pull requests.
 | S2 | A tampered or changed netflume | Vendored from a pinned tag commit and a checked sdist hash; local patches kept as files; CI checks the copy against tag plus patches | `scripts/vendor_netflume.py --check`, `tests/test_vendor_script.py` | Upstream changes need a manual review before an update |
 | S3 | A change reaches main without review | Ruleset on main: pull request required, no force push or deletion, 8 required checks including CodeQL | GitHub settings | The maintainer can bypass as admin |
 | S4 | A release from an unreviewed commit or a stolen token | Trusted publishing (OIDC, no stored token); environment `pypi` with a required reviewer and only `main`/`v*`; the workflow refuses commits not on main | `.github/workflows/release.yml` | The reviewer's GitHub account is the key |
-| S5 | A release that differs from its source | Reproducible build from a fresh clone with pinned build tools and `SOURCE_DATE_EPOCH`; CI builds twice and compares hashes; an existing version on PyPI is compared, not overwritten | `scripts/normalize_sdist.py`, `scripts/check_published.py`, `.github/workflows/ci.yml` | Build tools are pinned by version, not by hash |
+| S5 | A release that differs from its source | Reproducible build from a fresh clone with pinned build tools and `SOURCE_DATE_EPOCH`; CI builds twice and compares hashes; an existing version on PyPI is compared, not overwritten | `scripts/normalize_sdist.py`, `scripts/check_published.py`, `.github/workflows/ci.yml` | Build tools, their dependencies and the setuptools of the isolated build are pinned by hash (`build-requirements.txt`, `PIP_REQUIRE_HASHES`). The test tools in the release job are pinned by version only |
 | S6 | Compromised GitHub Actions | Actions pinned by commit SHA; `zizmor` and `actionlint` in CI; Dependabot for updates | `.github/workflows/` | Trust in GitHub-hosted runners |
 | S7 | Tools pulling in a different library version | The tools pin the library exactly | `tests/test_version_pin.py` | — |
 
@@ -134,4 +134,4 @@ IDs are stable; reference them in issues and pull requests.
 ## Open items
 
 - A public API snapshot test, before 1.0.
-- Hash-pinned build requirements and an SBOM (S5), optional.
+- An SBOM (S5), optional.

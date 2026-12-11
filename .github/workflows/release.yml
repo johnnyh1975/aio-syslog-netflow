@@ -149,7 +149,8 @@ jobs:
 
       - name: Install package + test dependencies
         run: |
-          pip install -e ".[test]" "ruff==0.17.3" "mypy==2.4.1" "twine==7.0.0" -r build-requirements.txt
+          pip install -e ".[test]" "ruff==0.17.3" "mypy==2.4.1" "twine==7.0.0"
+          pip install --require-hashes -r build-requirements.txt
           pip install -e ./tools --no-deps
 
       - name: Never release on red
@@ -172,6 +173,7 @@ jobs:
       - name: Build sdist + wheel (library and tools), reproducibly
         env:
           PIP_CONSTRAINT: ${{ github.workspace }}/build-requirements.txt
+          PIP_REQUIRE_HASHES: "1"
         run: |
           git clone --quiet --no-local . /tmp/release-src
           git -C /tmp/release-src checkout --quiet --detach "$(git rev-parse HEAD)"

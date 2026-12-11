@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import io
 import json
 import shutil
@@ -598,3 +599,54 @@ def test_the_header_says_that_addresses_are_stand_ins() -> None:
     out = io.StringIO()
     Report("test", out=out).header()
     assert "stand-ins" in out.getvalue()
+
+
+async def test_validate_checks_the_sophos_parser() -> None:
+    report = _report()
+    await validate.check_sophos_parser(report)
+    [result] = report.results
+    assert (result.name, result.status) == ("Sophos Firewall parser", OK)
+
+
+async def test_validate_reports_a_sophos_parser_that_reads_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(validate, "SAMPLE_SFOS", b"<30>not a firewall line")
+    report = _report()
+    await validate.check_sophos_parser(report)
+    [result] = report.results
+    assert result.status == FAILED
+    assert "parser None" in result.detail
+
+
+def _sophos_capture(*, parsed: bool) -> verify_syslog.Capture:
+    capture = verify_syslog.Capture(samples=0)
+    line = _line(
+        'device_name="fw" timestamp="1970-01-12T13:46:40+0000" log_type="Event" log_component="API"'
+    )
+    if parsed:
+        line = dataclasses.replace(line, parser="sophos_sfos", fields={"device_name": "fw"})
+    capture(asnf.Batch((line, line), {}))
+    return capture
+
+
+@pytest.mark.parametrize(
+    ("parsed", "duplicates", "status", "detail"),
+    [
+        (True, 0, OK, "all 2 Sophos lines read into fields"),
+        (True, 3, OK, "all 2 Sophos lines read into fields; 3 repeated keys left out"),
+        (False, 0, WARN, "2 of 2 Sophos lines could not be read"),
+    ],
+)
+def test_verify_says_whether_the_parser_read_every_sophos_line(
+    parsed: bool, duplicates: int, status: str, detail: str
+) -> None:
+    stats = {
+        "listener": {"rejected_acl": 0, "kernel_drops": None},
+        "subscription": {"callback_ms_max": 0.1, "duplicate_keys": duplicates},
+    }
+    report = _report()
+    verify_syslog.assess(report, _sophos_capture(parsed=parsed), stats, seconds=10)
+    result = next(r for r in report.results if r.name == "Sophos parser")
+    assert result.status == status
+    assert result.detail.startswith(detail)

@@ -1,11 +1,11 @@
 """What a Sophos Firewall (SFOS) line shows about its format.
 
-The library's SFOS parser (milestone M2) waits for real lines. Sophos
-documents the fields, but not how values are quoted or escaped, whether
-keys repeat, how long lines get or which frame delimiter a configured
-firewall sends. asnf-verify-syslog uses this module to measure exactly
-those things on the user's own capture, so that the parser is written
-against facts, not guesses.
+Sophos documents the fields, but not how values are quoted or escaped,
+whether keys repeat, how long lines get or which frame delimiter a
+configured firewall sends. asnf-verify-syslog uses this module to
+measure exactly those things on the user's own capture, independently
+of the library's SFOS parser, so that a line the parser misreads shows
+up as a difference between the two.
 
 Nothing here decides what a field means: it only reads the shape.
 """

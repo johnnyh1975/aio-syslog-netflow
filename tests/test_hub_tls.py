@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import ipaddress
+import os
 import shutil
 import socket
 import ssl
@@ -338,6 +339,36 @@ async def test_a_renewed_certificate_is_used_for_new_connections(
         await writer.drain()
         await until(lambda: len(got.messages) == 1)
         assert flat(handle)["tls_reloads"] == 1
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_a_new_client_ca_closes_connections_the_old_one_let_in(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int, tmp_path: Path
+) -> None:
+    client_ca = tmp_path / "client-ca.pem"
+    shutil.copy(pki.client_ca, client_ca)
+    settings = dataclasses.replace(tls_files, client_ca=str(client_ca))
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(got))
+    listener: Listener = handle._listener
+    try:
+        reader, writer = await connect_tls(tcp_port, client_context(pki, pki.client))
+        writer.write(b"<14>trusted\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 1)
+        # A renewed server certificate alone keeps the connection.
+        shutil.copy(pki.server[0], tls_files.certfile)
+        os.utime(tls_files.certfile, ns=(1, 1))
+        assert await listener.reload_tls()
+        assert flat(handle)["tls_closed_for_new_client_ca"] == 0
+        # The client CA now trusts another issuer: the open connection goes.
+        shutil.copy(pki.server_ca, client_ca)
+        assert await listener.reload_tls()
+        assert await asyncio.wait_for(reader.read(), 3) == b""
+        assert flat(handle)["tls_closed_for_new_client_ca"] == 1
+        assert await refused(tcp_port, client_context(pki, pki.client))
         writer.close()
     finally:
         await handle.close()

@@ -177,6 +177,7 @@ _COUNTERS = (
     "tls_handshake_failures",
     "tls_reloads",
     "tls_reload_failures",
+    "tls_closed_for_new_client_ca",
 )
 
 _NETFLOW_COUNTERS = (
@@ -972,10 +973,18 @@ class Listener:
             return False
         # Taken only once loaded, so a failed attempt is tried again at the
         # next maintenance, when the renewal may be complete.
+        new_trust = settings.client_ca is not None and stamps[-1] != self._tls_stamps[-1]
         self._tls_stamps = stamps
         self.tls_context = context
         self._counters["tls_reloads"] += 1
         _LOGGER.info("Syslog on TLS port %s loaded its renewed certificate", self.spec.port)
+        if new_trust:
+            # Open connections were let in by the old client CA, which may
+            # trust a sender the new one does not: they reconnect.
+            stale = [c for c in self._connections if c.context is not context]
+            for connection in stale:
+                connection.close()
+            self._counters["tls_closed_for_new_client_ca"] += len(stale)
         return True
 
     def handshake_started(self, task: asyncio.Task[None]) -> None:
@@ -1185,6 +1194,8 @@ class _TcpConnection(asyncio.Protocol):
         self._listener = listener
         self._kind = listener.spec.transport
         self._transport: asyncio.Transport | None = None
+        # The TLS context the connection was let in with.
+        self.context: ssl.SSLContext | None = None
         # While the TLS handshake runs, the transport underneath belongs to
         # asyncio's TLS layer: pausing it would stall the handshake. Data
         # that came with the handshake's last flight can reach
@@ -1228,6 +1239,7 @@ class _TcpConnection(asyncio.Protocol):
             except OSError:  # pragma: no cover - a socket that refuses keeps working
                 pass
         context = self._listener.tls_context
+        self.context = context
         if context is not None:
             # Nothing is read in clear; start_tls takes the stream over.
             transport.pause_reading()

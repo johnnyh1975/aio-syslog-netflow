@@ -691,5 +691,7 @@ def test_a_datagram_of_empty_sets_is_quick_and_counted() -> None:
     data = ipfix([a_set(256, b"")] * 16_379)
     started = time.perf_counter()
     result = parse(decoder, data)
-    assert time.perf_counter() - started < 0.05
+    # About 20 ms here, 60 ms on a CI runner with coverage; before the fix
+    # it was seconds. The bound only has to tell those apart.
+    assert time.perf_counter() - started < 0.5
     assert result.data_sets == 16_379

@@ -5,6 +5,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- NetFlow listeners stopped their periodic maintenance after the first
+  turn (30 s): a KeyError on the TCP-only counter
+  `connections_idle_closed` ended it, so `health()` took no more samples
+  and kernel drops were no longer updated. Receiving went on. A failing
+  maintenance step is now counted in `internal_errors`, logged, and the
+  next turn still comes.
+
 ## [0.2.0] - 2026-12-11
 
 ### Added

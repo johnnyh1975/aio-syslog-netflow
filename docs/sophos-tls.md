@@ -15,21 +15,18 @@ IP address as CN and SAN, no mutual TLS):
 - 484 lines in 121 s arrived over TLS, none lost, all in the standard
   format; no control characters and one record per message, so SFOS 22
   ends each message with a line feed.
-- The first lines came about 85 s after the collector started listening,
-  then up to 84 per second for a short while. Whether the firewall waits
-  before it (re)connects and then sends what it held back, or whether
-  the settings just took that long to apply, is **unconfirmed**. Give a
-  first test two minutes or more.
 - Mutual TLS works: with `--tls-client-ca` and the firewall's Default
   CA, 3,058 lines in 180 s arrived without loss.
-- **After the collector restarted, the firewall did not connect again**
-  for at least three minutes, in two runs. Saving the syslog server on
-  the firewall again (or switching it off and on) made it connect within
-  about 25 s, and it then sent what it had held back, up to 98 lines per
-  second. Whether it comes back on its own after a longer time is not
-  known yet. Plan for this: a collector that restarts (Home Assistant
-  updates, reboots) may receive nothing over TLS until the firewall's
-  setting is saved again.
+- **The firewall connects only when its syslog server setting is
+  saved.** In all three runs it connected only after the setting was
+  saved again, then within about 25 s, and sent what it had held back,
+  up to 98 lines per second. When the collector restarted, it stayed
+  away (at least three minutes in two runs) until the setting was saved
+  once more. A syslog sender normally reconnects by itself, so this
+  looks like a firewall bug; Sophos has not confirmed it. Plan for it: a
+  collector that restarts (Home Assistant updates, reboots) may receive
+  nothing over TLS until someone saves the setting on the firewall.
+  UDP is not affected.
 - Not tested yet: the legacy "Device standard format".
 
 ## What the firewall does
@@ -138,9 +135,10 @@ If nothing arrives:
   `--source`.
 - TLS handshakes ok, but no messages: the firewall connected; check
   which logs are ticked for this server.
-- No connection at all: wait a little longer (the first lines took about
-  85 s in our test), then check the port, the host firewall on the
-  collector, and that the log types are ticked on the firewall.
+- No connection at all: save the syslog server setting on the firewall
+  again (it does not reconnect by itself, see above), then check the
+  port, the host firewall on the collector, and that the log types are
+  ticked on the firewall.
 
 ## 4. In an integration
 

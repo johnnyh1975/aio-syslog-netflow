@@ -223,8 +223,8 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
             hint = (
                 "no connection reached this port: check the device's syslog target "
                 "(this machine's address, port, TLS on or off) and this machine's firewall; "
-                "a device may also wait minutes before it connects again after the "
-                "collector restarted"
+                "a Sophos Firewall connects over TCP/TLS only after its syslog server "
+                "setting is saved again"
             )
         report.add("Messages from the device", FAILED, f"none in {seconds:.0f} s; {hint}")
         return

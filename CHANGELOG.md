@@ -32,7 +32,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Documentation
 
 - docs/sophos-tls.md: results of a TLS test against a real SFOS 22.0.3
-  (no loss, line feed as frame end, first lines after about 85 s).
+  and mutual TLS (no loss, line feed as frame end), and that SFOS
+  connects over TLS only when its syslog setting is saved.
 
 ### Fixed
 

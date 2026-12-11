@@ -57,7 +57,7 @@ _BARE_MAC = re.compile(r"(?i)[0-9a-f]{12}")
 _EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?![\w-]|\.[\w-])")
 #: A URL in free text; a full stop or bracket at its end belongs to the
 #: sentence.
-_URL = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s\"'<>]*[^\s\"'<>.,;:!?)\]]")
+_URL = re.compile(r"(?i)(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://[^\s\"'<>]*[^\s\"'<>.,;:!?)\]]")
 _KEY = r"[A-Za-z_][\w.-]*"
 
 
@@ -70,8 +70,11 @@ def _pair_pattern(bare: str) -> re.Pattern[str]:
     a value cut off at the end of a line (a long raw line is truncated)
     runs to the end."""
     return re.compile(
-        rf"(?P<key>{_KEY})="
-        rf'(?:"(?P<q1>[^\n]*?)"(?=\s+{_KEY}=|\s*$)'
+        rf"(?<![\w.-])(?P<key>{_KEY})="
+        # Only a value whose first quote is escaped can end in a backslash,
+        # and such a value is searched 1 KiB far at most: without both, a
+        # line of many unterminated pairs is searched to its end per pair.
+        rf'(?:"(?=[^"\n]*\\")(?P<q1>[^\n]{{0,1024}}?)"(?=\s+{_KEY}=|\s*$)'
         r'|"(?P<q2>(?:[^"\\]|\\.)*)"'
         r'|"(?P<q3>(?:[^"\\]|\\.)*\\?)$'
         r"|'(?P<sq>[^'\n]*)'"

@@ -380,3 +380,18 @@ def test_rsyslog_forward_format_host_is_replaced() -> None:
     out = anonymizer.text("<34>2026-12-10T10:00:06+01:00 jdoe-pi.home sshd[42]: Accepted")
     assert "jdoe-pi" not in out
     assert out.startswith("<34>2026-12-10T10:00:06+01:00 host1 sshd[42]:")
+
+
+@pytest.mark.parametrize(
+    "unit",
+    ["a", "ab:", "1.", "a.", ":", 'a="', 'a="\\"', "\\", " ", "a@b.", "a=b ", "x://a."],
+)
+def test_a_whole_line_of_hostile_text_is_anonymised_quickly(unit: str) -> None:
+    import time
+
+    anonymizer = Anonymizer()
+    anonymizer.text('user="someone" host="nas.home.example"')
+    for line in (unit * (8192 // len(unit)), "CEF:0|a|b|1|2|n|5|" + unit * (8000 // len(unit))):
+        started = time.perf_counter()
+        anonymizer.scrub(anonymizer.text(line))
+        assert time.perf_counter() - started < 0.5, (unit, line[:20])

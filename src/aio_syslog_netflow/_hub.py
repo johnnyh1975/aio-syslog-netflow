@@ -15,6 +15,7 @@ from weakref import WeakKeyDictionary
 
 from ._allowlist import Allowlist
 from ._config import ListenerSpec, Subscription
+from ._health import Health
 from ._listener import Listener, _Member
 from ._transport import Transport
 from .errors import ConfigError, ListenerConflictError
@@ -191,6 +192,18 @@ class SubscriptionHandle:
             "listener": self._listener.stats(),
             "subscription": self._listener.member_stats(self._member),
         }
+
+    def health(self) -> Health:
+        """How this subscription did over about the last five minutes.
+
+        ``ok``, ``degraded`` (something was lost or refused, but data gets
+        through) or ``failing`` (nothing gets through, every batch raised
+        in the callback, or the subscription is closed), with the problems
+        behind it. Cheap enough to call at every update of a consumer.
+        A problem that stops drops out once the window has passed it. Losses
+        before routing are the port's, shared by every subscription on it.
+        """
+        return self._listener.health(self._member, closed=self._closed)
 
     def export_templates(self) -> dict[str, Any]:
         """NetFlow v9 and IPFIX templates of the exporters this subscription

@@ -9,6 +9,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - docs/threat-model.md: assets, actors, threats with their mitigations,
   tests and residual risks, and advice for consumers.
+- `SubscriptionHandle.health()` returns a `Health`: `ok`, `degraded` or
+  `failing` over about the last five minutes, with the problems behind it
+  as `HealthProblem` values (losses, callback errors, TCP backpressure,
+  refused connections, TLS handshake and reload failures, NetFlow
+  sequence gaps and missing templates), for a consumer's repair messages.
 - `FlowBatch.recovered` and `FlowBatch.recovered_exports`: late flows
   (or exports) per exporter that filled a gap an earlier batch reported
   as missing, so a subscription can tell reordering from loss.
@@ -144,6 +149,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed (tools)
 
+- The anonymiser's key=value and URL patterns no longer start a scan at
+  every character of a long word (up to 0.3 s per 8 KiB line). A test now
+  runs every pattern of the library and the tools over 8 KiB of hostile
+  text.
 - `--dump` and `--report` no longer leave addresses in place that end a
   sentence (`… from 192.0.2.7.`), or IPv6 addresses before a colon.
 - A long run of hex digits and colons no longer stalls the anonymiser

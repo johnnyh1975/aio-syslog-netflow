@@ -54,6 +54,7 @@ from ._batch import Batch, FlowBatch
 from ._bind import bind_socket, receive_buffer
 from ._budget import ByteRing, WorkBudget
 from ._config import ListenerSpec, Payload, Subscription
+from ._health import HEALTH_WINDOW, Health, Sample, assess
 from ._kernel import read_drops, socket_inode
 from ._localtime import LOCAL_TIME
 from ._netflow.decoder import NetflowDecoder, Refusal
@@ -91,6 +92,9 @@ FRAME_PORTION = 500
 KEEPALIVE_IDLE = 300
 #: How often idle connections and kernel drops are checked.
 MAINTENANCE_INTERVAL = 30.0
+#: Snapshots kept for a subscription's health: HEALTH_WINDOW and the one
+#: it is measured from.
+_SAMPLES = int(HEALTH_WINDOW // MAINTENANCE_INTERVAL) + 1
 #: How long a closing listener waits for TCP connections to end.
 CLOSE_GRACE = 2.0
 #: A subscription gets at most one batch per this interval, so a slow
@@ -262,6 +266,8 @@ class _Member:
     callback_seconds_max: float = 0.0
     callback_seconds_total: float = 0.0
     active: bool = True
+    # Counters at each maintenance turn of about the last HEALTH_WINDOW.
+    samples: deque[Sample] = field(default_factory=lambda: deque(maxlen=_SAMPLES))
 
 
 class Listener:
@@ -324,6 +330,7 @@ class Listener:
         self._handshakes: set[asyncio.Task[None]] = set()
         self._high_water = ring_bytes // 2
         self._low_water = ring_bytes // 4
+        self._started_at = clock()
 
     # --- lifecycle -----------------------------------------------------------
 
@@ -440,6 +447,7 @@ class Listener:
             versions=subscription.versions,
             losses_seen={name: self._loss(name) for name in self._loss_names},
         )
+        member.samples.append(self._sample(member))
         self._members.append(member)
         self._rebuild_allowlist()
         return member
@@ -925,6 +933,8 @@ class Listener:
 
     def _maintain(self) -> None:
         self.close_idle_connections()
+        for member in self._members:
+            member.samples.append(self._sample(member))
         if self._kernel_inode is not None and (
             self._maintenance_task is None or self._maintenance_task.done()
         ):
@@ -1046,6 +1056,45 @@ class Listener:
             return templates.import_state(state, _accepted_by(member), self._wall())
         except ValueError as error:
             raise ConfigError("templates", str(error)) from None
+
+    # --- health --------------------------------------------------------------
+
+    def _sample(self, member: _Member) -> Sample:
+        counters = self._counters
+        get = counters.get
+        missing = 0
+        if self._netflow:
+            missing = (
+                counters["flows_missing"]
+                - counters["flows_recovered"]
+                + counters["exports_missing"]
+                - counters["exports_recovered"]
+            )
+        return Sample(
+            at=self._clock(),
+            losses=sum(self._loss(name) for name in self._loss_names),
+            delivered=member.delivered,
+            filtered=member.filtered,
+            batches=member.batches,
+            callback_errors=member.callback_errors,
+            paused_reading=get("paused_reading", 0),
+            connections_rejected=get("connections_rejected", 0),
+            tls_handshake_failures=get("tls_handshake_failures", 0),
+            tls_reload_failures=get("tls_reload_failures", 0),
+            missing=missing,
+            missing_template=get("missing_template", 0),
+        )
+
+    def health(self, member: _Member, *, closed: bool) -> Health:
+        now = self._sample(member)
+        then = member.samples[0]
+        return assess(
+            now,
+            then,
+            closed=closed or self._closed,
+            started_at=self._started_at,
+            window=now.at - then.at,
+        )
 
     def member_stats(self, member: _Member) -> dict[str, Any]:
         return {

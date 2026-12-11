@@ -21,11 +21,12 @@ history does not fail every run, and a new leak cannot hide behind it:
   - e-mail addresses outside example domains and noreply addresses
   - AWS access keys, GitHub tokens, JWTs and bearer tokens
 
-WHICH LINES. `--base REV` compares against REV (CI passes the pushed
-range or the pull request's base); `--staged` checks what is about to
-be committed; `--all` checks every tracked file, for an audit. With no
-option it compares against `origin/main`, which is what a release
-package will add on GitHub. A revision that cannot be found is an
+WHICH LINES. `--all` checks every tracked file (what CI and the release
+run); `--base REV` compares against REV; `--staged` checks what is about
+to be committed. With no option it compares against `origin/main`, which
+is what a release package will add on GitHub. File names are read as
+they are, also outside ASCII, and a tracked file that cannot be read is
+a finding, not a skip. A revision that cannot be found is an
 error, not a pass: a check that silently checks nothing is worse than
 none.
 
@@ -62,7 +63,9 @@ ALLOWED_PATHS: tuple[str, ...] = (
 #: Binary files are skipped; git reports them without lines anyway.
 _BINARY_SUFFIXES = (".png", ".jpg", ".gif", ".ico", ".ttf", ".zip", ".woff", ".woff2")
 
-_IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+#: A full stop that ends a sentence does not make an address part of a
+#: longer number (``from 192.0.2.7.``).
+_IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
 #: Written in pieces so this file does not fail its own check.
 _PRIVATE_NETS = tuple(
     ipaddress.ip_network(".".join(parts))
@@ -79,8 +82,15 @@ _DOC_NETS = tuple(
 _IPV6 = re.compile(r"(?<![\w.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])")
 _ULA = ipaddress.ip_network(":".join(("fc00", "", "/7")))
 _GLOBAL_UNICAST = ipaddress.ip_network(":".join(("2000", "", "/3")))
-_MAC = re.compile(r"(?i)(?<![0-9a-f:])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![0-9a-f:-])")
-_DOTTED_MAC = re.compile(r"(?i)(?<![0-9a-f.])(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}(?![0-9a-f.])")
+_MAC = re.compile(
+    r"(?i)(?<![0-9a-f])(?<![0-9a-f]:)(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![0-9a-f]|[:-][0-9a-f])"
+)
+_DOTTED_MAC = re.compile(
+    r"(?i)(?<![0-9a-f])(?<![0-9a-f]\.)(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}(?![0-9a-f]|\.[0-9a-f])"
+)
+#: An IPv6 interface identifier made from a MAC (modified EUI-64): the
+#: middle bytes are ff:fe. Link-local addresses carry it most often.
+_EUI64_MIDDLE = 0xFFFE
 _PLACEHOLDER_MACS = (
     re.compile(r"(?i)^00([:-]00){5}$"),
     re.compile(r"(?i)^ff([:-]ff){5}$"),
@@ -89,15 +99,18 @@ _PLACEHOLDER_MACS = (
     re.compile(r"(?i)^02([:-]00){4}[:-][0-9a-f]{2}$"),
     re.compile(r"(?i)^11[:-]22[:-]33[:-]44[:-]55[:-]66$"),
 )
-_EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})(?![\w.-])")
-#: `icon@2x.png` and `git@v0.1.11a6` are file names and pins, not mail.
+_EMAIL = re.compile(r"(?<![\w.+-])([\w.+-]+)@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})(?![\w-]|\.[\w-])")
+#: `icon@2x.png` and `git@v0.1.11a6` are file names and pins, not mail:
+#: a "domain" of one label before such a suffix.
 _FILE_SUFFIXES = frozenset(
     {"png", "jpg", "gif", "svg", "json", "py", "md", "yaml", "yml", "txt", "zip"}
 )
 _EXAMPLE_DOMAINS = re.compile(
-    r"(?i)(^|\.)(example\.(com|org|net)|invalid|test|localhost|"
-    r"users\.noreply\.github\.com|anthropic\.com)$"
+    r"(?i)(^|\.)(example\.(com|org|net)|invalid|test|localhost|users\.noreply\.github\.com)$"
 )
+#: Whole addresses allowed outside the example domains: the commit
+#: trailer's.
+_ALLOWED_MAIL = frozenset({"noreply@anthropic.com"})
 _SECRETS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("AWS access key", re.compile(r"\b(?:AKIA|ASIA)(?![0-9A-Z]*EXAMPLE)[0-9A-Z]{16}\b")),
     ("GitHub token", re.compile(r"\b(?:ghp|gho|ghs|ghu|github_pat)_[A-Za-z0-9_]{20,}")),
@@ -150,6 +163,8 @@ def _ipv6_category(match: re.Match[str]) -> str | None:
         return None
     if any(address in net for net in _DOC_NETS):
         return None
+    if address.is_link_local and (int(address) >> 24) & 0xFFFF == _EUI64_MIDDLE:
+        return "link-local IPv6 address with a MAC"
     if address in _ULA:
         return "unique local IPv6 address"
     if address in _GLOBAL_UNICAST and not _is_wide_network(match):
@@ -161,8 +176,15 @@ def _first(values: Iterable[str | None]) -> str | None:
     return next((v for v in values if v is not None), None)
 
 
+#: Stands for a tracked file that could not be read: checked, it is a
+#: finding of its own.
+_UNREADABLE = "\0unreadable"
+
+
 def categories(text: str) -> list[str]:
     """The kinds of private data in one line, in a stable order."""
+    if text == _UNREADABLE:
+        return ["file that cannot be read"]
     found: list[str] = []
     for category in (
         _first(_ipv4_category(m) for m in _IPV4.finditer(text)),
@@ -174,13 +196,17 @@ def categories(text: str) -> list[str]:
     macs += [_colon_form(m.group(0)) for m in _DOTTED_MAC.finditer(text)]
     if any(not any(p.match(mac) for p in _PLACEHOLDER_MACS) for mac in macs):
         found.append("MAC address")
-    if any(
-        not _EXAMPLE_DOMAINS.search(d) and d.rsplit(".", 1)[-1].lower() not in _FILE_SUFFIXES
-        for d in _EMAIL.findall(text)
-    ):
+    if any(_is_mail(local, domain) for local, domain in _EMAIL.findall(text)):
         found.append("e-mail address")
     found.extend(name for name, pattern in _SECRETS if pattern.search(text))
     return found
+
+
+def _is_mail(local: str, domain: str) -> bool:
+    if _EXAMPLE_DOMAINS.search(domain) or f"{local}@{domain}".lower() in _ALLOWED_MAIL:
+        return False
+    # ``icon@2x.png``: one label and a file suffix is a file name.
+    return not (domain.count(".") == 1 and domain.rsplit(".", 1)[-1].lower() in _FILE_SUFFIXES)
 
 
 def _colon_form(dotted: str) -> str:
@@ -203,7 +229,7 @@ def added_lines(diff: str) -> Iterator[tuple[str, int, str]]:
             in_header = True
             path = None
         elif in_header and row.startswith("+++ "):
-            target = row[4:]
+            target = _unquote(row[4:])
             path = target[2:] if target.startswith("b/") else None
         elif row.startswith("@@"):
             in_header = False
@@ -216,6 +242,15 @@ def added_lines(diff: str) -> Iterator[tuple[str, int, str]]:
             line += 1
         elif not row.startswith("-"):
             line += 1
+
+
+def _unquote(name: str) -> str:
+    """A path as git writes it in a diff header: C-quoted when it holds
+    characters outside ASCII (with core.quotePath, the default)."""
+    if not (name.startswith('"') and name.endswith('"')):
+        return name
+    raw = name[1:-1].encode("latin-1", "backslashreplace").decode("unicode_escape")
+    return raw.encode("latin-1").decode("utf-8", errors="replace")
 
 
 def find(lines: Iterable[tuple[str, int, str]]) -> list[Finding]:
@@ -233,15 +268,17 @@ def _git(*args: str) -> str:
 
 
 def _all_lines() -> Iterator[tuple[str, int, str]]:
-    for path in _git("ls-files").splitlines():
-        if path.startswith(ALLOWED_PATHS) or path.endswith(_BINARY_SUFFIXES):
+    for path in _git("-c", "core.quotePath=false", "ls-files", "-z").split("\0"):
+        if not path or path.startswith(ALLOWED_PATHS) or path.endswith(_BINARY_SUFFIXES):
             continue
         try:
             with open(path, encoding="utf-8", errors="replace") as handle:
                 for number, text in enumerate(handle, start=1):
                     yield path, number, text
+        except FileNotFoundError:
+            continue  # deleted in the work tree, not committed yet
         except OSError:
-            continue
+            yield path, 0, _UNREADABLE
 
 
 def main(argv: list[str] | None = None) -> int:

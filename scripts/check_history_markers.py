@@ -71,6 +71,12 @@ def files(paths: list[Path]) -> list[Path]:
 
 def main(argv: list[str]) -> int:
     paths = [Path(a).resolve() for a in argv] or [DEFAULT]
+    missing = [path for path in paths if not path.exists()]
+    if missing:
+        # A typo in CI must not turn the check off without a sound.
+        for path in missing:
+            print(f"::error::{path} does not exist; nothing could be checked")
+        return 2
     failures = 0
     for path in files(paths):
         for line, name, text in find(path.read_text(encoding="utf-8")):

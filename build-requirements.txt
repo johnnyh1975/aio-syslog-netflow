@@ -1,0 +1,6 @@
+# Build tools for release.yml, pinned so that a release is built with
+# known versions (Dependabot proposes updates after its cool-down). Also
+# used as PIP_CONSTRAINT, which pins the setuptools that `build` installs
+# into its isolated environment.
+build==1.6.1
+setuptools==84.2.1

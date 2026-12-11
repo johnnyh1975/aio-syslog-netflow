@@ -349,7 +349,7 @@ async def test_a_renewed_certificate_is_used_for_new_connections(
         await handle.close()
 
 
-async def test_a_new_client_ca_closes_connections_the_old_one_let_in(
+async def test_a_new_client_ca_closes_only_connections_it_no_longer_trusts(
     pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int, tmp_path: Path
 ) -> None:
     client_ca = tmp_path / "client-ca.pem"
@@ -368,8 +368,22 @@ async def test_a_new_client_ca_closes_connections_the_old_one_let_in(
         os.utime(tls_files.certfile, ns=(1, 1))
         assert await listener.reload_tls()
         assert flat(handle)["tls_closed_for_new_client_ca"] == 0
-        # The client CA now trusts another issuer: the open connection goes.
+        # The client CA file gains another issuer but keeps the old one:
+        # the open connection stays (a sender may not connect again).
+        client_ca.write_bytes(pki.client_ca.read_bytes() + pki.server_ca.read_bytes())
+        os.utime(client_ca, ns=(2, 2))
+        assert await listener.reload_tls()
+        stats = flat(handle)
+        assert (stats["tls_kept_for_new_client_ca"], stats["tls_closed_for_new_client_ca"]) == (
+            1,
+            0,
+        )
+        writer.write(b"<14>still trusted\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 2)
+        # The client CA now trusts only another issuer: the open connection goes.
         shutil.copy(pki.server_ca, client_ca)
+        os.utime(client_ca, ns=(3, 3))
         assert await listener.reload_tls()
         assert await asyncio.wait_for(reader.read(), 3) == b""
         assert flat(handle)["tls_closed_for_new_client_ca"] == 1

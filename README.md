@@ -179,6 +179,13 @@ Finished handshakes are counted as `tls_handshakes`, failed ones as
 for TCP: octet counting or a line feed, and a NUL ends a message too,
 for Sophos firmware that sent one instead of a line feed.
 
+The listener does not close a TCP or TLS connection because it is
+quiet: Sophos SFOS does not connect again over TLS once a collector
+closed on it. TCP keepalive finds a peer that is gone within about two
+minutes (`connections_broken`). A connection gives its slot up only
+when a new one needs it (`connections_evicted`, see
+[docs/limits.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/limits.md)).
+
 For a Sophos Firewall, step by step (certificates, firewall settings,
 checking with `asnf-verify-syslog`): [docs/sophos-tls.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-tls.md).
 

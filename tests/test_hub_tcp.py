@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import gc
 import socket
+import struct
 from datetime import UTC
 
 import pytest
@@ -167,18 +168,27 @@ async def test_back_pressure_pauses_reading_and_loses_nothing(tcp_port: int) -> 
         await handle.close()
 
 
-async def test_idle_connections_are_closed(tcp_port: int) -> None:
-    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(Collector()))
+async def test_a_quiet_connection_is_never_closed_by_maintenance(tcp_port: int) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
     try:
-        reader, writer = await connect(tcp_port)
-        await until(lambda: handle.stats()["listener"]["connections_open"] == 1)
+        _, quiet = await connect(tcp_port)
+        _, silent = await connect(tcp_port)
+        quiet.write(b"<14>hello\n")
+        await quiet.drain()
+        await until(lambda: len(got.messages) == 1)
         listener: Listener = handle._listener
-        assert listener.close_idle_connections() == 0
-        later = listener._clock() + _listener.IDLE_TIMEOUT + 1
-        assert listener.close_idle_connections(now=later) == 1
-        assert await closed_by_peer(reader)
-        assert handle.stats()["listener"]["connections_idle_closed"] == 1
-        writer.close()
+        start = listener._clock()
+        # A day later, without a word from either: both stay open.
+        listener._clock = lambda: start + 86400.0
+        listener._maintain()
+        await asyncio.sleep(0.05)
+        assert handle.stats()["listener"]["connections_open"] == 2
+        quiet.write(b"<14>still here\n")
+        await quiet.drain()
+        await until(lambda: len(got.messages) == 2)
+        quiet.close()
+        silent.close()
     finally:
         await handle.close()
 
@@ -414,31 +424,11 @@ async def test_a_framing_error_after_a_large_read_is_counted_once(
         await handle.close()
 
 
-async def test_a_connection_without_a_message_is_closed_soon(tcp_port: int) -> None:
-    got = Collector()
-    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
-    try:
-        silent_reader, silent = await connect(tcp_port)
-        _, talking = await connect(tcp_port)
-        talking.write(b"<14>hello\n")
-        await talking.drain()
-        await until(lambda: len(got.messages) == 1)
-        listener: Listener = handle._listener
-        later = listener._clock() + _listener.FIRST_MESSAGE_TIMEOUT + 1
-        assert listener.close_idle_connections(now=later) == 1
-        assert await closed_by_peer(silent_reader)
-        assert handle.stats()["listener"]["connections_open"] == 1
-        silent.close()
-        talking.close()
-    finally:
-        await handle.close()
-
-
 async def test_a_silent_connection_gives_its_slot_to_a_new_one(
     tcp_port: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(_listener, "MAX_CONNECTIONS", 2)
-    monkeypatch.setattr(_listener, "FIRST_MESSAGE_TIMEOUT", 0.0)
+    monkeypatch.setattr(_listener, "EVICT_AFTER", 0.0)
     got = Collector()
     handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got, ("127.0.0.0/8",)))
     writers = []
@@ -456,4 +446,89 @@ async def test_a_silent_connection_gives_its_slot_to_a_new_one(
     finally:
         for writer in writers:
             writer.close()
+        await handle.close()
+
+
+async def test_a_connection_that_delivered_keeps_its_slot_against_a_stranger(
+    tcp_port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_listener, "MAX_CONNECTIONS", 2)
+    monkeypatch.setattr(_listener, "EVICT_AFTER", 0.0)
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got, ("127.0.0.0/8",)))
+    writers = []
+    try:
+        for source in ("127.0.0.1", "127.0.0.2"):
+            _, writer = await connect(tcp_port, source)
+            writers.append(writer)
+            writer.write(b"<14>delivered\n")
+            await writer.drain()
+        await until(lambda: len(got.messages) == 2)
+        reader, writer = await connect(tcp_port, "127.0.0.3")
+        writers.append(writer)
+        assert await closed_by_peer(reader)
+        stats = flat(handle)
+        assert (stats["connections_evicted"], stats["connections_rejected"]) == (0, 1)
+        assert stats["connections_open"] == 2
+    finally:
+        for writer in writers:
+            writer.close()
+        await handle.close()
+
+
+async def test_a_sender_at_its_share_replaces_its_quietest_connection(
+    tcp_port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
+    old = []
+    try:
+        for _ in range(_listener.MAX_CONNECTIONS_PER_SOURCE):
+            old.append(await connect(tcp_port))
+        await until(
+            lambda: (
+                handle.stats()["listener"]["connections_open"]
+                == _listener.MAX_CONNECTIONS_PER_SOURCE
+            )
+        )
+        old[1][1].write(b"<14>talked last\n")
+        await old[1][1].drain()
+        await until(lambda: len(got.messages) == 1)
+        # Before EVICT_AFTER, the sender's fifth connection is refused.
+        reader, writer = await connect(tcp_port)
+        assert await closed_by_peer(reader)
+        writer.close()
+        listener: Listener = handle._listener
+        start = listener._clock()
+        listener._clock = lambda: start + _listener.EVICT_AFTER + 1
+        reader, writer = await connect(tcp_port)
+        writer.write(b"<14>reconnected\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 2)
+        # One of the connections that never talked went, not the one that did.
+        assert await closed_by_peer(old[0][0]) or await closed_by_peer(old[2][0])
+        stats = flat(handle)
+        assert stats["connections_evicted"] == 1
+        assert stats["connections_open"] == _listener.MAX_CONNECTIONS_PER_SOURCE
+        writer.close()
+    finally:
+        for _, w in old:
+            w.close()
+        await handle.close()
+
+
+async def test_a_connection_reset_by_the_sender_is_counted_as_broken(tcp_port: int) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
+    try:
+        _, writer = await connect(tcp_port)
+        writer.write(b"<14>before the reset\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 1)
+        sock = writer.get_extra_info("socket")
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        writer.transport.abort()
+        await until(lambda: handle.stats()["listener"]["connections_open"] == 0)
+        assert flat(handle)["connections_broken"] == 1
+    finally:
         await handle.close()

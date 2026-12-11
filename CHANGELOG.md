@@ -5,6 +5,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Groundwork for the SFOS parser (M2), not public yet: a linear
+  tokenizer for Sophos Firewall key=value lines (quoted and bare values,
+  bare values with spaces, double spaces, escaped quotes, repeated keys;
+  at most 256 fields, keys of 64 and values of 8 KiB), golden files from
+  a real SFOS 22 capture (one per log type), and a `sfos_tokenize`
+  workload in `scripts/bench.py` (about 20 µs for a 53-field firewall
+  line).
+
 ### Fixed
 
 - NetFlow listeners stopped their periodic maintenance after the first

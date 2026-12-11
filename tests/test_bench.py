@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 from pathlib import Path
 from types import ModuleType
 
@@ -26,7 +27,7 @@ def _script() -> ModuleType:
 def test_every_workload_decodes_what_it_claims() -> None:
     bench = _script()
     workloads = bench._workloads()
-    assert set(workloads) == {"netflow_v5", "syslog_rfc5424", "syslog_rfc3164", "tcp_framing"}
+    assert set(workloads) == set(bench.WORKLOADS)
     export = workloads["netflow_v5"][1]()
     assert len(export.records) == 30
     message, problems = workloads["syslog_rfc5424"][1]()
@@ -34,11 +35,13 @@ def test_every_workload_decodes_what_it_claims() -> None:
     message, problems = workloads["syslog_rfc3164"][1]()
     assert (message.format, problems) == ("rfc3164", [])
     assert len(workloads["tcp_framing"][1]()) == workloads["tcp_framing"][0]
+    assert len(workloads["sfos_tokenize"][1]().fields) == 53
 
 
 def test_a_measurement_gives_nanoseconds_per_unit() -> None:
-    results = _script().measure(target=0.001, repeats=1)
-    assert set(results) == {"netflow_v5", "syslog_rfc5424", "syslog_rfc3164", "tcp_framing"}
+    bench = _script()
+    results = bench.measure(target=0.001, repeats=1)
+    assert set(results) == set(bench.WORKLOADS)
     assert all(0 < value < 1e7 for value in results.values())
 
 
@@ -114,3 +117,13 @@ def test_a_workload_that_raises_is_none(monkeypatch: pytest.MonkeyPatch) -> None
 
 def test_run_refuses_a_tree_it_did_not_import(tmp_path: Path) -> None:
     assert _script().main(["run", "--src", str(tmp_path), "--target", "0.001"]) == 2
+
+
+def test_a_base_without_the_sfos_tokenizer_still_measures_the_rest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A base tree from before M2 has no _sophos package.
+    monkeypatch.setitem(sys.modules, "aio_syslog_netflow._sophos.tokenize", None)
+    results = _script().measure(target=0.001, repeats=1)
+    assert results["sfos_tokenize"] is None
+    assert results["netflow_v5"] is not None

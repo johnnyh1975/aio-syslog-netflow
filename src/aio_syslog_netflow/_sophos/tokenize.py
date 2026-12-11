@@ -37,6 +37,8 @@ MAX_KEY: Final = 64
 MAX_VALUE: Final = 8192
 
 _KEY = re.compile(r"[A-Za-z0-9_]+=")
+#: A backslash before a quote or a backslash, in one pass.
+_ESCAPE = re.compile(r'\\(["\\])')
 _SPACE = " "
 #: The common line, in C: pairs with plain quoted values (no quote or
 #: backslash inside) or bare values without spaces, one or more spaces
@@ -128,7 +130,7 @@ def _quoted(text: str, start: int, end: int) -> tuple[str, int]:
         search = close + 1
     value = text[start + 1 : close]
     if "\\" in value:
-        value = value.replace('\\"', '"').replace("\\\\", "\\")
+        value = _ESCAPE.sub(r"\1", value)
     return value, close + 1
 
 

@@ -140,3 +140,32 @@ After that, 898 killed (98 %). The 21 that survive are equivalent:
 | `popitem(last=False)` → `last=None` | `None` is false as well. |
 | Import refuses no fields with `0 <=`; a field of length 0 with bound 1 | The store refuses both anyway. |
 | Version read from one byte (`or True`), version `0` → `1` for short data | Both versions are unsupported, and short data is refused as malformed either way. |
+
+### M2, SFOS parser (December 2026)
+
+410 mutants in `_sophos/tokenize.py`, `_sophos/parser.py` and
+`parsers.py`; everything else left out via `do_not_mutate` (with
+`also_copy = ["scripts/", "tools/"]`). The first run left 42 survivors
+(87 %). Most were in the character-by-character scan, which the real
+lines never reach: they all take the regex fast path. Tests were added
+that force the scan (a trailing escaped quote makes any line take it):
+single and double spaces after bare values, one-letter keys, quotes at
+the edge of a value, a quote right after the closing one, one to four
+backslashes before a quote, the limits on that path, line ends of every
+length, three leading spaces, the exact error messages, and the largest
+`log_occurrence`. The scan also unescapes in one pass now, and the
+explicit 24-hour offset check went, since `timezone()` refuses such an
+offset anyway.
+
+After that, 389 killed or timed out (95 %). The 21 that survive are
+equivalent:
+
+| Where | Why no test can tell |
+|---|---|
+| Fast path off (`plain = None`), `fullmatch` from another position or to the end of the text, `_plain` handing exactly 256 fields to the scan | The scan gives the same result; only the speed differs, which `scripts/bench.py` guards (`sfos_tokenize`). |
+| `find` and `match` without the `end` bound (6) | Only spaces, tabs, CR, LF and NUL lie beyond `end`; none is a quote, a key character, or a space after which a key could start. |
+| `close < 0` → `<= 0`/`< 1`, `space < 0` → `<= 0`/`< 1` | A value starts at offset 2 or later, so neither is ever found at 0. |
+| `close + 1` → `+ 2` | The closing quote is followed by a space or the end; skipping one space changes nothing. |
+| `_escaped`: `at > floor` → `>=`; `run += 1` → `-= 1` | The floor is the opening quote, never a backslash; only the parity of `run` is used. |
+| `after < end` → `<=` in the scan | Spaces right before `end` are cut off with the line end, so the loop stops before `end`. |
+| `log_id[7:12]` → `[7:13]`, `log_occurrence` default `""` → `"XXXX"`, `0 < len` → `0 <=` | The length is checked first; neither default is a number. |

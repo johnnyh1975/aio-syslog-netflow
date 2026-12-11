@@ -91,8 +91,8 @@ def test_leading_spaces_and_trailing_line_ends_are_ignored() -> None:
 @pytest.mark.parametrize(
     ("text", "error"),
     [
-        ("", "no key=value"),
-        ("   \n", "no key=value"),
+        ("", "^no key=value pairs$"),
+        ("   \n", "^no key=value pairs$"),
         ("just text", "expected key=value at offset 0"),
         ('a="1" text', "expected key=value at offset 6"),
         ('a="unterminated', "unterminated quote at offset 2"),
@@ -120,6 +120,66 @@ def test_limits() -> None:
     # Repeats do not count against the limit: they are left out.
     many = " ".join(f"k{i}=1" for i in range(MAX_FIELDS)) + " k0=2"
     assert tokenize(many).duplicates == 1
+
+
+# --- the long way: lines the fast path leaves to the scan ---------------------
+#
+# A line with an escape, a bare value with a space or a repeated key is
+# scanned character by character. These cases pin that scan down; the
+# fast path would hide its mistakes. SLOW makes any line take it.
+
+SLOW = r' zz="\""'
+
+
+def _slow(text: str) -> dict[str, str]:
+    fields = dict(tokenize(text + SLOW).fields)
+    assert fields.pop("zz") == '"'
+    return fields
+
+
+def test_the_scan_reads_single_and_double_spaces_and_short_keys() -> None:
+    assert _slow("a=x b=1 c=y") == {"a": "x", "b": "1", "c": "y"}
+    assert _slow("a=x  b=1   c=y") == {"a": "x", "b": "1", "c": "y"}
+    assert _slow("a=p q  b=1") == {"a": "p q", "b": "1"}
+
+
+def test_the_scan_reads_quotes() -> None:
+    assert _slow('a=" x" b="y "') == {"a": " x", "b": "y "}
+    assert _slow('a="x"" b=1') == {"a": 'x"', "b": "1"}
+    assert _slow('a="" b=""') == {"a": "", "b": ""}
+
+
+def test_backslashes_before_a_quote_count_in_pairs() -> None:
+    # One or three backslashes escape the quote, two do not.
+    b = "\\"
+    assert _slow(f'a="x{b}" y" b=1') == {"a": 'x" y', "b": "1"}
+    assert _slow(f'a="x{b * 3}" y" b=1') == {"a": f'x{b}" y', "b": "1"}
+    assert _slow(f'a="x{b * 2}" b=1') == {"a": f"x{b}", "b": "1"}
+    assert _slow(f'a="{b * 4}" b=1') == {"a": b * 2, "b": "1"}
+    assert _slow(f'a="x{b}y" b=1') == {"a": f"x{b}y", "b": "1"}
+
+
+def test_the_scan_keeps_the_limits() -> None:
+    _slow("k" * MAX_KEY + "=1")
+    with pytest.raises(ParseError, match="key longer"):
+        _slow("k" * (MAX_KEY + 1) + "=1")
+    _slow('v="' + "x" * MAX_VALUE + '"')
+    with pytest.raises(ParseError, match="value of v longer"):
+        _slow('v="' + "x" * (MAX_VALUE + 1) + '"')
+    _slow("v=" + "x" * MAX_VALUE)
+
+
+@pytest.mark.parametrize("ending", ["\n", "\r\n", " ", "\0", " \r\n\0"])
+def test_line_ends_are_cut_off_whatever_their_length(ending: str) -> None:
+    assert dict(tokenize("a=12" + ending).fields) == {"a": "12"}
+    assert _slow("a=12") == {"a": "12"}
+    assert dict(tokenize("   a=12 b=3" + ending).fields) == {"a": "12", "b": "3"}
+
+
+def test_the_largest_log_occurrence() -> None:
+    from aio_syslog_netflow import parsers
+
+    assert parsers.sfos_occurrence({"log_occurrence": "123456789"}) == 123456789
 
 
 # --- properties ---------------------------------------------------------------

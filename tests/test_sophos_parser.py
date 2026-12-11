@@ -222,3 +222,11 @@ async def test_subscriptions_with_and_without_the_parser_on_one_port(udp_port: i
     finally:
         await one.close()
         await two.close()
+
+
+def test_the_error_names_what_an_sfos_line_starts_with() -> None:
+    with pytest.raises(ParseError) as raised:
+        parse_sfos('device="XG" log_type="Firewall"', BERLIN)
+    assert str(raised.value) == (
+        "not an SFOS line: it starts with neither device_name= nor device=SFW"
+    )

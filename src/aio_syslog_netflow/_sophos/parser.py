@@ -90,8 +90,6 @@ def _standard_time(value: str | None) -> datetime | None:
         return None
     year, month, day, hour, minute, second, sign, off_h, off_m = match.groups()
     offset = timedelta(hours=int(off_h), minutes=int(off_m))
-    if offset >= timedelta(hours=24):
-        return None
     try:
         return datetime(
             int(year),
@@ -102,7 +100,7 @@ def _standard_time(value: str | None) -> datetime | None:
             int(second),
             tzinfo=timezone(-offset if sign == "-" else offset),
         )
-    except ValueError:  # 2026-02-30, 25:00
+    except ValueError:  # 2026-02-30, 25:00, an offset of 24 hours or more
         return None
 
 

@@ -127,10 +127,11 @@ class SfosStats:
     several_records: int = 0
     skews: list[float] = field(default_factory=list)
 
-    def take(self, text: str, received_at: float) -> None:
+    def take(self, text: str, received_at: float) -> bool:
+        """Count one line; whether it looked like a Sophos Firewall line."""
         line_format = sfos_format(text)
         if line_format is None:
-            return
+            return False
         self.lines += 1
         self.formats[line_format] += 1
         found = shape(text)
@@ -148,3 +149,4 @@ class SfosStats:
             self.several_records += 1
         if found.timestamp is not None and found.timestamp.tzinfo is not None:
             self.skews.append(received_at - found.timestamp.timestamp())
+        return True

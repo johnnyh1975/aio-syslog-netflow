@@ -374,7 +374,8 @@ def test_verify_reports_what_sophos_lines_show() -> None:
     assert statuses["Sophos records per message"][0] == WARN
     assert statuses["Control characters"][0] == WARN
     assert "\\\\x00" in statuses["Control characters"][1]
-    assert statuses["Sophos clock (timestamp field)"] == (OK, "+0.0 s from this machine")
+    # The parser sets the message time, so "Device clock" covers it.
+    assert "Sophos clock (timestamp field)" not in statuses
 
 
 def test_verify_argument_errors_exit_before_listening(capsys: pytest.CaptureFixture[str]) -> None:
@@ -650,3 +651,22 @@ def test_verify_says_whether_the_parser_read_every_sophos_line(
     result = next(r for r in report.results if r.name == "Sophos parser")
     assert result.status == status
     assert result.detail.startswith(detail)
+
+
+def test_verify_counts_unread_sophos_lines_per_message() -> None:
+    # A line the parser read that the tools' own check does not take for
+    # Sophos must not hide a Sophos line the parser left unread.
+    capture = verify_syslog.Capture(samples=0)
+    sophos = _line('device_name="fw" log_type="Event" log_component="API"')
+    other = dataclasses.replace(
+        _line("something else entirely"), parser="sophos_sfos", fields={"a": "1"}
+    )
+    capture(asnf.Batch((sophos, other), {}))
+    stats = {
+        "listener": {"rejected_acl": 0, "kernel_drops": None},
+        "subscription": {"callback_ms_max": 0.1},
+    }
+    report = _report()
+    verify_syslog.assess(report, capture, stats, seconds=10)
+    result = next(r for r in report.results if r.name == "Sophos parser")
+    assert (result.status, result.detail[:40]) == (WARN, "1 of 1 Sophos lines could not be read in")

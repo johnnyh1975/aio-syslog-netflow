@@ -61,6 +61,9 @@ class Capture:
         self.sophos = SfosStats()
         #: Messages the library's SFOS parser read into fields.
         self.parsed = 0
+        #: Messages that look like Sophos lines but that the parser left
+        #: without fields, counted per message.
+        self.unread = 0
         self.control: Counter[str] = Counter()
         self.max_bytes = 0
         self.samples: list[asnf.SyslogMessage] = []
@@ -84,9 +87,11 @@ class Capture:
             self.skews.append(message.received_at - message.timestamp.timestamp())
         self.max_bytes = max(self.max_bytes, len(message.msg.encode()))
         self.control.update(control_characters(message.msg))
-        self.sophos.take(message.msg, message.received_at)
+        looks_sophos = self.sophos.take(message.msg, message.received_at)
         if message.parser is not None:
             self.parsed += 1
+        elif looks_sophos:
+            self.unread += 1
         if len(self.samples) < self.max_samples and message.msg not in self._seen:
             kind = (str(message.format), message.app_name or "", *_SOPHOS_KIND.findall(message.msg))
             if self._kinds[kind] < SAMPLES_PER_KIND:
@@ -232,7 +237,7 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
 
 def parser_report(report: Report, capture: Capture, subscription: dict[str, Any]) -> None:
     """Whether the library's SFOS parser read every Sophos line."""
-    unread = capture.sophos.lines - capture.parsed
+    unread = capture.unread
     duplicates = subscription.get("duplicate_keys", 0)
     if unread > 0:
         report.add(
@@ -282,10 +287,6 @@ def sophos_report(report: Report, sophos: SfosStats) -> None:
             f"{sophos.several_records} messages hold more than one record: check the "
             "firewall's syslog delimiter (19.5 MR4 and 20.0 MR1 made it configurable)",
         )
-    if sophos.skews:
-        skew = statistics.median(sophos.skews)
-        state = WARN if abs(skew) > MAX_SKEW else OK
-        report.add("Sophos clock (timestamp field)", state, f"{skew:+.1f} s from this machine")
 
 
 async def receive(

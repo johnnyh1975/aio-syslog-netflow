@@ -16,6 +16,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added (tools)
 
+- `asnf-verify-syslog --transport tls` with `--tls-cert`, `--tls-key`
+  and `--tls-client-ca`, so that a Sophos Firewall, which sends either
+  UDP or TLS, can be checked over TLS too; failed TLS handshakes are
+  named in the report.
+- docs/sophos-tls.md: syslog over TLS from a Sophos Firewall
+  (certificates, firewall settings, mutual TLS with its Default CA).
 - `asnf-verify-syslog` measures Sophos Firewall lines for the SFOS
   parser: format (standard or legacy), log types and components, most
   fields and bytes per line, aggregated lines (`log_occurrence`),

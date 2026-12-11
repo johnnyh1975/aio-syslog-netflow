@@ -97,7 +97,9 @@ asnf-verify-syslog --source 192.0.2.1 --port 5140 --duration 120
 ```
 
 Point the device's syslog at this machine first: its address, the port, and the
-protocol (`--transport udp` or `tcp`, as the device sends). `--source` is the
+protocol (`--transport udp`, `tcp` or `tls`, as the device sends; `tls` takes
+`--tls-cert`, `--tls-key` and optionally `--tls-client-ca`). For a Sophos
+Firewall over TLS see [docs/sophos-tls.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-tls.md). `--source` is the
 address the device sends from; repeat it for several, or give a network.
 
 The report says how many messages arrived and how fast (average and peak per

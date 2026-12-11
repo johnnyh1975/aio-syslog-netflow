@@ -139,7 +139,13 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
     listener = stats["listener"]
     if capture.count == 0:
         hint = "check the device's syslog target (this machine's address, port, protocol)"
-        if listener["rejected_acl"]:
+        if listener.get("tls_handshake_failures"):
+            hint = (
+                f"{listener['tls_handshake_failures']} TLS handshakes failed: the device "
+                "does not trust this certificate (CA not imported, or its name is not the "
+                "one entered on the device), or it sent a certificate --tls-client-ca refuses"
+            )
+        elif listener["rejected_acl"]:
             hint = (
                 f"{listener['rejected_acl']} packets came from other senders: check --source "
                 "(the device may send from another interface's address)"
@@ -167,6 +173,12 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
     if capture.sophos.lines:
         sophos_report(report, capture.sophos)
 
+    if listener.get("tls_handshake_failures"):
+        report.add(
+            "TLS handshakes",
+            WARN,
+            f"{listener['tls_handshake_failures']} failed besides the connections that worked",
+        )
     problems = {
         name: listener[name] for name in ("no_pri", "rfc5424_invalid") if listener.get(name)
     }
@@ -302,7 +314,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"default {DEFAULT_PORT}")
     parser.add_argument(
-        "--transport", choices=("udp", "tcp"), default="udp", help="what the device sends over"
+        "--transport",
+        choices=("udp", "tcp", "tls"),
+        default="udp",
+        help="what the device sends over; tls needs --tls-cert",
     )
     parser.add_argument("--bind", help="this machine's address to listen on; default: all of them")
     parser.add_argument(
@@ -323,6 +338,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--samples", type=int, default=200, help="at most this many sample lines, default 200"
     )
     parser.add_argument("--report", type=Path, help="also write the report as JSON to this file")
+    parser.add_argument(
+        "--tls-cert",
+        type=Path,
+        help="for --transport tls: this machine's certificate and chain (PEM; may hold the key)",
+    )
+    parser.add_argument("--tls-key", type=Path, help="its private key, without a password")
+    parser.add_argument(
+        "--tls-client-ca",
+        type=Path,
+        help="require client certificates signed by these CAs (mutual TLS), e.g. the "
+        "Sophos Firewall's Default CA",
+    )
     return parser
 
 
@@ -338,7 +365,14 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(f"unknown time zone {args.timezone!r}")
     if args.duration < 0 or args.samples < 0:
         parser.error("--duration and --samples cannot be negative")
-    spec = asnf.ListenerSpec(asnf.Transport(args.transport), args.port, bind=args.bind)
+    tls = None
+    if args.transport == "tls":
+        if args.tls_cert is None:
+            parser.error("--transport tls needs --tls-cert")
+        tls = asnf.TlsSettings(args.tls_cert, args.tls_key, args.tls_client_ca)
+    elif args.tls_cert or args.tls_key or args.tls_client_ca:
+        parser.error("--tls-cert, --tls-key and --tls-client-ca need --transport tls")
+    spec = asnf.ListenerSpec(asnf.Transport(args.transport), args.port, bind=args.bind, tls=tls)
     try:
         spec.validate()
     except asnf.ConfigError as err:

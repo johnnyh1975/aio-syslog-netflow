@@ -5,6 +5,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- On systems without `/proc/net/udp` (macOS and others) `kernel_drops`
+  is `None` (unknown), as documented, instead of a misleading 0.
+
+### Fixed (tools)
+
+- `asnf-validate` on macOS says how to add the second loopback address
+  its shared-port check needs, and its kernel-drop check is skipped there
+  instead of claiming `/proc/net/udp`.
+
 ## [0.2.0] - 2026-12-11
 
 ### Added

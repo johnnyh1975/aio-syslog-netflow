@@ -467,3 +467,32 @@ async def test_a_flooding_sender_cannot_take_the_ring_from_a_quiet_one(udp_port:
         await until(lambda: sum(m.msg.startswith("q") for m in got.messages) == 2)
     finally:
         await listener.close()
+
+
+async def test_kernel_drops_are_unknown_where_the_system_has_no_tables(
+    udp_port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # macOS and others: drops cannot be read, so they are None, never 0.
+    from aio_syslog_netflow import _listener  # noqa: PLC0415
+
+    monkeypatch.setattr(_listener, "counts_drops", lambda: False)
+    listener = await _listener_with(udp_port)
+    try:
+        assert listener.stats()["kernel_drops"] is None
+        await listener.update_kernel_drops()
+        assert listener.stats()["kernel_drops"] is None
+    finally:
+        await listener.close()
+
+
+def test_counts_drops_looks_for_the_tables(tmp_path: Path) -> None:
+    from aio_syslog_netflow._kernel import counts_drops  # noqa: PLC0415
+
+    table = tmp_path / "udp"
+    assert not counts_drops((table,))
+    table.write_text("")
+    assert counts_drops((tmp_path / "missing", table))
+
+
+async def _listener_with(port: int) -> Listener:
+    return await _listener(port, Collector())

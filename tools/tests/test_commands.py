@@ -575,3 +575,19 @@ def test_certificate_names_get_stand_ins(tmp_path: Path) -> None:
     validate.check_certificate_dates(report, str(cert))
     assert "jdoe" not in report.results[0].detail
     assert "names: host1" in report.results[0].detail
+
+
+@pytest.mark.parametrize(("platform", "hint"), [("darwin", True), ("linux", False)])
+async def test_sharing_without_a_second_loopback_says_how_to_add_one_on_macos(
+    monkeypatch: pytest.MonkeyPatch, platform: str, *, hint: bool
+) -> None:
+    def no_second_loopback(port: int, data: bytes, source: str = "127.0.0.1") -> None:
+        raise OSError("cannot assign requested address")
+
+    monkeypatch.setattr(validate, "_send_udp", no_second_loopback)
+    monkeypatch.setattr("sys.platform", platform)
+    report = _report()
+    await validate.check_sharing(report)
+    [result] = report.results
+    assert result.status == SKIPPED
+    assert ("ifconfig lo0 alias 127.0.0.2" in result.detail) is hint

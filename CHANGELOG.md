@@ -142,6 +142,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed (tools)
 
+- The anonymiser's key=value and URL patterns no longer start a scan at
+  every character of a long word (up to 0.3 s per 8 KiB line). A test now
+  runs every pattern of the library and the tools over 8 KiB of hostile
+  text.
 - `--dump` and `--report` no longer leave addresses in place that end a
   sentence (`… from 192.0.2.7.`), or IPv6 addresses before a colon.
 - A long run of hex digits and colons no longer stalls the anonymiser

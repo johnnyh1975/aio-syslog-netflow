@@ -680,3 +680,16 @@ def test_v5_and_v9_of_one_address_are_numbered_apart() -> None:
         export(decoder, v5_export(sequence=n * 10, count=1))
         export(decoder, v9([a_set(256, flow())], sequence=n + 1))
     assert len(decoder.tracker) == 2
+
+
+def test_a_datagram_of_empty_sets_is_quick_and_counted() -> None:
+    import time  # noqa: PLC0415
+
+    decoder = TemplateDecoder()
+    fields: list[Field] = [(400 + n, 1) for n in range(MAX_TEMPLATE_FIELDS)]
+    parse(decoder, ipfix([template(256, fields)]))
+    data = ipfix([a_set(256, b"")] * 16_379)
+    started = time.perf_counter()
+    result = parse(decoder, data)
+    assert time.perf_counter() - started < 0.05
+    assert result.data_sets == 16_379

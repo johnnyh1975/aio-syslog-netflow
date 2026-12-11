@@ -1,0 +1,227 @@
+"""A subscription's health: the rules, and the window they look at."""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import pickle
+from dataclasses import replace
+
+import pytest
+
+import aio_syslog_netflow as asnf
+from aio_syslog_netflow._health import HEALTH_WINDOW, TEMPLATE_GRACE, Sample, assess
+from aio_syslog_netflow._listener import _SAMPLES, MAINTENANCE_INTERVAL, Listener
+
+from .test_hub_udp import Collector, until
+from .test_listener_internals import _listener
+
+P = asnf.HealthProblem
+S = asnf.HealthStatus
+
+ZERO = Sample(
+    at=0.0,
+    losses=0,
+    delivered=0,
+    filtered=0,
+    batches=0,
+    callback_errors=0,
+    paused_reading=0,
+    connections_rejected=0,
+    tls_handshake_failures=0,
+    tls_reload_failures=0,
+    missing=0,
+    missing_template=0,
+)
+
+
+def check(now: Sample, *, closed: bool = False, started_at: float = 0.0) -> asnf.Health:
+    return assess(now, ZERO, closed=closed, started_at=started_at, window=now.at)
+
+
+def test_quiet_is_ok() -> None:
+    health = check(replace(ZERO, at=10.0))
+    assert health.status is S.OK
+    assert dict(health.problems) == {}
+    assert health
+    assert health.window == 10.0
+
+
+def test_data_getting_through_is_ok() -> None:
+    assert check(replace(ZERO, delivered=5, filtered=2, batches=1)).status is S.OK
+
+
+def test_closed_is_failing() -> None:
+    health = check(ZERO, closed=True)
+    assert health.status is S.FAILING
+    assert dict(health.problems) == {P.CLOSED: 1}
+    assert not health
+
+
+def test_losses_with_data_through_are_degraded() -> None:
+    health = check(replace(ZERO, losses=3, delivered=10, batches=1))
+    assert health.status is S.DEGRADED
+    assert dict(health.problems) == {P.LOSSES: 3}
+
+
+@pytest.mark.parametrize("field", ["delivered", "filtered"])
+def test_one_received_message_is_enough_to_be_degraded_only(field: str) -> None:
+    health = check(replace(ZERO, losses=3, **{field: 1}))
+    assert health.status is S.DEGRADED
+
+
+def test_losses_with_nothing_through_are_failing() -> None:
+    health = check(replace(ZERO, losses=7))
+    assert health.status is S.FAILING
+    assert dict(health.problems) == {P.ALL_LOST: 7}
+
+
+def test_every_batch_raising_is_failing() -> None:
+    health = check(replace(ZERO, delivered=4, batches=2, callback_errors=2))
+    assert dict(health.problems) == {P.CALLBACK_FAILING: 2}
+    assert health.status is S.FAILING
+
+
+def test_some_batches_raising_is_degraded() -> None:
+    health = check(replace(ZERO, delivered=4, batches=3, callback_errors=2))
+    assert dict(health.problems) == {P.CALLBACK_ERRORS: 2}
+    assert health.status is S.DEGRADED
+
+
+@pytest.mark.parametrize(
+    ("field", "problem"),
+    [
+        ("paused_reading", P.BACKPRESSURE),
+        ("connections_rejected", P.CONNECTIONS_REJECTED),
+        ("tls_handshake_failures", P.TLS_HANDSHAKE_FAILURES),
+        ("tls_reload_failures", P.TLS_RELOAD_FAILED),
+        ("missing", P.FLOWS_MISSING),
+    ],
+)
+def test_each_counter_is_its_own_problem(field: str, problem: asnf.HealthProblem) -> None:
+    health = check(replace(ZERO, **{field: 2}))
+    assert dict(health.problems) == {problem: 2}
+    assert health.status is S.DEGRADED
+
+
+def test_late_exports_that_fill_more_than_went_missing_are_no_problem() -> None:
+    assert check(replace(ZERO, missing=-2)).status is S.OK
+
+
+def test_missing_templates_count_only_after_the_grace() -> None:
+    early = replace(ZERO, at=TEMPLATE_GRACE, missing_template=4)
+    assert check(early).status is S.OK
+    late = replace(early, at=TEMPLATE_GRACE + 1)
+    assert dict(check(late).problems) == {P.MISSING_TEMPLATES: 4}
+    assert check(late, started_at=1.0).status is S.OK
+
+
+def test_problems_come_worst_first() -> None:
+    health = check(replace(ZERO, losses=1, paused_reading=1, callback_errors=1, batches=1))
+    assert list(health.problems) == [P.ALL_LOST, P.CALLBACK_FAILING, P.BACKPRESSURE]
+
+
+def test_health_is_read_only_and_pickles() -> None:
+    health = check(replace(ZERO, losses=1, delivered=1))
+    with pytest.raises(TypeError):
+        health.problems[P.LOSSES] = 2  # type: ignore[index]
+    for again in (pickle.loads(pickle.dumps(health)), copy.deepcopy(health)):  # noqa: S301
+        assert again == health
+        with pytest.raises(TypeError):
+            again.problems[P.LOSSES] = 2  # type: ignore[index]
+
+
+def test_the_values_are_stable() -> None:
+    # Consumers key repair messages on these; renaming one breaks them.
+    assert [p.value for p in P] == [
+        "closed",
+        "all_lost",
+        "callback_failing",
+        "losses",
+        "callback_errors",
+        "backpressure",
+        "connections_rejected",
+        "tls_handshake_failures",
+        "tls_reload_failed",
+        "flows_missing",
+        "missing_templates",
+    ]
+    assert [s.value for s in S] == ["ok", "degraded", "failing"]
+
+
+def test_the_window_holds_five_minutes_of_samples() -> None:
+    assert (_SAMPLES - 1) * MAINTENANCE_INTERVAL == HEALTH_WINDOW
+
+
+# --- through a listener ------------------------------------------------------------
+
+
+def _member(listener: Listener):  # type: ignore[no-untyped-def]
+    return listener._members[0]
+
+
+async def test_a_listener_reports_losses_and_forgets_them_after_the_window(
+    udp_port: int,
+) -> None:
+    got = Collector()
+    listener = await _listener(udp_port, got, ring_bytes=1000)
+    try:
+        member = _member(listener)
+        assert listener.health(member, closed=False).status is S.OK
+        source = listener.admit("127.0.0.1")
+        assert source is not None
+        for _ in range(5):
+            listener.enqueue(b"<14>" + b"x" * 96, source, asnf.Transport.UDP)
+        await until(lambda: len(got.messages) == 2)
+        health = listener.health(member, closed=False)
+        assert dict(health.problems) == {P.LOSSES: 3}
+        for _ in range(_SAMPLES - 1):
+            listener._maintain()
+        assert listener.health(member, closed=False).status is S.DEGRADED
+        listener._maintain()
+        assert listener.health(member, closed=False).status is S.OK
+    finally:
+        await listener.close()
+    assert dict(listener.health(member, closed=False).problems) == {P.CLOSED: 1}
+
+
+async def test_a_subscription_joining_later_does_not_inherit_old_losses(udp_port: int) -> None:
+    got = Collector()
+    listener = await _listener(udp_port, got, ring_bytes=1000)
+    try:
+        source = listener.admit("127.0.0.1")
+        assert source is not None
+        for _ in range(5):
+            listener.enqueue(b"<14>" + b"x" * 96, source, asnf.Transport.UDP)
+        await until(lambda: len(got.messages) == 2)
+        late = asnf.Subscription("late", ("127.0.0.1",), Collector())
+        member = listener.add(late, late.validate())
+        assert listener.health(member, closed=False).status is S.OK
+    finally:
+        await listener.close()
+
+
+async def test_a_handle_reports_its_health(udp_port: int) -> None:
+    def broken(batch: asnf.Batch) -> None:
+        raise RuntimeError("consumer bug")
+
+    hub = asnf.get_hub()
+    handle = await hub.subscribe(
+        asnf.ListenerSpec(asnf.Transport.UDP, udp_port),
+        asnf.Subscription("test", ("127.0.0.1",), broken),
+    )
+    try:
+        assert handle.health().status is S.OK
+        loop = asyncio.get_running_loop()
+        transport, _ = await loop.create_datagram_endpoint(
+            asyncio.DatagramProtocol, remote_addr=("127.0.0.1", udp_port)
+        )
+        transport.sendto(b"<14>hello")
+        transport.close()
+        await until(lambda: handle.stats()["subscription"]["callback_errors"] == 1)
+        health = handle.health()
+        assert health.status is S.FAILING
+        assert dict(health.problems) == {P.CALLBACK_FAILING: 1}
+    finally:
+        await handle.close()
+    assert P.CLOSED in handle.health().problems

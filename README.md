@@ -95,6 +95,17 @@ listed with what happens when it is reached in
 `handle.stats()` returns two groups: `listener` (counters of the shared
 port) and `subscription` (`delivered`, `filtered`, `pending`, `batches`,
 `callback_errors`, `discarded_on_close`, and how long the callback took).
+`handle.health()` sums that up for about the last five minutes:
+`status` is `ok`, `degraded` (something was lost or refused, but data
+gets through) or `failing` (nothing gets through, every batch raised in
+the callback, or the handle is closed), and `problems` says why, with
+stable names (`losses`, `all_lost`, `callback_failing`, `backpressure`,
+`connections_rejected`, `tls_handshake_failures`, `tls_reload_failed`,
+`flows_missing`, `missing_templates`, ...) that a Home Assistant
+integration can use as repair-issue keys. A problem that stops drops out
+by itself after the window, so wait for it to persist across a few
+updates before raising an issue.
+
 `handle.close()` delivers what was queued when it was called;
 `close(flush=False)`, or a close that is cancelled, counts it as
 `discarded_on_close` instead. Close every handle before the event loop

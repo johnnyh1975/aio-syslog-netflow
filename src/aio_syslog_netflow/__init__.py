@@ -24,6 +24,7 @@ except _PackageNotFoundError:  # pragma: no cover - only when run from a bare so
 
 from ._batch import Batch, FlowBatch
 from ._config import ListenerSpec, NetFlowFilter, Payload, Subscription
+from ._health import Health, HealthProblem, HealthStatus
 from ._hub import Hub, SubscriptionHandle, get_hub
 from ._netflow.record import FlowRecord
 from ._syslog.message import Format, SyslogMessage
@@ -49,6 +50,9 @@ __all__ = [
     "FlowBatch",
     "FlowRecord",
     "Format",
+    "Health",
+    "HealthProblem",
+    "HealthStatus",
     "Hub",
     "ListenerConflictError",
     "ListenerSpec",

@@ -23,5 +23,8 @@ def test_public_surface_is_what_all_lists() -> None:
         for name in dir(asnf)
         if not name.startswith("_") and not isinstance(getattr(asnf, name), ModuleType)
     }
-    assert public - {"annotations"} == set(asnf.__all__) - {"__version__"}
+    # parsers is the one public submodule (errors is reachable, not listed).
+    assert public - {"annotations"} == set(asnf.__all__) - {"__version__", "parsers"}
+    assert isinstance(asnf.parsers, ModuleType)
     assert all(hasattr(asnf, name) for name in asnf.__all__)
+    assert all(hasattr(asnf.parsers, name) for name in asnf.parsers.__all__)

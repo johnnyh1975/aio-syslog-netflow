@@ -44,7 +44,7 @@ import ssl
 import time
 from collections import deque
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import tzinfo
 from types import MappingProxyType
 from typing import Any, cast
@@ -61,10 +61,11 @@ from ._netflow.decoder import NetflowDecoder, Refusal
 from ._netflow.ipfix import TemplateDecoder
 from ._netflow.sequence import Numbering
 from ._syslog.framing import MAX_MESSAGE, TcpFramer, strip_datagram
-from ._syslog.message import SyslogMessage, decode_syslog
+from ._syslog.message import Format, SyslogMessage, decode_syslog
 from ._tls import HANDSHAKE_TIMEOUT, file_stamps, load_context
 from ._transport import Transport
-from .errors import ConfigError
+from .errors import ConfigError, ParseError
+from .parsers import Parser
 
 _LOGGER = logging.getLogger("aio_syslog_netflow")
 
@@ -261,6 +262,9 @@ class _Member:
     losses_seen: dict[str, int] = field(default_factory=dict)
     delivered: int = 0
     filtered: int = 0
+    # Syslog with a parser: lines it could not read, repeated keys left out.
+    parse_errors: int = 0
+    duplicate_keys: int = 0
     batches: int = 0
     callback_errors: int = 0
     discarded: int = 0
@@ -712,7 +716,9 @@ class Listener:
         targets = self._targets(item)
         if not targets:
             return
-        decoded: dict[tuple[int, bool, str | None, bool], SyslogMessage] = {}
+        # Decoded once per distinct set of options; the parser's verdict
+        # (fields, or an error) once per parser on top of that.
+        decoded: dict[tuple[object, ...], _Decoded] = {}
         counted = False
         for member in targets:
             subscription = member.subscription
@@ -721,9 +727,10 @@ class Listener:
                 subscription.keep_raw,
                 subscription.legacy_encoding,
                 subscription.strip_control,
+                subscription.parser,
             )
-            message = decoded.get(key)
-            if message is None:
+            entry = decoded.get(key)
+            if entry is None:
                 message, problems = decode_syslog(
                     item.data,
                     source=str(item.address),
@@ -734,11 +741,15 @@ class Listener:
                     legacy_encoding=subscription.legacy_encoding,
                     strip_control=subscription.strip_control,
                 )
-                decoded[key] = message
                 if not counted:
                     counted = True
                     for problem in problems:
                         self._counters[str(problem)] += 1
+                entry = _parse(message, subscription.parser, member.zone)
+                decoded[key] = entry
+            message, failed, duplicates = entry
+            member.parse_errors += failed
+            member.duplicate_keys += duplicates
             if subscription.wants(message.severity):
                 member.pending.append(message)
                 member.pending_bytes += len(item.data)
@@ -1124,7 +1135,7 @@ class Listener:
         )
 
     def member_stats(self, member: _Member) -> dict[str, Any]:
-        return {
+        stats = {
             "delivered": member.delivered,
             "filtered": member.filtered,
             "pending": len(member.pending),
@@ -1134,6 +1145,38 @@ class Listener:
             "callback_ms_max": round(member.callback_seconds_max * 1000, 3),
             "callback_ms_total": round(member.callback_seconds_total * 1000, 3),
         }
+        if member.subscription.parser is not None:
+            stats["parse_errors"] = member.parse_errors
+            stats["duplicate_keys"] = member.duplicate_keys
+        return stats
+
+
+#: A decoded message, whether its parser failed (0 or 1), repeated keys.
+_Decoded = tuple[SyslogMessage, int, int]
+
+
+def _parse(message: SyslogMessage, parser: Parser | None, zone: tzinfo) -> _Decoded:
+    """``message`` with what ``parser`` reads from it. A line the parser
+    cannot read, or one with a syslog header (device lines have none),
+    is delivered as it is and counted."""
+    if parser is None:
+        return message, 0, 0
+    if message.format is not Format.NONE:
+        return message, 1, 0
+    try:
+        parsed = parser._parse(message.msg, zone)  # noqa: SLF001 -- our own parsers
+    except ParseError:
+        return message, 1, 0
+    return (
+        replace(
+            message,
+            fields=parsed.fields,
+            parser=parser.name,
+            timestamp=parsed.timestamp,
+        ),
+        0,
+        parsed.duplicates,
+    )
 
 
 #: Bytes read beyond the largest datagram: room for a trailing CR LF (or

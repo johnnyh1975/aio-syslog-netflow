@@ -22,6 +22,7 @@ try:
 except _PackageNotFoundError:  # pragma: no cover - only when run from a bare source tree
     __version__ = "0.0.0"
 
+from . import parsers
 from ._batch import Batch, FlowBatch
 from ._config import ListenerSpec, NetFlowFilter, Payload, Subscription
 from ._health import Health, HealthProblem, HealthStatus
@@ -69,4 +70,5 @@ __all__ = [
     "Transport",
     "__version__",
     "get_hub",
+    "parsers",
 ]

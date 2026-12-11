@@ -28,6 +28,7 @@ from ._netflow.decoder import SUPPORTED_VERSIONS
 from ._tls import TlsSettings
 from ._transport import Transport
 from .errors import ConfigError
+from .parsers import Parser
 
 #: The callback of a syslog or of a NetFlow subscription. Defined at
 #: run time, so that typing.get_type_hints(Subscription) works.
@@ -201,6 +202,9 @@ class Subscription:
     bytes with U+FFFD. The codec must be ASCII-compatible, since the
     syslog header is ASCII.
 
+    ``parser`` reads device lines into ``fields``: see
+    :mod:`aio_syslog_netflow.parsers`, e.g. ``parsers.SOPHOS_SFOS``.
+
     The options above are for syslog. A subscription to a NetFlow port
     leaves them as they are and may pass ``netflow``, a
     :class:`NetFlowFilter`; its callback then receives a
@@ -218,6 +222,7 @@ class Subscription:
     legacy_encoding: str | None = None
     netflow: NetFlowFilter | None = None
     strip_control: bool = False
+    parser: Parser | None = None
 
     def __init__(
         self,
@@ -232,6 +237,7 @@ class Subscription:
         legacy_encoding: str | None = None,
         netflow: NetFlowFilter | None = None,
         strip_control: bool = False,
+        parser: Parser | None = None,
     ) -> None:
         if isinstance(sources, str | bytes):
             raise ConfigError("sources", "expected a list of addresses, not a single string")
@@ -245,6 +251,7 @@ class Subscription:
         object.__setattr__(self, "legacy_encoding", legacy_encoding)
         object.__setattr__(self, "netflow", netflow)
         object.__setattr__(self, "strip_control", strip_control)
+        object.__setattr__(self, "parser", parser)
 
     def validate(self) -> Allowlist:
         """Raise :class:`ConfigError` naming the first invalid field.
@@ -277,6 +284,8 @@ class Subscription:
             raise ConfigError("timezone", f"{self.timezone!r} is not a tzinfo")
         if self.legacy_encoding is not None:
             _check_encoding(self.legacy_encoding)
+        if self.parser is not None and not isinstance(self.parser, Parser):
+            raise ConfigError("parser", f"{self.parser!r} is not one of aio_syslog_netflow.parsers")
         if self.netflow is not None:
             if not isinstance(self.netflow, NetFlowFilter):
                 raise ConfigError("netflow", f"{self.netflow!r} is not a NetFlowFilter")
@@ -300,6 +309,7 @@ class Subscription:
             ("keep_raw", False),
             ("legacy_encoding", None),
             ("strip_control", False),
+            ("parser", None),
         ):
             if getattr(self, name) != default:
                 raise ConfigError(name, "applies to syslog ports only")

@@ -73,6 +73,11 @@ their invalid bytes become U+FFFD. Either way, messages that are not
 valid UTF-8 are counted as `not_utf8`. The codec
 must be ASCII-compatible, since the syslog header is ASCII.
 
+Message text is delivered as the sender sent it. For text shown to
+people, `strip_control=True` removes terminal escape sequences (colours,
+window titles) and replaces every other control character but tab with
+U+FFFD, in every field.
+
 Batches reach a subscription at most ten times a second, earlier when
 1,000 messages or 1 MiB are waiting. The callback must be a plain
 function: it runs in the event loop and is never awaited, so a coroutine

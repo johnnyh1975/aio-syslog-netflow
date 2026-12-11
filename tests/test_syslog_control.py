@@ -1,0 +1,108 @@
+"""``strip_control``: terminal escapes and control characters out of message text."""
+
+from __future__ import annotations
+
+from datetime import UTC
+
+import pytest
+
+import aio_syslog_netflow as asnf
+from aio_syslog_netflow._syslog.message import clean_control, decode_syslog
+
+ESC = "\x1b"
+
+
+@pytest.mark.parametrize(
+    ("text", "clean"),
+    [
+        ("plain text", "plain text"),
+        ("tab\tstays", "tab\tstays"),
+        (f"{ESC}[31mred{ESC}[0m", "red"),
+        (f"{ESC}[1;38;5;196mbold{ESC}[m", "bold"),
+        (f"{ESC}]0;window title\x07after", "after"),
+        (f"{ESC}]8;;https://example.org{ESC}\\link{ESC}]8;;{ESC}\\", "link"),
+        (f"{ESC}Pdevice control{ESC}\\x", "x"),
+        (f"move{ESC}[2Jclear", "moveclear"),
+        (f"two{ESC}7chars", "twochars"),
+        (f"lone escape at the end{ESC}", "lone escape at the end"),
+        ("\x9b31mC1 CSI", "C1 CSI"),
+        ("nul\x00bell\x07line\nfeed\rdel\x7fc1\x85", "nul�bell�line�feed�del�c1�"),
+    ],
+)
+def test_clean_control(text: str, clean: str) -> None:
+    assert clean_control(text) == clean
+
+
+def test_text_without_control_is_returned_as_is() -> None:
+    text = "unchanged"
+    assert clean_control(text) is text
+
+
+def test_an_unterminated_string_command_is_bounded() -> None:
+    text = f"{ESC}]" + "x" * 2000
+    # The command takes at most 1,024 characters; the rest stays text.
+    assert clean_control(text) == "x" * (2000 - 1024)
+
+
+def _decode(data: bytes, *, strip: bool) -> asnf.SyslogMessage:
+    message, _ = decode_syslog(
+        data,
+        source="192.0.2.1",
+        transport=asnf.Transport.UDP,
+        received_at=0.0,
+        zone=UTC,
+        keep_raw=True,
+        strip_control=strip,
+    )
+    return message
+
+
+def test_decoding_cleans_every_field_and_raw() -> None:
+    data = b'<14>1 2026-12-11T07:00:00Z host app - - [x@1 k="v\x1b[1m"] msg\x1b[31m red\x00'
+    message = _decode(data, strip=True)
+    assert message.msg == "msg red�"
+    assert message.structured_data == {"x@1": {"k": ("v",)}}
+    assert message.raw is not None
+    assert ESC not in message.raw
+    assert ESC in _decode(data, strip=False).msg
+
+
+def test_the_option_is_checked_and_syslog_only() -> None:
+    def ignore(batch: object) -> None:
+        pass
+
+    with pytest.raises(asnf.ConfigError, match="strip_control"):
+        asnf.Subscription("x", ("192.0.2.1",), ignore, strip_control="yes").validate()  # type: ignore[arg-type]
+    subscription = asnf.Subscription("x", ("192.0.2.1",), ignore, strip_control=True)
+    subscription.validate()
+    subscription.check_payload(asnf.Payload.SYSLOG)
+    with pytest.raises(asnf.ConfigError, match="strip_control"):
+        subscription.check_payload(asnf.Payload.NETFLOW)
+
+
+async def test_two_subscriptions_on_one_port_get_their_own_text(udp_port: int) -> None:
+    import asyncio  # noqa: PLC0415
+
+    from aio_syslog_netflow._listener import Listener  # noqa: PLC0415
+
+    from .test_hub_udp import Collector, until  # noqa: PLC0415
+
+    raw, clean = Collector(), Collector()
+    listener = Listener(
+        asnf.ListenerSpec(asnf.Transport.UDP, udp_port), loop=asyncio.get_running_loop()
+    )
+    await listener.start()
+    try:
+        for owner, collector, strip in (("raw", raw, False), ("clean", clean, True)):
+            subscription = asnf.Subscription(
+                owner, ("127.0.0.1",), collector, timezone=UTC, strip_control=strip
+            )
+            listener.add(subscription, subscription.validate())
+        source = listener.admit("127.0.0.1")
+        assert source is not None
+        listener.enqueue(b"<14>\x1b[31malarm\x1b[0m", source, asnf.Transport.UDP)
+        await until(lambda: bool(raw.messages and clean.messages))
+        assert raw.messages[0].msg == "\x1b[31malarm\x1b[0m"
+        assert clean.messages[0].msg == "alarm"
+    finally:
+        await listener.close()

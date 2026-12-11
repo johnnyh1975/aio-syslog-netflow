@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
@@ -82,6 +83,7 @@ def decode_syslog(
     zone: tzinfo,
     keep_raw: bool = False,
     legacy_encoding: str | None = None,
+    strip_control: bool = False,
 ) -> tuple[SyslogMessage, list[Problem]]:
     """Decode one message. Never raises for bad input: problems are returned instead.
 
@@ -96,6 +98,9 @@ def decode_syslog(
     carries the UTF-8 byte order mark, which RFC 5424 reserves for UTF-8.
     Text that holds UTF-8 characters and is only cut inside its last one
     stays UTF-8, with U+FFFD for the incomplete character.
+
+    With ``strip_control`` the text is cleaned before it is parsed: see
+    :func:`clean_control`.
     """
     problems: list[Problem] = []
     pri = split_pri(data)
@@ -126,6 +131,8 @@ def decode_syslog(
             text = body.decode("utf-8", errors="replace")
         else:
             text = body.decode(legacy_encoding, errors="replace")
+    if strip_control:
+        text = clean_control(text)
     raw = text[:RAW_LIMIT] if keep_raw else None
 
     if pri is not None and text.startswith("1 "):
@@ -169,3 +176,26 @@ def decode_syslog(
         msg=text if legacy is None else legacy.msg,
         raw=raw,
     ), problems
+
+
+#: Terminal escape sequences: CSI (``ESC [`` parameters, then a final
+#: byte, as for colours), OSC and the other string commands (``ESC ]``,
+#: ``P``, ``^``, ``_``, ``X`` up to BEL or ``ESC \\``; a window title, a
+#: hyperlink), and two-character escapes. Each part is bounded or a
+#: plain character class, so the pattern is linear.
+_ESCAPE = re.compile(
+    r"\x1b\[[0-?]{0,64}[ -/]{0,16}[@-~]"
+    r"|\x1b[\]P^_X][^\x07\x1b]{0,1024}(?:\x07|\x1b\\)?"
+    r"|\x1b[ -~]?"
+    r"|\x9b[0-?]{0,64}[ -/]{0,16}[@-~]"
+)
+#: Control characters left after escapes are gone: C0 but tab, DEL, C1.
+_CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f-\x9f]")
+
+
+def clean_control(text: str) -> str:
+    """``text`` without terminal escape sequences, and with every other
+    control character but tab replaced by U+FFFD."""
+    if _CONTROL.search(text) is None:
+        return text
+    return _CONTROL.sub("\ufffd", _ESCAPE.sub("", text))

@@ -20,8 +20,17 @@ IP address as CN and SAN, no mutual TLS):
   before it (re)connects and then sends what it held back, or whether
   the settings just took that long to apply, is **unconfirmed**. Give a
   first test two minutes or more.
-- Not tested yet: mutual TLS (`--tls-client-ca` with the firewall's
-  Default CA) and the legacy "Device standard format".
+- Mutual TLS works: with `--tls-client-ca` and the firewall's Default
+  CA, 3,058 lines in 180 s arrived without loss.
+- **After the collector restarted, the firewall did not connect again**
+  for at least three minutes, in two runs. Saving the syslog server on
+  the firewall again (or switching it off and on) made it connect within
+  about 25 s, and it then sent what it had held back, up to 98 lines per
+  second. Whether it comes back on its own after a longer time is not
+  known yet. Plan for this: a collector that restarts (Home Assistant
+  updates, reboots) may receive nothing over TLS until the firewall's
+  setting is saved again.
+- Not tested yet: the legacy "Device standard format".
 
 ## What the firewall does
 

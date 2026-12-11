@@ -184,6 +184,13 @@ class TemplateStore:
         self.rejected = 0
         self.redefined = 0
         self._per_exporter = Counter()
+        # aio-syslog-netflow: templates that decoded data, kept when the
+        # store is full while ones that never did are pushed out first; the
+        # layout facts of each template, worked out once, not per data set;
+        # and whether v9 and IPFIX templates of one address are kept apart.
+        self._used = set()
+        self._layouts = {}
+        self.split_versions = False
 
     def acceptable(self, fields, options):
         """Whether a template passes the bounds set on this store."""
@@ -200,6 +207,8 @@ class TemplateStore:
 
     def _drop(self, key):
         del self.templates[key]
+        self._used.discard(key)
+        self._layouts.pop(key, None)
         self._per_exporter[key[0]] -= 1
         if not self._per_exporter[key[0]]:
             del self._per_exporter[key[0]]
@@ -235,12 +244,19 @@ class TemplateStore:
                    and len(mine) >= self.max_per_exporter):
                 self._forget(mine.pop(0))
         while len(self.templates) >= self.max_templates:
+            # aio-syslog-netflow: templates that never decoded data go
+            # first, so that addresses that only send templates cannot
+            # push out the ones an exporter is using; among them, as among
+            # all, the address holding the most gives one up.
+            pool = [k for k in self.templates if k not in self._used]
+            if not pool:
+                pool = list(self.templates)
             if quotas:
-                most = max(self._per_exporter.values())
-                victim = next(k for k in self.templates
-                              if self._per_exporter[k[0]] == most)
+                held = Counter(k[0] for k in pool)
+                most = max(held.values())
+                victim = next(k for k in pool if held[k[0]] == most)
             else:
-                victim = next(iter(self.templates))
+                victim = pool[0]
             self._forget(victim)
 
     def put(self, exporter, domain, tid, fields, options=False):
@@ -312,7 +328,18 @@ class TemplateStore:
         # Reading counts as use: an exporter still sending data for a template
         # must not have it evicted by a flood of addresses that never send any.
         self.templates.move_to_end(key)
+        self._used.add(key)
         return entry
+
+    def layout(self, key, fields):
+        """aio-syslog-netflow: (min_len, dedupe) of a stored template."""
+        cached = self._layouts.get(key)
+        if cached is None or cached[0] is not fields:
+            names = [f[0] for f in fields]
+            cached = (fields, record_min_length(fields),
+                      len(set(names)) != len(names))
+            self._layouts[key] = cached
+        return cached[1], cached[2]
 
     def __len__(self):
         return len(self.templates)
@@ -421,6 +448,11 @@ def read_template_fields(data, off, end, ipfix, count=None, ie=IE):
             kind = "auto"
         fields.append((name, kind, flen))
     return fields, off
+
+
+#: aio-syslog-netflow: added to a v9 source id in template keys when the
+#: store keeps v9 and IPFIX apart.
+V9_DOMAIN = 1 << 32
 
 
 def record_min_length(fields):
@@ -532,6 +564,10 @@ def parse_v9_or_ipfix(data, exporter, store, stats=None, ie=IE):
         }
         off = V9_HDR.size
         msg_end = len(data)
+        if getattr(store, "split_versions", False):
+            # aio-syslog-netflow: v9 template IDs of an address are not
+            # IPFIX's; kept under a domain past the 32-bit range.
+            domain |= V9_DOMAIN
         truncated = False
         tmpl_set, opt_set = 0, 1
 
@@ -567,9 +603,9 @@ def parse_v9_or_ipfix(data, exporter, store, stats=None, ie=IE):
                     # truncated template is trustworthy either.
                     break
                 stats["templates_seen"] += 1
-                if _refused(store, exporter, hdr["domain"], tid, stats):
+                if _refused(store, exporter, domain, tid, stats):
                     continue
-                if store.put(exporter, hdr["domain"], tid, fields):
+                if store.put(exporter, domain, tid, fields):
                     stats["templates_new"] += 1
 
         elif set_id == opt_set:
@@ -609,22 +645,28 @@ def parse_v9_or_ipfix(data, exporter, store, stats=None, ie=IE):
                 if not fields:
                     break
                 stats["templates_seen"] += 1
-                if _refused(store, exporter, hdr["domain"], tid, stats):
+                if _refused(store, exporter, domain, tid, stats):
                     continue
-                if store.put(exporter, hdr["domain"], tid, fields, options=True):
+                if store.put(exporter, domain, tid, fields, options=True):
                     stats["templates_new"] += 1
 
         elif set_id >= 256:
-            fields, is_options = store.get(exporter, hdr["domain"], set_id)
+            # aio-syslog-netflow: every data set costs a lookup at least,
+            # also one holding no record; the caller charges for it.
+            stats["data_sets"] += 1
+            fields, is_options = store.get(exporter, domain, set_id)
             if not fields:
                 stats["deferred"] += 1
                 continue
-            min_len = record_min_length(fields)
             sink = options if is_options else records
-            # Decided once for the set rather than once per record: hardly any
-            # template repeats a key, and this is the hot path.
-            names = [f[0] for f in fields]
-            dedupe = len(set(names)) != len(names)
+            # Decided once per template rather than once per set or record:
+            # hardly any template repeats a key, and this is the hot path.
+            if hasattr(store, "layout"):
+                min_len, dedupe = store.layout((exporter, domain, set_id), fields)
+            else:
+                min_len = record_min_length(fields)
+                names = [f[0] for f in fields]
+                dedupe = len(set(names)) != len(names)
             limit = store.max_records
             while set_end - body >= min_len:
                 if limit is not None and len(records) + len(options) >= limit:

@@ -58,11 +58,13 @@ def test_templates_survive_a_restart_through_json() -> None:
     assert state["templates"][0] == {
         "exporter": EXPORTER,
         "domain": 0,
+        "netflow_version": 10,
         "template_id": 256,
         "options": False,
         "fields": [[8, 4], [12, 4], [400, 2], [99, 4, 9], [152, 8]],
         "seen_at": NOW,
     }
+    assert state["templates"][2]["netflow_version"] == 9
     after = TemplateDecoder()
     assert after.import_state(state, everyone, NOW + 60) == 3
     data = ipfix([a_set(256, MIXED_RECORD), a_set(257, flow())])

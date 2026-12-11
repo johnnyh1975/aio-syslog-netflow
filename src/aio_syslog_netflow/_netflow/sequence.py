@@ -111,6 +111,18 @@ class _State:
     unsure: bool = False  # the last export's flows were not all counted
 
 
+_V9_STREAM = 1 << 32
+_V5_STREAM = 2 << 32
+
+
+def stream(version: int, domain: int) -> int:
+    """The tracker's key for an exporting process: v5, v9 and IPFIX from
+    one address number their exports apart, even with the same domain."""
+    if version == 5:  # noqa: PLR2004 -- the version
+        return domain | _V5_STREAM
+    return domain | _V9_STREAM if version == 9 else domain  # noqa: PLR2004
+
+
 def _span(numbering: Numbering, count: int) -> int:
     return count if numbering is Numbering.FLOWS else 1
 
@@ -139,9 +151,14 @@ class SequenceTracker:
         return sum(1 for state in self._states.values() if state.numbering is None)
 
     def numbering(self, exporter: str, domain: int) -> Numbering | None:
-        """The rule learned for one exporting process, if any."""
-        state = self._states.get((exporter, domain))
-        return None if state is None else state.numbering
+        """The rule learned for one exporting process, if any. ``domain``
+        is a :func:`stream` key, or a bare domain: then the IPFIX, v9 or
+        v5 process with that number, the first one known."""
+        for key in (domain, domain | _V9_STREAM, domain | _V5_STREAM):
+            state = self._states.get((exporter, key))
+            if state is not None:
+                return state.numbering
+        return None
 
     def observe(
         self, exporter: str, domain: int, sequence: int, count: int, *, complete: bool = True

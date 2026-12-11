@@ -30,7 +30,7 @@ an issue.
 | `_tls.HANDSHAKE_TIMEOUT` | 10 s | a TLS sender that connects but does not finish the handshake | the connection is closed, `tls_handshake_failures` |
 | `_listener.MAINTENANCE_INTERVAL` | 30 s | how soon a renewed TLS certificate is loaded (also idle checks and kernel drops) | until then new connections get the previous certificate |
 | `_listener.IDLE_TIMEOUT` | 1 hour | a TCP connection that sends nothing | closed, `connections_idle_closed` |
-| `_budget.WorkBudget` | 2,000 units or 5 ms | work in one event-loop turn (one unit per message or flow, at least one per datagram) | the rest waits for the next turn, `portions_budget_exhausted` |
+| `_budget.WorkBudget` | 2,000 units or 5 ms | work in one event-loop turn (one unit per message or flow, per v9/IPFIX template, options record and data set, at least one per datagram). One datagram is never split across turns: its worst case is bounded by `MAX_RECORDS` | the rest waits for the next turn, `portions_budget_exhausted` |
 | `_listener.LOG_INTERVAL` | 60 s | log lines per kind of problem | further ones are not logged; the counters still count |
 
 ## Per subscription
@@ -38,7 +38,7 @@ an issue.
 | Constant | Default | What it bounds | When it is reached |
 | --- | --- | --- | --- |
 | `_listener.MAX_BATCH` | 1,000 | messages or flows in one batch | the batch goes out early; more waiting go out as further batches at once |
-| `_listener.MAX_BATCH_BYTES` | 1 MiB | message text (or 800 bytes per flow) in one batch | the batch goes out early (a threshold: one portion of work may pass it) |
+| `_listener.MAX_BATCH_BYTES` | 1 MiB | message text (or, per flow, 800 bytes plus 40 per `extra` element; a v9 or IPFIX datagram's flows at least 4 times its size) in one batch | the batch goes out early (a threshold: one portion of work may pass it) |
 | `_listener.DELIVERY_INTERVAL` | 0.1 s | how often the callback runs | batches are combined |
 | `_syslog.message.RAW_LIMIT` | 1,024 characters | `raw` with `keep_raw` | cut |
 
@@ -63,15 +63,16 @@ an issue.
 | `_netflow.sequence.LEARN_AFTER`, `LEARN_AFTER_SAME_COUNT` | 3, 8 | exports in a row that must fit one numbering rule, of differing sizes or all the same size | the rule is learned; until then no gap is reported (`exporters_learning`) |
 | `_netflow.sequence.RELEARN_AFTER` | 3 | exports in a row that fit the other rule exactly | the rule is replaced |
 | `_netflow.v5.CLOCK_TOLERANCE` | 1 day | how far the exporter's clock may be off | flows are dated from the arrival time, `exporter_clock_off` (v9 and IPFIX: flow times are moved by the clock's error) |
-| `_netflow.ipfix.MAX_TEMPLATES` | 256 | v9 and IPFIX templates per port | the least recently used template of the address holding the most goes, `templates_evicted`; its data is `missing_template` until it is sent again |
+| `_netflow.ipfix.MAX_TEMPLATES` | 256 | v9 and IPFIX templates per port | templates that never decoded data go first, so that addresses that only send templates cannot push out one in use; among them the least recently used of the address holding the most, `templates_evicted`; its data is `missing_template` until it is sent again. v9 and IPFIX templates of one address are kept apart |
 | `_netflow.ipfix.MAX_TEMPLATES_PER_EXPORTER` | 32 | templates per sender address | that address's own least recently used template goes, so one address cannot push others out |
 | `_netflow.ipfix.MAX_DOMAINS_PER_EXPORTER` | 4 | observation domains with templates per sender address | the address's least recently used domain goes with all its templates |
 | `_netflow.ipfix.MAX_TEMPLATE_FIELDS` | 64 | fields in one template | the template is refused, `templates_rejected`; a refused redefinition also drops the old layout, so its data is `missing_template` |
 | `_netflow.ipfix.MIN_DATA_RECORD`, `MIN_OPTIONS_RECORD` | 8, 4 bytes | the shortest data and options record a template may describe; a field of no bytes is refused too | as above |
-| `_netflow.ipfix.MAX_RECORDS` | 8,192 | records (data and options) read from one datagram | the rest of the datagram is left unread, `records_capped` |
+| `_netflow.ipfix.MAX_RECORDS` | 2,048 | records (data and options) read from one datagram, so that one datagram holds the loop for about 10 ms at most (real exporters send a few hundred per datagram) | the rest of the datagram is left unread, `records_capped` |
+| `_netflow.ipfix.MAX_FLOW_TIME_OFFSET` | 366 days | how far an absolute v9/IPFIX flow time may lie from the export time | the time is taken as unset (it stays in `extra`), `flow_times_out_of_range` |
 | `_netflow.ipfix.MAX_NEW_TEMPLATES_PER_MESSAGE` | 32 | template IDs one datagram may add (each new one costs a pass over the store) | further new ones are refused, `templates_rejected`, until the exporter sends them again; IDs below 256 are always refused |
 | `_netflow.ipfix.MAX_TEMPLATE_AGE` | 1 day | how long ago a saved template may have been sent last | `import_templates` leaves it out |
-| `_netflow.ipfix.MAX_CONTEXTS`, `MAX_CONTEXTS_PER_EXPORTER`, `MAX_SAMPLERS` | 256, 4, 16 | exporting processes whose options (sampling rate, start time) are kept, in all and per sender address, samplers per process | the one heard from least recently is forgotten, first the sender's own; a further sampler gets the process's last rate |
+| `_netflow.ipfix.MAX_CONTEXTS`, `MAX_CONTEXTS_PER_EXPORTER`, `MAX_SAMPLERS` | 256, 4, 16 | exporting processes whose options (sampling rate, start time) are kept, in all and per sender address, samplers per process | the one heard from least recently (options or data) is forgotten, first the sender's own, `option_contexts_evicted`; a further sampler gets the process's last rate |
 
 `exporters_evicted` should stay at zero. If it grows, something is sending
 from many addresses, or forging them.

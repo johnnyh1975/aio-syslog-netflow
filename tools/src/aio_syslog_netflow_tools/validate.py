@@ -227,7 +227,11 @@ def _buffer(report: Report, rcvbuf: int | None) -> None:
 def _kernel_drops(report: Report, drops: int | None) -> None:
     name = "Kernel drop counter"
     if drops is None:
-        report.add(name, SKIPPED, "only readable on Linux; kernel drops are not counted here")
+        report.add(
+            name,
+            SKIPPED,
+            "only readable on Linux; drops in the kernel's buffer are not counted here",
+        )
     else:
         report.add(name, OK, "readable from /proc/net/udp")
 
@@ -392,7 +396,12 @@ async def check_sharing(report: Report) -> None:
     try:
         _send_udp(port, b"", source="127.0.0.2")
     except OSError:
-        report.add(name, SKIPPED, "this system has no second loopback address (127.0.0.2)")
+        hint = (
+            "; on macOS add one with: sudo ifconfig lo0 alias 127.0.0.2 up"
+            if sys.platform == "darwin"
+            else ""
+        )
+        report.add(name, SKIPPED, f"this system has no second loopback address (127.0.0.2){hint}")
         return
     spec = asnf.ListenerSpec(asnf.Transport.UDP, port, bind="127.0.0.1")
     first, second = Collector(), Collector()

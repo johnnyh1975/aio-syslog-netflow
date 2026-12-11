@@ -55,7 +55,7 @@ from ._bind import bind_socket, receive_buffer
 from ._budget import ByteRing, WorkBudget
 from ._config import ListenerSpec, Payload, Subscription
 from ._health import HEALTH_WINDOW, Health, Sample, assess
-from ._kernel import read_drops, socket_inode
+from ._kernel import counts_drops, read_drops, socket_inode
 from ._localtime import LOCAL_TIME
 from ._netflow.decoder import NetflowDecoder, Refusal
 from ._netflow.ipfix import TemplateDecoder
@@ -345,7 +345,7 @@ class Listener:
             sock = bind_socket(socket.SOCK_DGRAM, self.spec.port, self.spec.bind)
             try:
                 self._rcvbuf = receive_buffer(sock)
-                self._kernel_inode = socket_inode(sock)
+                self._kernel_inode = socket_inode(sock) if counts_drops() else None
                 # A fresh socket starts at zero, but read it so a reused
                 # inode number can never count someone else's drops.
                 self._kernel_base = await self._read_kernel_drops() or 0

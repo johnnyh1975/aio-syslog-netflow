@@ -13,6 +13,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   and kernel drops were no longer updated. Receiving went on. A failing
   maintenance step is now counted in `internal_errors`, logged, and the
   next turn still comes.
+- On systems without `/proc/net/udp` (macOS and others) `kernel_drops`
+  is `None` (unknown), as documented, instead of a misleading 0.
+
+### Fixed (tools)
+
+- `asnf-validate` on macOS says how to add the second loopback address
+  its shared-port check needs, and its kernel-drop check is skipped there
+  instead of claiming `/proc/net/udp`.
 
 ## [0.2.0] - 2026-12-11
 

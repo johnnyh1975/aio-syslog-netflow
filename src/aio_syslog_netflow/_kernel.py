@@ -18,6 +18,13 @@ _TABLES = (Path("/proc/net/udp"), Path("/proc/net/udp6"))
 _INODE, _DROPS = 9, 12
 
 
+def counts_drops(tables: tuple[Path, ...] = _TABLES) -> bool:
+    """Whether this system has the tables (Linux). Elsewhere, such as on
+    macOS, kernel drops cannot be read and are reported as unknown, never
+    as zero."""
+    return any(table.exists() for table in tables)
+
+
 def socket_inode(sock: socket.socket) -> int:
     """The inode that identifies ``sock`` in /proc."""
     return os.fstat(sock.fileno()).st_ino

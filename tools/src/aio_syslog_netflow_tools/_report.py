@@ -59,6 +59,10 @@ class Report:
             f"aio-syslog-netflow {asnf.__version__}, Python {platform.python_version()}, "
             f"{platform.system()} {platform.release()}"
         )
+        self._print(
+            "Addresses and names are shown as stand-ins (192.0.2.x, host1, ...), "
+            "also your own --source"
+        )
         self._print("")
 
     def add(self, name: str, status: str, detail: str = "") -> None:

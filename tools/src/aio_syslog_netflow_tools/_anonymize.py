@@ -102,6 +102,19 @@ _ISO_HEADER = re.compile(
 _UTM_HEADER = re.compile(r"(?<=\d{4}:\d\d:\d\d-\d\d:\d\d:\d\d )(?P<host>[\w.-]+)(?= \S)")
 #: Values that name a product, not a device or a person.
 PRODUCT_VALUES = frozenset({"SFW"})
+#: Built-in account names: they name a role that every installation has,
+#: not a person, and replacing them would also garble ordinary words
+#: such as "Web Admin Console" in a line's free text.
+GENERIC_ACCOUNTS = frozenset(
+    {"admin", "administrator", "root", "guest", "system", "anonymous", "nobody"}
+)
+#: Short numbers and percentages (``3``, ``5.30%``): Sophos' System Health
+#: lines use ``user=`` for CPU time and ``users=`` for a count of users.
+#: Longer digit runs (phone numbers, IMEIs, ids) are still replaced.
+_NUMBER = re.compile(r"\d{1,6}(?:\.\d+)?%?")
+#: A key followed by a quoted or bare value, to find the values of
+#: SAFE_KEYS that scrub() must leave alone.
+_SAFE_PAIR = re.compile(r'(?<![\w.-])(?P<key>[A-Za-z_][\w.-]*)=(?:"[^"]*"|\S*)')
 
 #: Stems that mark a key's value as identifying. A key is split into
 #: parts at "_", ".", "-" and camelCase; a part that starts or ends with a
@@ -169,6 +182,7 @@ SENSITIVE_WORDS = frozenset(
         "to",
         "from",
         "dst_user",
+        "sni",
         "dn",
         "cn",
         "ou",
@@ -338,7 +352,9 @@ class Anonymizer:
         """A stand-in for ``text`` named after ``kind``, e.g. ``host2``."""
         if not text or text in ("-", "N/A", "n/a") or text in self._value_out:
             return text
-        if text in PRODUCT_VALUES:
+        if text in PRODUCT_VALUES or text.lower() in GENERIC_ACCOUNTS:
+            return text
+        if _NUMBER.fullmatch(text):
             return text
         key = (kind, text)
         if key not in self._values:
@@ -361,7 +377,21 @@ class Anonymizer:
         pattern, replacements = self._scrub_pattern()
         if pattern is None:
             return text
-        return pattern.sub(lambda m: replacements[m.group(0).lower()], text)
+        # Category fields keep their words: log_component="API" is not the
+        # first label of api.<domain>, however that host was named.
+        kept = [
+            pair.span()
+            for pair in _SAFE_PAIR.finditer(text)
+            if pair.group("key").lower() in SAFE_KEYS
+        ]
+
+        def replace(match: re.Match[str]) -> str:
+            at = match.start()
+            if any(start <= at < end for start, end in kept):
+                return match.group(0)
+            return replacements[match.group(0).lower()]
+
+        return pattern.sub(replace, text)
 
     def _scrub_pattern(self) -> tuple[re.Pattern[str] | None, dict[str, str]]:
         """One pattern for every value to scrub, built again only when a
@@ -534,7 +564,7 @@ def _kind(key: str) -> str:
     parts = _parts(key)
     for kind, stems in (
         ("user", ("user", "usr", "login", "account", "author", "owner")),
-        ("host", ("host", "fqdn", "domain", "computer", "client")),
+        ("host", ("host", "fqdn", "domain", "computer", "client", "sni")),
         ("url", ("url", "uri", "refer", "request")),
         ("device", ("dev", "serial", "imei", "imsi", "uuid", "guid")),
         ("file", ("file", "path")),

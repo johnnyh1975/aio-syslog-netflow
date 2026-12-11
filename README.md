@@ -271,6 +271,34 @@ await store.async_save(handle.export_templates())
 field of `FlowRecord` under its IANA name, `ie<id>` for elements past
 IANA's 351, and `e<enterprise>.<id>` for enterprise elements.
 
+### Who talks to whom: FlowAggregator
+
+`FlowAggregator` sums flows per pair (source, destination, protocol) and
+per address, for "how much flows" and "who talks to whom" views. It has
+no socket of its own: feed it in the callback, which stays cheap (about
+0.4 to 0.7 µs per flow), and close a window on your own schedule.
+
+```python
+aggregator = asnf.FlowAggregator(max_pairs=4096, max_hosts=1024)
+
+def on_flows(batch: asnf.FlowBatch) -> None:
+    aggregator.add(batch)
+
+# every minute, say in a coordinator update:
+summary = aggregator.rotate()
+for pair in summary.top_pairs(10):
+    print(pair.src, "->", pair.dst, pair.protocol, pair.bytes)
+for host in summary.top_hosts(10):
+    print(host.address, host.bytes_out, host.bytes_in)
+```
+
+Memory is bounded by `max_pairs` and `max_hosts`. A full table folds its
+smallest tenth (by bytes) into `other_pairs` or `other_hosts`, so the
+large talkers stay exact and the sums still add up: `total` is the sum
+of `pairs`, `other_pairs` and `unaddressed` (flows without addresses).
+`by_port=True` adds the destination port to a pair. Sampled flows count
+with bytes and packets multiplied by their sampling rate.
+
 ## Test it on your machine and with your device
 
 The commands live in a separate distribution,

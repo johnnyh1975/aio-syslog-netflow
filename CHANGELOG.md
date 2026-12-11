@@ -7,6 +7,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `FlowAggregator`: sums NetFlow flows per (source, destination,
+  protocol), optionally per destination port, and per address, into a
+  `FlowSummary` per window (`rotate()`, `summary()`, `top_pairs()`,
+  `top_hosts()`). Bounded by `max_pairs` and `max_hosts`; a full table
+  folds its smallest tenth into `other_pairs`/`other_hosts`, so sums
+  are kept and the largest talkers stay exact. About 0.4 to 0.7 µs per
+  flow; `flow_aggregate` workload in `scripts/bench.py`.
 - Silence as a health problem: `Subscription(silent_after=…)` (60 to
   86,400 seconds) makes `health()` report `silent` (failing) when
   nothing came from any sender for that long, and `sender_silent`

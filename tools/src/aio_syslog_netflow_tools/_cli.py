@@ -22,7 +22,12 @@ PROGRESS_EVERY = 10.0
 
 
 def check_writable(parser: argparse.ArgumentParser, *paths: Path | None) -> None:
-    """Stop before listening, not after, if an output file cannot be written."""
+    """Stop before listening, not after, if an output file cannot be written,
+    or if two outputs are the same file (the report would overwrite the
+    capture)."""
+    given = [path for path in paths if path is not None]
+    if len({path.resolve() for path in given}) < len(given):
+        parser.error("--dump and --report must be different files")
     for path in paths:
         if path is None:
             continue

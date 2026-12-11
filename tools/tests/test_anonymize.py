@@ -150,7 +150,8 @@ def test_free_text_names_seen_elsewhere_are_scrubbed() -> None:
     anonymizer.text('user_name="anna"')
     assert anonymizer.host("nas.home") == "host1"
     out = anonymizer.scrub("nas.home: password for anna; annabel visits nas.homepage; an")
-    assert out == "host1: password for user1; annabel visits nas.homepage; an"
+    # The host's first label names it too, also where another name follows.
+    assert out == "host1: password for user1; annabel visits host1.homepage; an"
 
 
 def test_host_names_that_are_addresses_stay_addresses() -> None:
@@ -227,3 +228,155 @@ def test_the_sophos_product_marker_stays() -> None:
 def test_an_escaped_quote_keeps_the_pair_whole() -> None:
     out = Anonymizer().text('user_name="a \\"b\\" c" status="ok"')
     assert out == 'user_name="user1" status="ok"'
+
+
+# --- sentence ends, long runs, cut-off values, free text -------------------
+
+PUBLIC = ".".join(("93", "184", "216", "34"))
+GLOBAL_V6 = ":".join(("2a01", "4f8", "1", "2", "", "99"))
+LINK_LOCAL = ":".join(("fe80", "", "1234", "5678", "9abc", "def0"))
+FAMILY = "jdoe" + "-family.de"
+
+
+@pytest.mark.parametrize(
+    ("line", "gone"),
+    [
+        (f"User jdoe logged in from {HOME}.", HOME),
+        (f"job done for {PUBLIC}. Next", PUBLIC),
+        (f"Device MAC {MAC}. ok", MAC),
+        (f"dhcp: {MAC}: assigned", MAC),
+        (f"Contact {MAIL}. Thanks", MAIL),
+        (f"From {LINK_LOCAL}. Bye", LINK_LOCAL),
+        (f"Peer {GLOBAL_V6}: refused", GLOBAL_V6),
+        (f"Peer [{GLOBAL_V6}]:443 refused", GLOBAL_V6),
+        (f"addr:{GLOBAL_V6}", GLOBAL_V6),
+        (f"iface {LINK_LOCAL}%eth0 up", LINK_LOCAL),
+    ],
+)
+def test_addresses_at_the_end_of_a_sentence_are_replaced(line: str, gone: str) -> None:
+    out = Anonymizer().text(line)
+    assert gone not in out
+    assert gone.lower() not in out.lower()
+
+
+def test_ipv6_spellings_are_one_address() -> None:
+    anonymizer = Anonymizer()
+    upper = ":".join(("2A01", "04F8", "0001", "0002", "0", "0", "0", "0099"))
+    assert anonymizer.ipv6(GLOBAL_V6) == anonymizer.ipv6(upper)
+
+
+def test_long_runs_of_hex_and_colons_cost_little() -> None:
+    import time
+
+    anonymizer = Anonymizer()
+    line = "option 61 client-id " + "ab:" * 2700 + "cd_end"
+    started = time.perf_counter()
+    assert anonymizer.text(line) == line
+    assert time.perf_counter() - started < 1.0
+    quoted = 'k="' + 'x" y' * 1500
+    started = time.perf_counter()
+    anonymizer.text(quoted)
+    assert time.perf_counter() - started < 1.0
+
+
+def test_values_cut_off_at_the_end_are_replaced() -> None:
+    anonymizer = Anonymizer()
+    out = anonymizer.text(f'user_name="anna" url="https://nas.{FAMILY}/private/frank-miller-ta')
+    assert FAMILY not in out
+    assert out.endswith('url="url1')
+    out = anonymizer.text('{"user": "anna", "url": "https://nas.' + FAMILY + "/x")
+    assert FAMILY not in out
+
+
+def test_a_path_ending_in_a_backslash_does_not_swallow_the_next_pair() -> None:
+    out = Anonymizer().text('file_path="C:\\Users\\jdoe\\" user_name="Frank Miller" url=x')
+    assert "jdoe" not in out
+    assert "Frank" not in out
+    assert 'user_name="user1"' in out
+
+
+def test_cef_values_with_spaces_and_single_quotes() -> None:
+    anonymizer = Anonymizer()
+    out = anonymizer.text(
+        "CEF:0|Vendor|Product|1|100|Login|5|suser=John Smith duser=Jane Doe "
+        "filePath=C:\\Users\\jdoe\\Salary 2026.xlsx act=blocked"
+    )
+    for gone in ("Smith", "Jane", "Doe", "jdoe", "Salary"):
+        assert gone not in out
+    assert "act=blocked" in out
+    out = anonymizer.text("user='Frank Miller' ok")
+    assert "Miller" not in out
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "dntdom",
+        "suid",
+        "duid",
+        "cs1",
+        "fctuid",
+        "sn",
+        "agent",
+        "vpntunnel",
+        "xauthgroup",
+        "remote_id",
+        "peer_id",
+        "calling_station_id",
+        "dn",
+        "cn",
+        "ou",
+        "memberOf",
+        "issuer",
+        "cert_issuer",
+        "mobile_number",
+        "hwid",
+        "workstation",
+    ],
+)
+def test_more_identifying_keys(key: str) -> None:
+    assert is_sensitive_key(key)
+
+
+@pytest.mark.parametrize("key", ["log_id", "devtype", "osname", "url_category", "filesize"])
+def test_categories_stay(key: str) -> None:
+    assert not is_sensitive_key(key)
+
+
+def test_urls_domains_and_case_variants_in_free_text() -> None:
+    anonymizer = Anonymizer()
+    anonymizer.text(f'host="nas.{FAMILY}" user="JDoe"')
+    out = anonymizer.scrub(
+        anonymizer.text(
+            f"tunnel to vpn.{FAMILY} up; see https://intranet.corp.example/wiki/Frank_Miller. "
+            "JDOE and jdoe logged in"
+        )
+    )
+    for gone in (FAMILY, "Frank_Miller", "JDOE", "jdoe"):
+        assert gone not in out
+    assert "logged in" in out
+
+
+def test_numbers_are_not_scrubbed() -> None:
+    anonymizer = Anonymizer()
+    anonymizer.text('sessionid="4711"')
+    assert anonymizer.scrub("sentbyte=48213 rcvdbyte=4711") == "sentbyte=48213 rcvdbyte=4711"
+
+
+def test_scrub_stays_fast_with_many_values() -> None:
+    import time
+
+    anonymizer = Anonymizer()
+    for i in range(3000):
+        anonymizer.text(f'user="person{i}"')
+    started = time.perf_counter()
+    for _ in range(200):
+        anonymizer.scrub("person17 met person2999 and someone else " * 10)
+    assert time.perf_counter() - started < 2.0
+
+
+def test_rsyslog_forward_format_host_is_replaced() -> None:
+    anonymizer = Anonymizer()
+    out = anonymizer.text("<34>2026-12-10T10:00:06+01:00 jdoe-pi.home sshd[42]: Accepted")
+    assert "jdoe-pi" not in out
+    assert out.startswith("<34>2026-12-10T10:00:06+01:00 host1 sshd[42]:")

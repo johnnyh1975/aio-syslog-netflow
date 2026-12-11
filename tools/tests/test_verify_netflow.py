@@ -389,3 +389,9 @@ def test_flow_durations_and_flows_per_export_are_reported() -> None:
     assert facts["flows per export (median / most)"] == "2 / 3"
     assert facts["flow duration in s (median / most, near the active timeout)"] == "2.0 / 60.0"
     assert facts["IPv6 flows"] == 0
+
+
+def test_address_elements_of_an_unusual_length_keep_only_their_length() -> None:
+    anonymizer = Anonymizer()
+    assert verify_netflow._address(anonymizer, "5db8d8225db8d8225db8d822") == "[12 bytes]"
+    assert verify_netflow._address(anonymizer, "192.0.2.9") == "192.0.2.9"

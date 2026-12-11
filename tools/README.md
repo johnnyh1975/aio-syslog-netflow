@@ -86,9 +86,11 @@ Firewall uses) it checks instead that a sender without a client
 certificate is refused; whether your device's client certificate gets
 in shows only with the device itself.
 
-`--report validate.json` also writes the report as JSON, to attach to an issue;
-addresses in it are replaced as in a capture. An output file that cannot be
-written stops the command before it starts listening.
+`--report validate.json` also writes the report as JSON, to attach to an issue.
+In it and in the printed report, addresses and names are replaced as in a
+capture (with the same stand-ins as the command's `--dump`, a certificate's
+names too), and file paths are cut to the file name. An output file that
+cannot be written stops the command before it starts listening.
 
 ## Your device
 
@@ -184,9 +186,14 @@ identical lines kept once. Before writing, it replaces:
   hash or place, in `key="…"`, `key=…` and JSON `"key": "…"` form, with
   `user1`, `host2`, …. Keys are matched by what they contain, so Sophos'
   `user_name`, `device_name`, `device_serial_id`, `ep_uuid`, CEF's `suser`,
-  `dvchost`, `fname` and Fortinet's `devname`, `unauthuser` all count;
-- the host name in the syslog header (and in a Sophos UTM header), and every
-  replaced name wherever else it appears in the capture.
+  `dvchost`, `fname` and Fortinet's `devname`, `unauthuser` all count. Also
+  `'single-quoted'` values, CEF values with spaces, and a value cut off at the
+  end of a long line;
+- URLs in free text;
+- the host name in the syslog header (also in a Sophos UTM header and after an
+  RFC 3339 time stamp, as rsyslog forwards), and every replaced name wherever
+  else it appears in the capture, in any case, with a host's first label and
+  its domain. Numbers are never replaced this way.
 
 Product markers such as Sophos' `device="SFW"` stay, so the capture still
 shows which device sent it. On Sophos Firewall v19 and later `device_name` is

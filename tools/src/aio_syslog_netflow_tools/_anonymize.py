@@ -36,26 +36,64 @@ import ipaddress
 import re
 
 # Digits and dots around it would make it part of a longer number; a
-# letter or "_" before it does not (``host_192.0.2.7``).
-_IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
-# Candidates only: anything with two colons and hex digits; ipaddress
-# decides. A MAC (six pairs) is matched before this runs.
-# A colon right before it is allowed (``addr:2001:db8::5``): the earliest
-# start that ipaddress accepts wins, since a failed candidate is kept.
-_IPV6 = re.compile(r"(?<![\w.])[0-9A-Fa-f:]*:[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*(?:%\w+)?(?![\w:])")
+# letter or "_" before it does not (``host_192.0.2.7``), and neither does
+# a full stop after it that ends a sentence (``from 192.0.2.7.``).
+_IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
+#: Runs of the characters an IPv6 address is written with. Each run is
+#: searched for an address by :meth:`Anonymizer._ipv6_in`, in linear time:
+#: a pattern that finds the address itself backtracks without bound on
+#: long runs of hex and colons (a DHCP client id, say).
+_V6_RUN = re.compile(r"[0-9A-Fa-f:.]+")
+_V6_ZONE = re.compile(r"%[\w.-]+")
+#: The longest text form of an IPv6 address (with an IPv4 tail).
+_V6_MAX = 45
 _MAC = re.compile(
-    r"(?i)(?<![0-9a-f:.-])(?:(?:[0-9a-f]{2}([:-]))(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}"
-    r"|[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4})(?![0-9a-f:.-])"
+    r"(?i)(?<![0-9a-f])(?<![0-9a-f][:.-])(?:(?:[0-9a-f]{2}([:-]))(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}"
+    r"|[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4})(?![0-9a-f]|[:.-][0-9a-f])"
 )
 #: Twelve hex digits without separators: a MAC only as a value of a key
 #: that says so, as elsewhere it may as well be a hash.
 _BARE_MAC = re.compile(r"(?i)[0-9a-f]{12}")
-_EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?![\w.-])")
-#: key="quoted value" or key=bare_value, as Sophos and many firewalls log.
-#: A quoted value may hold escaped quotes (``"frank \"the boss\" miller"``).
-_PAIR = re.compile(r'(?P<key>[A-Za-z_][\w.-]*)=(?:"(?P<quoted>(?:[^"\\]|\\.)*)"|(?P<bare>[^\s"]+))')
-#: "key": "value" in JSON payloads.
-_JSON_PAIR = re.compile(r'"(?P<key>[A-Za-z_][\w.-]*)"\s*:\s*"(?P<quoted>(?:[^"\\]|\\.)*)"')
+_EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?![\w-]|\.[\w-])")
+#: A URL in free text; a full stop or bracket at its end belongs to the
+#: sentence.
+_URL = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s\"'<>]*[^\s\"'<>.,;:!?)\]]")
+_KEY = r"[A-Za-z_][\w.-]*"
+
+
+def _pair_pattern(bare: str) -> re.Pattern[str]:
+    """key="quoted value", key='quoted value' or key=bare_value, as Sophos
+    and many firewalls log. A quoted value ends at the quote that the next
+    pair or the end of the line follows, so that a path ending in a
+    backslash (``"C:\\Users\\x\\"``) does not swallow the next pair; failing
+    that, at the first unescaped quote (``"frank \\"the boss\\" miller"``); and
+    a value cut off at the end of a line (a long raw line is truncated)
+    runs to the end."""
+    return re.compile(
+        rf"(?P<key>{_KEY})="
+        rf'(?:"(?P<q1>[^\n]*?)"(?=\s+{_KEY}=|\s*$)'
+        r'|"(?P<q2>(?:[^"\\]|\\.)*)"'
+        r'|"(?P<q3>(?:[^"\\]|\\.)*\\?)$'
+        r"|'(?P<sq>[^'\n]*)'"
+        rf"|(?P<bare>{bare}))"
+    )
+
+
+_PAIR = _pair_pattern(r"[^\s\"']+")
+#: CEF extension values may hold spaces: a value runs to the next
+#: ``key=`` (and ``\=`` is an escaped equals sign).
+_CEF_PAIR = _pair_pattern(rf"(?:[^\s=\\\"]|\\.)+(?:\s+(?!{_KEY}=)(?:[^\s=\\]|\\.)+)*")
+#: "key": "value" in JSON payloads; a value cut off at the end runs to it.
+_JSON_PAIR = re.compile(
+    r'"(?P<key>[A-Za-z_][\w.-]*)"\s*:\s*"(?P<quoted>(?:[^"\\]|\\.)*)(?P<end>"|\\?$)'
+)
+#: A header with an RFC 3339 time stamp and then a host, as rsyslog
+#: forwards (``<34>2026-12-10T10:00:06+01:00 host tag: msg``); the library
+#: reads it as no known format, so it learns no host name from it.
+_ISO_HEADER = re.compile(
+    r"^(?P<lead>(?:<\d{1,3}>)?(?:\d )?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?"
+    r"(?:Z|[+-]\d\d:?\d\d)? )(?P<host>[A-Za-z0-9][\w.-]*)(?= \S)"
+)
 #: Sophos UTM's header after PRI: date and time joined by "-", then the
 #: host, then the program. The library reads no host name from it.
 _UTM_HEADER = re.compile(r"(?<=\d{4}:\d\d:\d\d-\d\d:\d\d:\d\d )(?P<host>[\w.-]+)(?= \S)")
@@ -112,9 +150,46 @@ SENSITIVE_STEMS = (
     "sha",
     "md5",
     "hash",
+    "uid",
+    "agent",
+    "issuer",
+    "peer",
+    "station",
+    "tunnel",
+    "mobile",
+    "group",
 )
-#: Short words that count only as a whole part (``to``, not ``total``).
-SENSITIVE_WORDS = frozenset({"to", "from", "dst_user"})
+#: Short words that count only as a whole part (``to``, not ``total``):
+#: LDAP's dn/cn/ou, serial numbers, CEF's custom strings and NT domains.
+SENSITIVE_WORDS = frozenset(
+    {
+        "to",
+        "from",
+        "dst_user",
+        "dn",
+        "cn",
+        "ou",
+        "sn",
+        "apsn",
+        "fctsn",
+        "fctemssn",
+        "hwid",
+        "sntdom",
+        "dntdom",
+        "sproc",
+        "dproc",
+        "cs1",
+        "cs2",
+        "cs3",
+        "cs4",
+        "cs5",
+        "cs6",
+    }
+)
+#: Whole keys that name someone or something, though no part says so.
+SENSITIVE_KEYS = frozenset(
+    {"remote_id", "ike_id", "nas_id", "red_id", "memberof", "flexstring1", "flexstring2"}
+)
 #: Parts that start or end with a stem but name nothing identifying.
 _HARMLESS_PARTS = frozenset({"profile", "profiles", "domains_count"})
 #: Keys that contain a stem but carry no identifying value. Only plain
@@ -137,6 +212,15 @@ SAFE_KEYS = frozenset(
         "app_risk",
         "fw_rule_type",
         "fw_rule_section",
+        "devtype",
+        "dev_type",
+        "osname",
+        "os_name",
+        "category",
+        "url_category",
+        "web_category",
+        "file_size",
+        "filesize",
     }
 )
 _DOC_V4 = (
@@ -165,6 +249,8 @@ def _parts(key: str) -> list[str]:
 def is_sensitive_key(key: str) -> bool:
     if key.lower() in SAFE_KEYS:
         return False
+    if key.lower() in SENSITIVE_KEYS:
+        return True
     for part in _parts(key):
         if part in SENSITIVE_WORDS:
             return True
@@ -187,6 +273,7 @@ class Anonymizer:
         self._values: dict[tuple[str, str], str] = {}
         self._kinds: dict[str, int] = {}
         self._value_out: set[str] = set()
+        self._scrub: tuple[int, re.Pattern[str] | None, dict[str, str]] = (-1, None, {})
 
     # --- single values -------------------------------------------------------
 
@@ -220,9 +307,10 @@ class Anonymizer:
             return f"::ffff:{self.ipv4(str(address.ipv4_mapped))}"
         if address in ipaddress.ip_network("2001:db8::/32"):
             return text
-        if bare not in self._v6:
-            self._v6[bare] = f"2001:db8::{len(self._v6) + 1:x}"
-        return self._v6[bare]
+        key = str(address)  # one address, however it is spelled
+        if key not in self._v6:
+            self._v6[key] = f"2001:db8::{len(self._v6) + 1:x}"
+        return self._v6[key]
 
     def mac(self, text: str) -> str:
         digits = re.sub(r"[^0-9a-f]", "", text.lower())
@@ -267,23 +355,46 @@ class Anonymizer:
         names: a user named in one line's ``user_name`` is often named
         again in another line's free text. Call it once every line has
         gone through :meth:`text` or :meth:`host`."""
-        originals = sorted(
-            (original for (_, original) in self._values if len(original) >= MIN_SCRUB),
-            key=len,
-            reverse=True,
-        )
-        for original in originals:
-            replacement = next(v for (k, o), v in self._values.items() if o == original)
-            text = re.sub(rf"(?<![\w.-]){re.escape(original)}(?![\w-])", replacement, text)
-        return text
+        pattern, replacements = self._scrub_pattern()
+        if pattern is None:
+            return text
+        return pattern.sub(lambda m: replacements[m.group(0).lower()], text)
+
+    def _scrub_pattern(self) -> tuple[re.Pattern[str] | None, dict[str, str]]:
+        """One pattern for every value to scrub, built again only when a
+        value was added: case is ignored (``JDoe`` and ``JDOE``), and a
+        host's first label (``nas`` of ``nas.home.example``) and its
+        domain count as well. Numbers are left alone: a user id of 4711
+        says nothing, but replacing every 4711 would garble byte counts."""
+        size, pattern, replacements = self._scrub
+        if size == len(self._values):
+            return pattern, replacements
+        replacements = {}
+        for (kind, original), replacement in self._values.items():
+            for variant in _variants(kind, original, replacement):
+                key = variant[0].lower()
+                if len(key) >= MIN_SCRUB and not key.isdigit() and key not in replacements:
+                    replacements[key] = variant[1]
+        pattern = None
+        if replacements:
+            alternatives = "|".join(
+                re.escape(key) for key in sorted(replacements, key=len, reverse=True)
+            )
+            pattern = re.compile(rf"(?i)(?<![\w-])(?:{alternatives})(?![\w-])")
+        self._scrub = (len(self._values), pattern, replacements)
+        return pattern, replacements
 
     # --- whole lines ---------------------------------------------------------
 
     def text(self, line: str) -> str:
         """``line`` with every identifying value replaced."""
         line = _UTM_HEADER.sub(lambda m: self._sensitive("host", m.group("host")), line)
+        line = _ISO_HEADER.sub(
+            lambda m: m.group("lead") + self._sensitive("host", m.group("host")), line
+        )
         line = _JSON_PAIR.sub(self._json_pair, line)
-        line = _PAIR.sub(self._pair, line)
+        line = (_CEF_PAIR if "CEF:" in line else _PAIR).sub(self._pair, line)
+        line = _URL.sub(lambda m: self.value("url", m.group(0)), line)
         return self.addresses(line)
 
     def addresses(self, line: str) -> str:
@@ -291,19 +402,62 @@ class Anonymizer:
         line = _EMAIL.sub(lambda m: self.email(m.group(0)), line)
         line = _MAC.sub(lambda m: self.mac(m.group(0)), line)
         line = _IPV4.sub(lambda m: self.ipv4(m.group(0)), line)
-        return _IPV6.sub(lambda m: self.ipv6(m.group(0)), line)
+        return self._ipv6_in(line)
+
+    def _ipv6_in(self, line: str) -> str:
+        """``line`` with IPv6 addresses replaced. Within each run of hex
+        digits, colons and dots, the address is the longest text that
+        ``ipaddress`` accepts, starting as early as possible (a colon may
+        lead, as in ``addr:2001:db8::5``) and ending at the run's end or
+        before a full stop or colon that ends it (``... from fe80::1.``)."""
+        out: list[str] = []
+        done = 0
+        for run in _V6_RUN.finditer(line):
+            text = run.group(0)
+            if text.count(":") < 2:
+                continue
+            end = run.end()
+            zone = _V6_ZONE.match(line, end)
+            after = line[zone.end() if zone else end : (zone.end() if zone else end) + 1]
+            if after.isalnum() or after == "_":
+                continue  # part of a longer word
+            before = line[run.start() - 1 : run.start()]
+            found = _v6_span(text, word_before=before.isalnum() or before == "_")
+            if found is None:
+                continue
+            start, stop = found
+            stop_in_line = run.start() + stop
+            if zone and stop == len(text):
+                stop_in_line = zone.end()
+            out.append(line[done : run.start() + start])
+            out.append(self.ipv6(line[run.start() + start : stop_in_line]))
+            done = stop_in_line
+        out.append(line[done:])
+        return "".join(out)
 
     def _pair(self, match: re.Match[str]) -> str:
         key = match.group("key")
-        quoted = match.group("quoted")
-        value = quoted if quoted is not None else match.group("bare")
-        replaced = self._key_value(key, value)
-        return f'{key}="{replaced}"' if quoted is not None else f"{key}={replaced}"
+        for group, opening, closing in (
+            ("q1", '"', '"'),
+            ("q2", '"', '"'),
+            ("q3", '"', ""),
+            ("sq", "'", "'"),
+            ("bare", "", ""),
+        ):
+            value = match.group(group)
+            if value is not None:
+                return f"{key}={opening}{self._key_value(key, value)}{closing}"
+        return match.group(0)  # pragma: no cover - one group always matches
 
     def _json_pair(self, match: re.Match[str]) -> str:
         key = match.group("key")
         replaced = self._key_value(key, match.group("quoted"))
-        return match.group(0)[: match.start("quoted") - match.start()] + replaced + '"'
+        end = match.group("end")
+        return (
+            match.group(0)[: match.start("quoted") - match.start()]
+            + replaced
+            + ('"' if end == '"' else "")
+        )
 
     def _key_value(self, key: str, value: str) -> str:
         if "mac" in key.lower() and _BARE_MAC.fullmatch(value):
@@ -329,6 +483,47 @@ class Anonymizer:
             else:
                 return self.ipv6(value)
         return self.value(_kind(key), value)
+
+
+def _v6_span(text: str, *, word_before: bool) -> tuple[int, int] | None:
+    """Where in ``text`` (a run of hex digits, colons and dots) an IPv6
+    address is, or None. Only candidates up to the longest address form
+    are tried, so a long run costs little."""
+    ends = [len(text)]
+    stripped = text
+    while stripped and stripped[-1] in ".:":
+        stripped = stripped[:-1]
+        ends.append(len(stripped))
+    starts = [] if word_before else [0]
+    starts += [i + 1 for i, char in enumerate(text) if char == ":"]
+    for start in starts:
+        for stop in ends:
+            if not 2 <= stop - start <= _V6_MAX:
+                continue
+            candidate = text[start:stop]
+            if candidate.count(":") < 2:
+                continue
+            try:
+                ipaddress.IPv6Address(candidate)
+            except ValueError:
+                continue
+            return start, stop
+    return None
+
+
+def _variants(kind: str, original: str, replacement: str) -> list[tuple[str, str]]:
+    """Spellings of a replaced value to scrub elsewhere, with their stand-ins."""
+    variants = [(original, replacement)]
+    if kind == "host" and "." in original and not _IPV4.fullmatch(original):
+        labels = original.split(".")
+        variants.append((labels[0], replacement))
+        # The domain of a host with three or more labels names the home or
+        # the company as well (``vpn.<that domain>``).
+        if len(labels) >= 3:
+            domain = ".".join(labels[-3:] if len(labels[-2]) <= 3 else labels[-2:])
+            if domain != original:
+                variants.append((domain, f"{replacement}-domain"))
+    return variants
 
 
 def _kind(key: str) -> str:

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import platform
+import re
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -28,6 +29,9 @@ FAILED = "FAILED"
 SKIPPED = "SKIPPED"
 
 _MARKERS = {OK: "✓", WARN: "!", FAILED: "✗", SKIPPED: "-"}
+#: A file path with at least two parts; only its last part is shown, since
+#: the folders above it often name the user (``/home/<name>/...``).
+_PATH = re.compile(r"(?<![\w:/\\.])(?:[A-Za-z]:)?(?:[\\/]+[^\s\\/:;,'\"]+){2,}")
 
 
 @dataclass(slots=True)
@@ -45,6 +49,9 @@ class Report:
     out: TextIO = field(default=sys.stdout, repr=False)
     results: list[CheckResult] = field(default_factory=list)
     facts: dict[str, object] = field(default_factory=dict)
+    #: Shared with the command's --dump, so that an address has the same
+    #: stand-in in the report as in the capture.
+    anonymizer: Anonymizer = field(default_factory=Anonymizer, repr=False)
 
     def header(self) -> None:
         self._print(f"{self.title}")
@@ -101,11 +108,17 @@ class Report:
         }
         # Meant for a public issue: the addresses of the device and of this
         # machine are replaced, as in a dump.
-        text = Anonymizer().addresses(json.dumps(data, indent=2, default=str))
-        path.write_text(text + "\n", encoding="utf-8")
+        path.write_text(self.hide(json.dumps(data, indent=2, default=str)) + "\n", "utf-8")
+
+    def hide(self, text: str) -> str:
+        """``text`` as it may be shared: addresses replaced, names learnt
+        from a capture replaced, and file paths cut to their last part."""
+        text = _PATH.sub(lambda m: "…/" + re.split(r"[\\/]", m.group(0))[-1], text)
+        return self.anonymizer.scrub(self.anonymizer.addresses(text))
 
     def exit_code(self) -> int:
         return 1 if self.failed else 0
 
     def _print(self, text: str) -> None:
-        print(text, file=self.out, flush=True)
+        # Testers paste this output into issues as well.
+        print(self.hide(text), file=self.out, flush=True)

@@ -161,13 +161,14 @@ async def test_a_departing_subscription_does_not_report_its_losses_to_others(
         send_udp(udp_port, b"<14>for the one who stays")
         await until(lambda: len(stays.messages) == 1)
         # Neither the leaver's discarded batch nor the message only it
-        # accepted is a loss of the subscription that stays.
+        # accepted is a loss of the subscription that stays. The message
+        # only it accepted is discarded with it, not left to be unrouted.
         assert all(not batch.losses for batch in stays.batches)
         stats = staying.stats()["listener"]
-        assert stats["unrouted"] == 1
+        assert stats["unrouted"] == 0
         assert stats["discarded_on_close"] == leaving.stats()["subscription"]["discarded_on_close"]
         assert not leaves.messages
-        assert stats["discarded_on_close"] == 1
+        assert stats["discarded_on_close"] == 2
     finally:
         await staying.close()
 

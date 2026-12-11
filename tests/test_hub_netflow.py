@@ -130,6 +130,9 @@ async def test_exporters_numbering_datagrams_report_missing_exports(udp_port: in
         assert (counters["flows_missing"], counters["flows_recovered"]) == (0, 0)
         missing = [dict(batch.missing_exports) for batch in got.batches if batch.missing_exports]
         assert missing == [{"127.0.0.1": 2}]
+        recovered = [dict(b.recovered_exports) for b in got.batches if b.recovered_exports]
+        assert recovered == [{"127.0.0.1": 1}]
+        assert all(not b.recovered for b in got.batches)
         assert all(not batch.missing for batch in got.batches)
     finally:
         await handle.close()
@@ -200,6 +203,9 @@ async def test_reordered_and_restarted_exporters_are_counted(udp_port: int) -> N
         # as missing, then arrive late; the last export is a duplicate.
         assert (counters["flows_missing"], counters["flows_recovered"]) == (10, 10)
         assert (counters["out_of_order"], counters["exporter_restarts"]) == (2, 0)
+        # The subscription hears of both: missing first, recovered later.
+        assert got.missing() == {"127.0.0.1": 10}
+        assert sum(b.recovered.get("127.0.0.1", 0) for b in got.batches) == 10
         send_udp(udp_port, v5_export(records, sequence=2**31))
         await until(lambda: stats(handle)["exporter_restarts"] == 1)
     finally:
@@ -594,3 +600,53 @@ async def test_a_syslog_port_has_no_templates(udp_port: int) -> None:
             handle.import_templates({"version": 1, "templates": []})
     finally:
         await handle.close()
+
+
+async def test_no_batch_holds_more_than_max_batch_flows(
+    udp_port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_listener, "MAX_BATCH", 10)
+    listener = Listener(netflow(udp_port), loop=asyncio.get_running_loop())
+    await listener.start()
+    try:
+        got = Flows()
+        subscription = sub(got)
+        listener.add(subscription, subscription.validate())
+        source = listener.admit("127.0.0.1")
+        assert source is not None
+        listener.enqueue(v5_export([v5_record()] * 3), source, asnf.Transport.UDP)
+        listener._process()  # first delivery
+        # One portion that routes 25 flows at once.
+        listener.enqueue(v5_export([v5_record()] * 25, sequence=3), source, asnf.Transport.UDP)
+        listener.flush()
+        assert [len(b) for b in got.batches] == [3, 10, 10, 5]
+        assert listener.member_stats(listener._members[0])["delivered"] == 28
+    finally:
+        await listener.close()
+
+
+async def test_a_callback_that_closes_its_subscription_discards_the_rest_counted(
+    udp_port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_listener, "MAX_BATCH", 10)
+    listener = Listener(netflow(udp_port), loop=asyncio.get_running_loop())
+    await listener.start()
+    try:
+        got = Flows()
+        subscription = sub(got)
+        member = listener.add(subscription, subscription.validate())
+
+        def leave(batch: asnf.FlowBatch) -> None:
+            got(batch)
+            listener.remove(member)
+
+        member.subscription = sub(leave)  # type: ignore[arg-type]
+        source = listener.admit("127.0.0.1")
+        assert source is not None
+        listener.enqueue(v5_export([v5_record()] * 25), source, asnf.Transport.UDP)
+        listener.flush()
+        assert [len(b) for b in got.batches] == [10]
+        assert listener.stats()["flows_discarded_on_close"] == 15
+        assert listener.member_stats(member)["discarded_on_close"] == 15
+    finally:
+        await listener.close()

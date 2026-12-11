@@ -132,3 +132,13 @@ def test_budget_is_exhausted_until_a_turn_starts() -> None:
 def test_negative_size_is_refused() -> None:
     with pytest.raises(ValueError, match="must not be negative"):
         ByteRing[int](1024).push(1, -64)
+
+
+def test_discard_if_drops_only_what_it_names_and_frees_their_bytes() -> None:
+    ring: ByteRing[int] = ByteRing(10_000)
+    for i in range(6):
+        assert ring.push(i, i * 10)
+    assert ring.discard_if(lambda n: n % 2 == 1) == 3
+    assert ring.used_bytes == (0 + 20 + 40) + 3 * ENTRY_OVERHEAD
+    assert [ring.pop() for _ in range(len(ring))] == [0, 2, 4]
+    assert ring.discard_if(lambda n: True) == 0

@@ -54,6 +54,19 @@ class ByteRing[T]:
         self._used = 0
         return dropped
 
+    def discard_if(self, unwanted: Callable[[T], bool]) -> int:
+        """Drop the entries ``unwanted`` names, keeping the order of the rest.
+
+        Walks the whole ring: meant for rare events such as a subscription
+        leaving, not for the receive path. Returns how many were dropped.
+        """
+        kept = deque(entry for entry in self._entries if not unwanted(entry[0]))
+        dropped = len(self._entries) - len(kept)
+        if dropped:
+            self._entries = kept
+            self._used = sum(cost for _, cost in kept)
+        return dropped
+
     @property
     def used_bytes(self) -> int:
         return self._used

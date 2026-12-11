@@ -35,9 +35,11 @@ input:
   event loop. Tables keyed by sender address have ceilings too, so a
   sender forging a listed address cannot grow them either. Every limit
   is listed in [docs/limits.md](docs/limits.md).
-- **No port sharing.** Sockets are bound without `SO_REUSEADDR` and
-  `SO_REUSEPORT`, so no other process can silently take a share of the
-  traffic.
+- **No port sharing.** No socket gets `SO_REUSEPORT`, and UDP sockets
+  get no `SO_REUSEADDR` either, so no other process can silently take a
+  share of the traffic. TCP listening sockets get `SO_REUSEADDR`, which
+  on Linux only allows a restart while old connections are in
+  TIME_WAIT, never a second listener.
 - **No runtime dependencies.** NetFlow v9/IPFIX decoding is a vendored,
   reviewed copy of netflume (MIT) with additional limits.
 - **Nothing received is logged** above DEBUG level.

@@ -9,6 +9,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Final
 
+from .._frozen import reduce_frozen
 from .._transport import Transport
 from ..errors import ParseError
 from .pri import split_pri
@@ -68,6 +69,8 @@ class SyslogMessage:
 
     # Comparable, but not hashable: the mappings inside are not.
     __hash__ = None  # type: ignore[assignment]
+    # Picklable and deep-copyable despite the read-only mappings.
+    __reduce__ = reduce_frozen
 
 
 def decode_syslog(
@@ -91,6 +94,8 @@ def decode_syslog(
     ``legacy_encoding`` (an ASCII-compatible codec such as ``cp1252``),
     or with U+FFFD for each invalid byte if there is none or the message
     carries the UTF-8 byte order mark, which RFC 5424 reserves for UTF-8.
+    Text that holds UTF-8 characters and is only cut inside its last one
+    stays UTF-8, with U+FFFD for the incomplete character.
     """
     problems: list[Problem] = []
     pri = split_pri(data)
@@ -103,9 +108,21 @@ def decode_syslog(
         body = data[offset:]
     try:
         text = body.decode("utf-8")
-    except UnicodeDecodeError:
+    except UnicodeDecodeError as error:
         problems.append(Problem.NOT_UTF8)
-        if legacy_encoding is None or _BOM_BYTES in body:
+        if (
+            error.end == len(body)
+            and error.reason == "unexpected end of data"
+            and not body[: error.start].isascii()
+        ):
+            # Valid UTF-8 cut inside its last character, as a sender's
+            # size limit or our own does: the text is UTF-8 all the same,
+            # and reading it as a legacy codec would garble every
+            # non-ASCII character before the cut. Only text that already
+            # holds a multi-byte character counts as UTF-8: a lone high
+            # byte after ASCII is as likely one legacy character.
+            text = body[: error.start].decode("utf-8") + "\ufffd"
+        elif legacy_encoding is None or _BOM_BYTES in body:
             text = body.decode("utf-8", errors="replace")
         else:
             text = body.decode(legacy_encoding, errors="replace")

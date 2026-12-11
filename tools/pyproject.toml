@@ -50,7 +50,7 @@ asnf-verify-syslog = "aio_syslog_netflow_tools.verify_syslog:main"
 asnf-verify-netflow = "aio_syslog_netflow_tools.verify_netflow:main"
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]

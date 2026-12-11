@@ -88,7 +88,10 @@ CLOSE_GRACE = 2.0
 #: A subscription gets at most one batch per this interval, so a slow
 #: callback runs ten times a second at most however messages trickle in.
 #: A batch goes out early once it holds MAX_BATCH messages or
-#: MAX_BATCH_BYTES of message text, which also bounds what waits.
+#: MAX_BATCH_BYTES of message text. No batch holds more than MAX_BATCH
+#: messages or flows: more waiting go out as several batches at once.
+#: MAX_BATCH_BYTES is a threshold only; one portion of work can pass it
+#: by up to the ring's size.
 DELIVERY_INTERVAL = 0.1
 MAX_BATCH = 1000
 MAX_BATCH_BYTES = 1 << 20
@@ -229,6 +232,9 @@ class _Member:
     # NetFlow: flows, and exports, missing per exporter since the last batch.
     missing: dict[str, int] = field(default_factory=dict)
     missing_exports: dict[str, int] = field(default_factory=dict)
+    # Late exports that filled a gap reported before, in the same units.
+    recovered: dict[str, int] = field(default_factory=dict)
+    recovered_exports: dict[str, int] = field(default_factory=dict)
     last_delivery: float = float("-inf")
     losses_seen: dict[str, int] = field(default_factory=dict)
     delivered: int = 0
@@ -436,6 +442,16 @@ class Listener:
         if member in self._members:
             self._members.remove(member)
         self._rebuild_allowlist()
+        allowlist = self._allowlist
+        if allowlist is not None:
+            # Admitted for this subscription alone and not routed yet:
+            # discarded with it, not later miscounted as unrouted. (The
+            # last subscription's leaving closes the listener, which
+            # counts the whole ring.)
+            dropped = self._ring.discard_if(lambda item: item.address not in allowlist)
+            self._counters["discarded_on_close"] += dropped
+            if not self._netflow:
+                member.discarded += dropped
 
     @property
     def owners(self) -> tuple[str, ...]:
@@ -518,7 +534,11 @@ class Listener:
                 self._resume_tcp()
 
     def flush(self) -> None:
-        """Process and deliver everything queued, ignoring the budget."""
+        """Process and deliver everything queued, ignoring the budget.
+
+        Synchronous, for tests that drive a listener step by step; the
+        hub closes with :meth:`drain`, which keeps to the budget.
+        """
         while not self._closed:
             self._drain_backlogs()
             if not self._ring:
@@ -624,6 +644,9 @@ class Listener:
             if export.missing:
                 missing = member.missing_exports if by_exports else member.missing
                 missing[exporter] = missing.get(exporter, 0) + export.missing
+            if export.recovered:
+                recovered = member.recovered_exports if by_exports else member.recovered
+                recovered[exporter] = recovered.get(exporter, 0) + export.recovered
         # An export of no flows still cost a decode and a sequence check;
         # options records and templates cost a decode like flows.
         return max(1, len(flows) + export.options + export.templates_seen)
@@ -666,7 +689,13 @@ class Listener:
             # Missing flows alone are news too: an export of no flows can
             # reveal a gap.
             if (
-                not (member.pending or member.missing or member.missing_exports)
+                not (
+                    member.pending
+                    or member.missing
+                    or member.missing_exports
+                    or member.recovered
+                    or member.recovered_exports
+                )
                 or not member.active
             ):
                 continue
@@ -679,53 +708,39 @@ class Listener:
             ):
                 due_next = due if due_next is None else min(due_next, due)
                 continue
-            messages = tuple(member.pending)
-            member.pending.clear()
+            pending = member.pending
+            member.pending = []
             member.pending_bytes = 0
             member.last_delivery = now
-            batch: Batch | FlowBatch
-            if self._netflow:
-                batch = FlowBatch(
-                    messages,
-                    self._losses_since(member),
-                    MappingProxyType(member.missing),
-                    MappingProxyType(member.missing_exports),
-                )
-                member.missing, member.missing_exports = {}, {}
-            else:
-                batch = Batch(messages, self._losses_since(member))
-            on_batch = cast(Callable[[Batch | FlowBatch], object], member.subscription.on_batch)
-            started = self._clock()
-            try:
-                result = on_batch(batch)
-                if inspect.iscoroutine(result):
-                    # validate() refuses coroutine functions; an object
-                    # whose __call__ hides one is caught here.
-                    result.close()
-                    raise TypeError("on_batch returned a coroutine; it must be synchronous")
-            except (KeyboardInterrupt, SystemExit):
-                raise
-            except BaseException:  # a consumer's bug must not stop the listener;
-                # a CancelledError from a synchronous callback is its own bug too
-                member.callback_errors += 1
-                if self._throttle.allow(f"callback:{member.subscription.owner}"):
-                    _LOGGER.exception(
-                        "%s callback of %s failed", self._title, member.subscription.owner
+            # One portion of work can route more than MAX_BATCH messages
+            # (an export carries up to 30 flows): split, so that no batch
+            # holds more. Losses and gaps go with the first.
+            for start in range(0, max(len(pending), 1), MAX_BATCH):
+                if member not in self._members:
+                    # A callback closed its own subscription: the rest
+                    # is discarded as remove() discards what waits.
+                    rest = len(pending) - start
+                    member.discarded += rest
+                    key = "flows_discarded_on_close" if self._netflow else "discarded_on_close"
+                    self._counters[key] += rest
+                    break
+                messages = tuple(pending[start : start + MAX_BATCH])
+                batch: Batch | FlowBatch
+                if self._netflow:
+                    batch = FlowBatch(
+                        messages,
+                        self._losses_since(member),
+                        MappingProxyType(member.missing),
+                        MappingProxyType(member.missing_exports),
+                        MappingProxyType(member.recovered),
+                        MappingProxyType(member.recovered_exports),
                     )
-            elapsed = self._clock() - started
-            member.batches += 1
-            member.delivered += len(messages)
-            member.callback_seconds_total += elapsed
-            member.callback_seconds_max = max(member.callback_seconds_max, elapsed)
-            if elapsed >= SLOW_CALLBACK and self._throttle.allow(
-                f"slow:{member.subscription.owner}"
-            ):
-                _LOGGER.warning(
-                    "%s callback of %s took %.0f ms; callbacks should only count and buffer",
-                    self._title,
-                    member.subscription.owner,
-                    elapsed * 1000,
-                )
+                    member.missing, member.missing_exports = {}, {}
+                    member.recovered, member.recovered_exports = {}, {}
+                else:
+                    batch = Batch(messages, self._losses_since(member))
+                self._call(member, batch)
+
         if due_next is not None and not self._closed:
             at = self._loop.time() + max(0.0, due_next - self._clock())
             if self._delivery_timer is not None and at < self._delivery_at:
@@ -735,6 +750,38 @@ class Listener:
             if self._delivery_timer is None:
                 self._delivery_at = at
                 self._delivery_timer = self._loop.call_at(at, self._delivery_due)
+
+    def _call(self, member: _Member, batch: Batch | FlowBatch) -> None:
+        on_batch = cast(Callable[[Batch | FlowBatch], object], member.subscription.on_batch)
+        started = self._clock()
+        try:
+            result = on_batch(batch)
+            if inspect.iscoroutine(result):
+                # validate() refuses coroutine functions; an object
+                # whose __call__ hides one is caught here.
+                result.close()
+                raise TypeError("on_batch returned a coroutine; it must be synchronous")
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException:  # a consumer's bug must not stop the listener;
+            # a CancelledError from a synchronous callback is its own bug too
+            member.callback_errors += 1
+            if self._throttle.allow(f"callback:{member.subscription.owner}"):
+                _LOGGER.exception(
+                    "%s callback of %s failed", self._title, member.subscription.owner
+                )
+        elapsed = self._clock() - started
+        member.batches += 1
+        member.delivered += len(batch)
+        member.callback_seconds_total += elapsed
+        member.callback_seconds_max = max(member.callback_seconds_max, elapsed)
+        if elapsed >= SLOW_CALLBACK and self._throttle.allow(f"slow:{member.subscription.owner}"):
+            _LOGGER.warning(
+                "%s callback of %s took %.0f ms; callbacks should only count and buffer",
+                self._title,
+                member.subscription.owner,
+                elapsed * 1000,
+            )
 
     def _delivery_due(self) -> None:
         self._delivery_timer = None
@@ -1024,7 +1071,6 @@ class _TcpConnection(asyncio.Protocol):
         source = self._listener.admit(peer[0]) if peer else None
         if source is None:
             self._listener.count("rejected_acl")
-            self._listener.count("connections_rejected")
             transport.abort()
             return
         self.source = source

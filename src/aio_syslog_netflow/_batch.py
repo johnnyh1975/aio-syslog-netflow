@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final
 
+from ._frozen import reduce_frozen
 from ._netflow.record import FlowRecord
 from ._syslog.message import SyslogMessage
 
@@ -28,6 +29,8 @@ class Batch:
 
     # Comparable, but not hashable: the mapping inside is not.
     __hash__ = None  # type: ignore[assignment]
+    # Picklable and deep-copyable despite the read-only mappings.
+    __reduce__ = reduce_frozen
 
     def __len__(self) -> int:
         return len(self.messages)
@@ -53,18 +56,26 @@ class FlowBatch:
     ``missing_exports``, as datagrams; they are never converted into
     flows, since nobody knows how many flows a lost datagram carried.
 
-    A batch may hold no flows and only ``missing`` or
-    ``missing_exports``; it is true all the same, so test ``batch.flows``
-    for traffic.
+    ``recovered`` and ``recovered_exports`` count, in the same units,
+    late flows that filled a gap an earlier batch reported as missing:
+    exports that arrive out of order are reported missing first, and
+    ``missing`` minus ``recovered`` over time is the best estimate.
+
+    A batch may hold no flows and only these counts; it is true all the
+    same, so test ``batch.flows`` for traffic.
     """
 
     flows: tuple[FlowRecord, ...]
     losses: Mapping[str, int] = _NO_LOSSES
     missing: Mapping[str, int] = _NO_LOSSES
     missing_exports: Mapping[str, int] = _NO_LOSSES
+    recovered: Mapping[str, int] = _NO_LOSSES
+    recovered_exports: Mapping[str, int] = _NO_LOSSES
 
     # Comparable, but not hashable: the mappings inside are not.
     __hash__ = None  # type: ignore[assignment]
+    # Picklable and deep-copyable despite the read-only mappings.
+    __reduce__ = reduce_frozen
 
     def __len__(self) -> int:
         return len(self.flows)

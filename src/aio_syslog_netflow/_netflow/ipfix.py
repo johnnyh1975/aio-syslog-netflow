@@ -86,15 +86,23 @@ MIN_OPTIONS_RECORD: Final = 4
 #: Records (flows and options) one message may yield; a 64 KiB message of
 #: the shortest data records holds about 8,000.
 MAX_RECORDS: Final = 8192
+#: New template IDs one message may add; further new ones are refused
+#: (``templates_rejected``) until the exporter sends them again. Each new
+#: one costs a pass over the store, so this bounds what one datagram costs.
+MAX_NEW_TEMPLATES_PER_MESSAGE: Final = MAX_TEMPLATES_PER_EXPORTER
 #: Exporting processes whose options (sampling, start time) are kept, and
 #: samplers per exporting process.
+#: Exporting processes per sender address are bounded like its observation
+#: domains, so that one address cannot push out the others' options.
 MAX_CONTEXTS: Final = 256
+MAX_CONTEXTS_PER_EXPORTER: Final = MAX_DOMAINS_PER_EXPORTER
 MAX_SAMPLERS: Final = 16
 #: Seconds since a template was last sent after which it is not loaded again.
 MAX_TEMPLATE_AGE: Final = 86_400.0
 #: The format of :meth:`TemplateDecoder.export_state`.
 STATE_VERSION: Final = 1
 _MAX_U32: Final = (1 << 32) - 1
+_UPTIME_WRAP: Final = 1 << 32
 
 _V4_ZERO: Final = "0.0.0.0"  # noqa: S104 -- an unset address, not a bind
 _V6_ZERO: Final = "::"
@@ -192,8 +200,9 @@ class _Store(TemplateStore):
                 self.redefined = redefined
         return changed
 
-    def _forget(self, key: _Key) -> None:
-        super()._forget(key)  # type: ignore[no-untyped-call]
+    def _drop(self, key: _Key) -> None:
+        # Every way a template leaves the store, a refused redefinition too.
+        super()._drop(key)  # type: ignore[no-untyped-call]
         self.seen.pop(key, None)
         self.provisional.discard(key)
 
@@ -248,6 +257,7 @@ class TemplateDecoder:
             min_data_record=MIN_DATA_RECORD,
             min_options_record=MIN_OPTIONS_RECORD,
             max_records=MAX_RECORDS,
+            max_new_per_message=MAX_NEW_TEMPLATES_PER_MESSAGE,
         )
         self._contexts: OrderedDict[tuple[str, int], _Context] = OrderedDict()
 
@@ -382,9 +392,13 @@ class TemplateDecoder:
             return
         context = self._contexts.get(key)
         if context is None:
-            if len(self._contexts) >= MAX_CONTEXTS:
-                self._contexts.popitem(last=False)
-            context = self._contexts[key] = _Context()
+            contexts = self._contexts
+            mine = [other for other in contexts if other[0] == key[0]]
+            if len(mine) >= MAX_CONTEXTS_PER_EXPORTER:
+                del contexts[mine[0]]  # this address's own, used least recently
+            elif len(contexts) >= MAX_CONTEXTS:
+                contexts.popitem(last=False)
+            context = contexts[key] = _Context()
         else:
             self._contexts.move_to_end(key)
         if start:
@@ -469,7 +483,10 @@ def _take_time(  # noqa: PLR0913 -- the record, where to look, and three anchors
     if not started:
         return None
     del flow[uptime]
-    return (started + stamp) / 1000 + shift
+    # Both are milliseconds of a 32-bit uptime that wraps after 49.7 days:
+    # the exporter's uptime at the export, then the same rule as for v9.
+    exported_ms = int(header.export_time * 1000) - started
+    return absolute_time(stamp, exported_ms % _UPTIME_WRAP, anchor)
 
 
 def _rate(record: dict[str, object]) -> int | None:
@@ -562,8 +579,10 @@ def _template(
 def _is_spec(spec: object) -> bool:
     if not isinstance(spec, list) or len(spec) not in (2, 3):
         return False
+    # Version 9 field types use all 16 bits (Cisco NSEL: 33000 and up); an
+    # enterprise element's id has 15, its top bit marks the enterprise.
     return (
-        _whole(spec[0], 0, 0x7FFF)
+        _whole(spec[0], 0, 0xFFFF if len(spec) == 2 else 0x7FFF)
         and _whole(spec[1], 0, 0xFFFF)
         and (len(spec) == 2 or _whole(spec[2], 0, _MAX_U32))
     )

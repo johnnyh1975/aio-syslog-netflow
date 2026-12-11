@@ -150,3 +150,14 @@ def test_ends_of_the_datetime_range_do_not_raise(received: datetime, zone: ZoneI
     for text in ("Jan  1 00:00:00 h a: x", "Dec 31 23:59:59 h a: x"):
         parsed = parse_rfc3164(text, received=received, zone=zone)
         assert parsed is None or parsed.hostname == "h"
+
+
+def test_an_ipv6_host_ending_in_two_colons_is_a_host() -> None:
+    envelope = parse("Dec 10 07:29:00 2001:db8:: sshd[42]: hello")
+    assert envelope is not None
+    assert (envelope.hostname, envelope.app_name, envelope.procid, envelope.msg) == (
+        "2001:db8::",
+        "sshd",
+        "42",
+        "hello",
+    )

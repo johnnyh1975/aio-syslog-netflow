@@ -7,6 +7,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "check_version_pin.py"
 
 
@@ -31,6 +33,10 @@ def _pair(
     )
 
 
+@pytest.mark.skipif(
+    not (SCRIPT.parent.parent / "tools" / "pyproject.toml").exists(),
+    reason="the tools are not in an sdist of the library",
+)
 def test_the_repository_is_in_step() -> None:
     assert _script().main() == 0
 

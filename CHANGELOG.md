@@ -21,6 +21,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `asnf-validate` on macOS says how to add the second loopback address
   its shared-port check needs, and its kernel-drop check is skipped there
   instead of claiming `/proc/net/udp`.
+- The anonymiser of `--dump` and the reports, from a real SFOS capture:
+  `sni` (the server name of a TLS connection) is replaced; built-in
+  account names (admin, root, ...) and short numbers or percentages
+  under user keys (`user=5.30%` in System Health) stay; category fields
+  such as `log_component="API"` are no longer scrubbed by a host's
+  first label. Reports say in their header that addresses, also your
+  own `--source`, are stand-ins.
 
 ## [0.2.0] - 2026-12-11
 

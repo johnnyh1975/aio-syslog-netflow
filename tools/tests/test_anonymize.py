@@ -395,3 +395,43 @@ def test_a_whole_line_of_hostile_text_is_anonymised_quickly(unit: str) -> None:
         started = time.perf_counter()
         anonymizer.scrub(anonymizer.text(line))
         assert time.perf_counter() - started < 0.5, (unit, line[:20])
+
+
+# --- what a real SFOS capture showed (December 2026) -------------------------
+
+
+def test_the_server_name_of_a_tls_connection_is_replaced() -> None:
+    anonymizer = Anonymizer()
+    out = anonymizer.text('log_component="SSL" sni="' + "shop" + ".example-store.de" + '"')
+    assert "example-store" not in out
+    assert 'sni="host1"' in out
+
+
+def test_built_in_account_names_stay_and_so_do_the_words_around_them() -> None:
+    anonymizer = Anonymizer()
+    line = anonymizer.text(
+        'log_subtype="Admin" user_name="admin" '
+        "message=\"Administrator 'admin' logged in successfully to Web Admin Console.\""
+    )
+    assert anonymizer.scrub(line) == line
+    assert 'user_name="admin"' in line
+
+
+def test_short_numbers_and_percentages_under_a_user_key_stay() -> None:
+    anonymizer = Anonymizer()
+    line = 'log_component="CPU" system=5.30% user=12.68% idle=82.02%'
+    assert anonymizer.text(line) == line
+    assert anonymizer.text('log_component="Live User" users=3') == (
+        'log_component="Live User" users=3'
+    )
+    # A long digit run under such a key can still name someone.
+    assert "4915112345678" not in anonymizer.text("user_phone=" + "49151" + "12345678")
+
+
+def test_scrub_leaves_category_fields_alone() -> None:
+    anonymizer = Anonymizer()
+    anonymizer.text('domain="' + "api" + ".example-home.net" + '"')
+    line = 'log_type="Event" log_component="API" message="API call from api"'
+    scrubbed = anonymizer.scrub(line)
+    assert 'log_component="API"' in scrubbed
+    assert 'message="host1 call from host1"' in scrubbed

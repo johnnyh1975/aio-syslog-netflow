@@ -591,3 +591,10 @@ async def test_sharing_without_a_second_loopback_says_how_to_add_one_on_macos(
     [result] = report.results
     assert result.status == SKIPPED
     assert ("ifconfig lo0 alias 127.0.0.2" in result.detail) is hint
+
+
+def test_the_header_says_that_addresses_are_stand_ins() -> None:
+    # A tester read "accepting 192.0.2.1/16" as the wrong network.
+    out = io.StringIO()
+    Report("test", out=out).header()
+    assert "stand-ins" in out.getvalue()

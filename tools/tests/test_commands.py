@@ -267,9 +267,11 @@ async def test_verify_reports_and_writes_an_anonymised_capture(
     assert 'device="SFW"' in sophos["msg"]
     assert 'user_name="user1"' in sophos["msg"]
     rfc5424 = next(r for r in records if r["format"] == "rfc5424")
-    assert rfc5424["hostname"] == "host1"
+    # The Sophos line names its device (device_name), which becomes its host.
+    assert sophos["hostname"] == "host1"
+    assert rfc5424["hostname"] == "host2"
     assert rfc5424["msg"] == "Accepted password for user1"
-    assert rfc5424["raw"].startswith("1 2026-12-10T10:00:01Z host1 sshd")
+    assert rfc5424["raw"].startswith("1 2026-12-10T10:00:01Z host2 sshd")
 
 
 async def test_verify_without_messages_names_the_likely_cause(
@@ -712,6 +714,18 @@ def test_verify_says_whether_the_parser_read_every_sophos_line(
     result = next(r for r in report.results if r.name == "Sophos parser")
     assert result.status == status
     assert result.detail.startswith(detail)
+
+
+def test_verify_names_sophos_lines_read_in_part() -> None:
+    stats = {
+        "listener": {"rejected_acl": 0, "kernel_drops": None},
+        "subscription": {"callback_ms_max": 0.1, "parse_partial": 2},
+    }
+    report = _report()
+    verify_syslog.assess(report, _sophos_capture(parsed=True), stats, seconds=10)
+    result = next(r for r in report.results if r.name == "Sophos lines cut short")
+    assert result.status == WARN
+    assert result.detail.startswith("2 Sophos lines were read only in part")
 
 
 def test_verify_counts_unread_sophos_lines_per_message() -> None:

@@ -50,6 +50,9 @@ class Parsed:
     timestamp: datetime | None
     #: Repeated keys that were left out (the first value wins).
     duplicates: int
+    #: The line broke a rule further on (cut short, over a limit): these
+    #: are the fields that could be read.
+    partial: bool = False
 
 
 def parse_sfos(text: str, zone: tzinfo) -> Parsed:
@@ -70,7 +73,7 @@ def parse_sfos(text: str, zone: tzinfo) -> Parsed:
         stamp = _legacy_time(fields.get("date"), fields.get("time"), zone)
     else:
         raise ParseError("not an SFOS line: it starts with neither device_name= nor device=SFW")
-    return Parsed(fields, kind, stamp, tokens.duplicates)
+    return Parsed(fields, kind, stamp, tokens.duplicates, tokens.partial)
 
 
 def sfos_kind(fields: Mapping[str, str]) -> Kind | None:

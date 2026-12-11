@@ -64,11 +64,19 @@ What the tokenizer accepts:
   from the next pair
 - repeated keys (Sophos NC-118327): the first value wins, and the
   subscription counts the others in `duplicate_keys`
-- at most 256 fields, keys of 64 and values of 8,192 characters
+- at most 256 fields, keys of 64 and values of 65,536 characters
 
-A line that breaks these rules, starts with something other than
-`device_name=` or `device="SFW"`, or carries a syslog header is
+A line that starts right but breaks a rule further on gives the fields
+it holds, as syslog-ng's key=value scanner does: a line cut short (an
+unterminated quote; the rest of the line is the value), a pair beyond
+256, a longer key (left out) or value (cut). The message then has
+`fields_partial` set, and the subscription counts it in
+`parse_partial`. A line that starts with something other than
+`device_name=` or `device="SFW"`, or carries a syslog header, is
 delivered unchanged and counted in `parse_errors`.
+
+The firewall's `device_name` becomes the message's `hostname`, since the
+line has no syslog header to name it.
 Both counters count every message from the subscription's senders,
 also those its `max_severity` then filters out, and also lines from
 other programs on the same address.

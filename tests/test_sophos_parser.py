@@ -154,8 +154,10 @@ def test_sfos_occurrence() -> None:
 
 
 def test_a_message_carries_fields_parser_and_time() -> None:
-    message, failed, duplicates = _decode(FIREWALL["msg"])
-    assert (failed, duplicates) == (0, 0)
+    message, failed, duplicates, partial = _decode(FIREWALL["msg"])
+    assert (failed, duplicates, partial) == (0, 0, 0)
+    assert message.hostname == FIREWALL["fields"]["device_name"]
+    assert not message.fields_partial
     assert message.parser == "sophos_sfos"
     assert message.fields["log_type"] == "Firewall"
     assert message.timestamp == datetime(
@@ -166,8 +168,9 @@ def test_a_message_carries_fields_parser_and_time() -> None:
 
 
 def test_without_a_parser_nothing_changes() -> None:
-    message, failed, duplicates = _decode(FIREWALL["msg"], parser=None)
-    assert (message.fields, message.parser, failed, duplicates) == ({}, None, 0, 0)
+    message, failed, duplicates, partial = _decode(FIREWALL["msg"], parser=None)
+    assert (message.fields, message.parser, failed, duplicates, partial) == ({}, None, 0, 0, 0)
+    assert message.hostname is None
 
 
 @pytest.mark.parametrize(
@@ -178,12 +181,12 @@ def test_without_a_parser_nothing_changes() -> None:
     ],
 )
 def test_a_line_with_a_syslog_header_is_not_parsed(line: str) -> None:
-    message, failed, _ = _decode(line, pri="")
+    message, failed, _, _ = _decode(line, pri="")
     assert (message.parser, dict(message.fields), failed) == (None, {}, 1)
 
 
 def test_a_line_the_parser_cannot_read_is_delivered_unchanged() -> None:
-    message, failed, _ = _decode("kernel: something happened")
+    message, failed, _, _ = _decode("kernel: something happened")
     assert (message.parser, dict(message.fields), failed) == (None, {}, 1)
     assert message.msg == "kernel: something happened"
 
@@ -222,6 +225,37 @@ async def test_subscriptions_with_and_without_the_parser_on_one_port(udp_port: i
     finally:
         await one.close()
         await two.close()
+
+
+def test_a_line_cut_short_is_delivered_with_the_fields_it_holds() -> None:
+    line = FIREWALL["msg"]
+    cut = line[: line.index('out_display_interface="') + len('out_display_interface="Po')]
+    message, failed, _, partial = _decode(cut)
+    assert (failed, partial) == (0, 1)
+    assert message.parser == "sophos_sfos"
+    assert message.fields_partial
+    assert message.fields["log_type"] == "Firewall"
+    assert message.fields["out_display_interface"] == "Po"
+    assert "log_occurrence" not in message.fields
+    assert message.timestamp is not None
+
+
+async def test_partial_lines_are_counted_per_subscription(udp_port: int) -> None:
+    got = Collector()
+    spec = asnf.ListenerSpec(asnf.Transport.UDP, udp_port)
+    handle = await asnf.get_hub().subscribe(
+        spec, asnf.Subscription("t", ["127.0.0.1"], got, parser=parsers.SOPHOS_SFOS)
+    )
+    try:
+        send_udp(
+            udp_port, b'<30>device_name="d" log_type="Event" message="cut', b'<30>device_name="d"'
+        )
+        await until(lambda: len(got.messages) == 2)
+        assert [m.fields_partial for m in got.messages] == [True, False]
+        stats = flat(handle)
+        assert (stats["parse_partial"], stats["parse_errors"]) == (1, 0)
+    finally:
+        await handle.close()
 
 
 def test_the_error_names_what_an_sfos_line_starts_with() -> None:
@@ -287,7 +321,7 @@ def test_a_parser_and_a_parsed_message_survive_pickling() -> None:
     import pickle
 
     assert pickle.loads(pickle.dumps(parsers.SOPHOS_SFOS))  # noqa: S301 -- our own bytes is parsers.SOPHOS_SFOS
-    message, _, _ = _decode(FIREWALL["msg"])
+    message, _, _, _ = _decode(FIREWALL["msg"])
     again = pickle.loads(pickle.dumps(message))  # noqa: S301 -- our own bytes
     assert again == message
     assert again.fields == FIREWALL["fields"]

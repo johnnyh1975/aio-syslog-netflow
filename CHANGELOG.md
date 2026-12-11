@@ -7,6 +7,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- NetFlow listeners stopped their periodic maintenance after the first
+  turn (30 s): a KeyError on the TCP-only counter
+  `connections_idle_closed` ended it, so `health()` took no more samples
+  and kernel drops were no longer updated. Receiving went on. A failing
+  maintenance step is now counted in `internal_errors`, logged, and the
+  next turn still comes.
 - On systems without `/proc/net/udp` (macOS and others) `kernel_drops`
   is `None` (unknown), as documented, instead of a misleading 0.
 

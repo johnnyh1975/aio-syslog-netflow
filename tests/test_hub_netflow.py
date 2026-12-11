@@ -650,3 +650,42 @@ async def test_a_callback_that_closes_its_subscription_discards_the_rest_counted
         assert listener.member_stats(member)["discarded_on_close"] == 15
     finally:
         await listener.close()
+
+
+async def test_maintenance_keeps_running_on_a_netflow_listener(udp_port: int) -> None:
+    # 0.2.0 raised KeyError here (no connection counters on NetFlow), and
+    # maintenance stopped for good after its first turn: health samples
+    # and kernel drops were no longer taken (found on a real SFOS run).
+    handle = await asnf.get_hub().subscribe(netflow(udp_port), sub(Flows()))
+    try:
+        listener = handle._listener
+        member = listener._members[0]
+        before = len(member.samples)
+        listener._maintain()
+        listener._maintain()
+        assert len(member.samples) == before + 2
+        assert listener._maintenance is not None
+        assert listener.stats()["internal_errors"] == 0
+    finally:
+        await handle.close()
+
+
+async def test_a_failing_maintenance_step_is_counted_and_the_next_turn_still_comes(
+    udp_port: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    handle = await asnf.get_hub().subscribe(netflow(udp_port), sub(Flows()))
+    try:
+        listener = handle._listener
+
+        def broken(now: float | None = None) -> int:
+            raise RuntimeError("bug")
+
+        monkeypatch.setattr(listener, "close_idle_connections", broken)
+        previous = listener._maintenance
+        with caplog.at_level(logging.ERROR, logger="aio_syslog_netflow"):
+            listener._maintain()
+        assert listener._maintenance is not previous
+        assert listener.stats()["internal_errors"] == 1
+        assert "Maintenance of the listener" in caplog.text
+    finally:
+        await handle.close()

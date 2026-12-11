@@ -939,16 +939,24 @@ class Listener:
             self._maintenance = self._loop.call_later(MAINTENANCE_INTERVAL, self._maintain)
 
     def _maintain(self) -> None:
-        self.close_idle_connections()
-        for member in self._members:
-            member.samples.append(self._sample(member))
-        if self._kernel_inode is not None and (
-            self._maintenance_task is None or self._maintenance_task.done()
-        ):
-            self._maintenance_task = self._loop.create_task(self.update_kernel_drops())
-        if self.spec.tls is not None and (self._tls_task is None or self._tls_task.done()):
-            self._tls_task = self._loop.create_task(self.reload_tls())
-        self._schedule_maintenance()
+        # The next turn is scheduled whatever happens: a bug in one step
+        # must not end health samples, idle checks and reloads for good.
+        try:
+            self.close_idle_connections()
+            for member in self._members:
+                member.samples.append(self._sample(member))
+            if self._kernel_inode is not None and (
+                self._maintenance_task is None or self._maintenance_task.done()
+            ):
+                self._maintenance_task = self._loop.create_task(self.update_kernel_drops())
+            if self.spec.tls is not None and (self._tls_task is None or self._tls_task.done()):
+                self._tls_task = self._loop.create_task(self.reload_tls())
+        except Exception:
+            self._counters["internal_errors"] += 1
+            if self._throttle.allow("internal_errors"):
+                _LOGGER.exception("Maintenance of the listener on port %s failed", self.spec.port)
+        finally:
+            self._schedule_maintenance()
 
     async def reload_tls(self) -> bool:
         """Load the certificate again if its files changed; ``True`` if it was.
@@ -1018,6 +1026,8 @@ class Listener:
             if now - c.last_activity > IDLE_TIMEOUT
             or (c.messages == 0 and now - c.opened_at > FIRST_MESSAGE_TIMEOUT)
         ]
+        if not idle:
+            return 0  # also where there are no connections: UDP and NetFlow
         for connection in idle:
             connection.close()
         self._counters["connections_idle_closed"] += len(idle)

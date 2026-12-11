@@ -84,7 +84,7 @@ IDs are stable; reference them in issues and pull requests.
 | --- | --- | --- | --- | --- |
 | I1 | A LAN host forges UDP datagrams with a listed device's address | None possible on UDP. TLS with a client CA for syslog | `docs/sophos-tls.md` | **Consumers must treat UDP syslog and all NetFlow as claims, not facts.** Do not take irreversible actions (blocking, alerts to the police) on one line alone |
 | I2 | A sender is attributed to the wrong subscription | Routing by the allowlist of each subscription, per exact source address; a subscription sees only its senders | `tests/test_allowlist.py`, `tests/test_hub_udp.py` | Several subscriptions listing the same sender each get its data (by design) |
-| I3 | Crafted fields mislead consumers (timestamps in the far future, hostnames with control characters, huge numbers) | Times outside a day of clock error (v5) or 366 days (v9/IPFIX) are replaced or unset and counted; header fields bounded by RFC 5424 limits; integers decoded by size; `raw` cut to 1,024 characters | `tests/test_netflow_v5.py`, `tests/test_netflow_ipfix_details.py`, `tests/test_syslog_rfc5424.py` | Message text is delivered as sent: consumers must escape it before showing it in HTML or using it in templates |
+| I3 | Crafted fields mislead consumers (timestamps in the far future, hostnames with control characters, huge numbers) | Times outside a day of clock error (v5) or 366 days (v9/IPFIX) are replaced or unset and counted; header fields bounded by RFC 5424 limits; integers decoded by size; `raw` cut to 1,024 characters | `tests/test_netflow_v5.py`, `tests/test_netflow_ipfix_details.py`, `tests/test_syslog_rfc5424.py` | Message text is delivered as sent unless the subscription sets `strip_control`, which removes terminal escapes and replaces control characters. Consumers must still escape it before showing it in HTML or using it in templates |
 | I4 | Saved NetFlow templates (`import_templates`) poison decoding after a restart | State is validated, limited to accepted exporters, to the port's bounds and to templates sent within a day; a live template always wins | `tests/test_netflow_template_state.py` | The state file is as trusted as the host's file system |
 | I5 | A renewed TLS certificate is half written | The new context is loaded first; on failure the old one stays, the attempt is counted (`tls_reload_failures`) and retried | `tests/test_hub_tls.py` | A changed client CA closes the connections the old one let in (`tls_closed_for_new_client_ca`), within one maintenance interval (30 s) |
 
@@ -125,7 +125,8 @@ IDs are stable; reference them in issues and pull requests.
 2. List single device addresses, not networks, in subscriptions.
 3. Prefer syslog over TLS with a client CA where the device supports it.
 4. Treat received data as claims (I1); confirm before acting on it.
-5. Escape message text before showing it in HTML or templates (I3).
+5. Set `strip_control` for text that is shown to people, and escape
+   message text before showing it in HTML or templates (I3).
 6. Keep callbacks short: count, buffer, return (D7).
 7. Raise a repair issue from `handle.health()` only after a problem has
    persisted over a few updates, and clear it when health is `ok` again.

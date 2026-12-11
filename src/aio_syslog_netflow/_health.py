@@ -1,0 +1,153 @@
+"""A subscription's health in one word, for a consumer's repair messages.
+
+The counters in ``SubscriptionHandle.stats()`` only ever grow; whether
+something is wrong *now* needs a window. Every maintenance turn the
+listener keeps a snapshot of the counters for each subscription, for
+about HEALTH_WINDOW seconds, and :func:`assess` compares the current
+counters with the oldest one. A problem that stops is gone from the
+health after the window, without anyone resetting anything.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from types import MappingProxyType
+
+from ._frozen import reduce_frozen
+
+#: Seconds of history a health covers, about: snapshots are taken at each
+#: maintenance turn, so it covers up to one turn more.
+HEALTH_WINDOW = 300.0
+#: How long after a listener starts missing NetFlow templates are normal:
+#: an exporter sends its templates again only every few minutes.
+TEMPLATE_GRACE = HEALTH_WINDOW
+
+
+class HealthStatus(StrEnum):
+    """How a subscription is doing, worst last."""
+
+    OK = "ok"
+    #: Something was lost or refused, but data is getting through.
+    DEGRADED = "degraded"
+    #: Nothing is getting through, or the subscription is closed.
+    FAILING = "failing"
+
+
+class HealthProblem(StrEnum):
+    """What makes a subscription's health worse than ``ok``.
+
+    The values are stable, so a consumer can use them as keys, for example
+    as translation keys of Home Assistant repair issues.
+    """
+
+    #: The subscription is closed. Failing.
+    CLOSED = "closed"
+    #: Messages or exports were lost and none got through. Failing.
+    ALL_LOST = "all_lost"
+    #: Every batch delivered raised in the subscription's callback. Failing.
+    CALLBACK_FAILING = "callback_failing"
+    #: Messages or exports were lost before routing (``Batch.losses``).
+    LOSSES = "losses"
+    #: Some batches raised in the subscription's callback.
+    CALLBACK_ERRORS = "callback_errors"
+    #: TCP reading paused because the queue was full: delivery fell behind.
+    BACKPRESSURE = "backpressure"
+    #: TCP connections were refused because the connection limits were full.
+    CONNECTIONS_REJECTED = "connections_rejected"
+    #: TLS handshakes with accepted senders failed: a certificate, a CA or
+    #: a TLS version that does not fit.
+    TLS_HANDSHAKE_FAILURES = "tls_handshake_failures"
+    #: A renewed certificate could not be loaded; the old one is still used.
+    TLS_RELOAD_FAILED = "tls_reload_failed"
+    #: Exporters' sequence numbers say exports or flows went missing on
+    #: the way, and they did not arrive late.
+    FLOWS_MISSING = "flows_missing"
+    #: Data records arrived for templates the port does not know, past the
+    #: first minutes after the start.
+    MISSING_TEMPLATES = "missing_templates"
+
+
+_FAILING = frozenset({HealthProblem.CLOSED, HealthProblem.ALL_LOST, HealthProblem.CALLBACK_FAILING})
+
+
+@dataclass(frozen=True, slots=True)
+class Health:
+    """A subscription's health over about the last :data:`HEALTH_WINDOW` seconds.
+
+    ``problems`` maps each problem to how often it happened in the window
+    (``1`` for ``closed``), worst first.
+    """
+
+    status: HealthStatus
+    problems: Mapping[HealthProblem, int]
+    window: float
+
+    __reduce__ = reduce_frozen
+
+    def __bool__(self) -> bool:
+        """``True`` only when the status is ``ok``."""
+        return self.status is HealthStatus.OK
+
+
+@dataclass(frozen=True, slots=True)
+class Sample:
+    """The counters health is computed from, at one moment."""
+
+    at: float
+    losses: int
+    delivered: int
+    filtered: int
+    batches: int
+    callback_errors: int
+    paused_reading: int
+    connections_rejected: int
+    tls_handshake_failures: int
+    tls_reload_failures: int
+    missing: int
+    missing_template: int
+
+
+def assess(now: Sample, then: Sample, *, closed: bool, started_at: float, window: float) -> Health:
+    """The health between two samples of the same subscription."""
+    found: dict[HealthProblem, int] = {}
+    if closed:
+        found[HealthProblem.CLOSED] = 1
+    losses = now.losses - then.losses
+    received = (now.delivered - then.delivered) + (now.filtered - then.filtered)
+    batches = now.batches - then.batches
+    errors = now.callback_errors - then.callback_errors
+    if losses > 0 and received == 0:
+        found[HealthProblem.ALL_LOST] = losses
+    if errors > 0 and errors >= batches:
+        found[HealthProblem.CALLBACK_FAILING] = errors
+    if losses > 0 and received > 0:
+        found[HealthProblem.LOSSES] = losses
+    if 0 < errors < batches:
+        found[HealthProblem.CALLBACK_ERRORS] = errors
+    for problem, amount in (
+        (HealthProblem.BACKPRESSURE, now.paused_reading - then.paused_reading),
+        (
+            HealthProblem.CONNECTIONS_REJECTED,
+            now.connections_rejected - then.connections_rejected,
+        ),
+        (
+            HealthProblem.TLS_HANDSHAKE_FAILURES,
+            now.tls_handshake_failures - then.tls_handshake_failures,
+        ),
+        (HealthProblem.TLS_RELOAD_FAILED, now.tls_reload_failures - then.tls_reload_failures),
+        (HealthProblem.FLOWS_MISSING, now.missing - then.missing),
+    ):
+        if amount > 0:
+            found[problem] = amount
+    templates = now.missing_template - then.missing_template
+    if templates > 0 and now.at - started_at > TEMPLATE_GRACE:
+        found[HealthProblem.MISSING_TEMPLATES] = templates
+    if not found:
+        status = HealthStatus.OK
+    elif _FAILING.intersection(found):
+        status = HealthStatus.FAILING
+    else:
+        status = HealthStatus.DEGRADED
+    return Health(status, MappingProxyType(found), window)

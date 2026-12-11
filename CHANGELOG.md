@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `SubscriptionHandle.health()` returns a `Health`: `ok`, `degraded` or
+  `failing` over about the last five minutes, with the problems behind it
+  as `HealthProblem` values (losses, callback errors, TCP backpressure,
+  refused connections, TLS handshake and reload failures, NetFlow
+  sequence gaps and missing templates), for a consumer's repair messages.
 - `FlowBatch.recovered` and `FlowBatch.recovered_exports`: late flows
   (or exports) per exporter that filled a gap an earlier batch reported
   as missing, so a subscription can tell reordering from loss.

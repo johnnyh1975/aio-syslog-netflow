@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- docs/threat-model.md: assets, actors, threats with their mitigations,
+  tests and residual risks, and advice for consumers.
 - `SubscriptionHandle.health()` returns a `Health`: `ok`, `degraded` or
   `failing` over about the last five minutes, with the problems behind it
   as `HealthProblem` values (losses, callback errors, TCP backpressure,

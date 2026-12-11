@@ -14,6 +14,18 @@ versions follow [Semantic Versioning](https://semver.org/).
   deep-copied; their mappings stay read-only.
 - `TlsSettings` takes `pathlib.Path` for its files (stored as strings).
 
+### Added (tools)
+
+- `asnf-verify-syslog` measures Sophos Firewall lines for the SFOS
+  parser: format (standard or legacy), log types and components, most
+  fields and bytes per line, aggregated lines (`log_occurrence`),
+  repeated keys, backslash escapes, unquoted values with spaces, several
+  records in one message, and the clock from the `timestamp` field. For
+  every message it reports the longest one and control characters left
+  inside (a delimiter it did not split on).
+- `asnf-verify-netflow` reports flows per export, flow durations (the
+  longest are near the active timeout) and IPv6 flows.
+
 ### Changed
 
 - No batch holds more than 1,000 messages or flows: more waiting go out

@@ -329,6 +329,52 @@ def test_verify_assessment_of_problems_and_clock() -> None:
     assert statuses["Device clock"][0] == SKIPPED
 
 
+def _line(msg: str) -> asnf.SyslogMessage:
+    return asnf.SyslogMessage(
+        received_at=1_000_000.0,
+        source="127.0.0.1",
+        transport=asnf.Transport.UDP,
+        facility=3,
+        severity=6,
+        format=asnf.Format.NONE,
+        timestamp=None,
+        hostname=None,
+        app_name=None,
+        procid=None,
+        msgid=None,
+        structured_data={},
+        msg=msg,
+    )
+
+
+def test_verify_reports_what_sophos_lines_show() -> None:
+    capture = verify_syslog.Capture(samples=0)
+    standard = (
+        'device_name="fw-example" timestamp="1970-01-12T13:46:40+0000" '
+        'log_type="Firewall" log_component="Firewall Rule" log_id="1" log_id=1 '
+        'log_occurrence="4"'
+    )
+    legacy = 'device="SFW" log_type="Event" log_component="GUI" ether_type=Unknown (0x0000)'
+    capture(asnf.Batch(tuple(_line(m) for m in (standard, legacy, legacy + "\x00" + legacy)), {}))
+    stats = {
+        "listener": {"rejected_acl": 0, "kernel_drops": None},
+        "subscription": {"callback_ms_max": 0.1},
+    }
+    report = _report()
+    verify_syslog.assess(report, capture, stats, seconds=10)
+    statuses = {r.name: (r.status, r.detail) for r in report.results}
+    facts = dict(report.facts)
+    assert facts["Sophos formats"] == {"standard": 1, "legacy": 2}
+    assert facts["Sophos aggregated lines"] == "1 with log_occurrence > 1, up to 4"
+    assert statuses["Sophos line shape"][0] == WARN
+    assert "'log_id': 1" in statuses["Sophos line shape"][1]
+    assert "'ether_type': 3" in statuses["Sophos line shape"][1]
+    assert statuses["Sophos records per message"][0] == WARN
+    assert statuses["Control characters"][0] == WARN
+    assert "\\\\x00" in statuses["Control characters"][1]
+    assert statuses["Sophos clock (timestamp field)"] == (OK, "+0.0 s from this machine")
+
+
 def test_verify_argument_errors_exit_before_listening(capsys: pytest.CaptureFixture[str]) -> None:
     for argv in (
         ["--source", "127.0.0.1", "--timezone", "Mars/Olympus"],
@@ -415,20 +461,3 @@ def test_the_json_report_carries_no_real_address(tmp_path: Path) -> None:
     text = (tmp_path / "r.json").read_text()
     assert HOME not in text
     assert "192.0.2.1" in text
-
-
-@pytest.mark.parametrize(
-    ("msg", "sophos"),
-    [
-        ('device="SFW" date=2026-12-10 log_type="Firewall"', True),
-        (
-            'device_name="fw-home" timestamp="2026-12-10T07:58:01+0100" log_type="Firewall" '
-            'log_component="Firewall Rule"',
-            True,
-        ),
-        ('device_name="fw-home" status="up"', False),
-        ("sshd[42]: Accepted password", False),
-    ],
-)
-def test_both_sophos_formats_are_recognised(msg: str, sophos: bool) -> None:
-    assert verify_syslog._is_sophos(msg) is sophos

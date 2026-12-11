@@ -23,6 +23,7 @@ except _PackageNotFoundError:  # pragma: no cover - only when run from a bare so
     __version__ = "0.0.0"
 
 from . import parsers
+from ._aggregate import FlowAggregator, FlowSummary, FlowTotals, HostTotals, PairTotals
 from ._batch import Batch, FlowBatch
 from ._config import ListenerSpec, NetFlowFilter, Payload, Subscription
 from ._health import Health, HealthProblem, HealthStatus
@@ -48,16 +49,21 @@ __all__ = [
     "Batch",
     "BindError",
     "ConfigError",
+    "FlowAggregator",
     "FlowBatch",
     "FlowRecord",
+    "FlowSummary",
+    "FlowTotals",
     "Format",
     "Health",
     "HealthProblem",
     "HealthStatus",
+    "HostTotals",
     "Hub",
     "ListenerConflictError",
     "ListenerSpec",
     "NetFlowFilter",
+    "PairTotals",
     "ParseError",
     "Payload",
     "PermissionDeniedError",

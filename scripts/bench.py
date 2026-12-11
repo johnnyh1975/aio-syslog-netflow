@@ -35,6 +35,7 @@ import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -46,7 +47,14 @@ ROUNDS = 5
 REPEATS = 5
 #: Seconds one repeat of one workload should take, roughly.
 TARGET = 0.2
-WORKLOADS = ("netflow_v5", "syslog_rfc5424", "syslog_rfc3164", "tcp_framing", "sfos_tokenize")
+WORKLOADS = (
+    "netflow_v5",
+    "syslog_rfc5424",
+    "syslog_rfc3164",
+    "tcp_framing",
+    "sfos_tokenize",
+    "flow_aggregate",
+)
 
 _RECEIVED = 1_796_889_601.5
 _HEADER = struct.Struct("!HHIIIIBBH")
@@ -141,12 +149,30 @@ def _workloads() -> dict[str, tuple[int, Callable[[], object]]]:
 
         return tokenize(sfos_line)
 
+    # 256 exports of 30 flows, decoded once: what an aggregator is fed.
+    flows = [
+        flow
+        for data in exports
+        for flow in cast(
+            Any, NetflowDecoder().decode(data, exporter="192.0.2.1", received_at=_RECEIVED)
+        ).records
+    ]
+
+    def flow_aggregate() -> object:
+        # Imported on the first call, as above: older trees have none.
+        from aio_syslog_netflow import FlowAggregator
+
+        aggregator = FlowAggregator()
+        aggregator.add(flows)
+        return aggregator
+
     return {
         "netflow_v5": (30, netflow_v5),
         "syslog_rfc5424": (1, syslog(_RFC5424)),
         "syslog_rfc3164": (1, syslog(_RFC3164)),
         "tcp_framing": (100, tcp_framing),
         "sfos_tokenize": (1, sfos_tokenize),
+        "flow_aggregate": (len(flows), flow_aggregate),
     }
 
 

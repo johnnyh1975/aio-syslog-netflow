@@ -6,12 +6,20 @@ import asyncio
 import copy
 import pickle
 from dataclasses import replace
+from datetime import UTC
 
 import pytest
 
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow._health import HEALTH_WINDOW, TEMPLATE_GRACE, Sample, assess
-from aio_syslog_netflow._listener import _SAMPLES, MAINTENANCE_INTERVAL, Listener
+from aio_syslog_netflow._listener import (
+    _SAMPLES,
+    MAINTENANCE_INTERVAL,
+    MAX_SENDERS_SEEN,
+    Listener,
+    _Member,
+    _seen,
+)
 
 from .test_hub_udp import Collector, until
 from .test_listener_internals import _listener
@@ -145,6 +153,8 @@ def test_the_values_are_stable() -> None:
         "tls_reload_failed",
         "flows_missing",
         "missing_templates",
+        "sender_silent",
+        "silent",
     ]
     assert [s.value for s in S] == ["ok", "degraded", "failing"]
 
@@ -225,3 +235,85 @@ async def test_a_handle_reports_its_health(udp_port: int) -> None:
     finally:
         await handle.close()
     assert P.CLOSED in handle.health().problems
+
+
+# --- silence -------------------------------------------------------------------
+
+
+def test_silence_of_every_sender_is_failing() -> None:
+    health = assess(ZERO, ZERO, closed=False, started_at=0.0, window=0.0, silence=(True, 2))
+    assert health.status is S.FAILING
+    assert dict(health.problems) == {P.SILENT: 1}
+
+
+def test_silence_of_some_senders_is_degraded() -> None:
+    health = assess(ZERO, ZERO, closed=False, started_at=0.0, window=0.0, silence=(False, 2))
+    assert health.status is S.DEGRADED
+    assert dict(health.problems) == {P.SENDER_SILENT: 2}
+
+
+async def test_a_listener_tells_silent_senders_and_silence(udp_port: int) -> None:
+    mono, wall = [1000.0], [5000.0]
+    listener = Listener(
+        asnf.ListenerSpec(asnf.Transport.UDP, udp_port),
+        loop=asyncio.get_running_loop(),
+        clock=lambda: mono[0],
+        wall_clock=lambda: wall[0],
+    )
+    await listener.start()
+    got = Collector()
+    subscription = asnf.Subscription(
+        "test", ("127.0.0.1", "127.0.0.2"), got, silent_after=60, max_severity=3
+    )
+    member = listener.add(subscription, subscription.validate())
+    plain = asnf.Subscription("plain", ("127.0.0.1",), Collector())
+    other = listener.add(plain, plain.validate())
+    try:
+        assert listener.health(member, closed=False).status is S.OK
+        mono[0] += 60
+        # Nothing came at all since it joined.
+        assert dict(listener.health(member, closed=False).problems) == {P.SILENT: 1}
+        assert listener.health(other, closed=False).status is S.OK
+        for address in ("127.0.0.1", "127.0.0.2"):
+            source = listener.admit(address)
+            assert source is not None
+            # Filtered by severity, still a sign of life.
+            listener.enqueue(b"<14>hello", source, asnf.Transport.UDP)
+        await until(lambda: member.filtered == 2)
+        assert listener.member_stats(member)["last_seen"] == {
+            "127.0.0.1": 5000.0,
+            "127.0.0.2": 5000.0,
+        }
+        assert listener.health(member, closed=False).status is S.OK
+        wall[0] += 30
+        source = listener.admit("127.0.0.2")
+        assert source is not None
+        listener.enqueue(b"<14>again", source, asnf.Transport.UDP)
+        await until(lambda: member.filtered == 3)
+        wall[0] += 30
+        health = listener.health(member, closed=False)
+        assert dict(health.problems) == {P.SENDER_SILENT: 1}
+        wall[0] += 30
+        assert dict(listener.health(member, closed=False).problems) == {P.SILENT: 1}
+    finally:
+        await listener.close()
+
+
+def test_a_subscription_remembers_the_senders_heard_from_last() -> None:
+    subscription = asnf.Subscription("test", ("127.0.0.1",), Collector())
+    member = _Member(subscription, subscription.validate(), UTC, frozenset())
+    for i in range(MAX_SENDERS_SEEN):
+        _seen(member, f"s{i}", float(i))
+    _seen(member, "s0", 100.0)  # heard again: now the newest
+    _seen(member, "new", 101.0)  # s1, heard from longest ago, leaves
+    assert len(member.last_seen) == MAX_SENDERS_SEEN
+    assert "s1" not in member.last_seen
+    assert list(member.last_seen)[-2:] == ["s0", "new"]
+
+
+@pytest.mark.parametrize("value", [59, 86_401, True, "60", float("nan")])
+def test_silent_after_is_checked(value: object) -> None:
+    subscription = asnf.Subscription("test", ("127.0.0.1",), Collector(), silent_after=value)  # type: ignore[arg-type]
+    with pytest.raises(asnf.ConfigError) as raised:
+        subscription.validate()
+    assert raised.value.field == "silent_after"

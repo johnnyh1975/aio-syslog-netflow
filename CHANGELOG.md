@@ -5,6 +5,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Silence as a health problem: `Subscription(silent_after=…)` (60 to
+  86,400 seconds) makes `health()` report `silent` (failing) when
+  nothing came from any sender for that long, and `sender_silent`
+  (degraded, with how many) when senders that sent before went quiet.
+  Filtered messages count as signs of life. `stats()["subscription"]["last_seen"]`
+  maps the 64 senders heard from last to the time of their last message
+  or export. Found with a real Sophos Firewall, which does not reconnect
+  over TLS after the receiver restarted.
+
 ## [0.3.0] - 2026-12-11
 
 ### Added

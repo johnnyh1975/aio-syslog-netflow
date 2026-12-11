@@ -235,6 +235,18 @@ class _Throttle:
         return True
 
 
+#: Senders whose last message each subscription remembers (``last_seen``).
+MAX_SENDERS_SEEN = 64
+
+
+def _seen(member: _Member, source: str, at: float) -> None:
+    """Note that ``source`` sent to ``member`` at ``at`` (wall clock)."""
+    seen = member.last_seen
+    if seen.pop(source, None) is None and len(seen) >= MAX_SENDERS_SEEN:
+        del seen[next(iter(seen))]
+    seen[source] = at
+
+
 @dataclass(slots=True)
 class _Pending:
     data: bytes
@@ -273,6 +285,11 @@ class _Member:
     callback_seconds_max: float = 0.0
     callback_seconds_total: float = 0.0
     active: bool = True
+    # When it joined, by the listener's clock, for silence before any message.
+    joined_at: float = 0.0
+    # Senders' last message or export, wall clock, oldest first; at most
+    # MAX_SENDERS_SEEN, the one heard from longest ago leaves first.
+    last_seen: dict[str, float] = field(default_factory=dict)
     # Counters at each maintenance turn of about the last HEALTH_WINDOW.
     samples: deque[Sample] = field(default_factory=lambda: deque(maxlen=_SAMPLES))
 
@@ -453,6 +470,7 @@ class Listener:
             zone=subscription.timezone or LOCAL_TIME,
             versions=subscription.versions,
             losses_seen={name: self._loss(name) for name in self._loss_names},
+            joined_at=self._clock(),
         )
         member.samples.append(self._sample(member))
         self._members.append(member)
@@ -698,6 +716,7 @@ class Listener:
         if export.version != 5 and flows:  # noqa: PLR2004 -- the version
             cost = max(cost, 4 * len(item.data))
         for member in self._targets(item):
+            _seen(member, exporter, item.received_at)
             if export.version not in member.versions:
                 member.filtered += len(flows)
                 continue
@@ -754,6 +773,7 @@ class Listener:
                 entry = _parse(message, subscription.parser, member.zone)
                 parsed[parser_key] = entry
             message, failed, duplicates = entry
+            _seen(member, message.source, item.received_at)
             member.parse_errors += failed
             member.duplicate_keys += duplicates
             if subscription.wants(message.severity):
@@ -1139,10 +1159,23 @@ class Listener:
             closed=closed or self._closed,
             started_at=self._started_at,
             window=now.at - then.at,
+            silence=self._silence(member, now.at),
         )
 
+    def _silence(self, member: _Member, now: float) -> tuple[bool, int]:
+        """Whether nothing came for ``silent_after``, and how many senders
+        that sent before have been quiet that long."""
+        after = member.subscription.silent_after
+        if after is None:
+            return False, 0
+        if not member.last_seen:
+            return now - member.joined_at >= after, 0
+        wall = self._wall()
+        quiet = sum(1 for at in member.last_seen.values() if wall - at >= after)
+        return quiet == len(member.last_seen), quiet
+
     def member_stats(self, member: _Member) -> dict[str, Any]:
-        stats = {
+        stats: dict[str, Any] = {
             "delivered": member.delivered,
             "filtered": member.filtered,
             "pending": len(member.pending),
@@ -1152,6 +1185,7 @@ class Listener:
             "callback_ms_max": round(member.callback_seconds_max * 1000, 3),
             "callback_ms_total": round(member.callback_seconds_total * 1000, 3),
         }
+        stats["last_seen"] = dict(member.last_seen)
         if member.subscription.parser is not None:
             stats["parse_errors"] = member.parse_errors
             stats["duplicate_keys"] = member.duplicate_keys

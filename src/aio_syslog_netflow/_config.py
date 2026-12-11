@@ -37,6 +37,10 @@ type OnBatch = Callable[[Batch], object] | Callable[[FlowBatch], object]
 
 #: Ports below this need privileges on most systems.
 _PRIVILEGED_BELOW = 1024
+#: Bounds of ``Subscription.silent_after``, in seconds: below a minute the
+#: maintenance turn (30 s) is too coarse, above a day it says little.
+MIN_SILENT_AFTER = 60.0
+MAX_SILENT_AFTER = 86_400.0
 
 
 class Payload(StrEnum):
@@ -206,7 +210,13 @@ class Subscription:
     ``parser`` reads device lines into ``fields``: see
     :mod:`aio_syslog_netflow.parsers`, e.g. ``parsers.SOPHOS_SFOS``.
 
-    The options above are for syslog. A subscription to a NetFlow port
+    ``silent_after`` (seconds, 60 to 86,400) makes silence a health
+    problem: ``silent`` (failing) when nothing came from any sender for
+    that long, ``sender_silent`` (degraded) when some senders that sent
+    before have been quiet for that long. For every kind of port. A sender
+    that sends only now and then needs a value above its usual pause.
+
+    The options above, but ``silent_after``, are for syslog. A subscription to a NetFlow port
     leaves them as they are and may pass ``netflow``, a
     :class:`NetFlowFilter`; its callback then receives a
     :class:`~aio_syslog_netflow.FlowBatch` instead of a
@@ -224,6 +234,7 @@ class Subscription:
     netflow: NetFlowFilter | None = None
     strip_control: bool = False
     parser: parsers.Parser | None = None
+    silent_after: float | None = None
 
     def __init__(
         self,
@@ -239,6 +250,7 @@ class Subscription:
         netflow: NetFlowFilter | None = None,
         strip_control: bool = False,
         parser: parsers.Parser | None = None,
+        silent_after: float | None = None,
     ) -> None:
         if isinstance(sources, str | bytes):
             raise ConfigError("sources", "expected a list of addresses, not a single string")
@@ -253,6 +265,7 @@ class Subscription:
         object.__setattr__(self, "netflow", netflow)
         object.__setattr__(self, "strip_control", strip_control)
         object.__setattr__(self, "parser", parser)
+        object.__setattr__(self, "silent_after", silent_after)
 
     def validate(self) -> Allowlist:
         """Raise :class:`ConfigError` naming the first invalid field.
@@ -287,6 +300,16 @@ class Subscription:
             _check_encoding(self.legacy_encoding)
         if self.parser is not None and not any(self.parser is known for known in PARSERS):
             raise ConfigError("parser", f"{self.parser!r} is not one of aio_syslog_netflow.parsers")
+        if self.silent_after is not None and (
+            isinstance(self.silent_after, bool)
+            or not isinstance(self.silent_after, int | float)
+            or not MIN_SILENT_AFTER <= self.silent_after <= MAX_SILENT_AFTER
+        ):
+            raise ConfigError(
+                "silent_after",
+                f"{self.silent_after!r} is not between {MIN_SILENT_AFTER:.0f} and "
+                f"{MAX_SILENT_AFTER:.0f} seconds",
+            )
         if self.netflow is not None:
             if not isinstance(self.netflow, NetFlowFilter):
                 raise ConfigError("netflow", f"{self.netflow!r} is not a NetFlowFilter")

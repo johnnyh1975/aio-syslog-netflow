@@ -67,9 +67,22 @@ class HealthProblem(StrEnum):
     #: Data records arrived for templates the port does not know, past the
     #: first minutes after the start.
     MISSING_TEMPLATES = "missing_templates"
+    #: Senders that sent before have been silent for
+    #: ``Subscription.silent_after`` seconds; the count is how many.
+    SENDER_SILENT = "sender_silent"
+    #: Nothing came from any sender for ``Subscription.silent_after``
+    #: seconds. Failing.
+    SILENT = "silent"
 
 
-_FAILING = frozenset({HealthProblem.CLOSED, HealthProblem.ALL_LOST, HealthProblem.CALLBACK_FAILING})
+_FAILING = frozenset(
+    {
+        HealthProblem.CLOSED,
+        HealthProblem.ALL_LOST,
+        HealthProblem.CALLBACK_FAILING,
+        HealthProblem.SILENT,
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,11 +122,26 @@ class Sample:
     missing_template: int
 
 
-def assess(now: Sample, then: Sample, *, closed: bool, started_at: float, window: float) -> Health:
-    """The health between two samples of the same subscription."""
+def assess(
+    now: Sample,
+    then: Sample,
+    *,
+    closed: bool,
+    started_at: float,
+    window: float,
+    silence: tuple[bool, int] = (False, 0),
+) -> Health:
+    """The health between two samples of the same subscription.
+
+    ``silence`` is whether nothing came from any sender for the
+    subscription's ``silent_after``, and how many senders that sent before
+    have been quiet that long."""
     found: dict[HealthProblem, int] = {}
     if closed:
         found[HealthProblem.CLOSED] = 1
+    silent, quiet_senders = silence
+    if silent:
+        found[HealthProblem.SILENT] = 1
     losses = now.losses - then.losses
     received = (now.delivered - then.delivered) + (now.filtered - then.filtered)
     batches = now.batches - then.batches
@@ -144,6 +172,8 @@ def assess(now: Sample, then: Sample, *, closed: bool, started_at: float, window
     templates = now.missing_template - then.missing_template
     if templates > 0 and now.at - started_at > TEMPLATE_GRACE:
         found[HealthProblem.MISSING_TEMPLATES] = templates
+    if quiet_senders and not silent:
+        found[HealthProblem.SENDER_SILENT] = quiet_senders
     if not found:
         status = HealthStatus.OK
     elif _FAILING.intersection(found):

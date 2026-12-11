@@ -134,6 +134,9 @@ Failed handshakes are counted as `tls_handshake_failures`. Framing is as
 for TCP: octet counting or a line feed, and a NUL ends a message too,
 for Sophos firmware that sent one instead of a line feed.
 
+For a Sophos Firewall, step by step (certificates, firewall settings,
+checking with `asnf-verify-syslog`): [docs/sophos-tls.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-tls.md).
+
 To try it, make a self-signed certificate:
 
 ```bash

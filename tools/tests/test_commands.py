@@ -7,6 +7,7 @@ import io
 import json
 import shutil
 import socket
+import ssl
 import subprocess
 import time
 from pathlib import Path
@@ -386,6 +387,70 @@ def test_verify_argument_errors_exit_before_listening(capsys: pytest.CaptureFixt
             verify_syslog.main(argv)
         assert raised.value.code == 2
     assert "unknown time zone" in capsys.readouterr().err
+
+
+def test_failed_tls_handshakes_are_named() -> None:
+    stats = {
+        "listener": {"rejected_acl": 0, "tls_handshake_failures": 3, "kernel_drops": None},
+        "subscription": {"callback_ms_max": 0.1},
+    }
+    report = _report()
+    verify_syslog.assess(report, verify_syslog.Capture(samples=0), stats, seconds=10)
+    status, detail = report.results[0].status, report.results[0].detail
+    assert status == FAILED
+    assert "3 TLS handshakes failed" in detail
+    capture = verify_syslog.Capture(samples=0)
+    capture(asnf.Batch((_line("x"),), {}))
+    report = _report()
+    verify_syslog.assess(report, capture, stats, seconds=10)
+    assert {r.name: r.status for r in report.results}["TLS handshakes"] == WARN
+
+
+def test_tls_arguments_of_verify_syslog(capsys: pytest.CaptureFixture[str]) -> None:
+    for argv, error in (
+        (["--source", "127.0.0.1", "--transport", "tls"], "--transport tls needs --tls-cert"),
+        (["--source", "127.0.0.1", "--tls-cert", "c.pem"], "need --transport tls"),
+    ):
+        with pytest.raises(SystemExit) as raised:
+            verify_syslog.main(argv)
+        assert raised.value.code == 2
+        assert error in capsys.readouterr().err
+
+
+@needs_openssl
+async def test_verify_syslog_receives_over_tls_with_a_nul_frame_end(
+    certificate: tuple[Path, Path],
+) -> None:
+    """As a Sophos Firewall sends with "Secure log transmission" on."""
+    cert, key = certificate
+    port = free_port(socket.SOCK_STREAM)
+    report = _report()
+    spec = asnf.ListenerSpec(
+        asnf.Transport.TLS, port, bind="127.0.0.1", tls=asnf.TlsSettings(cert, key)
+    )
+    task = asyncio.create_task(
+        verify_syslog.receive(
+            report, spec, ["127.0.0.1"], duration=1.0, zone=None, samples=0, dump=None
+        )
+    )
+    await asyncio.sleep(0.2)
+    context = ssl.create_default_context(cafile=str(cert))
+    context.check_hostname = False
+    _, writer = await asyncio.open_connection(
+        "127.0.0.1", port, ssl=context, server_hostname="validate.example.org"
+    )
+    line = b'<30>device_name="fw-example" timestamp="2026-12-10T07:58:01+0100" '
+    line += b'log_type="Firewall" log_component="Firewall Rule"\x00'
+    writer.write(line * 2)
+    await writer.drain()
+    writer.close()
+    await task
+    statuses = {r.name: (r.status, r.detail) for r in report.results}
+    assert statuses["Listening"][0] == OK
+    assert statuses["Messages from the device"][0] == OK, statuses
+    assert statuses["Messages from the device"][1].startswith("2 in")
+    assert "Control characters" not in statuses
+    assert dict(report.facts)["Sophos formats"] == {"standard": 2}
 
 
 async def test_ctrl_c_ends_the_wait_and_still_reports(udp_port: int) -> None:

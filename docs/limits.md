@@ -52,6 +52,8 @@ an issue.
 | `_syslog.rfc5424.MAX_SD_ELEMENTS` | 32 | structured data elements per message | not RFC 5424, `rfc5424_invalid`; read as RFC 3164 or plain text |
 | `_syslog.rfc5424.MAX_SD_PARAMS` | 128 | structured data parameters per message | as above |
 | `_syslog.rfc5424.MAX_HOSTNAME`, `MAX_APP_NAME`, `MAX_PROCID`, `MAX_MSGID`, `MAX_SD_NAME` | 255, 48, 128, 32, 32 | header fields (RFC 5424 limits) | as above |
+| `_sophos.tokenize.MAX_FIELDS` | 256 | key=value pairs in an SFOS line (`parser=parsers.SOPHOS_SFOS`) | the line is delivered without `fields`, `parse_errors` of the subscription |
+| `_sophos.tokenize.MAX_KEY`, `MAX_VALUE` | 64, 8,192 characters | one key, one value of an SFOS line | as above |
 
 ## NetFlow
 

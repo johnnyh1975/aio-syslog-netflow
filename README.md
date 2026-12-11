@@ -8,8 +8,8 @@ over UDP, TCP and TLS) and **NetFlow** (v5, v9 and IPFIX), made to be shared
 by several consumers in one process, such as several Home Assistant
 integrations.
 
-> **Status: alpha (0.x).** Syslog over UDP, TCP and TLS and NetFlow v5,
-> v9 and IPFIX work; device parsers follow. The API may still change
+> **Status: alpha (0.x).** Syslog over UDP, TCP and TLS, NetFlow v5,
+> v9 and IPFIX, and the Sophos Firewall parser work. The API may still change
 > between 0.x releases; pin the exact version.
 
 ## Why another receiver
@@ -23,8 +23,9 @@ integrations.
   per message.
 - **No runtime dependencies**, so it cannot clash with anything else in a
   shared environment such as Home Assistant.
-- **Device parsers (planned).** Sophos Firewall (SFOS) key=value logs
-  first; today messages arrive as RFC 5424, RFC 3164 or plain text.
+- **Device parsers.** Sophos Firewall (SFOS) key=value lines arrive
+  split into fields, checked against real firewall lines; other
+  messages arrive as RFC 5424, RFC 3164 or plain text.
 
 ## Install
 
@@ -77,6 +78,13 @@ Message text is delivered as the sender sent it. For text shown to
 people, `strip_control=True` removes terminal escape sequences (colours,
 window titles) and replaces every other control character but tab with
 U+FFFD, in every field.
+
+A Sophos Firewall sends key=value pairs and no syslog header. With
+`parser=asnf.parsers.SOPHOS_SFOS` each of its messages carries `fields`
+(the pairs, values as text, in the line's order), `parser="sophos_sfos"`
+and the line's own time in `timestamp`. A line the parser cannot read is
+delivered unchanged and counted in the subscription's `parse_errors`.
+See [docs/sophos.md](docs/sophos.md).
 
 Batches reach a subscription at most ten times a second, earlier when
 1,000 messages or 1 MiB are waiting. The callback must be a plain
@@ -212,7 +220,7 @@ count the rest. Up to 256 exporting processes are tracked per port, 16
 per sender address. The listener's counters count datagrams, except
 those named `flows…` and `exports_…`; a subscription's `delivered`, `filtered` and
 `discarded_on_close` count flows. Syslog options (`max_severity`, `include_no_pri`,
-`timezone`, `keep_raw`, `legacy_encoding`) are refused on a NetFlow port, and a
+`timezone`, `keep_raw`, `legacy_encoding`, `strip_control`, `parser`) are refused on a NetFlow port, and a
 `NetFlowFilter` on a syslog port, with `ConfigError`.
 
 Version 9 and IPFIX describe their records with templates the exporter

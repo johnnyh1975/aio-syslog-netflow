@@ -1,0 +1,120 @@
+# Sophos Firewall (SFOS) syslog
+
+What a Sophos Firewall sends and what `parsers.SOPHOS_SFOS` makes of
+it. The rules below come from a real capture of SFOS 22 ("Standard
+syslog protocol", UDP, December 2026, 13 log types), Sophos'
+documentation and other collectors' reports. The golden files in
+`tests/corpus/sophos/` are lines of that capture, anonymised.
+
+For syslog over TLS from a Sophos Firewall see [sophos-tls.md](sophos-tls.md).
+
+## Use
+
+```python
+import aio_syslog_netflow as asnf
+from aio_syslog_netflow import parsers
+
+def on_batch(batch: asnf.Batch) -> None:
+    for message in batch.messages:
+        if message.parser is None:
+            continue  # not an SFOS line; counted in parse_errors
+        fields = message.fields
+        log = parsers.sfos_log_id(fields)          # log_id split, or None
+        count = parsers.sfos_occurrence(fields)    # log_occurrence, at least 1
+        if fields.get("log_type") == "Firewall":
+            ...
+
+subscription = asnf.Subscription(
+    "sophos_firewall", ["192.0.2.1"], on_batch, parser=parsers.SOPHOS_SFOS
+)
+```
+
+## The line
+
+A Sophos Firewall sends key=value pairs right after PRI, with no RFC 3164
+or RFC 5424 header:
+
+```
+<30>device_name="SFW" timestamp="2026-12-11T20:12:02+0100" device_model="SFVH" log_id="010101600001" log_type="Firewall" log_component="Firewall Rule" log_subtype="Allowed" log_version=1 severity="Information" ... packets_sent=12  packets_received=13 ...
+```
+
+So the message arrives with `format="none"` and the line in `msg`. The
+parser adds:
+
+| Message field | Value |
+|---|---|
+| `fields` | the pairs, values as text without their quotes, in the line's order |
+| `parser` | `"sophos_sfos"`; `None` if the line could not be read |
+| `timestamp` | the line's own time (below); `None` if it has none that can be read |
+
+`msg` keeps the whole line, and `received_at` stays the time to rely on.
+
+What the tokenizer accepts:
+
+- values in quotes (`log_type="Firewall"`) and without (`log_version=1`,
+  `system=5.30%`, `interface=PortA`); a value without quotes runs to the
+  next ` key=`, so `ether_type=Unknown (0x0000)` of older firmware stays whole
+- one or more spaces between pairs (the capture has double spaces)
+- `\"` and `\\` inside quotes, although Sophos documents no escaping
+- repeated keys (Sophos NC-118327): the first value wins, and the
+  subscription counts the others in `duplicate_keys`
+- at most 256 fields, keys of 64 and values of 8,192 characters
+
+A line that breaks these rules, starts with something other than
+`device_name=` or `device="SFW"`, or carries a syslog header is
+delivered unchanged and counted in `parse_errors`.
+
+## Two formats
+
+| Format | In SFOS | Line starts with | Time |
+|---|---|---|---|
+| standard | "Standard syslog protocol" (was "Central Reporting Format") | `device_name=` | `timestamp="2026-12-11T20:12:02+0100"` |
+| legacy | "Device standard format (legacy)" | `device="SFW"` | `date=2026-12-11 time=20:12:02`, read in the subscription's `timezone` |
+
+`parsers.sfos_kind(fields)` tells them apart. Field names stay as the
+firewall sends them in both formats: legacy names (`priority`,
+`sent_bytes`, `src_country_code`) are not renamed to their standard
+counterparts (`severity`, `bytes_sent`, `src_country`). Sophos documents
+the mapping, but no real legacy line has been checked against it yet.
+Prefer the standard format.
+
+The legacy `timezone` field holds an abbreviation such as `CET`, which
+names no zone a program can look up, so the subscription's `timezone`
+dates legacy lines. Set it to the firewall's zone.
+
+## Fields seen in the capture
+
+All values are text. Convert them where you need numbers.
+
+| Log type / component | Typical fields |
+|---|---|
+| Firewall / Firewall Rule | `fw_rule_id`, `fw_rule_name`, `nat_rule_id`, `src_ip`, `dst_ip`, `src_port`, `dst_port`, `protocol`, `src_mac`, `in_interface`, `out_interface`, `bytes_sent`, `bytes_received`, `packets_sent`, `packets_received`, `app_name`, `con_event` (`Start`, `Interim`, `Stop`), `con_id`, `log_occurrence` |
+| Firewall / Invalid Traffic, Appliance Access, ICMP ERROR MESSAGE | as above, with `message`, `icmp_type`, `icmp_code` |
+| Content Filtering / HTTP | `url`, `domain`, `http_category`, `http_category_type`, `http_status`, `used_quota` |
+| Content Filtering / SSL | `sni`, `tls_version`, `cipher_suite`, `rule_name`, `profile_name`, `bitmask` |
+| Event / API | `status`, `user_name`, `src_ip`, `message` |
+| System Health / CPU | `system`, `user`, `idle` (percent, as `5.30%`) |
+| System Health / Memory | `unit`, `total_memory`, `free`, `used` |
+| System Health / Disk | one field per partition (`Configuration=16.00%`, `Reports=…`) |
+| System Health / Interface | `interface`, `receivedkbytes`, `transmittedkbytes`, `…drops`, `…errors`, `collisions` |
+| System Health / Live User, SSL | `users`; `ssl_count`, `non_ssl_count`, `decrypted_count` |
+
+Every line has `device_name`, `timestamp`, `device_model`,
+`device_serial_id`, `log_id`, `log_type`, `log_component`,
+`log_subtype`, `log_version` and `severity`.
+
+`log_id` is 12 digits: log type (2), component (2), subtype (2),
+severity (1), message id (5). `parsers.sfos_log_id(fields)` splits it.
+SFOS sums up repeated events in one line. `log_occurrence="4"` stands
+for four events, and `parsers.sfos_occurrence(fields)` returns that
+count (1 when the field is absent).
+
+## Seeing your own firewall's lines
+
+```bash
+pip install aio-syslog-netflow-tools
+asnf-verify-syslog --source <firewall address> --duration 600 --dump --report
+```
+
+This reports the formats, log types, line shapes and clock offset, and
+writes anonymised lines for a bug report.

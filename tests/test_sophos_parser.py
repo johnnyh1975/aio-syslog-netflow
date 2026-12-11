@@ -1,0 +1,224 @@
+"""The SFOS parser: formats, time stamps, helpers, and its place in a subscription."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+
+import aio_syslog_netflow as asnf
+from aio_syslog_netflow import parsers
+from aio_syslog_netflow._listener import _parse
+from aio_syslog_netflow._sophos.parser import parse_sfos, sfos_kind
+from aio_syslog_netflow._syslog.message import decode_syslog
+from aio_syslog_netflow.errors import ParseError
+
+from .conftest import send_udp
+from .test_hub_udp import Collector, flat, sub, udp, until
+
+CORPUS = Path(__file__).parent / "corpus" / "sophos"
+BERLIN = ZoneInfo("Europe/Berlin")
+FIREWALL = json.loads((CORPUS / "sfos22-firewall-firewall-rule-allowed.json").read_text())
+LEGACY = (
+    'device="SFW" date=2026-12-11 time=20:12:02 timezone="CET" device_name="SFV1C4" '
+    'device_id=C01001K234RXPA1 log_id=010101600001 log_type="Firewall" '
+    'log_component="Firewall Rule" log_subtype="Allowed" status="Allow" priority=Information '
+    "duration=11 fw_rule_id=4 src_ip=192.0.2.2 dst_ip=198.51.100.3 protocol=TCP"
+)
+
+
+def _decode(line: str, parser: parsers.Parser | None = parsers.SOPHOS_SFOS, pri: str = "<30>"):  # type: ignore[no-untyped-def]
+    message, _ = decode_syslog(
+        (pri + line).encode(),
+        source="192.0.2.1",
+        transport=asnf.Transport.UDP,
+        received_at=1_796_000_000.0,
+        zone=BERLIN,
+    )
+    return _parse(message, parser, BERLIN)
+
+
+# --- the line --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", sorted(CORPUS.glob("*.json")), ids=lambda p: p.stem)
+def test_every_real_line_is_a_standard_sfos_line_with_its_time(path: Path) -> None:
+    case = json.loads(path.read_text())
+    parsed = parse_sfos(case["msg"], BERLIN)
+    assert parsed.kind == "standard"
+    assert dict(parsed.fields) == case["fields"]
+    assert parsed.timestamp is not None
+    assert parsed.timestamp.utcoffset() == timedelta(hours=1)
+    assert parsed.timestamp.isoformat().startswith("2026-12-11T20:1")
+
+
+def test_a_legacy_line_keeps_its_names_and_is_dated_in_the_subscription_zone() -> None:
+    parsed = parse_sfos(LEGACY, BERLIN)
+    assert parsed.kind == "legacy"
+    assert parsed.fields["priority"] == "Information"  # not renamed to severity
+    assert parsed.timestamp == datetime(2026, 12, 11, 20, 12, 2, tzinfo=BERLIN)
+    assert parsed.timestamp.utcoffset() == timedelta(hours=1)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("2026-12-11T20:12:02+0100", datetime(2026, 12, 11, 19, 12, 2, tzinfo=UTC)),
+        ("2026-12-11T20:12:02+01:00", datetime(2026, 12, 11, 19, 12, 2, tzinfo=UTC)),
+        ("2026-12-11T20:12:02-0530", datetime(2026, 12, 12, 1, 42, 2, tzinfo=UTC)),
+        ("2026-02-30T20:12:02+0100", None),
+        ("2026-12-11T25:12:02+0100", None),
+        ("2026-12-11T20:12:02+2400", None),
+        ("2026-12-11 20:12:02", None),
+        ("", None),
+    ],
+)
+def test_the_standard_timestamp(value: str, expected: datetime | None) -> None:
+    parsed = parse_sfos(f'device_name="d" timestamp="{value}" log_type="Event"', BERLIN)
+    assert parsed.timestamp == expected
+
+
+def test_a_standard_line_without_a_timestamp_has_none() -> None:
+    assert parse_sfos('device_name="d" log_type="Event"', BERLIN).timestamp is None
+
+
+@pytest.mark.parametrize(
+    ("date", "time"),
+    [
+        (None, "20:12:02"),
+        ("2026-12-11", None),
+        ("11.12.2026", "20:12:02"),
+        ("2026-13-11", "20:12:02"),
+        ("2026-12-11", "20:61:02"),
+    ],
+)
+def test_a_legacy_line_without_a_readable_time_has_none(date: str | None, time: str | None) -> None:
+    parts = ['device="SFW"']
+    if date is not None:
+        parts.append(f"date={date}")
+    if time is not None:
+        parts.append(f"time={time}")
+    assert parse_sfos(" ".join(parts), BERLIN).timestamp is None
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'log_type="Firewall" device_name="d"',  # device_name not first
+        'device="XG" log_type="Firewall"',
+        'hostname="x" device_name="d"',
+        "free text, not pairs",
+    ],
+)
+def test_lines_that_are_not_sfos_lines(line: str) -> None:
+    with pytest.raises(ParseError):
+        parse_sfos(line, BERLIN)
+
+
+def test_repeated_keys_are_counted() -> None:
+    assert parse_sfos('device_name="d" a="1" a="2"', BERLIN).duplicates == 1
+
+
+def test_sfos_kind() -> None:
+    assert sfos_kind({"device_name": "d"}) == "standard"
+    assert sfos_kind({"device": "SFW"}) == "legacy"
+    assert sfos_kind({"device": "XG"}) is None
+    assert sfos_kind({}) is None
+    assert parsers.sfos_kind(FIREWALL["fields"]) == "standard"
+
+
+def test_sfos_log_id() -> None:
+    assert parsers.sfos_log_id({"log_id": "010101600001"}) == parsers.SfosLogId(
+        "01", "01", "01", "6", "00001"
+    )
+    for bad in (
+        {},
+        {"log_id": "0101016000"},
+        {"log_id": "01010160000x"},
+        {"log_id": "０１０１０１６００００１"},
+    ):
+        assert parsers.sfos_log_id(bad) is None
+
+
+def test_sfos_occurrence() -> None:
+    assert parsers.sfos_occurrence({"log_occurrence": "4"}) == 4
+    for value, expected in (("0", 1), ("", 1), ("x", 1), ("1234567890", 1), ("４", 1)):
+        assert parsers.sfos_occurrence({"log_occurrence": value}) == expected
+    assert parsers.sfos_occurrence({}) == 1
+
+
+# --- the message ------------------------------------------------------------------
+
+
+def test_a_message_carries_fields_parser_and_time() -> None:
+    message, failed, duplicates = _decode(FIREWALL["msg"])
+    assert (failed, duplicates) == (0, 0)
+    assert message.parser == "sophos_sfos"
+    assert message.fields["log_type"] == "Firewall"
+    assert message.timestamp == datetime(
+        2026, 12, 11, 20, 12, 2, tzinfo=timezone(timedelta(hours=1))
+    )
+    assert message.format == "none"
+    assert message.msg == FIREWALL["msg"]  # the text stays
+
+
+def test_without_a_parser_nothing_changes() -> None:
+    message, failed, duplicates = _decode(FIREWALL["msg"], parser=None)
+    assert (message.fields, message.parser, failed, duplicates) == ({}, None, 0, 0)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "<30>1 2026-12-11T20:12:02Z fw app - - - device_name=x",
+        "<30>Dec 11 20:12:02 fw app: device_name=x",
+    ],
+)
+def test_a_line_with_a_syslog_header_is_not_parsed(line: str) -> None:
+    message, failed, _ = _decode(line, pri="")
+    assert (message.parser, dict(message.fields), failed) == (None, {}, 1)
+
+
+def test_a_line_the_parser_cannot_read_is_delivered_unchanged() -> None:
+    message, failed, _ = _decode("kernel: something happened")
+    assert (message.parser, dict(message.fields), failed) == (None, {}, 1)
+    assert message.msg == "kernel: something happened"
+
+
+# --- the subscription -------------------------------------------------------------
+
+
+def test_the_parser_must_be_one_of_ours() -> None:
+    bad = asnf.Subscription("t", ["192.0.2.1"], print, parser="sophos_sfos")  # type: ignore[arg-type]
+    with pytest.raises(asnf.ConfigError, match="parser"):
+        bad.validate()
+
+
+def test_a_parser_on_a_netflow_port_is_refused() -> None:
+    subscription = asnf.Subscription("t", ["192.0.2.1"], print, parser=parsers.SOPHOS_SFOS)
+    with pytest.raises(asnf.ConfigError, match="parser: applies to syslog ports only"):
+        subscription.check_payload(asnf.Payload.NETFLOW)
+
+
+async def test_subscriptions_with_and_without_the_parser_on_one_port(udp_port: int) -> None:
+    hub = asnf.get_hub()
+    plain, parsed = Collector(), Collector()
+    one = await hub.subscribe(udp(udp_port), sub(plain, owner="plain"))
+    two = await hub.subscribe(udp(udp_port), sub(parsed, owner="sfos", parser=parsers.SOPHOS_SFOS))
+    try:
+        line = "<30>" + FIREWALL["msg"]
+        repeated = '<30>device_name="d" a="1" a="2" a="3"'
+        send_udp(udp_port, line.encode(), b"<30>not an sfos line", repeated.encode())
+        await until(lambda: len(plain.messages) == 3 and len(parsed.messages) == 3)
+        assert [m.parser for m in plain.messages] == [None, None, None]
+        assert [m.parser for m in parsed.messages] == ["sophos_sfos", None, "sophos_sfos"]
+        assert parsed.messages[0].fields == FIREWALL["fields"]
+        assert "parse_errors" not in flat(one)
+        stats = flat(two)
+        assert (stats["parse_errors"], stats["duplicate_keys"]) == (1, 2)
+    finally:
+        await one.close()
+        await two.close()

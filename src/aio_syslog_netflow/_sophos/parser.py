@@ -1,0 +1,121 @@
+"""SFOS lines: their fields, their format and their time stamp.
+
+A Sophos Firewall sends key=value pairs right after PRI, with no RFC 3164
+or RFC 5424 header, so the message arrives with ``format=none`` and the
+whole line in ``msg``. This module splits that line (see
+:mod:`.tokenize`) and reads what the line says about itself:
+
+- **Standard format** ("Standard syslog protocol", formerly "Central
+  Reporting Format"): the line starts with ``device_name=``; the time is
+  ``timestamp="2026-12-11T20:12:02+0100"``.
+- **Legacy format** ("Device standard format"): the line starts with
+  ``device="SFW"``; the time is ``date=`` and ``time=`` in the firewall's
+  zone, named by an abbreviation in ``timezone=`` that is not a zone a
+  program can look up. It is read in the subscription's time zone.
+
+Field names stay as the line has them, in both formats: no legacy name
+is renamed to its standard counterpart until real legacy lines show
+that the documented mapping holds.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone, tzinfo
+from types import MappingProxyType
+from typing import Final, Literal
+
+from ..errors import ParseError
+from .tokenize import tokenize
+
+Kind = Literal["standard", "legacy"]
+
+_TIMESTAMP: Final = re.compile(
+    r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)([+-])(\d\d):?(\d\d)", re.ASCII
+)
+_DATE: Final = re.compile(r"(\d{4})-(\d\d)-(\d\d)", re.ASCII)
+_TIME: Final = re.compile(r"(\d\d):(\d\d):(\d\d)", re.ASCII)
+
+
+@dataclass(frozen=True, slots=True)
+class Parsed:
+    """What an SFOS line holds besides its text."""
+
+    fields: MappingProxyType[str, str]
+    kind: Kind
+    #: The line's own time, or None if it has none that can be read.
+    timestamp: datetime | None
+    #: Repeated keys that were left out (the first value wins).
+    duplicates: int
+
+
+def parse_sfos(text: str, zone: tzinfo) -> Parsed:
+    """The fields of one SFOS line; ``zone`` dates legacy lines.
+
+    Raises :class:`~aio_syslog_netflow.ParseError` for text that is not
+    an SFOS line.
+    """
+    tokens = tokenize(text)
+    fields = tokens.fields
+    first = next(iter(fields))
+    kind: Kind
+    if first == "device_name":
+        kind = "standard"
+        stamp = _standard_time(fields.get("timestamp"))
+    elif first == "device" and fields["device"] == "SFW":
+        kind = "legacy"
+        stamp = _legacy_time(fields.get("date"), fields.get("time"), zone)
+    else:
+        raise ParseError("not an SFOS line: it starts with neither device_name= nor device=SFW")
+    return Parsed(fields, kind, stamp, tokens.duplicates)
+
+
+def sfos_kind(fields: Mapping[str, str]) -> Kind | None:
+    """ "standard", "legacy", or None for fields not from an SFOS line."""
+    first = next(iter(fields), None)
+    if first == "device_name":
+        return "standard"
+    if first == "device" and fields["device"] == "SFW":
+        return "legacy"
+    return None
+
+
+def _standard_time(value: str | None) -> datetime | None:
+    if value is None:
+        return None
+    match = _TIMESTAMP.fullmatch(value)
+    if match is None:
+        return None
+    year, month, day, hour, minute, second, sign, off_h, off_m = match.groups()
+    offset = timedelta(hours=int(off_h), minutes=int(off_m))
+    if offset >= timedelta(hours=24):
+        return None
+    try:
+        return datetime(
+            int(year),
+            int(month),
+            int(day),
+            int(hour),
+            int(minute),
+            int(second),
+            tzinfo=timezone(-offset if sign == "-" else offset),
+        )
+    except ValueError:  # 2026-02-30, 25:00
+        return None
+
+
+def _legacy_time(date: str | None, time: str | None, zone: tzinfo) -> datetime | None:
+    if date is None or time is None:
+        return None
+    day = _DATE.fullmatch(date)
+    clock = _TIME.fullmatch(time)
+    if day is None or clock is None:
+        return None
+    year, month, date_of_month = (int(part) for part in day.groups())
+    hour, minute, second = (int(part) for part in clock.groups())
+    try:
+        return datetime(year, month, date_of_month, hour, minute, second, tzinfo=zone)
+    except ValueError:
+        return None

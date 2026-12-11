@@ -7,6 +7,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Device parsers: `Subscription(parser=asnf.parsers.SOPHOS_SFOS)` reads
+  Sophos Firewall (SFOS) lines into `message.fields` (values as text, in
+  the line's order), sets `message.parser="sophos_sfos"` and
+  `message.timestamp` to the line's own time. Both SFOS formats are
+  recognised; legacy lines keep their field names and are dated in the
+  subscription's `timezone`. Lines the parser cannot read are delivered
+  unchanged and counted in the subscription's `parse_errors`; repeated
+  keys in `duplicate_keys`. Helpers `parsers.sfos_kind`,
+  `parsers.sfos_log_id` and `parsers.sfos_occurrence`. docs/sophos.md
+  describes the format and the fields of a real capture.
 - Groundwork for the SFOS parser (M2), not public yet: a linear
   tokenizer for Sophos Firewall key=value lines (quoted and bare values,
   bare values with spaces, double spaces, escaped quotes, repeated keys;

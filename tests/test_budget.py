@@ -142,3 +142,77 @@ def test_discard_if_drops_only_what_it_names_and_frees_their_bytes() -> None:
     assert ring.used_bytes == (0 + 20 + 40) + 3 * ENTRY_OVERHEAD
     assert [ring.pop() for _ in range(len(ring))] == [0, 2, 4]
     assert ring.discard_if(lambda n: True) == 0
+
+
+# --- fair share between senders -------------------------------------------------
+
+
+def _fair_ring() -> ByteRing[int]:
+    # Room for 8 entries of 100 bytes; the last 2 are the reserve.
+    return ByteRing(max_bytes=8 * (100 + ENTRY_OVERHEAD))
+
+
+def test_one_sender_alone_fills_all_but_the_reserve() -> None:
+    ring = _fair_ring()
+    assert sum(ring.push(i, 100, "a") for i in range(10)) == 6
+    assert ring.fair_refusals == 4
+    assert ring.owners == 1
+
+
+def test_two_senders_each_get_half() -> None:
+    ring = _fair_ring()
+    for i in range(10):
+        ring.push(i, 100, "a")
+        ring.push(i, 100, "b")
+    assert ring.held_by("a") == ring.held_by("b") == 4 * (100 + ENTRY_OVERHEAD)
+    assert len(ring) == 8
+
+
+def test_the_reserve_is_kept_for_a_sender_below_its_share() -> None:
+    ring = _fair_ring()
+    stored = sum(ring.push(i, 100, "flood") for i in range(6))
+    assert stored == 6
+    # The flood holds 6 of 8 slots, its share is at most half.
+    assert not ring.push(99, 100, "flood")
+    assert ring.fair_refusals == 1
+    assert ring.push(1, 100, "quiet")
+    assert ring.push(2, 100, "quiet")
+    assert not ring.push(3, 100, "quiet")  # full now
+    assert ring.fair_refusals == 1
+    assert ring.held_by("quiet") == 2 * (100 + ENTRY_OVERHEAD)
+
+
+def test_shares_free_up_as_entries_leave() -> None:
+    ring = _fair_ring()
+    for i in range(6):
+        ring.push(i, 100, "flood")
+    ring.push(6, 100, "quiet")
+    for _ in range(6):
+        ring.pop()
+    assert ring.held_by("flood") == 0
+    assert ring.owners == 1
+    assert ring.push(7, 100, "flood")
+
+
+def test_entries_without_owner_are_not_shared() -> None:
+    ring = _fair_ring()
+    assert sum(ring.push(i, 100) for i in range(10)) == 8
+    assert ring.owners == 0
+    assert ring.fair_refusals == 0
+
+
+def test_discard_and_clear_keep_the_shares_right() -> None:
+    ring = _fair_ring()
+    for i in range(4):
+        ring.push(i, 100, "a")
+        ring.push(i + 10, 100, "b")
+    assert ring.discard_if(lambda item: item >= 10) == 4
+    assert ring.held_by("b") == 0
+    assert ring.held_by("a") == 4 * (100 + ENTRY_OVERHEAD)
+    assert ring.discard_if(lambda item: False) == 0
+    ring.push(20, 100)
+    ring.discard_if(lambda item: item == 0)
+    assert ring.owners == 1
+    assert ring.clear() == 4
+    assert ring.owners == 0
+    assert ring.used_bytes == 0

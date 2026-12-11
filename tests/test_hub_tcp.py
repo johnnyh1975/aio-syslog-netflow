@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import logging
 import socket
 import struct
 from datetime import UTC
@@ -13,6 +14,7 @@ import pytest
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow import _listener
 from aio_syslog_netflow._listener import Listener
+from aio_syslog_netflow._syslog.framing import MAX_MESSAGE
 
 from .test_hub_udp import Collector, flat, until
 
@@ -55,18 +57,68 @@ async def test_both_framings_on_one_connection(tcp_port: int) -> None:
         await handle.close()
 
 
-async def test_a_framing_error_closes_the_connection_after_the_good_messages(
-    tcp_port: int,
+async def test_a_bad_frame_is_skipped_and_the_connection_stays_open(
+    tcp_port: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
+    try:
+        _, writer = await connect(tcp_port)
+        with caplog.at_level(logging.WARNING, logger="aio_syslog_netflow"):
+            writer.write(b"<14>good\n123456 bad\n<14>after\n")
+            await writer.drain()
+            await until(lambda: len(got.messages) == 2)
+        assert [m.msg for m in got.messages] == ["good", "after"]
+        stats = flat(handle)
+        assert (stats["framing_errors"], stats["connections_open"]) == (1, 1)
+        assert "a frame with a bad length was skipped" in caplog.text
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_a_long_message_is_cut_and_the_connection_stays_open(
+    tcp_port: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
+    limit = MAX_MESSAGE
+    try:
+        _, writer = await connect(tcp_port)
+        long = b"<14>" + b"x" * (limit + 100)
+        with caplog.at_level(logging.WARNING, logger="aio_syslog_netflow"):
+            writer.write(long + b"\n" + str(len(long)).encode() + b" " + long + b"<14>after\n")
+            await writer.drain()
+            await until(lambda: len(got.messages) == 3)
+        assert [len(m.msg) for m in got.messages[:2]] == [limit - 4, limit - 4]
+        assert got.messages[2].msg == "after"
+        stats = flat(handle)
+        assert (stats["messages_cut"], stats["framing_errors"], stats["connections_open"]) == (
+            2,
+            0,
+            1,
+        )
+        assert f"a message longer than {limit} bytes was cut" in caplog.text
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_tls_on_a_plain_port_is_named_and_closed(
+    tcp_port: int, caplog: pytest.LogCaptureFixture
 ) -> None:
     got = Collector()
     handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
     try:
         reader, writer = await connect(tcp_port)
-        writer.write(b"<14>good\n123456 bad")
-        await writer.drain()
-        assert await closed_by_peer(reader)
-        await until(lambda: len(got.messages) == 1)
-        assert handle.stats()["listener"]["framing_errors"] == 1
+        with caplog.at_level(logging.WARNING, logger="aio_syslog_netflow"):
+            writer.write(b"\x16\x03\x01\x02\x00\x01\x00\x01\xfc\x03\x03" + b"\x00" * 40)
+            await writer.drain()
+            assert await closed_by_peer(reader)
+        assert got.messages == []
+        stats = flat(handle)
+        assert stats["tls_on_plain_port"] == 1
+        assert "speaks TLS to plain TCP port" in caplog.text
         writer.close()
     finally:
         await handle.close()
@@ -406,7 +458,7 @@ async def test_a_connection_ends_with_its_last_line_after_a_large_read(
         await handle.close()
 
 
-async def test_a_framing_error_after_a_large_read_is_counted_once(
+async def test_a_bad_frame_after_a_large_read_is_counted_once(
     tcp_port: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(_listener, "FRAME_PORTION", 3)
@@ -414,10 +466,9 @@ async def test_a_framing_error_after_a_large_read_is_counted_once(
     handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
     try:
         reader, writer = await connect(tcp_port)
-        writer.write(b"<14>a\n" * 10 + b"99999 <14>too long")
+        writer.write(b"<14>a\n" * 10 + b"999999 <14>bad length\n<14>b\n")
         await writer.drain()
-        assert await closed_by_peer(reader)
-        await until(lambda: len(got.messages) == 10)
+        await until(lambda: len(got.messages) == 11)
         assert flat(handle)["framing_errors"] == 1
         writer.close()
     finally:

@@ -317,8 +317,6 @@ def test_framer_buffer_stays_bounded(chunks: list[bytes]) -> None:
         assert all(len(m) <= max_message for m in messages)
         # One unfinished message plus its length prefix ("65535 ") at most.
         assert framer.buffered <= max_message + 6
-        if framer.error is not None:  # the connection would be closed here
-            return
 
 
 @given(st.lists(_LINE, min_size=1, max_size=6), st.binary(max_size=40))

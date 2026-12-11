@@ -140,6 +140,7 @@ LOSS_COUNTERS = (
     "oversize",
     "framing_errors",
     "truncated",
+    "tls_on_plain_port",
     "ring_overflow",
     "kernel_drops",
     "internal_errors",
@@ -166,7 +167,9 @@ _COUNTERS = (
     "oversize",
     "empty",
     "framing_errors",
+    "messages_cut",
     "truncated",
+    "tls_on_plain_port",
     "ring_overflow",
     "kernel_drops",
     "discarded_on_close",
@@ -1083,6 +1086,19 @@ class Listener:
         self._handshakes.add(task)
         task.add_done_callback(self._handshakes.discard)
 
+    def tls_on_plain_port(self, source: IPAddress | None) -> None:
+        """A sender speaks TLS to a plain TCP port: nothing it sends can be
+        read, so the connection is closed (it would only bring binary
+        "messages")."""
+        self._counters["tls_on_plain_port"] += 1
+        if self._throttle.allow("tls_on_plain_port"):
+            _LOGGER.warning(
+                "%s speaks TLS to plain TCP port %s: turn TLS off on the sender, or "
+                "listen with Transport.TLS",
+                source,
+                self.spec.port,
+            )
+
     def handshake_failed(self, source: IPAddress, error: BaseException) -> None:
         self._counters["tls_handshake_failures"] += 1
         if self._throttle.allow("tls_handshake_failures"):
@@ -1310,6 +1326,9 @@ class _UdpProtocol(asyncio.DatagramProtocol):
         self._listener.count("socket_errors")
 
 
+#: A TLS record carrying a handshake (a ClientHello) starts with these.
+_TLS_HANDSHAKE = b"\x16\x03"
+
 #: Keepalive options by name; TCP_KEEPALIVE is macOS's name for the idle time.
 _KEEPALIVE = (
     ("TCP_KEEPIDLE", KEEPALIVE_IDLE),
@@ -1349,7 +1368,9 @@ class _TcpConnection(asyncio.Protocol):
         self.last_message = 0.0
         self.messages = 0
         self._ended = False
-        self._broken = False
+        self._cut = 0
+        self._resyncs = 0
+        self._first = True
         self._reading = True
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
@@ -1435,6 +1456,12 @@ class _TcpConnection(asyncio.Protocol):
             listener.count("rejected_acl")
             self.close()
             return
+        if self._first:
+            self._first = False
+            if self.context is None and data.startswith(_TLS_HANDSHAKE):
+                listener.tls_on_plain_port(self.source)
+                self.close()
+                return
         self._frame(data)
         if not self.drain():
             # The rest waits here, at most one read's worth, mostly still
@@ -1450,11 +1477,33 @@ class _TcpConnection(asyncio.Protocol):
             self.messages += len(framed)
             self.last_message = self._listener._clock()
             self._backlog.extend(framed)
-        if self._framer.error is not None and not self._broken:
-            # Messages framed before the error are delivered all the same.
-            self._broken = True
-            self._listener.count("framing_errors")
-            self.close()
+        self._count_framing()
+
+    def _count_framing(self) -> None:
+        """Count what the framer cut or skipped since the last call. The
+        connection stays open: a bad frame costs that frame only."""
+        framer = self._framer
+        listener = self._listener
+        if framer.cut != self._cut:
+            listener.count("messages_cut", framer.cut - self._cut)
+            self._cut = framer.cut
+            if listener._throttle.allow("messages_cut"):
+                _LOGGER.warning(
+                    "Syslog from %s on port %s: a message longer than %s bytes was cut",
+                    self.source,
+                    listener.spec.port,
+                    framer.max_message,
+                )
+        if framer.resyncs != self._resyncs:
+            listener.count("framing_errors", framer.resyncs - self._resyncs)
+            self._resyncs = framer.resyncs
+            if listener._throttle.allow("framing_errors"):
+                _LOGGER.warning(
+                    "Syslog from %s on port %s: a frame with a bad length was skipped "
+                    "up to the next line feed",
+                    self.source,
+                    listener.spec.port,
+                )
 
     def drain(self) -> bool:
         """Move held messages into the ring, framing one more portion of
@@ -1512,6 +1561,7 @@ class _TcpConnection(asyncio.Protocol):
             self._listener.count("discarded_on_close", len(self._framer.feed(b"")))
         self._ended = False
         partial, truncated = self._framer.finish()
+        self._count_framing()
         if truncated:
             self._listener.count("truncated")
         if partial and self._listener.closed:

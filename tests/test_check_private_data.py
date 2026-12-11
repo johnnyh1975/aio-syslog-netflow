@@ -50,6 +50,17 @@ def v6(*parts: str) -> str:
         (f"addr:{v6('2a01', '4f8', '1', '2', '', '5')}", "public IPv6 address"),
         (f"mac={v6('a4', '83', 'e7', '12', '34', '56')}", "MAC address"),
         (f"mac={v4('a483', 'e712', '3456')}", "MAC address"),
+        (f"from {v4('192', '168', '1', '10')}.", "private IPv4 address"),
+        (f"to {v4('84', '153', '22', '7')}. Next", "public IPv4 address"),
+        (f"dhcp: {v6('a4', '83', 'e7', '12', '34', '56')}: assigned", "MAC address"),
+        (f"dev {v6('a4', '83', 'e7', '12', '34', '56')}.", "MAC address"),
+        (
+            f"link {v6('fe80', '', 'a683', 'e7ff', 'fe12', '3456')}",
+            "link-local IPv6 address with a MAC",
+        ),
+        ("mail " + "anna" + "@" + "mailbox.org.", "e-mail address"),
+        ("mail " + "someone" + "@" + "anthropic.com", "e-mail address"),
+        ("mail " + "frank" + "@" + "miller.example.py", "e-mail address"),
     ],
 )
 def test_flags(text: str, category: str) -> None:
@@ -66,6 +77,9 @@ def test_flags(text: str, category: str) -> None:
         "allowlist 128.0.0.0/1 and 2000::/15",
         "placeholder 02:00:00:00:00:07 and 0200.0000.0007",
         "multicast ff02::1 and 224.0.0.251",
+        "Co-Authored-By: Claude <noreply@anthropic.com>",
+        "icon@2x.png and pin git@v0.1.11a6",
+        "oid 1.3.6.1.4.1 and from 192.0.2.7.",
     ],
 )
 def test_lets_through(text: str) -> None:
@@ -98,5 +112,43 @@ def test_a_file_that_is_not_utf8_is_still_read(
     leak = v4("172", "16", "0", "9").encode()
     (tmp_path / "latin1.log").write_bytes(b"caf\xe9 " + leak + b"\n")
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(CHECK, "_git", lambda *args: "latin1.log\n")
+    monkeypatch.setattr(CHECK, "_git", lambda *args: "latin1.log\0")
     assert [f.category for f in CHECK.find(CHECK._all_lines())] == ["private IPv4 address"]
+
+
+def _repo(tmp_path: Path) -> Path:
+    import subprocess  # noqa: PLC0415
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)  # noqa: S603, S607
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    (tmp_path / "plain.txt").write_text("nothing here\n")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    name = "m\u00fcnchen.json"
+    (tmp_path / name).write_text(f'{{"src": "{v4("192", "168", "1", "20")}"}}\n')
+    git("add", ".")
+    git("commit", "-qm", "leak")
+    return tmp_path
+
+
+def test_files_with_names_outside_ascii_are_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(_repo(tmp_path))
+    assert CHECK.main(["--all"]) == 1
+    assert "m\u00fcnchen.json" in capsys.readouterr().out
+    assert CHECK.main(["--base", "HEAD~1"]) == 1
+    assert "m\u00fcnchen.json" in capsys.readouterr().out
+
+
+def test_a_tracked_file_that_cannot_be_read_is_a_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "folder.txt").mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(CHECK, "_git", lambda *args: "folder.txt\0gone.txt\0")
+    assert [f.category for f in CHECK.find(CHECK._all_lines())] == ["file that cannot be read"]

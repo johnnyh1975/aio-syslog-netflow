@@ -19,6 +19,13 @@ name: Release
 # after a successful upload does `tag` push the tag and `github-release`
 # create the release. A failed upload therefore leaves no tag and no
 # release behind.
+#
+# The build is reproducible (SOURCE_DATE_EPOCH from the commit, pinned
+# build tools in build-requirements.txt, sdists normalised), and a
+# distribution already on the index is skipped only if its files have
+# the same SHA-256 as this run's (scripts/check_published.py); otherwise
+# the run stops. A failed run can therefore be started again, and
+# "Re-run all jobs" is safe too.
 
 on:
   push:
@@ -102,6 +109,16 @@ jobs:
           fi
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
+      # Only what is on main is released: a run started on another branch,
+      # or a tag pushed on a commit outside main, stops here.
+      - name: Refuse a commit that is not on main
+        run: |
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$(git rev-parse --short HEAD) is not on main; only main is released."
+            exit 1
+          fi
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -132,7 +149,7 @@ jobs:
 
       - name: Install package + test dependencies
         run: |
-          pip install -e ".[test]" "ruff==0.17.3" "mypy==2.4.1" build "twine==7.0.0"
+          pip install -e ".[test]" "ruff==0.17.3" "mypy==2.4.1" "twine==7.0.0" -r build-requirements.txt
           pip install -e ./tools --no-deps
 
       - name: Never release on red
@@ -149,11 +166,25 @@ jobs:
           python scripts/check_coverage_per_module.py coverage.xml
           pytest tools/tests -v
 
-      - name: Build sdist + wheel (library and tools)
+      # Built from a fresh checkout of the commit, not the tree the tests
+      # ran in; every file dated at the commit, so that two runs of one
+      # commit give the same bytes.
+      - name: Build sdist + wheel (library and tools), reproducibly
+        env:
+          PIP_CONSTRAINT: ${{ github.workspace }}/build-requirements.txt
         run: |
-          python -m build
-          python -m build ./tools --outdir dist-tools
+          git clone --quiet --no-local . /tmp/release-src
+          git -C /tmp/release-src checkout --quiet --detach "$(git rev-parse HEAD)"
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          cd /tmp/release-src
+          git ls-files -z | xargs -0 touch -h -d "@$SOURCE_DATE_EPOCH"
+          python -m build --outdir "$GITHUB_WORKSPACE/dist"
+          python -m build ./tools --outdir "$GITHUB_WORKSPACE/dist-tools"
+          cd "$GITHUB_WORKSPACE"
+          python scripts/normalize_sdist.py dist/*.tar.gz dist-tools/*.tar.gz
           twine check --strict dist/* dist-tools/*
+          sha256sum dist/* dist-tools/*
+          cp scripts/check_published.py dist-check.py
 
       - name: Verify the wheel installs cleanly and has no runtime dependencies
         run: |
@@ -182,6 +213,7 @@ jobs:
           path: |
             dist/
             dist-tools/
+            dist-check.py
           if-no-files-found: error
           retention-days: 7
 
@@ -208,23 +240,27 @@ jobs:
             dist/*
             dist-tools/*
 
+      # A distribution already on the index (a run started again after a
+      # failure) is skipped only with the same files; any difference stops
+      # the run before anything is uploaded.
+      - name: Compare with what the index has
+        id: published
+        env:
+          INDEX: ${{ needs.build.outputs.index }}
+        run: |
+          python3 dist-check.py "$INDEX" dist library
+          python3 dist-check.py "$INDEX" dist-tools tools
+
       # ORDER MATTERS: the tools depend on the library, so the library
       # has to be on the index before the tools arrive.
-      #
-      # skip-existing on the library steps lets a run be started again
-      # when only the tools upload failed. That happened once, at the
-      # first release: PyPI refuses two pending trusted publishers with
-      # the same workflow and environment, so the tools' publisher could
-      # only be added after the library existed.
       - name: Publish the library to TestPyPI
-        if: needs.build.outputs.index == 'testpypi'
+        if: needs.build.outputs.index == 'testpypi' && steps.published.outputs.library == 'upload'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
-          skip-existing: true
 
       - name: Publish the tools to TestPyPI
-        if: needs.build.outputs.index == 'testpypi'
+        if: needs.build.outputs.index == 'testpypi' && steps.published.outputs.tools == 'upload'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
@@ -232,13 +268,11 @@ jobs:
 
       # Attestations (PEP 740) are produced by this action automatically.
       - name: Publish the library to PyPI
-        if: needs.build.outputs.index == 'pypi'
+        if: needs.build.outputs.index == 'pypi' && steps.published.outputs.library == 'upload'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
-        with:
-          skip-existing: true
 
       - name: Publish the tools to PyPI
-        if: needs.build.outputs.index == 'pypi'
+        if: needs.build.outputs.index == 'pypi' && steps.published.outputs.tools == 'upload'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist-tools/

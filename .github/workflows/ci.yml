@@ -173,12 +173,26 @@ jobs:
           python-version: "3.13"
 
       - name: Install build tooling
-        run: pip install build "twine==7.0.0"
+        run: pip install -r build-requirements.txt "twine==7.0.0"
 
-      - name: Build sdist + wheel (library and tools)
+      # As release.yml builds: files dated at the commit, pinned build
+      # tools, sdists normalised. Built twice, the bytes must agree, so a
+      # release run started again can prove it publishes the same files.
+      - name: Build sdist + wheel (library and tools), twice, and compare
+        env:
+          PIP_CONSTRAINT: ${{ github.workspace }}/build-requirements.txt
         run: |
-          python -m build
-          python -m build ./tools --outdir dist-tools
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          git ls-files -z | xargs -0 touch -h -d "@$SOURCE_DATE_EPOCH"
+          for out in first second; do
+            python -m build --outdir "/tmp/$out/dist"
+            python -m build ./tools --outdir "/tmp/$out/dist-tools"
+            python scripts/normalize_sdist.py /tmp/$out/dist/*.tar.gz /tmp/$out/dist-tools/*.tar.gz
+            rm -rf build tools/build src/*.egg-info tools/src/*.egg-info
+          done
+          (cd /tmp/first && sha256sum dist/* dist-tools/*) > /tmp/first.sha
+          (cd /tmp/second && sha256sum -c /tmp/first.sha)
+          mv /tmp/first/dist /tmp/first/dist-tools .
 
       - name: Check the distribution metadata
         run: twine check --strict dist/* dist-tools/*

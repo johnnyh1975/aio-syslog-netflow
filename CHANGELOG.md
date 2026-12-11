@@ -48,6 +48,21 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed (release and packaging)
 
+- Release builds are reproducible: files dated at the commit
+  (`SOURCE_DATE_EPOCH`), build tools pinned in `build-requirements.txt`,
+  sdists normalised by `scripts/normalize_sdist.py`. CI builds twice and
+  compares.
+- A distribution already on the index is skipped only if its files have
+  the same SHA-256 as the run's (`scripts/check_published.py`), for the
+  tools too; a differing build stops the run. Replaces `skip-existing`, so
+  the GitHub release and its attestation always describe the files on
+  PyPI, and "Re-run all jobs" works after a publish.
+- A release must be built from a commit on `main`.
+- `check_private_data.py` catches addresses, MACs and e-mails before a
+  full stop or colon, link-local IPv6 addresses carrying a MAC, and files
+  whose names are not ASCII; a tracked file it cannot read is a finding.
+  Only `noreply@anthropic.com` is allowed, not the whole domain.
+- `check_history_markers.py` fails on a path that does not exist.
 - The release workflow runs as four jobs: build and test with read
   access only, attest and publish in the protected environment, then
   push the tag, then create the GitHub release. A failed upload leaves

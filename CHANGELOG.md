@@ -12,17 +12,22 @@ versions follow [Semantic Versioning](https://semver.org/).
   `FlowSummary` per window (`rotate()`, `summary()`, `top_pairs()`,
   `top_hosts()`). Bounded by `max_pairs` and `max_hosts`; a full table
   folds its smallest tenth into `other_pairs`/`other_hosts`, so sums
-  are kept and the largest talkers stay exact. About 0.4 to 0.7 µs per
-  flow; `flow_aggregate` workload in `scripts/bench.py`.
-  `local_networks` marks hosts as local and splits the traffic into
-  outbound, inbound, internal and external (`summary.directions`).
+  are kept and the largest talkers stay exact. About 0.4 to 0.8 µs per
+  flow, 4 to 10 µs when nearly every flow brings new addresses;
+  `flow_aggregate` and `flow_aggregate_churn` workloads in
+  `scripts/bench.py`. `max_pairs`/`max_hosts` at most 100,000.
+  `local_networks` (any width, IPv4-mapped and scoped addresses matched)
+  marks hosts as local and splits the traffic into outbound, inbound,
+  internal and external (`summary.directions`).
 - Silence as a health problem: `Subscription(silent_after=…)` (60 to
   86,400 seconds) makes `health()` report `silent` (failing) when
   nothing came from any sender for that long, and `sender_silent`
   (degraded, with how many) when senders that sent before went quiet.
-  Filtered messages count as signs of life. `stats()["subscription"]["last_seen"]`
-  maps the 64 senders heard from last to the time of their last message
-  or export. Found with a real Sophos Firewall, which does not reconnect
+  Filtered messages count as signs of life; silence is measured with a
+  monotonic clock. `handle.last_seen()` maps the first 64 senders to the
+  wall-clock time of their last message or export (addresses, so not in
+  `stats()`, which counts `senders_tracked` and `senders_not_tracked`).
+  `update()` forgets senders the new `sources` refuse. Found with a real Sophos Firewall, which does not reconnect
   over TLS after the receiver restarted.
 - Tools: `asnf-verify-netflow` lists the largest pairs and hosts of a
   capture (bytes and flows, anonymised like the rest of the report),

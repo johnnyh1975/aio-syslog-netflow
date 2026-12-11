@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import pickle
+import time
 from dataclasses import replace
 from datetime import UTC
 
@@ -232,6 +233,9 @@ async def test_a_handle_reports_its_health(udp_port: int) -> None:
         health = handle.health()
         assert health.status is S.FAILING
         assert dict(health.problems) == {P.CALLBACK_FAILING: 1}
+        # The handle hands out when each sender was last heard from.
+        assert list(handle.last_seen()) == ["127.0.0.1"]
+        assert abs(handle.last_seen()["127.0.0.1"] - time.time()) < 60
     finally:
         await handle.close()
     assert P.CLOSED in handle.health().problems
@@ -280,35 +284,51 @@ async def test_a_listener_tells_silent_senders_and_silence(udp_port: int) -> Non
             # Filtered by severity, still a sign of life.
             listener.enqueue(b"<14>hello", source, asnf.Transport.UDP)
         await until(lambda: member.filtered == 2)
-        assert listener.member_stats(member)["last_seen"] == {
-            "127.0.0.1": 5000.0,
-            "127.0.0.2": 5000.0,
-        }
+        assert listener.last_seen(member) == {"127.0.0.1": 5000.0, "127.0.0.2": 5000.0}
+        stats = listener.member_stats(member)
+        assert (stats["senders_tracked"], stats["senders_not_tracked"]) == (2, 0)
+        # stats() stays free of addresses.
+        assert "127.0.0.1" not in repr(stats)
         assert listener.health(member, closed=False).status is S.OK
+        mono[0] += 30
         wall[0] += 30
         source = listener.admit("127.0.0.2")
         assert source is not None
         listener.enqueue(b"<14>again", source, asnf.Transport.UDP)
         await until(lambda: member.filtered == 3)
-        wall[0] += 30
+        # The wall clock stepping (NTP on a device without a clock) does
+        # not make anyone look quiet or alive.
+        wall[0] += 10_000
+        assert listener.health(member, closed=False).status is S.OK
+        assert listener.last_seen(member)["127.0.0.2"] == 15_030.0
+        mono[0] += 30
         health = listener.health(member, closed=False)
         assert dict(health.problems) == {P.SENDER_SILENT: 1}
-        wall[0] += 30
+        mono[0] += 30
+        assert dict(listener.health(member, closed=False).problems) == {P.SILENT: 1}
+        # A sender the subscription no longer accepts cannot count as quiet.
+        narrower = asnf.Subscription("test", ("127.0.0.2",), got, silent_after=60)
+        listener.replace(member, narrower, narrower.validate())
+        assert list(listener.last_seen(member)) == ["127.0.0.2"]
         assert dict(listener.health(member, closed=False).problems) == {P.SILENT: 1}
     finally:
         await listener.close()
 
 
-def test_a_subscription_remembers_the_senders_heard_from_last() -> None:
+def test_a_subscription_keeps_the_first_senders_it_heard_from() -> None:
     subscription = asnf.Subscription("test", ("127.0.0.1",), Collector())
     member = _Member(subscription, subscription.validate(), UTC, frozenset())
     for i in range(MAX_SENDERS_SEEN):
         _seen(member, f"s{i}", float(i))
-    _seen(member, "s0", 100.0)  # heard again: now the newest
-    _seen(member, "new", 101.0)  # s1, heard from longest ago, leaves
+    _seen(member, "s0", 100.0)  # heard again
+    _seen(member, "new", 101.0)  # beyond the limit: only counted
+    _seen(member, "new", 102.0)
     assert len(member.last_seen) == MAX_SENDERS_SEEN
-    assert "s1" not in member.last_seen
-    assert list(member.last_seen)[-2:] == ["s0", "new"]
+    assert member.last_seen["s0"] == 100.0
+    # s1 went quiet longest ago and stays, to be counted as quiet.
+    assert member.last_seen["s1"] == 1.0
+    assert "new" not in member.last_seen
+    assert member.senders_not_tracked == 2
 
 
 @pytest.mark.parametrize("value", [59, 86_401, True, "60", float("nan")])
@@ -317,3 +337,71 @@ def test_silent_after_is_checked(value: object) -> None:
     with pytest.raises(asnf.ConfigError) as raised:
         subscription.validate()
     assert raised.value.field == "silent_after"
+
+
+# --- differences, not totals (mutation test of the silence round) -------------
+
+_COUNTERS = (
+    "losses",
+    "delivered",
+    "filtered",
+    "batches",
+    "callback_errors",
+    "paused_reading",
+    "connections_rejected",
+    "tls_handshake_failures",
+    "tls_reload_failures",
+    "missing",
+    "missing_template",
+)
+
+
+def test_counters_that_did_not_move_are_no_problem() -> None:
+    then = replace(ZERO, **dict.fromkeys(_COUNTERS, 5))
+    now = replace(then, at=TEMPLATE_GRACE + 10)
+    health = assess(now, then, closed=False, started_at=0.0, window=10.0)
+    assert health.status is S.OK
+
+
+def test_problems_count_what_happened_in_the_window() -> None:
+    then = replace(ZERO, **dict.fromkeys(_COUNTERS, 5))
+    now = replace(
+        then,
+        at=TEMPLATE_GRACE + 10,
+        losses=6,
+        delivered=6,
+        batches=8,
+        callback_errors=6,
+        paused_reading=6,
+        connections_rejected=6,
+        tls_handshake_failures=6,
+        tls_reload_failures=6,
+        missing=6,
+        missing_template=6,
+    )
+    health = assess(now, then, closed=False, started_at=0.0, window=10.0)
+    assert dict(health.problems) == {
+        P.LOSSES: 1,
+        P.CALLBACK_ERRORS: 1,
+        P.BACKPRESSURE: 1,
+        P.CONNECTIONS_REJECTED: 1,
+        P.TLS_HANDSHAKE_FAILURES: 1,
+        P.TLS_RELOAD_FAILED: 1,
+        P.FLOWS_MISSING: 1,
+        P.MISSING_TEMPLATES: 1,
+    }
+    assert health.status is S.DEGRADED
+
+
+def test_nothing_received_in_the_window_is_all_lost() -> None:
+    then = replace(ZERO, **dict.fromkeys(_COUNTERS, 5))
+    now = replace(then, losses=7)
+    health = assess(now, then, closed=False, started_at=0.0, window=10.0)
+    assert dict(health.problems) == {P.ALL_LOST: 2}
+
+
+def test_every_batch_of_the_window_raising_is_failing() -> None:
+    then = replace(ZERO, **dict.fromkeys(_COUNTERS, 5))
+    now = replace(then, delivered=6, batches=6, callback_errors=6)
+    health = assess(now, then, closed=False, started_at=0.0, window=10.0)
+    assert dict(health.problems) == {P.CALLBACK_FAILING: 1}

@@ -43,7 +43,7 @@ def normalise_address(host: str) -> IPAddress:
     return address
 
 
-def _normalise_network(entry: object, field: str) -> IPNetwork:
+def _normalise_network(entry: object, field: str, *, limit_width: bool = True) -> IPNetwork:
     if not isinstance(entry, str):
         raise ConfigError(field, f"{entry!r} is not a string")
     try:
@@ -55,7 +55,7 @@ def _normalise_network(entry: object, field: str) -> IPNetwork:
         if mapped is not None:
             network = IPv4Network(f"{mapped}/{network.prefixlen - 96}", strict=False)
     shortest = MIN_PREFIX[network.version]
-    if network.prefixlen < shortest:
+    if limit_width and network.prefixlen < shortest:
         # Not only /0: 0.0.0.0/1 and 128.0.0.0/1 together accept everyone too.
         raise ConfigError(
             field, f"{entry!r} is wider than /{shortest}: list the networks the senders are in"
@@ -68,7 +68,11 @@ class Allowlist:
 
     __slots__ = ("_hosts", "_networks", "entries")
 
-    def __init__(self, entries: Iterable[str], *, field: str = "sources") -> None:
+    def __init__(
+        self, entries: Iterable[str], *, field: str = "sources", limit_width: bool = True
+    ) -> None:
+        """``limit_width=False`` accepts networks wider than MIN_PREFIX, for
+        lists that name networks rather than senders (local networks)."""
         if isinstance(entries, str | bytes):
             raise ConfigError(field, "expected a list of addresses, not a single string")
         self.entries: tuple[str, ...] = tuple(entries)
@@ -77,7 +81,7 @@ class Allowlist:
         hosts: set[IPAddress] = set()
         networks: list[IPNetwork] = []
         for entry in self.entries:
-            network = _normalise_network(entry, field)
+            network = _normalise_network(entry, field, limit_width=limit_width)
             if network.num_addresses == 1:
                 hosts.add(network.network_address)
             elif network not in networks:
@@ -99,6 +103,10 @@ class Allowlist:
         except ValueError:
             return None
         return address if address in self else None
+
+    def networks(self) -> tuple[IPNetwork, ...]:
+        """Every entry as a network, single addresses as /32 or /128."""
+        return tuple(ip_network(host) for host in self._hosts) + self._networks
 
     @classmethod
     def union(cls, lists: Iterable[Allowlist]) -> Allowlist:

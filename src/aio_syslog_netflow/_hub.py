@@ -193,6 +193,16 @@ class SubscriptionHandle:
             "subscription": self._listener.member_stats(self._member),
         }
 
+    def last_seen(self) -> dict[str, float]:
+        """When each sender was last heard from: its address mapped to the
+        wall-clock time (seconds since the epoch) of its last message or
+        export, filtered ones included. The first 64 senders are tracked;
+        ``stats()`` counts the messages of any beyond them in
+        ``senders_not_tracked``. Unlike ``stats()``, this holds addresses:
+        keep it out of what users share, such as diagnostics.
+        """
+        return self._listener.last_seen(self._member)
+
     def health(self) -> Health:
         """How this subscription did over about the last five minutes.
 

@@ -172,3 +172,24 @@ survive are equivalent:
 | `log_id[7:12]` → `[7:13]`, `log_occurrence` default `""` → `"XXXX"`, `0 < len` → `0 <=` | The length is checked first; neither default is a number. |
 | `Parser.__init__` storing `None` as name or function (2) | The built-in parsers are made at import, before mutmut switches the mutant on. |
 | `astimezone(UTC)` → `astimezone(None)` in `_usable` | It only probes for `OverflowError`; the local zone of the test machine (UTC) overflows at the same dates. |
+
+## Silence detection and FlowAggregator (December 2026)
+
+502 mutants in `_aggregate.py` and `_health.py`, after the review fixes
+of the silence and aggregator round; everything else left out via
+`do_not_mutate` (with `also_copy = ["scripts/", "tools/"]`). 453 killed
+or timed out in the first run (91 %). Tests were added for the real gaps
+(`tests/test_aggregate.py`, `tests/test_health.py`): health counters
+taken as differences when the earlier sample is not zero (all lost, all
+batches raising, every problem amount), the defaults, the largest
+allowed table and the exact configuration errors, `top_*(0)`, local
+networks at their exact prefix (IPv4 and IPv6), a sampling rate of 2,
+every host value summed exactly, ties ranked by flows, and folding by
+bytes in both directions (hosts) and by bytes rather than packets
+(pairs), twice in a row. The 4 that survive are equivalent:
+
+| Where | Why no test can tell |
+|---|---|
+| `_LocalNetworks` mask `(1 << bits) - 1` → `(1 >> bits) - 1` or `(2 << bits) - 1` | Both only change bits above the address width; an address has none. |
+| `limit_width=False` → `None` | Both are false. |
+| `rate > 1` → `rate >= 1` | Multiplying by a rate of 1 changes nothing. |

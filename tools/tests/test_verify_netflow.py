@@ -402,7 +402,7 @@ def test_largest_pairs_and_hosts_are_reported() -> None:
     hosts = report.facts["largest hosts (bytes out / in)"]
     assert isinstance(hosts, dict)
     assert hosts == {"192.0.2.10": "300 / 0", "198.51.100.20": "0 / 300"}
-    assert report.facts["pairs"] == 1
+    assert report.facts["pairs"] == "1"
 
 
 def test_address_elements_of_an_unusual_length_keep_only_their_length() -> None:

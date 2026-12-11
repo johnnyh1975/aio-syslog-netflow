@@ -24,6 +24,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   maps the 64 senders heard from last to the time of their last message
   or export. Found with a real Sophos Firewall, which does not reconnect
   over TLS after the receiver restarted.
+- Tools: `asnf-verify-netflow` lists the largest pairs and hosts of a
+  capture (bytes and flows, anonymised like the rest of the report),
+  summed by `FlowAggregator`.
 
 ## [0.3.0] - 2026-12-11
 

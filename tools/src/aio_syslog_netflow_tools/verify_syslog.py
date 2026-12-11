@@ -145,6 +145,19 @@ def _record(anonymizer: Anonymizer, message: asnf.SyslogMessage) -> dict[str, An
     }
 
 
+def connection_progress(listener: dict[str, Any]) -> str:
+    """Connections and TLS handshakes so far, for the progress lines."""
+    text = f"connections {listener.get('connections_accepted', 0)}"
+    if "tls_handshakes" in listener and (
+        listener["tls_handshakes"] or listener.get("tls_handshake_failures")
+    ):
+        text += (
+            f", TLS handshakes {listener['tls_handshakes']} ok"
+            f" / {listener.get('tls_handshake_failures', 0)} failed"
+        )
+    return text
+
+
 def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: float) -> None:
     """Turn what was received into the report's checks."""
     listener = stats["listener"]
@@ -160,6 +173,23 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
             hint = (
                 f"{listener['rejected_acl']} packets came from other senders: check --source "
                 "(the device may send from another interface's address)"
+            )
+        elif listener.get("tls_handshakes"):
+            hint = (
+                f"{listener['tls_handshakes']} TLS connections were set up but sent nothing: "
+                "check which logs are ticked for this server on the device"
+            )
+        elif listener.get("connections_accepted"):
+            hint = (
+                f"{listener['connections_accepted']} connections opened but sent nothing: "
+                "check which logs are ticked for this server on the device"
+            )
+        elif "connections_accepted" in listener:
+            hint = (
+                "no connection reached this port: check the device's syslog target "
+                "(this machine's address, port, TLS on or off) and this machine's firewall; "
+                "a device may also wait minutes before it connects again after the "
+                "collector restarted"
             )
         report.add("Messages from the device", FAILED, f"none in {seconds:.0f} s; {hint}")
         return
@@ -324,7 +354,12 @@ async def receive(
     )
     started = time.monotonic()
     try:
-        await listen(duration, lambda: capture.count, "messages", started, report)
+
+        def connections() -> str:
+            return connection_progress(handle.stats()["listener"])
+
+        extra = None if spec.transport is asnf.Transport.UDP else connections
+        await listen(duration, lambda: capture.count, "messages", started, report, extra)
     finally:
         await handle.close()
     seconds = max(time.monotonic() - started, 1e-3)

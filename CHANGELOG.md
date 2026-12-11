@@ -9,6 +9,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Listener counters `connections_accepted` (TCP and TLS connections let
+  in) and `tls_handshakes` (finished handshakes), so a silent device can
+  be told from one that never connected.
 - Device parsers: `Subscription(parser=asnf.parsers.SOPHOS_SFOS)` reads
   Sophos Firewall (SFOS) lines into `message.fields` (values as text, in
   the line's order), sets `message.parser="sophos_sfos"` and
@@ -44,6 +47,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added (tools)
 
+- `asnf-verify-syslog` over TCP or TLS shows connections and TLS
+  handshakes in every progress line, and when nothing arrived says
+  whether no connection came, or one came and sent nothing.
 - `asnf-verify-syslog` reads with the library's SFOS parser and reports
   whether it read every Sophos line ("Sophos parser"); Sophos lines now
   also feed "Device clock". `asnf-validate` checks the parser on a

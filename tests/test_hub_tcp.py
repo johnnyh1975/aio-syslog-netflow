@@ -81,6 +81,7 @@ async def test_a_stranger_is_disconnected_before_anything_is_read(tcp_port: int)
         stats = flat(handle)
         # Counted once, as a stranger; connections_rejected is the limit only.
         assert (stats["rejected_acl"], stats["connections_rejected"]) == (1, 0)
+        assert stats["connections_accepted"] == 0
         assert got.messages == []
         writer.close()
     finally:
@@ -102,7 +103,11 @@ async def test_connections_per_sender_are_limited(tcp_port: int) -> None:
         reader, writer = await connect(tcp_port)
         writers.append(writer)
         assert await closed_by_peer(reader)
-        assert handle.stats()["listener"]["connections_rejected"] == 1
+        stats = handle.stats()["listener"]
+        assert (stats["connections_rejected"], stats["connections_accepted"]) == (
+            1,
+            _listener.MAX_CONNECTIONS_PER_SOURCE,
+        )
         # Another sender still gets in.
         handle.update(sub(Collector(), ("127.0.0.1", "127.0.0.2")))
         writers.append((await connect(tcp_port, source="127.0.0.2"))[1])

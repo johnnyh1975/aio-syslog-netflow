@@ -159,7 +159,9 @@ raises `ConfigError` naming the field before the port is bound. A
 renewed certificate (for example from Let's Encrypt) is loaded within
 30 seconds without rebinding; connections already open keep theirs, and
 a renewal that cannot be loaded keeps the old one (`tls_reload_failures`).
-Failed handshakes are counted as `tls_handshake_failures`. Framing is as
+Finished handshakes are counted as `tls_handshakes`, failed ones as
+`tls_handshake_failures`; every TCP or TLS connection let in as
+`connections_accepted`. Framing is as
 for TCP: octet counting or a line feed, and a NUL ends a message too,
 for Sophos firmware that sent one instead of a line feed.
 

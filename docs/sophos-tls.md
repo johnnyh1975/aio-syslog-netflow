@@ -112,8 +112,10 @@ firewall's Default CA gets in. Make sure the file you give is your own
 firewall's CA (its subject names your firewall), since any certificate of
 that CA is accepted from the addresses in `--source`.
 
-The report shows whether messages arrived, `tls_handshake_failures` when
-the handshake failed, and for the Sophos lines their format and shape.
+Every progress line shows the connections and TLS handshakes so far,
+so you see whether the firewall connected at all. The report shows
+whether messages arrived, `tls_handshake_failures` when the handshake
+failed, and for the Sophos lines their format and shape.
 With `--dump capture.jsonl` it writes anonymised samples for the SFOS
 parser; read the file before you share it.
 
@@ -125,7 +127,9 @@ If nothing arrives:
   CA. Try once without `--tls-client-ca`.
 - `rejected_acl` counted: the firewall sends from another address than
   `--source`.
-- Nothing counted: wait a little longer (the first lines took about
+- TLS handshakes ok, but no messages: the firewall connected; check
+  which logs are ticked for this server.
+- No connection at all: wait a little longer (the first lines took about
   85 s in our test), then check the port, the host firewall on the
   collector, and that the log types are ticked on the firewall.
 

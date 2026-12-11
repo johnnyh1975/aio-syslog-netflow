@@ -408,6 +408,36 @@ def test_failed_tls_handshakes_are_named() -> None:
     assert {r.name: r.status for r in report.results}["TLS handshakes"] == WARN
 
 
+@pytest.mark.parametrize(
+    ("listener", "hint"),
+    [
+        ({"connections_accepted": 0, "tls_handshakes": 0}, "no connection reached this port"),
+        ({"connections_accepted": 2, "tls_handshakes": 0}, "2 connections opened but sent"),
+        ({"connections_accepted": 2, "tls_handshakes": 2}, "2 TLS connections were set up"),
+        ({}, "check the device's syslog target (this machine's address, port, protocol)"),
+    ],
+)
+def test_verify_says_how_far_a_silent_device_got(listener: dict[str, int], hint: str) -> None:
+    stats = {
+        "listener": {"rejected_acl": 0, "kernel_drops": None, **listener},
+        "subscription": {"callback_ms_max": 0.1},
+    }
+    report = _report()
+    verify_syslog.assess(report, verify_syslog.Capture(samples=0), stats, seconds=10)
+    assert report.results[0].status == FAILED
+    assert hint in report.results[0].detail
+
+
+def test_connection_progress() -> None:
+    progress = verify_syslog.connection_progress
+    assert progress({"connections_accepted": 1}) == "connections 1"
+    assert progress({"connections_accepted": 1, "tls_handshakes": 0}) == "connections 1"
+    assert (
+        progress({"connections_accepted": 3, "tls_handshakes": 2, "tls_handshake_failures": 1})
+        == "connections 3, TLS handshakes 2 ok / 1 failed"
+    )
+
+
 def test_tls_arguments_of_verify_syslog(capsys: pytest.CaptureFixture[str]) -> None:
     for argv, error in (
         (["--source", "127.0.0.1", "--transport", "tls"], "--transport tls needs --tls-cert"),
@@ -453,6 +483,7 @@ async def test_verify_syslog_receives_over_tls_with_a_nul_frame_end(
     assert statuses["Messages from the device"][1].startswith("2 in")
     assert "Control characters" not in statuses
     assert dict(report.facts)["Sophos formats"] == {"standard": 2}
+    assert "connections 1, TLS handshakes 1 ok / 0 failed" in report.out.getvalue()  # type: ignore[attr-defined]
 
 
 async def test_ctrl_c_ends_the_wait_and_still_reports(udp_port: int) -> None:

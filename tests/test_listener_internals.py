@@ -61,13 +61,14 @@ async def test_a_small_budget_splits_the_work_into_portions(udp_port: int) -> No
 
 async def test_a_full_ring_drops_and_counts(udp_port: int) -> None:
     got = Collector()
-    listener = await _listener(udp_port, got, ring_bytes=1000)
+    listener = await _listener(udp_port, got, ring_bytes=1200)
     try:
         source = listener.admit("127.0.0.1")
         assert source is not None
         for _ in range(20):
             listener.enqueue(b"<14>" + b"x" * 96, source, asnf.Transport.UDP)
-        # 100 bytes plus the per-entry overhead: two fit into 1000.
+        # 100 bytes plus the per-entry overhead: two fit into 1200; a third
+        # would cut into the reserve.
         await until(lambda: len(got.messages) == 2)
         assert listener.stats()["ring_overflow"] == 18
         assert dict(got.batches[0].losses) == {"ring_overflow": 18}
@@ -442,3 +443,27 @@ def test_bsd_timestamps_in_local_time_keep_their_instant(monkeypatch: pytest.Mon
     monkeypatch.setenv("TZ", "America/New_York")
     time.tzset()
     assert parsed.timestamp.astimezone(UTC) == instant == datetime(2026, 12, 10, 7, tzinfo=UTC)
+
+
+async def test_a_flooding_sender_cannot_take_the_ring_from_a_quiet_one(udp_port: int) -> None:
+    got = Collector()
+    listener = Listener(udp(udp_port), loop=asyncio.get_running_loop(), ring_bytes=4000)
+    await listener.start()
+    try:
+        subscription = sub(got, ("127.0.0.1", "127.0.0.2"))
+        listener.add(subscription, subscription.validate())
+        flood = listener.admit("127.0.0.1")
+        quiet = listener.admit("127.0.0.2")
+        assert flood is not None
+        assert quiet is not None
+        # Nothing is processed in between: no await until all are queued.
+        for _ in range(40):
+            listener.enqueue(b"<14>" + b"f" * 96, flood, asnf.Transport.UDP)
+        for _ in range(2):
+            listener.enqueue(b"<14>" + b"q" * 96, quiet, asnf.Transport.UDP)
+        stats = listener.stats()
+        assert stats["ring_senders"] == 2
+        assert stats["ring_fair_share_refusals"] >= 1
+        await until(lambda: sum(m.msg.startswith("q") for m in got.messages) == 2)
+    finally:
+        await listener.close()

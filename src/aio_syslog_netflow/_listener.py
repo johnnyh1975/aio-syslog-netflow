@@ -523,7 +523,7 @@ class Listener:
             self._counters["empty"] += 1
             return True
         item = _Pending(data, address, transport, self._wall())
-        if not self._ring.push(item, len(data)):
+        if not self._ring.push(item, len(data), address):
             return False
         self._schedule()
         return True
@@ -1031,6 +1031,8 @@ class Listener:
     def stats(self) -> dict[str, Any]:
         stats: dict[str, Any] = dict(self._counters)
         stats["ring_bytes"] = self._ring.used_bytes
+        stats["ring_senders"] = self._ring.owners
+        stats["ring_fair_share_refusals"] = self._ring.fair_refusals
         stats["rcvbuf_effective"] = self._rcvbuf
         if self._kernel_inode is None:
             stats["kernel_drops"] = None

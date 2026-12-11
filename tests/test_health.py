@@ -164,7 +164,7 @@ async def test_a_listener_reports_losses_and_forgets_them_after_the_window(
     udp_port: int,
 ) -> None:
     got = Collector()
-    listener = await _listener(udp_port, got, ring_bytes=1000)
+    listener = await _listener(udp_port, got, ring_bytes=1200)
     try:
         member = _member(listener)
         assert listener.health(member, closed=False).status is S.OK
@@ -187,7 +187,7 @@ async def test_a_listener_reports_losses_and_forgets_them_after_the_window(
 
 async def test_a_subscription_joining_later_does_not_inherit_old_losses(udp_port: int) -> None:
     got = Collector()
-    listener = await _listener(udp_port, got, ring_bytes=1000)
+    listener = await _listener(udp_port, got, ring_bytes=1200)
     try:
         source = listener.admit("127.0.0.1")
         assert source is not None

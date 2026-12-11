@@ -245,7 +245,7 @@ async def test_a_routing_bug_is_logged_as_netflow(
 async def test_a_full_ring_is_logged_as_netflow(
     udp_port: int, caplog: pytest.LogCaptureFixture
 ) -> None:
-    listener = Listener(netflow(udp_port), loop=asyncio.get_running_loop(), ring_bytes=2000)
+    listener = Listener(netflow(udp_port), loop=asyncio.get_running_loop(), ring_bytes=2400)
     await listener.start()
     try:
         subscription = sub(Flows())

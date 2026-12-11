@@ -69,8 +69,9 @@ an issue.
 | `_netflow.ipfix.MAX_TEMPLATE_FIELDS` | 64 | fields in one template | the template is refused, `templates_rejected`; a refused redefinition also drops the old layout, so its data is `missing_template` |
 | `_netflow.ipfix.MIN_DATA_RECORD`, `MIN_OPTIONS_RECORD` | 8, 4 bytes | the shortest data and options record a template may describe; a field of no bytes is refused too | as above |
 | `_netflow.ipfix.MAX_RECORDS` | 8,192 | records (data and options) read from one datagram | the rest of the datagram is left unread, `records_capped` |
+| `_netflow.ipfix.MAX_NEW_TEMPLATES_PER_MESSAGE` | 32 | template IDs one datagram may add (each new one costs a pass over the store) | further new ones are refused, `templates_rejected`, until the exporter sends them again; IDs below 256 are always refused |
 | `_netflow.ipfix.MAX_TEMPLATE_AGE` | 1 day | how long ago a saved template may have been sent last | `import_templates` leaves it out |
-| `_netflow.ipfix.MAX_CONTEXTS`, `MAX_SAMPLERS` | 256, 16 | exporting processes whose options (sampling rate, start time) are kept, samplers per process | the one heard from least recently is forgotten; a further sampler gets the process's last rate |
+| `_netflow.ipfix.MAX_CONTEXTS`, `MAX_CONTEXTS_PER_EXPORTER`, `MAX_SAMPLERS` | 256, 4, 16 | exporting processes whose options (sampling rate, start time) are kept, in all and per sender address, samplers per process | the one heard from least recently is forgotten, first the sender's own; a further sampler gets the process's last rate |
 
 `exporters_evicted` should stay at zero. If it grows, something is sending
 from many addresses, or forging them.

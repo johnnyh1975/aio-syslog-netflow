@@ -20,6 +20,8 @@ from typing import TextIO
 
 import aio_syslog_netflow as asnf
 
+from ._anonymize import Anonymizer
+
 OK = "OK"
 WARN = "WARN"
 FAILED = "FAILED"
@@ -97,7 +99,10 @@ class Report:
             "results": [asdict(result) for result in self.results],
             "facts": self.facts,
         }
-        path.write_text(json.dumps(data, indent=2, default=str) + "\n", encoding="utf-8")
+        # Meant for a public issue: the addresses of the device and of this
+        # machine are replaced, as in a dump.
+        text = Anonymizer().addresses(json.dumps(data, indent=2, default=str))
+        path.write_text(text + "\n", encoding="utf-8")
 
     def exit_code(self) -> int:
         return 1 if self.failed else 0

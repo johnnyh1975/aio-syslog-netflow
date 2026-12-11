@@ -28,8 +28,40 @@ versions follow [Semantic Versioning](https://semver.org/).
   limits alone.
 - `Hub()` raises `TypeError`: hubs come from `get_hub()`.
 
+### Changed (release and packaging)
+
+- The release workflow runs as four jobs: build and test with read
+  access only, attest and publish in the protected environment, then
+  push the tag, then create the GitHub release. A failed upload leaves
+  no tag and no release behind, and no job holds both the OIDC token and
+  write access to the repository.
+- A release for a tag that already exists builds that tag, not the head
+  of the branch the run was started on.
+- The sdists carry their tests, docs and scripts (MANIFEST.in) and their
+  tests pass from the unpacked sdist; the build needs setuptools 77 or
+  newer for the licence fields (PEP 639).
+- The private-data check also flags public and carrier-grade NAT IPv4
+  addresses, unique local and global IPv6 addresses and MAC addresses in
+  dotted form, reads files that are not UTF-8 instead of skipping them,
+  is no longer fooled by an added line that starts with "++", and fails
+  when the base revision is missing.
+
 ### Fixed
 
+- NetFlow v9/IPFIX: a refused template redefinition no longer leaves an
+  entry behind in the record of when templates were sent (a sender could
+  grow it without bound).
+- IPFIX flow times from `flowStartSysUpTime`/`flowEndSysUpTime` with the
+  exporter's start time are right after its 32-bit uptime wraps (49.7
+  days).
+- One datagram adds at most 32 new template IDs (a datagram packed with
+  thousands held the event loop for about 0.2 s); template IDs below 256
+  are refused.
+- Options (sampling rate, start time) are kept for at most 4 exporting
+  processes per sender address, so one address cannot push out the
+  others'.
+- Saved v9 templates with field types of 32768 and above (Cisco NSEL)
+  are loaded again.
 - With `legacy_encoding`, UTF-8 text cut inside its last character (a
   sender's size limit) stays UTF-8 instead of becoming mojibake.
 - An allowlist entry `fe80::%eth0/64` keeps its prefix instead of
@@ -44,6 +76,20 @@ versions follow [Semantic Versioning](https://semver.org/).
   describes `SO_REUSEADDR` on TCP correctly; README links work on PyPI
   and no longer promise device parsers as present; CHANGELOG names only
   public API.
+
+### Fixed (tools)
+
+- `--dump` anonymises much more: keys are matched by the stems they
+  contain (CEF `suser`/`dvchost`/`fname`, Fortinet `devname`/`unauthuser`,
+  Sophos `device_serial_id`/`ep_uuid`/`override_authorizer`/`user_gp`),
+  quoted values with escaped quotes, JSON pairs, the Sophos UTM header
+  host, IPv6 after a colon, zero-padded IPv4, IPv4 after a letter or
+  `_`, dotted and bare MACs. Sophos' `SFW` product marker stays.
+- `asnf-verify-syslog` recognises the Sophos Firewall standard format
+  (v19 and later, `device_name=` first) as Sophos.
+- The JSON report replaces addresses like a capture.
+- An unwritable `--dump` or `--report` path stops the command before it
+  listens, not after.
 
 ## [0.1.0] - 2026-12-10
 

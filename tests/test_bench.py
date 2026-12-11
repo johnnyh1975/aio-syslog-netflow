@@ -8,6 +8,8 @@ from types import ModuleType
 
 import pytest
 
+import aio_syslog_netflow
+
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "bench.py"
 
@@ -57,7 +59,11 @@ def test_run_prints_one_line_per_workload(
     capsys: pytest.CaptureFixture[str], as_json: bool
 ) -> None:
     flags = ["--json"] if as_json else []
-    assert _script().main(["run", "--target", "0.001", "--repeats", "1", *flags]) == 0
+    # Measure the copy the tests import: the checkout's src/ in a clone,
+    # the installed package when the tests run from an sdist.
+    src = str(Path(aio_syslog_netflow.__file__).resolve().parent.parent)
+    argv = ["run", "--src", src, "--target", "0.001", "--repeats", "1", *flags]
+    assert _script().main(argv) == 0
     out = capsys.readouterr().out
     assert out.count("netflow_v5") == 1
     assert out.startswith("{") is as_json

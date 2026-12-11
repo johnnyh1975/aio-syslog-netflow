@@ -33,7 +33,7 @@ import aio_syslog_netflow as asnf
 from aio_syslog_netflow._netflow.elements import ELEMENTS
 
 from ._anonymize import Anonymizer
-from ._cli import explain_bind_error, listen, run
+from ._cli import check_writable, explain_bind_error, listen, run
 from ._report import FAILED, OK, SKIPPED, WARN, Report
 
 OWNER = "asnf-verify-netflow"
@@ -442,6 +442,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    check_writable(parser, args.dump, args.report)
     if args.duration < 0 or args.exports < 0:
         parser.error("--duration and --exports cannot be negative")
     spec = asnf.ListenerSpec(asnf.Transport.UDP, args.port, asnf.Payload.NETFLOW, bind=args.bind)

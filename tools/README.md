@@ -86,7 +86,9 @@ Firewall uses) it checks instead that a sender without a client
 certificate is refused; whether your device's client certificate gets
 in shows only with the device itself.
 
-`--report validate.json` also writes the report as JSON, to attach to an issue.
+`--report validate.json` also writes the report as JSON, to attach to an issue;
+addresses in it are replaced as in a capture. An output file that cannot be
+written stops the command before it starts listening.
 
 ## Your device
 
@@ -157,13 +159,22 @@ writes up to `--samples` (default 200) varied sample lines as JSON lines, with
 identical lines kept once. Before writing, it replaces:
 
 - IPv4 addresses with addresses from the documentation ranges (192.0.2.0/24,
-  198.51.100.0/24, 203.0.113.0/24), IPv6 addresses with 2001:db8::/32;
-- MAC addresses with 02:00:00:00:00:NN;
+  198.51.100.0/24, 203.0.113.0/24), zero-padded ones too, IPv6 addresses with
+  2001:db8::/32;
+- MAC addresses (`aa:bb:…`, `aa-bb-…`, `aabb.ccdd.eeff`, and twelve bare hex
+  digits as the value of a `…mac…` key) with 02:00:00:00:00:NN;
 - e-mail addresses with userN@example.com;
-- the values of keys that name a user, host, device, URL, file or place
-  (`user_name="…"`, `device_name="…"`, `url="…"`, …) with `user1`, `host2`, …;
-- the host name in the syslog header, and every replaced name wherever else it
-  appears in the capture.
+- the values of keys that name a user, host, device, serial number, URL, file,
+  hash or place, in `key="…"`, `key=…` and JSON `"key": "…"` form, with
+  `user1`, `host2`, …. Keys are matched by what they contain, so Sophos'
+  `user_name`, `device_name`, `device_serial_id`, `ep_uuid`, CEF's `suser`,
+  `dvchost`, `fname` and Fortinet's `devname`, `unauthuser` all count;
+- the host name in the syslog header (and in a Sophos UTM header), and every
+  replaced name wherever else it appears in the capture.
+
+Product markers such as Sophos' `device="SFW"` stay, so the capture still
+shows which device sent it. On Sophos Firewall v19 and later `device_name` is
+the firewall's host name and is replaced.
 
 The same value gets the same stand-in throughout, so the capture still shows
 which lines are about the same device.

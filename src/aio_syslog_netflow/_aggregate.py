@@ -18,7 +18,9 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from typing import cast
 
+from ._allowlist import Allowlist
 from ._batch import FlowBatch
 from ._frozen import reduce_frozen
 from ._netflow.record import FlowRecord
@@ -29,6 +31,11 @@ MIN_ENTRIES = 16
 MAX_ENTRIES = 1_000_000
 #: Share of the entries folded into ``other`` when a table is full.
 FOLD_SHARE = 0.1
+#: Addresses whose local-or-not answer is remembered; emptied when full.
+LOCAL_CACHE = 4096
+
+#: (source local, destination local) -> outbound, inbound, internal, external.
+_WAY = {(True, False): 0, (False, True): 1, (True, True): 2, (False, False): 3}
 
 # Per entry: [bytes, packets, flows], or for hosts
 # [bytes_out, packets_out, flows_out, bytes_in, packets_in, flows_in].
@@ -74,6 +81,8 @@ class HostTotals:
     bytes_in: int
     packets_in: int
     flows_in: int
+    #: Whether the address is in ``local_networks``; ``None`` without them.
+    local: bool | None = None
 
     __reduce__ = reduce_frozen
 
@@ -81,6 +90,18 @@ class HostTotals:
     def bytes(self) -> int:
         """Bytes in both directions."""
         return self.bytes_out + self.bytes_in
+
+
+@dataclass(frozen=True, slots=True)
+class Directions:
+    """Addressed flows split by whether their ends are local."""
+
+    outbound: FlowTotals
+    inbound: FlowTotals
+    internal: FlowTotals
+    external: FlowTotals
+
+    __reduce__ = reduce_frozen
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +117,11 @@ class FlowSummary:
     ``other_pairs`` and ``unaddressed``. A host counts each flow once per
     end, so the bytes of ``hosts`` (in and out) and ``other_hosts``
     together are twice those of ``total`` less ``unaddressed``.
+
+    With ``local_networks``, ``directions`` splits the addressed flows by
+    where they run: ``outbound`` (local to elsewhere), ``inbound``,
+    ``internal`` (local to local) and ``external`` (neither end local,
+    such as traffic routed through). ``None`` without ``local_networks``.
     """
 
     start: float
@@ -106,6 +132,7 @@ class FlowSummary:
     hosts: tuple[HostTotals, ...]
     other_hosts: FlowTotals
     unaddressed: FlowTotals
+    directions: Directions | None = None
 
     __reduce__ = reduce_frozen
 
@@ -136,6 +163,7 @@ class FlowAggregator:
         max_pairs: int = 4096,
         max_hosts: int = 1024,
         by_port: bool = False,
+        local_networks: Iterable[str] | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         for name, value in (("max_pairs", max_pairs), ("max_hosts", max_hosts)):
@@ -150,6 +178,10 @@ class FlowAggregator:
         self.max_pairs = max_pairs
         self.max_hosts = max_hosts
         self.by_port = by_port
+        self._local = (
+            None if local_networks is None else Allowlist(local_networks, field="local_networks")
+        )
+        self._is_local: dict[str, bool] = {}
         self._clock = clock
         self._reset(clock())
 
@@ -161,6 +193,8 @@ class FlowAggregator:
         self._other_pairs = [0, 0, 0]
         self._other_hosts = [0, 0, 0]
         self._unaddressed = [0, 0, 0]
+        # outbound, inbound, internal, external: [bytes, packets, flows]
+        self._directions = [[0, 0, 0] for _ in range(4)]
 
     def add(self, flows: FlowBatch | Iterable[FlowRecord]) -> None:
         """Add the flows of a batch (or any flow records)."""
@@ -171,6 +205,9 @@ class FlowAggregator:
         by_port = self.by_port
         max_pairs = self.max_pairs
         max_hosts = self.max_hosts
+        local = self._local_check if self._local is not None else None
+        directions = self._directions
+        is_local = self._is_local
         added_bytes = added_packets = added_flows = 0
         for flow in records:
             octets = flow.bytes or 0
@@ -216,9 +253,30 @@ class FlowAggregator:
             host[3] += octets
             host[4] += packets
             host[5] += 1
+            if local is not None:
+                src_local = is_local.get(src)
+                if src_local is None:
+                    src_local = local(src)
+                dst_local = is_local.get(dst)
+                if dst_local is None:
+                    dst_local = local(dst)
+                way = directions[_WAY[src_local, dst_local]]
+                way[0] += octets
+                way[1] += packets
+                way[2] += 1
         total[0] += added_bytes
         total[1] += added_packets
         total[2] += added_flows
+
+    def _local_check(self, address: str) -> bool:
+        known = self._is_local.get(address)
+        if known is None:
+            if len(self._is_local) >= LOCAL_CACHE:
+                self._is_local.clear()
+            known = self._is_local[address] = (
+                cast(Allowlist, self._local).accepts(address) is not None
+            )
+        return known
 
     def summary(self) -> FlowSummary:
         """The window so far, without closing it."""
@@ -239,8 +297,21 @@ class FlowAggregator:
             ),
             key=lambda pair: (-pair.bytes, -pair.flows),
         )
+        local = self._local_check if self._local is not None else None
         hosts = sorted(
-            (HostTotals(address, *values) for address, values in self._hosts.items()),
+            (
+                HostTotals(
+                    address,
+                    values[0],
+                    values[1],
+                    values[2],
+                    values[3],
+                    values[4],
+                    values[5],
+                    None if local is None else local(address),
+                )
+                for address, values in self._hosts.items()
+            ),
             key=lambda host: (-host.bytes, -(host.flows_out + host.flows_in)),
         )
         return FlowSummary(
@@ -252,6 +323,9 @@ class FlowAggregator:
             hosts=tuple(hosts),
             other_hosts=FlowTotals(*self._other_hosts),
             unaddressed=FlowTotals(*self._unaddressed),
+            directions=None
+            if self._local is None
+            else Directions(*(FlowTotals(*values) for values in self._directions)),
         )
 
 

@@ -11,6 +11,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import aio_syslog_netflow as asnf
+from aio_syslog_netflow import _aggregate as aggregate
 from aio_syslog_netflow._aggregate import FOLD_SHARE, MAX_ENTRIES, MIN_ENTRIES
 
 
@@ -229,3 +230,58 @@ def test_summaries_are_frozen_and_pickle() -> None:
         summary.total = asnf.FlowTotals(0, 0, 0)  # type: ignore[misc]
     for again in (pickle.loads(pickle.dumps(summary)), copy.deepcopy(summary)):  # noqa: S301 -- our own bytes
         assert again == summary
+
+
+def test_local_networks_split_directions_and_mark_hosts() -> None:
+    agg = asnf.FlowAggregator(local_networks=["192.0.2.0/24", "2001:db8::/32"])
+    agg.add(
+        [
+            flow("192.0.2.1", "198.51.100.1", nbytes=10),  # outbound
+            flow("198.51.100.1", "192.0.2.1", nbytes=20),  # inbound
+            flow("192.0.2.1", "192.0.2.2", nbytes=30),  # internal
+            flow("198.51.100.1", "203.0.113.1", nbytes=40),  # external
+            flow("2001:db8::1", "192.0.2.2", nbytes=50),  # internal, both families
+            flow(None, "192.0.2.2", nbytes=60),  # unaddressed: no direction
+        ]
+    )
+    summary = agg.rotate()
+    directions = summary.directions
+    assert directions is not None
+    assert (
+        directions.outbound.bytes,
+        directions.inbound.bytes,
+        directions.internal.bytes,
+        directions.external.bytes,
+    ) == (10, 20, 80, 40)
+    local = {h.address: h.local for h in summary.hosts}
+    assert local == {
+        "192.0.2.1": True,
+        "192.0.2.2": True,
+        "198.51.100.1": False,
+        "203.0.113.1": False,
+        "2001:db8::1": True,
+    }
+
+
+def test_without_local_networks_there_are_no_directions() -> None:
+    agg = asnf.FlowAggregator()
+    agg.add([flow()])
+    summary = agg.rotate()
+    assert summary.directions is None
+    assert {h.local for h in summary.hosts} == {None}
+
+
+def test_the_local_cache_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(aggregate, "LOCAL_CACHE", 2)
+    agg = asnf.FlowAggregator(local_networks=["192.0.2.0/24"])
+    agg.add([flow("192.0.2.1", "198.51.100.1"), flow("192.0.2.3", "198.51.100.3")])
+    assert len(agg._is_local) <= 2
+    assert agg.rotate().directions.outbound.flows == 2  # type: ignore[union-attr]
+
+
+def test_local_networks_are_checked() -> None:
+    with pytest.raises(asnf.ConfigError) as raised:
+        asnf.FlowAggregator(local_networks=["0.0.0.0/0"])
+    assert raised.value.field == "local_networks"
+    with pytest.raises(asnf.ConfigError):
+        asnf.FlowAggregator(local_networks="192.0.2.0/24")

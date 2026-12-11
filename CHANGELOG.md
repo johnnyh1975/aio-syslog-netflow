@@ -14,6 +14,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   folds its smallest tenth into `other_pairs`/`other_hosts`, so sums
   are kept and the largest talkers stay exact. About 0.4 to 0.7 µs per
   flow; `flow_aggregate` workload in `scripts/bench.py`.
+  `local_networks` marks hosts as local and splits the traffic into
+  outbound, inbound, internal and external (`summary.directions`).
 - Silence as a health problem: `Subscription(silent_after=…)` (60 to
   86,400 seconds) makes `health()` report `silent` (failing) when
   nothing came from any sender for that long, and `sender_silent`

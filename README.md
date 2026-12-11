@@ -299,6 +299,10 @@ of `pairs`, `other_pairs` and `unaddressed` (flows without addresses).
 `by_port=True` adds the destination port to a pair. Sampled flows count
 with bytes and packets multiplied by their sampling rate.
 
+With `local_networks=["192.0.2.0/24", ...]` (your own networks), each
+host says whether it is `local`, and `summary.directions` splits the
+traffic into `outbound`, `inbound`, `internal` and `external`.
+
 ## Test it on your machine and with your device
 
 The commands live in a separate distribution,

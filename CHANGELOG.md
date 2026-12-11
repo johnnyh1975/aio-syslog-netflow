@@ -96,6 +96,21 @@ versions follow [Semantic Versioning](https://semver.org/).
   a false `ListenerConflictError`; a second `close()` waits for the first.
 - Admission and routing are remembered per sender, so a stranger no longer
   costs a scan of every listed network for each message.
+
+- NetFlow v9/IPFIX: every data set counts towards the work budget, also
+  an empty one, and a template's layout is worked out once, not per data
+  set: a datagram of thousands of empty sets no longer holds the loop for
+  about 50 ms at the cost of one unit. `MAX_RECORDS` is 2,048 (was 8,192).
+- A full template store pushes out templates that never decoded data
+  first, and data keeps its exporter's options (sampling rate) fresh: many
+  addresses sending templates or options can no longer wipe out an
+  exporter's (`option_contexts_evicted` counts what is forgotten).
+- v5, v9 and IPFIX from one address are numbered apart, and v9 and IPFIX
+  templates of one address are kept apart. Saved templates carry
+  `netflow_version`; those saved by 0.1.0 are loaded as IPFIX.
+- Absolute flow times more than a year from the export time are taken as
+  unset (`flow_times_out_of_range`).
+- A flow's batch size estimate counts its `extra` elements.
 - NetFlow v9/IPFIX: a refused template redefinition no longer leaves an
   entry behind in the record of when templates were sent (a sender could
   grow it without bound).

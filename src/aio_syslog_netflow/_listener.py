@@ -113,6 +113,9 @@ MAX_NETFLOW_DATAGRAM = 65535
 #: ``extra`` mapping, three address strings and two floats. Counts
 #: towards MAX_BATCH_BYTES.
 FLOW_RECORD_BYTES = 800
+#: What each element in a flow's ``extra`` adds (v9 and IPFIX): a dict
+#: slot, its name and its value.
+EXTRA_FIELD_BYTES = 40
 
 #: Senders whose admission (and routing) is remembered per listener; the
 #: memory is emptied when full, so spoofed sources cannot grow it.
@@ -196,6 +199,7 @@ _NETFLOW_COUNTERS = (
     "templates_learned",
     "missing_template",
     "records_capped",
+    "flow_times_out_of_range",
     "unrouted",
     "portions",
     "portions_budget_exhausted",
@@ -670,9 +674,12 @@ class Listener:
         counters["templates_learned"] += export.templates_learned
         counters["missing_template"] += export.missing_template
         counters["records_capped"] += export.capped
+        counters["flow_times_out_of_range"] += export.times_out_of_range
         # A v9 or IPFIX record may carry long text and octet arrays (as hex,
         # twice their size): charged by the datagram it came from, too.
         cost = len(flows) * FLOW_RECORD_BYTES
+        if export.version != 5:  # noqa: PLR2004 -- the version
+            cost += EXTRA_FIELD_BYTES * sum(len(flow._extra) for flow in flows)
         if export.version != 5 and flows:  # noqa: PLR2004 -- the version
             cost = max(cost, 4 * len(item.data))
         for member in self._targets(item):
@@ -688,8 +695,9 @@ class Listener:
                 recovered = member.recovered_exports if by_exports else member.recovered
                 recovered[exporter] = recovered.get(exporter, 0) + export.recovered
         # An export of no flows still cost a decode and a sequence check;
-        # options records and templates cost a decode like flows.
-        return max(1, len(flows) + export.options + export.templates_seen)
+        # options records, templates and data sets (a lookup each, even
+        # when empty) cost a decode like flows.
+        return max(1, len(flows) + export.options + export.templates_seen + export.data_sets)
 
     def _route(self, item: _Pending) -> None:
         targets = self._targets(item)
@@ -1019,6 +1027,7 @@ class Listener:
             stats["templates_evicted"] = store.evicted
             stats["templates_rejected"] = store.rejected
             stats["templates_redefined"] = store.redefined
+            stats["option_contexts_evicted"] = self._decoder.templates.contexts_evicted
         return stats
 
     # --- NetFlow templates ---------------------------------------------------

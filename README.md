@@ -204,8 +204,8 @@ templates again. Templates are bounded per port (256), per sender address
 (32, in at most 4 observation domains) and in size (at most 64 fields,
 records of at least 8 bytes, no field of 0 bytes; `templates_rejected`
 counts the others), so that no sender can push out another's templates;
-when the port is full, the address holding the most templates gives one
-up. At most 8,192 records are read from one datagram (`records_capped`
+when the port is full, templates that never decoded data go first, then
+the address holding the most gives one up. At most 2,048 records are read from one datagram (`records_capped`
 counts datagrams cut short). Options records describe the exporter and are
 not delivered (`option_records`); the sampling rate and the exporter's
 start time are taken from them.

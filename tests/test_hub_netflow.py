@@ -294,7 +294,7 @@ async def test_budget_units_are_flows(udp_port: int) -> None:
 
 
 async def test_a_templated_export_costs_a_unit_per_record(udp_port: int) -> None:
-    # The smallest record allowed, eight bytes: 6,000 flows in one datagram.
+    # The smallest record allowed, eight bytes: 2,000 flows in one datagram.
     got = Flows()
     listener = Listener(
         netflow(udp_port),
@@ -310,9 +310,9 @@ async def test_a_templated_export_costs_a_unit_per_record(udp_port: int) -> None
         pair = bytes([192, 0, 2, 1, 198, 51, 100, 2])
         listener.enqueue(ipfix([template(256, [(8, 4), (12, 4)])]), source, asnf.Transport.UDP)
         for _ in range(3):
-            data = ipfix([a_set(256, pair * 6000)])
+            data = ipfix([a_set(256, pair * 2000)])
             listener.enqueue(data, source, asnf.Transport.UDP)
-        await until(lambda: len(got.flows) == 18_000)
+        await until(lambda: len(got.flows) == 6_000)
         assert listener.stats()["portions"] >= 3
     finally:
         await listener.close()

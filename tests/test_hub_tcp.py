@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import socket
 from datetime import UTC
 
@@ -351,19 +352,25 @@ async def test_a_large_read_is_framed_a_portion_at_a_time(tcp_port: int) -> None
             await asyncio.sleep(0.001)
             late[0] = max(late[0], loop.time() - before - 0.001)
 
-    task = asyncio.create_task(ticker())
     total = 120_000
+    # A full collection of the test process's heap is a stall of its own,
+    # measured elsewhere (docs/performance.md); kept out of this one.
+    gc.disable()
+    task = asyncio.create_task(ticker())
     try:
         _, writer = await connect(tcp_port)
         writer.write(b"a\n" * total)
         await writer.drain()
-        await until(lambda: len(got.messages) == total, seconds=30)
+        # Counted from the batches: listing 120,000 messages on every poll
+        # would be the longest stall in the test.
+        await until(lambda: sum(len(b) for b in got.batches) == total, seconds=30)
         assert flat(handle)["ring_overflow"] == 0
-        assert late[0] < 0.06
+        assert late[0] < 0.04
         writer.close()
     finally:
         running = False
         await task
+        gc.enable()
         await handle.close()
 
 

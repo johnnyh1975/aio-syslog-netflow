@@ -577,8 +577,9 @@ def test_the_worst_datagram_decodes_quickly() -> None:
     parse(decoder, ipfix([template(256, fields)]))
     data = ipfix([a_set(256, bytes(range(8)) * 8180)])
     started = time.perf_counter()
-    assert len(parse(decoder, data).records) == 8180
-    assert time.perf_counter() - started < 2.0
+    result = parse(decoder, data)
+    assert (len(result.records), result.capped) == (module.MAX_RECORDS, True)
+    assert time.perf_counter() - started < 0.5
 
 
 def test_a_refused_redefinition_takes_the_old_template_with_it() -> None:
@@ -611,3 +612,71 @@ def test_past_its_domains_an_exporter_gives_up_the_one_used_least() -> None:
     domains = sorted({domain for _, domain, _ in decoder.store.templates})
     assert domains == [1, 2, 3, 9]
     assert len(decoder.store) == 3 * 8 + 1
+
+
+def test_templates_in_use_survive_a_flood_of_addresses() -> None:
+    decoder = TemplateDecoder()
+    fields: list[Field] = [(8, 4), (12, 4)]
+    tids = range(256, 276)
+    parse(decoder, ipfix([template(tid, fields) for tid in tids]))
+    record = bytes([192, 0, 2, 1, 198, 51, 100, 2])
+    in_use = ipfix([a_set(tid, record) for tid in tids])
+    assert len(parse(decoder, in_use).records) == 20
+    for host in range(300):
+        address = ".".join(("198", "51", str(100 + host // 250), str(host % 250)))
+        decoder.decode(ipfix([template(256, fields)]), exporter=address, received_at=RECEIVED)
+    result = parse(decoder, in_use)
+    assert (len(result.records), result.missing_template) == (20, 0)
+
+
+def test_data_keeps_the_sampling_rate_of_its_exporter() -> None:
+    decoder = TemplateDecoder()
+    rate: list[Field] = [(34, 4)]
+    scope: list[Field] = [(144, 4)]
+    parse(decoder, ipfix([options_template(300, scope, rate), template(256, FLOW_FIELDS)]))
+    parse(decoder, ipfix([a_set(300, bytes(4) + (1000).to_bytes(4))]))
+    for host in range(module.MAX_CONTEXTS):
+        address = ".".join(("198", "51", str(100 + host // 250), str(host % 250)))
+        sets = [options_template(300, scope, rate), a_set(300, bytes(4) + (2).to_bytes(4))]
+        decoder.decode(ipfix(sets), exporter=address, received_at=RECEIVED)
+        if host % 50 == 0:
+            parse(decoder, ipfix([a_set(256, flow())]))
+    result = parse(decoder, ipfix([a_set(256, flow())]))
+    assert result.records[0].sampling_rate == 1000
+    assert decoder.contexts_evicted > 0
+
+
+def test_v9_and_ipfix_templates_of_one_address_stay_apart() -> None:
+    decoder = TemplateDecoder()
+    parse(decoder, v9([template(256, FLOW_FIELDS, v9=True)]))
+    parse(decoder, ipfix([template(256, [(8, 4), (12, 4)])]))
+    result = parse(decoder, v9([a_set(256, flow())]))
+    assert len(result.records) == 1
+    assert result.records[0].src == "192.0.2.10"
+
+
+def test_an_absolute_time_far_from_the_export_is_taken_as_unset() -> None:
+    decoder = TemplateDecoder()
+    parse(decoder, ipfix([template(256, [(8, 4), (12, 4), (152, 8)])]))
+    record = bytes([192, 0, 2, 1, 198, 51, 100, 2]) + (2**64 - 1).to_bytes(8)
+    result = parse(decoder, ipfix([a_set(256, record)]))
+    assert (result.records[0].start, result.times_out_of_range) == (None, 1)
+    assert "flowStartMilliseconds" in result.records[0].extra
+
+
+def test_every_data_set_is_counted_even_when_empty() -> None:
+    decoder = TemplateDecoder()
+    parse(decoder, ipfix([template(256, [(8, 4), (12, 4)])]))
+    result = parse(decoder, ipfix([a_set(256, b"")] * 100))
+    assert (result.records, result.data_sets) == ([], 100)
+
+
+def test_v5_and_v9_of_one_address_are_numbered_apart() -> None:
+    from .netflow import v5_export  # noqa: PLC0415
+
+    decoder = NetflowDecoder()
+    export(decoder, v9([template(256, FLOW_FIELDS, v9=True)]))
+    for n in range(4):
+        export(decoder, v5_export(sequence=n * 10, count=1))
+        export(decoder, v9([a_set(256, flow())], sequence=n + 1))
+    assert len(decoder.tracker) == 2

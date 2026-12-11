@@ -103,7 +103,7 @@ async def test_a_listener_that_never_started_closes_cleanly(udp_port: int) -> No
 async def test_a_full_ring_is_logged_once_with_the_port(
     udp_port: int, caplog: pytest.LogCaptureFixture
 ) -> None:
-    listener, _ = await started(spec(UDP, udp_port), subscription(Collector()), ring_bytes=1000)
+    listener, _ = await started(spec(UDP, udp_port), subscription(Collector()), ring_bytes=1200)
     try:
         for _ in range(5):
             listener.enqueue(b"<14>" + b"x" * 96, sender(listener), UDP)
@@ -368,7 +368,7 @@ async def test_losses_are_reported_as_differences_and_only_from_joining(
 ) -> None:
     early, late = Collector(), Collector()
     listener, _ = await started(
-        spec(UDP, udp_port), subscription(early, owner="early"), ring_bytes=1000
+        spec(UDP, udp_port), subscription(early, owner="early"), ring_bytes=1200
     )
     try:
         source = sender(listener)

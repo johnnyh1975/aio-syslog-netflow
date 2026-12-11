@@ -10,6 +10,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - A TLS port whose client CA file changes closes the connections the
   old CA let in, so the new trust applies to every sender within 30 s
   (`tls_closed_for_new_client_ca`).
+- Fair share in the ring: its last quarter is kept for senders holding
+  less than their share, so one flooding (or forged) sender no longer
+  starves the others. New listener statistics `ring_senders` and
+  `ring_fair_share_refusals`. A single sender alone now uses at most
+  three quarters of the ring (3 MiB).
 - docs/threat-model.md: assets, actors, threats with their mitigations,
   tests and residual risks, and advice for consumers.
 - `SubscriptionHandle.health()` returns a `Health`: `ok`, `degraded` or

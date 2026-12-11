@@ -69,7 +69,7 @@ IDs are stable; reference them in issues and pull requests.
 | ID | Threat | Mitigation | Evidence | Residual |
 | --- | --- | --- | --- | --- |
 | D1 | A stranger (T2) floods the port | Allowlist before anything is parsed (`admit`, cached for 4,096 sources); strangers cost one lookup and count under `rejected_acl` | `tests/test_allowlist.py`, `tests/test_hub_udp.py` | Kernel and socket buffer still take the datagrams |
-| D2 | A listed or forged sender floods faster than decoding | Byte ring of 4 MiB; UDP drops with `ring_overflow`, TCP pauses reading; losses reach every subscription in `Batch.losses` and in `health()` | `tests/test_listener_internals.py`, `tests/test_load.py` | One sender can crowd out the others: no per-sender fairness yet (planned before 1.0) |
+| D2 | A listed or forged sender floods faster than decoding | Byte ring of 4 MiB with a fair-share reserve per sender; UDP drops with `ring_overflow`, TCP pauses reading; losses reach every subscription in `Batch.losses` and in `health()` | `tests/test_listener_internals.py`, `tests/test_load.py` | The last quarter of the ring is kept for senders below their fair share, so a flood from one address leaves room for the others (`ring_fair_share_refusals`, `tests/test_budget.py`). A flood from many forged addresses still shares the ring with them |
 | D3 | One message, datagram or connection holds the loop | Work budget of 2,000 units or 5 ms per turn; TCP framed 500 messages per turn; `MAX_RECORDS` 2,048 per NetFlow datagram (about 10 ms worst case) | `tests/test_budget.py`, `tests/test_netflow_bounds.py`, `scripts/bench_listener.py` | A single NetFlow datagram is not split across turns |
 | D4 | Input built to make a parser or regex slow (ReDoS, nested structures, empty sets) | Parsers are linear by construction; every compiled pattern of library and tools is run over hostile 8 KiB inputs with a time bound; Hypothesis property tests | `tests/test_linear_time.py`, `tests/test_regex_time.py`, `tests/test_properties.py` | New patterns are covered automatically; new non-regex loops need their own bound |
 | D5 | State tables grown by forged sources (exporters, templates, option contexts, TCP connections) | Every table has a ceiling and a per-address quota, with eviction that prefers what was never used (templates) or heard from least recently | `tests/test_netflow_bounds.py`, `tests/test_netflume_hardening.py`, limits.md | Forging many addresses evicts real exporters' state; `exporters_evicted` and `templates_evicted` show it |
@@ -133,6 +133,5 @@ IDs are stable; reference them in issues and pull requests.
 
 ## Open items
 
-- Per-sender fairness in the ring (D2), before 1.0.
 - A public API snapshot test, before 1.0.
 - Hash-pinned build requirements and an SBOM (S5), optional.

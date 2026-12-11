@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import io
 import json
 import shutil
@@ -373,7 +374,8 @@ def test_verify_reports_what_sophos_lines_show() -> None:
     assert statuses["Sophos records per message"][0] == WARN
     assert statuses["Control characters"][0] == WARN
     assert "\\\\x00" in statuses["Control characters"][1]
-    assert statuses["Sophos clock (timestamp field)"] == (OK, "+0.0 s from this machine")
+    # The parser sets the message time, so "Device clock" covers it.
+    assert "Sophos clock (timestamp field)" not in statuses
 
 
 def test_verify_argument_errors_exit_before_listening(capsys: pytest.CaptureFixture[str]) -> None:
@@ -598,3 +600,73 @@ def test_the_header_says_that_addresses_are_stand_ins() -> None:
     out = io.StringIO()
     Report("test", out=out).header()
     assert "stand-ins" in out.getvalue()
+
+
+async def test_validate_checks_the_sophos_parser() -> None:
+    report = _report()
+    await validate.check_sophos_parser(report)
+    [result] = report.results
+    assert (result.name, result.status) == ("Sophos Firewall parser", OK)
+
+
+async def test_validate_reports_a_sophos_parser_that_reads_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(validate, "SAMPLE_SFOS", b"<30>not a firewall line")
+    report = _report()
+    await validate.check_sophos_parser(report)
+    [result] = report.results
+    assert result.status == FAILED
+    assert "parser None" in result.detail
+
+
+def _sophos_capture(*, parsed: bool) -> verify_syslog.Capture:
+    capture = verify_syslog.Capture(samples=0)
+    line = _line(
+        'device_name="fw" timestamp="1970-01-12T13:46:40+0000" log_type="Event" log_component="API"'
+    )
+    if parsed:
+        line = dataclasses.replace(line, parser="sophos_sfos", fields={"device_name": "fw"})
+    capture(asnf.Batch((line, line), {}))
+    return capture
+
+
+@pytest.mark.parametrize(
+    ("parsed", "duplicates", "status", "detail"),
+    [
+        (True, 0, OK, "all 2 Sophos lines read into fields"),
+        (True, 3, OK, "all 2 Sophos lines read into fields; 3 repeated keys left out"),
+        (False, 0, WARN, "2 of 2 Sophos lines could not be read"),
+    ],
+)
+def test_verify_says_whether_the_parser_read_every_sophos_line(
+    parsed: bool, duplicates: int, status: str, detail: str
+) -> None:
+    stats = {
+        "listener": {"rejected_acl": 0, "kernel_drops": None},
+        "subscription": {"callback_ms_max": 0.1, "duplicate_keys": duplicates},
+    }
+    report = _report()
+    verify_syslog.assess(report, _sophos_capture(parsed=parsed), stats, seconds=10)
+    result = next(r for r in report.results if r.name == "Sophos parser")
+    assert result.status == status
+    assert result.detail.startswith(detail)
+
+
+def test_verify_counts_unread_sophos_lines_per_message() -> None:
+    # A line the parser read that the tools' own check does not take for
+    # Sophos must not hide a Sophos line the parser left unread.
+    capture = verify_syslog.Capture(samples=0)
+    sophos = _line('device_name="fw" log_type="Event" log_component="API"')
+    other = dataclasses.replace(
+        _line("something else entirely"), parser="sophos_sfos", fields={"a": "1"}
+    )
+    capture(asnf.Batch((sophos, other), {}))
+    stats = {
+        "listener": {"rejected_acl": 0, "kernel_drops": None},
+        "subscription": {"callback_ms_max": 0.1},
+    }
+    report = _report()
+    verify_syslog.assess(report, capture, stats, seconds=10)
+    result = next(r for r in report.results if r.name == "Sophos parser")
+    assert (result.status, result.detail[:40]) == (WARN, "1 of 1 Sophos lines could not be read in")

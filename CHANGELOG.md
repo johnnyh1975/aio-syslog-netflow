@@ -37,6 +37,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 - On systems without `/proc/net/udp` (macOS and others) `kernel_drops`
   is `None` (unknown), as documented, instead of a misleading 0.
 
+### Added (tools)
+
+- `asnf-verify-syslog` reads with the library's SFOS parser and reports
+  whether it read every Sophos line ("Sophos parser"); Sophos lines now
+  also feed "Device clock". `asnf-validate` checks the parser on a
+  sample firewall line ("Sophos Firewall parser").
+
 ### Fixed (tools)
 
 - `asnf-validate` on macOS says how to add the second loopback address

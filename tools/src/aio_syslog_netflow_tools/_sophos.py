@@ -1,11 +1,11 @@
 """What a Sophos Firewall (SFOS) line shows about its format.
 
-The library's SFOS parser (milestone M2) waits for real lines. Sophos
-documents the fields, but not how values are quoted or escaped, whether
-keys repeat, how long lines get or which frame delimiter a configured
-firewall sends. asnf-verify-syslog uses this module to measure exactly
-those things on the user's own capture, so that the parser is written
-against facts, not guesses.
+Sophos documents the fields, but not how values are quoted or escaped,
+whether keys repeat, how long lines get or which frame delimiter a
+configured firewall sends. asnf-verify-syslog uses this module to
+measure exactly those things on the user's own capture, independently
+of the library's SFOS parser, so that a line the parser misreads shows
+up as a difference between the two.
 
 Nothing here decides what a field means: it only reads the shape.
 """
@@ -127,10 +127,11 @@ class SfosStats:
     several_records: int = 0
     skews: list[float] = field(default_factory=list)
 
-    def take(self, text: str, received_at: float) -> None:
+    def take(self, text: str, received_at: float) -> bool:
+        """Count one line; whether it looked like a Sophos Firewall line."""
         line_format = sfos_format(text)
         if line_format is None:
-            return
+            return False
         self.lines += 1
         self.formats[line_format] += 1
         found = shape(text)
@@ -148,3 +149,4 @@ class SfosStats:
             self.several_records += 1
         if found.timestamp is not None and found.timestamp.tzinfo is not None:
             self.skews.append(received_at - found.timestamp.timestamp())
+        return True

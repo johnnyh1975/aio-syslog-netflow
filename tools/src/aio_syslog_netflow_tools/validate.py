@@ -22,7 +22,7 @@ import struct
 import sys
 import time
 from collections.abc import Awaitable, Callable
-from datetime import UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 import aio_syslog_netflow as asnf
@@ -41,6 +41,16 @@ LOAD_DATAGRAMS = 20_000
 SAMPLE_5424 = b'<165>1 2026-12-10T10:00:00.000Z host.example app 42 ID47 [ex@32473 a="1"] hello'
 SAMPLE_3164 = b"<34>Dec 10 10:00:00 host app[42]: hello"
 SAMPLE_NO_PRI = b"no priority at all"
+#: A Sophos Firewall line as SFOS 22 sends it (values invented), with the
+#: double space and bare values real lines have.
+SAMPLE_SFOS = (
+    b'<30>device_name="fw-example" timestamp="2026-12-11T20:12:02+0100" '
+    b'device_model="SFVH" log_id="010101600001" log_type="Firewall" '
+    b'log_component="Firewall Rule" log_subtype="Allowed" log_version=1 '
+    b'severity="Information" src_ip="192.0.2.2" dst_ip="198.51.100.3" '
+    b'packets_sent=12  packets_received=13 log_occurrence="1"'
+)
+SAMPLE_SFOS_TIME = datetime(2026, 12, 11, 19, 12, 2, tzinfo=UTC)
 
 _V5_HEADER = struct.Struct("!HHIIIIBBH")
 _V5_RECORD = struct.Struct("!4s4s4sHHIIIIHHBBBBHHBBH")
@@ -234,6 +244,46 @@ def _kernel_drops(report: Report, drops: int | None) -> None:
         )
     else:
         report.add(name, OK, "readable from /proc/net/udp")
+
+
+async def check_sophos_parser(report: Report) -> None:
+    name = "Sophos Firewall parser"
+    port = free_port(socket.SOCK_DGRAM)
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(
+        asnf.ListenerSpec(asnf.Transport.UDP, port, bind="127.0.0.1"),
+        asnf.Subscription(
+            OWNER, ("127.0.0.1",), got, timezone=UTC, parser=asnf.parsers.SOPHOS_SFOS
+        ),
+    )
+    try:
+        # One after the other, so the order of arrival is known.
+        _send_udp(port, SAMPLE_SFOS)
+        await until(lambda: len(got.messages) >= 1, 3)
+        _send_udp(port, SAMPLE_3164)
+        await until(lambda: len(got.messages) >= 2, 3)
+    finally:
+        await handle.close()
+    parse_errors = handle.stats()["subscription"]["parse_errors"]
+    sfos = got.messages[0] if got.messages else None
+    if (
+        sfos is not None
+        and sfos.parser == "sophos_sfos"
+        and len(sfos.fields) == 14
+        and sfos.fields["packets_received"] == "13"
+        and sfos.timestamp == SAMPLE_SFOS_TIME
+        and parse_errors == 1
+    ):
+        report.add(
+            name, OK, "a firewall line read into 14 fields with its time; other text counted"
+        )
+    else:
+        detail = (
+            "nothing received"
+            if sfos is None
+            else f"parser {sfos.parser}, {len(sfos.fields)} fields, time {sfos.timestamp}"
+        )
+        report.add(name, FAILED, f"{detail}, parse errors {parse_errors}")
 
 
 async def check_tcp(report: Report) -> None:
@@ -680,6 +730,7 @@ async def check_tls(report: Report, tls: asnf.TlsSettings | None) -> None:
 
 CHECKS: tuple[Callable[[Report], Awaitable[None]], ...] = (
     check_udp,
+    check_sophos_parser,
     check_tcp,
     check_netflow,
     check_netflow_templates,

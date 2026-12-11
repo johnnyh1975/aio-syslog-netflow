@@ -59,6 +59,11 @@ class Capture:
         self.per_second: Counter[int] = Counter()
         self.skews: list[float] = []
         self.sophos = SfosStats()
+        #: Messages the library's SFOS parser read into fields.
+        self.parsed = 0
+        #: Messages that look like Sophos lines but that the parser left
+        #: without fields, counted per message.
+        self.unread = 0
         self.control: Counter[str] = Counter()
         self.max_bytes = 0
         self.samples: list[asnf.SyslogMessage] = []
@@ -82,7 +87,11 @@ class Capture:
             self.skews.append(message.received_at - message.timestamp.timestamp())
         self.max_bytes = max(self.max_bytes, len(message.msg.encode()))
         self.control.update(control_characters(message.msg))
-        self.sophos.take(message.msg, message.received_at)
+        looks_sophos = self.sophos.take(message.msg, message.received_at)
+        if message.parser is not None:
+            self.parsed += 1
+        elif looks_sophos:
+            self.unread += 1
         if len(self.samples) < self.max_samples and message.msg not in self._seen:
             kind = (str(message.format), message.app_name or "", *_SOPHOS_KIND.findall(message.msg))
             if self._kinds[kind] < SAMPLES_PER_KIND:
@@ -174,6 +183,7 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
         )
     if capture.sophos.lines:
         sophos_report(report, capture.sophos)
+        parser_report(report, capture, stats["subscription"])
 
     if listener.get("tls_handshake_failures"):
         report.add(
@@ -225,6 +235,26 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
     report.fact("slowest batch handling (ms)", stats["subscription"]["callback_ms_max"])
 
 
+def parser_report(report: Report, capture: Capture, subscription: dict[str, Any]) -> None:
+    """Whether the library's SFOS parser read every Sophos line."""
+    unread = capture.unread
+    duplicates = subscription.get("duplicate_keys", 0)
+    if unread > 0:
+        report.add(
+            "Sophos parser",
+            WARN,
+            f"{unread} of {capture.sophos.lines} Sophos lines could not be read into fields; "
+            "please send the --dump file with a bug report",
+        )
+    else:
+        report.add(
+            "Sophos parser",
+            OK,
+            f"all {capture.sophos.lines} Sophos lines read into fields"
+            + (f"; {duplicates} repeated keys left out" if duplicates else ""),
+        )
+
+
 def sophos_report(report: Report, sophos: SfosStats) -> None:
     """What the Sophos Firewall lines showed, for the SFOS parser."""
     report.fact("Sophos Firewall lines", sophos.lines)
@@ -257,10 +287,6 @@ def sophos_report(report: Report, sophos: SfosStats) -> None:
             f"{sophos.several_records} messages hold more than one record: check the "
             "firewall's syslog delimiter (19.5 MR4 and 20.0 MR1 made it configurable)",
         )
-    if sophos.skews:
-        skew = statistics.median(sophos.skews)
-        state = WARN if abs(skew) > MAX_SKEW else OK
-        report.add("Sophos clock (timestamp field)", state, f"{skew:+.1f} s from this machine")
 
 
 async def receive(
@@ -275,7 +301,12 @@ async def receive(
 ) -> None:
     capture = Capture(samples if dump else 0)
     subscription = asnf.Subscription(
-        OWNER, sources, capture, timezone=zone, keep_raw=dump is not None
+        OWNER,
+        sources,
+        capture,
+        timezone=zone,
+        keep_raw=dump is not None,
+        parser=asnf.parsers.SOPHOS_SFOS,
     )
     try:
         handle = await asnf.get_hub().subscribe(spec, subscription)

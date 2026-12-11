@@ -28,7 +28,7 @@ an issue.
 | `_listener.MAX_CONNECTIONS` | 32 | open TCP connections | the new connection is closed, `connections_rejected` (a stranger counts under `rejected_acl` only) |
 | `_listener.MAX_CONNECTIONS_PER_SOURCE` | 4 | TCP connections from one sender | as above |
 | `_tls.HANDSHAKE_TIMEOUT` | 10 s | a TLS sender that connects but does not finish the handshake | the connection is closed, `tls_handshake_failures` |
-| `_listener.MAINTENANCE_INTERVAL` | 30 s | how soon a renewed TLS certificate is loaded (also idle checks and kernel drops) | until then new connections get the previous certificate |
+| `_listener.MAINTENANCE_INTERVAL` | 30 s | how soon a renewed TLS certificate is loaded (also idle checks and kernel drops) | until then new connections get the previous certificate. When the client CA file changed, open connections are closed then and reconnect under the new trust, `tls_closed_for_new_client_ca` |
 | `_listener.IDLE_TIMEOUT` | 1 hour | a TCP connection that sends nothing | closed, `connections_idle_closed` |
 | `_listener.FIRST_MESSAGE_TIMEOUT` | 60 s | a TCP or TLS connection that has not sent a complete message since it opened | closed at the next maintenance (within 90 s), `connections_idle_closed`. With every slot taken, the connection silent longest gives its slot to a new one once it has been silent this long, `connections_evicted` |
 | `_listener.ADMISSION_CACHE` | 4,096 | senders whose admission and routing are remembered per listener | emptied and built again; a change of subscriptions empties it too |

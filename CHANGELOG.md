@@ -7,6 +7,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A TLS port whose client CA file changes closes the connections the
+  old CA let in, so the new trust applies to every sender within 30 s
+  (`tls_closed_for_new_client_ca`).
 - docs/threat-model.md: assets, actors, threats with their mitigations,
   tests and residual risks, and advice for consumers.
 - `SubscriptionHandle.health()` returns a `Health`: `ok`, `degraded` or

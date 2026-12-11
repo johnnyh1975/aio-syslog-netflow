@@ -19,6 +19,7 @@ an issue.
 | Constant | Default | What it bounds | When it is reached |
 | --- | --- | --- | --- |
 | `_listener.RING_BYTES` | 4 MiB | received data waiting to be decoded, payload plus 288 bytes per entry | UDP: the datagram is dropped, `ring_overflow`. TCP: reading pauses (`paused_reading`) until the ring drains |
+| `_budget.FAIR_RESERVE` | 1/4 of the ring | the last quarter of the ring, kept for senders below their fair share (the ring divided by the senders in it, at least two) | a sender above its share is refused there, counted as `ring_overflow` and in `ring_fair_share_refusals`; a single sender alone can use three quarters |
 | `_bind.DEFAULT_RCVBUF` | 1 MiB (requested) | the kernel receive buffer | the kernel drops datagrams, `kernel_drops` (Linux) |
 | `_syslog.framing.MAX_MESSAGE` | 8,192 bytes | one syslog message | UDP: `oversize`. TCP: `framing_errors`; messages before it are delivered, then the connection is closed |
 | `_listener.READ_BURST` | 64 | UDP datagrams read straight from the socket after each one asyncio hands over | the rest is read in the next loop turn. A datagram read this way is read into `MAX_MESSAGE + 3` bytes (NetFlow: 65,538), so `rx_bytes` counts an oversized syslog datagram as 8,195 bytes. A syslog message of `MAX_MESSAGE` bytes followed by CR LF or NUL is taken |

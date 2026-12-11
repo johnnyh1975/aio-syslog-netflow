@@ -18,39 +18,75 @@ from collections.abc import Callable
 ENTRY_OVERHEAD = 288
 
 
-class ByteRing[T]:
-    """A FIFO bounded by the bytes its entries carry."""
+#: 1/FAIR_RESERVE of a ring is kept for senders below their fair share: in
+#: it, a sender holding more than the ring divided by the senders in it (at
+#: least two) is refused, so one sender (or one forged address) flooding
+#: the port cannot take the last of it from the others.
+FAIR_RESERVE = 4
 
-    __slots__ = ("_entries", "_used", "max_bytes")
+
+class ByteRing[T]:
+    """A FIFO bounded by the bytes its entries carry, shared fairly by senders.
+
+    Entries pushed with an ``owner`` count towards that owner. The ring
+    fills first come first served, until only ``max_bytes // FAIR_RESERVE``
+    is left; that reserve goes only to owners holding less than their fair
+    share (``max_bytes`` divided by the owners with entries in the ring).
+    A single sender can therefore still use the whole ring.
+    """
+
+    __slots__ = ("_by_owner", "_entries", "_reserve_at", "_used", "fair_refusals", "max_bytes")
 
     def __init__(self, max_bytes: int) -> None:
         if max_bytes <= 0:
             raise ValueError("max_bytes must be positive")
         self.max_bytes = max_bytes
-        self._entries: deque[tuple[T, int]] = deque()
+        self._reserve_at = max_bytes - max_bytes // FAIR_RESERVE
+        self._entries: deque[tuple[T, int, object]] = deque()
+        self._by_owner: dict[object, int] = {}
         self._used = 0
+        #: Pushes refused because their owner held more than its share.
+        self.fair_refusals = 0
 
-    def push(self, item: T, size: int) -> bool:
+    def push(self, item: T, size: int, owner: object = None) -> bool:
         """Add ``item`` if it fits. ``False`` means it was refused, not stored."""
         if size < 0:
             raise ValueError("size must not be negative")
         cost = size + ENTRY_OVERHEAD
-        if self._used + cost > self.max_bytes:
+        used = self._used + cost
+        if used > self.max_bytes:
             return False
-        self._entries.append((item, cost))
-        self._used += cost
+        if owner is not None:
+            by_owner = self._by_owner
+            held = by_owner.get(owner, 0)
+            if used > self._reserve_at:
+                # At least two: the reserve is for a sender not here yet.
+                owners = max(len(by_owner) + (held == 0), 2)
+                if held + cost > self.max_bytes // owners:
+                    self.fair_refusals += 1
+                    return False
+            by_owner[owner] = held + cost
+        self._entries.append((item, cost, owner))
+        self._used = used
         return True
 
     def pop(self) -> T:
         """The oldest entry. Raises ``IndexError`` when empty."""
-        item, cost = self._entries.popleft()
+        item, cost, owner = self._entries.popleft()
         self._used -= cost
+        if owner is not None:
+            left = self._by_owner[owner] - cost
+            if left:
+                self._by_owner[owner] = left
+            else:
+                del self._by_owner[owner]
         return item
 
     def clear(self) -> int:
         """Drop everything; returns how many entries were dropped."""
         dropped = len(self._entries)
         self._entries.clear()
+        self._by_owner.clear()
         self._used = 0
         return dropped
 
@@ -64,8 +100,22 @@ class ByteRing[T]:
         dropped = len(self._entries) - len(kept)
         if dropped:
             self._entries = kept
-            self._used = sum(cost for _, cost in kept)
+            self._used = sum(cost for _, cost, _ in kept)
+            by_owner: dict[object, int] = {}
+            for _, cost, owner in kept:
+                if owner is not None:
+                    by_owner[owner] = by_owner.get(owner, 0) + cost
+            self._by_owner = by_owner
         return dropped
+
+    def held_by(self, owner: object) -> int:
+        """Bytes, overhead included, of the entries ``owner`` has in the ring."""
+        return self._by_owner.get(owner, 0)
+
+    @property
+    def owners(self) -> int:
+        """Owners with entries in the ring."""
+        return len(self._by_owner)
 
     @property
     def used_bytes(self) -> int:

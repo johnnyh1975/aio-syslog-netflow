@@ -70,6 +70,7 @@ def test_result_is_read_only() -> None:
         ("2 - - - - - -", "version"),
         ("1 - - - - -", "MSGID"),
         ("1 2026-12-10 - - - - -", "RFC 3339"),
+        ("1 2026-12-10T00:00:00.1234567890Z - - - - -", "RFC 3339"),
         ("1 2026-13-10T00:00:00Z - - - - -", "valid date"),
         ("1 -  - - - -", "empty"),
         ("1 - hé - - - -", "printable"),
@@ -226,3 +227,16 @@ def test_many_escaped_quotes_are_read_in_linear_time() -> None:
 def test_the_first_error_the_grammar_meets_is_reported(structured: str, error: str) -> None:
     with pytest.raises(ParseError, match=re.escape(error)):
         parse_rfc5424("1 - host app - - " + structured)
+
+
+@pytest.mark.parametrize(
+    ("stamp", "microsecond"),
+    [("00.1", 100000), ("00.123456", 123456), ("00.1234567", 123456), ("00.123456789", 123456)],
+)
+def test_fractions_of_up_to_nine_digits_are_cut_to_microseconds(
+    stamp: str, microsecond: int
+) -> None:
+    env = parse_rfc5424(f"1 2026-12-10T08:00:{stamp}+01:00 - - - - -")
+    assert env.timestamp is not None
+    assert env.timestamp.microsecond == microsecond
+    assert env.timestamp.utcoffset() == timedelta(hours=1)

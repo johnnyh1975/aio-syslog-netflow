@@ -25,7 +25,10 @@ integrations.
   shared environment such as Home Assistant.
 - **Device parsers.** Sophos Firewall (SFOS) key=value lines arrive
   split into fields, checked against real firewall lines; other
-  messages arrive as RFC 5424, RFC 3164 or plain text.
+  messages arrive as RFC 5424, RFC 3164 or plain text. RFC 3164 also in
+  the forms real devices send: Cisco sequence numbers, years and
+  fractions, RFC 3339 times (rsyslog forwarding), any-case months,
+  tags such as `%ASA-6-302013` or UniFi's `U7PG2,a1b2c3,v6.6.55`.
 
 ## Install
 

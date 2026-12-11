@@ -1,5 +1,5 @@
 {
-  "source": "Modelled on the documented format of UniFi access points (device name, MAC and firmware where the host name goes); values invented; no host name is taken from it",
+  "source": "Modelled on the documented format of UniFi access points (device name, MAC and firmware where the tag goes); values invented; read as the tag, as Telegraf's go-syslog does",
   "received": "2026-12-10T07:00:00+00:00",
   "zone": "UTC",
   "input": "<30>Dec 10 07:58:01 U7-Pro-Office,a1b2c3d4e5f6,v7.0.66: hostapd: ath0: STA associated",
@@ -9,11 +9,11 @@
     "format": "rfc3164",
     "timestamp": "2026-12-10T07:58:01+00:00",
     "hostname": null,
-    "app_name": null,
+    "app_name": "U7-Pro-Office,a1b2c3d4e5f6,v7.0.66",
     "procid": null,
     "msgid": null,
     "structured_data": {},
-    "msg": "U7-Pro-Office,a1b2c3d4e5f6,v7.0.66: hostapd: ath0: STA associated"
+    "msg": "hostapd: ath0: STA associated"
   },
   "problems": []
 }

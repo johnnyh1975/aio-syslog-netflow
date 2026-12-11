@@ -430,3 +430,16 @@ def test_an_incomplete_export_teaches_nothing() -> None:
     assert tracker.observe(A, 0, sequence + 2**30, 2, complete=False).restarted
     assert tracker._states[A, 0].unsure
     assert tracker.observe(A, 0, 7, 2) == Gap()
+
+
+def test_numbering_is_found_by_stream_or_by_bare_domain() -> None:
+    from aio_syslog_netflow._netflow.sequence import stream  # noqa: PLC0415
+
+    tracker = SequenceTracker(numbering=Numbering.FLOWS)
+    tracker.observe("192.0.2.1", stream(5, 3), 0, 10)
+    tracker.observe("192.0.2.1", stream(9, 4), 0, 10)
+    tracker.observe("192.0.2.1", stream(10, 5), 0, 10)
+    for domain in (3, 4, 5, stream(5, 3), stream(9, 4)):
+        assert tracker.numbering("192.0.2.1", domain) is Numbering.FLOWS
+    assert tracker.numbering("192.0.2.1", 6) is None
+    assert len({stream(5, 0), stream(9, 0), stream(10, 0)}) == 3

@@ -33,6 +33,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `ListenerSpec(max_message=...)`: the largest syslog message for a port,
+  2,048 to 65,536 bytes (default 8,192 as before); Vector takes 100 KiB,
+  syslog-ng 64 KiB. Specs with different limits are different settings
+  for a port (`ListenerConflictError`). NetFlow refuses it.
 - `FlowAggregator`: sums NetFlow flows per (source, destination,
   protocol), optionally per destination port, and per address, into a
   `FlowSummary` per window (`rotate()`, `summary()`, `top_pairs()`,

@@ -66,6 +66,11 @@ port and receives only its own senders. Different settings for a port
 already in use raise `ListenerConflictError`; a port held by another
 process raises `PortInUseError`.
 
+A syslog message may be up to 8 KiB by default;
+`ListenerSpec(..., max_message=...)` sets 2 to 64 KiB for that port.
+Longer messages are cut to the limit on TCP and TLS (`messages_cut`)
+and dropped on UDP (`oversize`).
+
 Text is read as UTF-8. Older devices that send another character set
 are read correctly with `legacy_encoding`, for example
 `Subscription(..., legacy_encoding="cp1252")`: messages that are valid

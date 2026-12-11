@@ -583,3 +583,24 @@ async def test_a_connection_reset_by_the_sender_is_counted_as_broken(tcp_port: i
         assert flat(handle)["connections_broken"] == 1
     finally:
         await handle.close()
+
+
+async def test_the_message_limit_is_set_per_listener(tcp_port: int) -> None:
+    got = Collector()
+    spec = asnf.ListenerSpec(asnf.Transport.TCP, tcp_port, max_message=65536)
+    handle = await asnf.get_hub().subscribe(spec, sub(got))
+    try:
+        _, writer = await connect(tcp_port)
+        long = b"<14>" + b"x" * 60000
+        huge = b"<14>" + b"y" * 70000
+        writer.write(long + b"\n" + huge + b"\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 2)
+        assert [len(m.msg) for m in got.messages] == [60000, 65536 - 4]
+        assert flat(handle)["messages_cut"] == 1
+        # Another limit on the same port is another setting.
+        with pytest.raises(asnf.ListenerConflictError):
+            await asnf.get_hub().subscribe(tcp(tcp_port), sub(Collector()))
+        writer.close()
+    finally:
+        await handle.close()

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -239,3 +239,50 @@ def test_a_stated_year_is_taken_even_far_from_the_arrival() -> None:
     env = parse("Jan  5 2020 10:00:00 host x: y")
     assert env is not None
     assert env.timestamp.year == 2020
+
+
+class _Broken(tzinfo):
+    """A zone that cannot say its offset."""
+
+    def utcoffset(self, dt: datetime | None) -> timedelta:
+        raise ValueError("no offset")
+
+    def dst(self, dt: datetime | None) -> timedelta:
+        return timedelta(0)
+
+    def tzname(self, dt: datetime | None) -> str:
+        return "broken"
+
+
+class _Local(tzinfo):
+    """A zone that is not a fixed rule, like the host's local time."""
+
+    def utcoffset(self, dt: datetime | None) -> timedelta:
+        return timedelta(hours=2)
+
+    def dst(self, dt: datetime | None) -> timedelta:
+        return timedelta(0)
+
+    def tzname(self, dt: datetime | None) -> str:
+        return "local"
+
+
+def test_a_stated_year_in_a_zone_that_is_no_fixed_rule_is_pinned() -> None:
+    env = parse_rfc3164("Jan  5 2020 10:00:00 host x: y", received=NOW, zone=_Local())
+    assert env is not None
+    assert env.timestamp.tzinfo == timezone(timedelta(hours=2))
+    env = parse_rfc3164("2026-12-10T08:00:00 host x: y", received=NOW, zone=_Local())
+    assert env is not None
+    assert env.timestamp.tzinfo == timezone(timedelta(hours=2))
+
+
+def test_a_zone_without_an_offset_gives_no_header() -> None:
+    assert parse_rfc3164("Jan  5 2020 10:00:00 host x: y", received=NOW, zone=_Broken()) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Jan  1 0001 00:00:00 host x: y", "0001-01-01T00:00:00+01:00 host x: y"],
+)
+def test_a_time_that_cannot_be_converted_to_utc_gives_no_header(text: str) -> None:
+    assert parse_rfc3164(text, received=NOW, zone=timezone(timedelta(hours=5))) is None

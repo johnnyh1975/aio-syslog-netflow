@@ -79,6 +79,14 @@ MAX_CONNECTIONS = 32
 MAX_CONNECTIONS_PER_SOURCE = 4
 #: A TCP connection that sends nothing this long is closed.
 IDLE_TIMEOUT = 3600.0
+#: A TCP or TLS connection that has not sent one complete message this
+#: long after it opened is closed: it only holds a slot. Once all slots
+#: are taken, a connection silent this long gives its slot to a new one.
+FIRST_MESSAGE_TIMEOUT = 60.0
+#: Messages framed from a connection's read at a time. A read holds up to
+#: 256 KiB; framed whole it could be 100,000 messages and a 100 ms stall.
+#: The rest stays unframed, and reading pauses, until the ring takes these.
+FRAME_PORTION = 500
 #: Seconds of silence before TCP keepalive probes a connection.
 KEEPALIVE_IDLE = 300
 #: How often idle connections and kernel drops are checked.
@@ -108,6 +116,10 @@ FLOW_RECORD_BYTES = 800
 #: What each element in a flow's ``extra`` adds (v9 and IPFIX): a dict
 #: slot, its name and its value.
 EXTRA_FIELD_BYTES = 40
+
+#: Senders whose admission (and routing) is remembered per listener; the
+#: memory is emptied when full, so spoofed sources cannot grow it.
+ADMISSION_CACHE = 4096
 
 #: Messages lost before routing, reported to every subscription on the
 #: port in :attr:`Batch.losses`.
@@ -148,6 +160,7 @@ _COUNTERS = (
     "connections_open",
     "connections_rejected",
     "connections_idle_closed",
+    "connections_evicted",
     "paused_reading",
     "no_pri",
     "rfc5424_invalid",
@@ -296,6 +309,8 @@ class Listener:
         # Connections holding framed messages the ring had no room for,
         # in arrival order; drained before reading resumes.
         self._backlogged: list[_TcpConnection] = []
+        self._admitted: dict[str, IPAddress | None] = {}
+        self._routes: dict[IPAddress, list[_Member]] = {}
         self._paused = False
         self._maintenance: asyncio.TimerHandle | None = None
         self._delivery_timer: asyncio.TimerHandle | None = None
@@ -468,14 +483,28 @@ class Listener:
         self._allowlist = (
             Allowlist.union(m.allowlist for m in self._members) if self._members else None
         )
+        self._admitted.clear()
+        self._routes.clear()
 
     # --- admission -----------------------------------------------------------
 
     def admit(self, host: str) -> IPAddress | None:
-        """The normalised sender if some subscription accepts it, else ``None``."""
+        """The normalised sender if some subscription accepts it, else ``None``.
+
+        Remembered per host string until the subscriptions change, so a
+        known sender, and a stranger seen before, cost one dict lookup.
+        """
+        try:
+            return self._admitted[host]
+        except KeyError:
+            pass
         if self._allowlist is None:
             return None
-        return self._allowlist.accepts(host)
+        address = self._allowlist.accepts(host)
+        if len(self._admitted) >= ADMISSION_CACHE:
+            self._admitted.clear()
+        self._admitted[host] = address
+        return address
 
     def count(self, name: str, amount: int = 1) -> None:
         self._counters[name] += amount
@@ -562,7 +591,13 @@ class Listener:
         if self._kernel_inode is not None:
             await self.update_kernel_drops()
         owed = len(self._ring) + sum(c.held for c in self._backlogged)
-        while not self._closed and owed > 0 and (self._ring or self._backlogged):
+        while not self._closed and (self._ring or self._backlogged):
+            if owed <= 0:
+                if not self._backlogged:
+                    break
+                # A connection still frames what it had read. Every
+                # connection pauses while one is backlogged, so this ends.
+                owed = len(self._ring) + sum(c.held for c in self._backlogged)
             self._drain_backlogs()
             budget = self._budget
             budget.start()
@@ -601,7 +636,12 @@ class Listener:
         return 1
 
     def _targets(self, item: _Pending) -> list[_Member]:
-        targets = [m for m in self._members if item.address in m.allowlist]
+        targets = self._routes.get(item.address)
+        if targets is None:
+            targets = [m for m in self._members if item.address in m.allowlist]
+            if len(self._routes) >= ADMISSION_CACHE:
+                self._routes.clear()
+            self._routes[item.address] = targets
         if not targets:
             # The subscription that accepted it left, or changed its sources.
             self._counters["unrouted"] += 1
@@ -703,6 +743,9 @@ class Listener:
                     or member.missing_exports
                     or member.recovered
                     or member.recovered_exports
+                    # Losses are news even when nothing else came: every
+                    # message may have been lost, or filtered.
+                    or self._new_losses(member)
                 )
                 or not member.active
             ):
@@ -798,6 +841,10 @@ class Listener:
     def _loss(self, name: str) -> int:
         return self._counters[name]
 
+    def _new_losses(self, member: _Member) -> bool:
+        seen = member.losses_seen
+        return any(self._loss(name) != seen.get(name, 0) for name in self._loss_names)
+
     def _losses_since(self, member: _Member) -> Mapping[str, int]:
         losses: dict[str, int] = {}
         for name in self._loss_names:
@@ -834,7 +881,19 @@ class Listener:
             connection.resume()
 
     def connection_opened(self, connection: _TcpConnection, source: IPAddress) -> bool:
-        """Whether ``connection`` from ``source`` may stay open."""
+        """Whether ``connection`` from ``source`` may stay open.
+
+        With every slot taken, the connection silent longest gives its slot
+        up if it has been silent for FIRST_MESSAGE_TIMEOUT: connections
+        that only hold a slot cannot keep real senders out.
+        """
+        if len(self._connections) >= MAX_CONNECTIONS:
+            now = self._clock()
+            quiet = min(self._connections, key=lambda c: c.last_message)
+            if now - quiet.last_message >= FIRST_MESSAGE_TIMEOUT:
+                self._connections.discard(quiet)
+                quiet.abort()
+                self._counters["connections_evicted"] += 1
         if len(self._connections) >= MAX_CONNECTIONS or (
             sum(1 for c in self._connections if c.source == source) >= MAX_CONNECTIONS_PER_SOURCE
         ):
@@ -925,9 +984,15 @@ class Listener:
             )
 
     def close_idle_connections(self, now: float | None = None) -> int:
-        """Close TCP connections idle for longer than the timeout."""
+        """Close TCP connections idle for longer than the timeout, and those
+        that sent no complete message within FIRST_MESSAGE_TIMEOUT."""
         now = self._clock() if now is None else now
-        idle = [c for c in self._connections if now - c.last_activity > IDLE_TIMEOUT]
+        idle = [
+            c
+            for c in self._connections
+            if now - c.last_activity > IDLE_TIMEOUT
+            or (c.messages == 0 and now - c.opened_at > FIRST_MESSAGE_TIMEOUT)
+        ]
         for connection in idle:
             connection.close()
         self._counters["connections_idle_closed"] += len(idle)
@@ -995,6 +1060,12 @@ class Listener:
         }
 
 
+#: Bytes read beyond the largest datagram: room for a trailing CR LF (or
+#: NUL) after a syslog message of the largest size, plus one to tell a
+#: datagram that was cut.
+_READ_SLACK = 3
+
+
 class _UdpProtocol(asyncio.DatagramProtocol):
     """Takes the datagram asyncio read, then reads on while more are waiting.
 
@@ -1017,7 +1088,7 @@ class _UdpProtocol(asyncio.DatagramProtocol):
     def datagram_received(self, data: bytes, addr: tuple[Any, ...]) -> None:
         self._take(data, addr)
         recvfrom = self._sock.recvfrom
-        size = self._listener.max_datagram + 1
+        size = self._listener.max_datagram + _READ_SLACK
         for _ in range(READ_BURST):
             try:
                 data, addr = recvfrom(size)
@@ -1038,10 +1109,14 @@ class _UdpProtocol(asyncio.DatagramProtocol):
         if source is None:
             listener.count("rejected_acl")
             return
-        if len(data) > listener.max_datagram:
+        # A syslog message of the largest size still fits with the CR LF or
+        # NUL some senders append; a read that filled the slack was cut.
+        prepared = listener.prepare(data)
+        limit = listener.max_datagram
+        if len(data) >= limit + _READ_SLACK or len(prepared) > limit:
             listener.count("oversize")
             return
-        listener.enqueue(listener.prepare(data), source, Transport.UDP)
+        listener.enqueue(prepared, source, Transport.UDP)
 
     def error_received(self, exc: Exception) -> None:
         self._listener.count("socket_errors")
@@ -1070,12 +1145,18 @@ class _TcpConnection(asyncio.Protocol):
         self._backlog: deque[bytes] = deque()
         self.source: IPAddress | None = None
         self.last_activity = 0.0
+        self.opened_at = 0.0
+        #: When the last complete message came (the opening, before one).
+        self.last_message = 0.0
+        self.messages = 0
+        self._ended = False
+        self._broken = False
         self._reading = True
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         assert isinstance(transport, asyncio.Transport)  # noqa: S101 -- asyncio's contract
         self._transport = transport
-        self.last_activity = self._listener._clock()
+        self.last_activity = self.opened_at = self.last_message = self._listener._clock()
         peer = transport.get_extra_info("peername")
         source = self._listener.admit(peer[0]) if peer else None
         if source is None:
@@ -1151,26 +1232,47 @@ class _TcpConnection(asyncio.Protocol):
             listener.count("rejected_acl")
             self.close()
             return
-        self._backlog.extend(self._framer.feed(data))
+        self._frame(data)
         if not self.drain():
-            # The rest waits here, at most one read's worth; reading stops
-            # until the listener has made room.
+            # The rest waits here, at most one read's worth, mostly still
+            # unframed; reading stops until the listener has made room.
             listener.backlogged(self)
         elif listener.ring_used >= listener.high_water:
             listener.pause_tcp()
-        if self._framer.error is not None:
+
+    def _frame(self, data: bytes) -> None:
+        """Frame at most FRAME_PORTION messages of what came, and ``data``."""
+        framed = self._framer.feed(data, FRAME_PORTION)
+        if framed:
+            self.messages += len(framed)
+            self.last_message = self._listener._clock()
+            self._backlog.extend(framed)
+        if self._framer.error is not None and not self._broken:
             # Messages framed before the error are delivered all the same.
-            listener.count("framing_errors")
+            self._broken = True
+            self._listener.count("framing_errors")
             self.close()
 
     def drain(self) -> bool:
-        """Move held messages into the ring; ``True`` once none are left."""
+        """Move held messages into the ring, framing one more portion of
+        what is still buffered; ``True`` once nothing is left."""
         source = self.source
-        while self._backlog and source is not None:
-            if not self._listener.offer(self._backlog[0], source, self._kind):
-                return False
-            self._backlog.popleft()
-        return True
+        framed_more = False
+        while source is not None:
+            while self._backlog:
+                if not self._listener.offer(self._backlog[0], source, self._kind):
+                    return False
+                self._backlog.popleft()
+            if self._framer.more:
+                if framed_more:
+                    return False  # one portion per turn; the rest next turn
+                self._frame(b"")
+                framed_more = True
+            elif self._ended:
+                self._finish()  # the stream's last line, if any
+            else:
+                break
+        return not self._backlog
 
     def eof_received(self) -> bool | None:
         self._take_partial()
@@ -1186,9 +1288,23 @@ class _TcpConnection(asyncio.Protocol):
     def _take_partial(self) -> None:
         """At the end of the stream, a last line without its line feed still
         counts as a message (as rsyslog does); an unfinished counted frame
-        is counted as truncated."""
-        if self.source is None:
+        is counted as truncated. What was read but not framed yet is framed
+        first, a portion per turn."""
+        if self.source is None or self._ended:
             return
+        self._ended = True
+        if self._listener.closed:
+            self._finish()
+        elif not self.drain():
+            self._listener.backlogged(self)
+
+    def _finish(self) -> None:
+        """Take the stream's last line, once everything before it is framed."""
+        if self._framer.more:
+            if not self._listener.closed:
+                return  # drain() calls again once the rest is framed
+            self._listener.count("discarded_on_close", len(self._framer.feed(b"")))
+        self._ended = False
         partial, truncated = self._framer.finish()
         if truncated:
             self._listener.count("truncated")
@@ -1196,18 +1312,19 @@ class _TcpConnection(asyncio.Protocol):
             self._listener.count("discarded_on_close")
         elif partial:
             self._backlog.append(partial)
-            if not self.drain():
-                self._listener.backlogged(self)
 
     @property
     def held(self) -> int:
-        """Messages waiting for room in the ring."""
+        """Messages framed and waiting for room in the ring (more may wait
+        unframed, see :meth:`drain`)."""
         return len(self._backlog)
 
     def discard(self) -> int:
-        """Drop held messages; returns how many."""
+        """Drop held messages, framed or not; returns how many."""
         count = len(self._backlog)
         self._backlog.clear()
+        if self._framer.more:
+            count += len(self._framer.feed(b""))
         return count
 
     def pause(self) -> None:

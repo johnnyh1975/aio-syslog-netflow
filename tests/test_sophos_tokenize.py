@@ -63,19 +63,34 @@ def test_empty_values() -> None:
     assert dict(tokenize('a="" b= c="x"').fields) == {"a": "", "b": "", "c": "x"}
 
 
-def test_a_quote_inside_a_value_ends_it_only_before_a_space() -> None:
+def test_a_quote_inside_a_value_ends_it_only_before_the_next_key() -> None:
     fields = tokenize('message="say "hi"there" next="1"').fields
     assert fields == {"message": 'say "hi"there', "next": "1"}
+    fields = tokenize('message="User "admin" failed to log in" status="Failed"').fields
+    assert fields == {"message": 'User "admin" failed to log in', "status": "Failed"}
+    assert tokenize('message="ends with "quotes""').fields == {"message": 'ends with "quotes"'}
 
 
-def test_escaped_quotes_and_backslashes() -> None:
-    fields = tokenize(r'url="a\" b" path="C:\\dir\\" last="x"').fields
-    assert fields == {"url": 'a" b', "path": "C:\\dir\\", "last": "x"}
+def test_the_opening_quote_never_closes_the_value() -> None:
+    assert dict(tokenize('a=" b=1"').fields) == {"a": " b=1"}
+    assert dict(tokenize('a=" b=1" c=2').fields) == {"a": " b=1", "c": "2"}
+    assert dict(tokenize('a=" b=1"' + SLOW).fields) == {"a": " b=1", "zz": 'a"b'}
 
 
-def test_an_escaped_quote_at_the_end_does_not_close() -> None:
-    with pytest.raises(ParseError, match="unterminated"):
-        tokenize(r'a="x\"')
+def test_only_line_end_characters_are_cut_from_the_end() -> None:
+    assert dict(tokenize("a=1 b=X").fields) == {"a": "1", "b": "X"}
+    assert dict(tokenize('a=1 b="X"').fields) == {"a": "1", "b": "X"}
+
+
+def test_backslashes_are_text() -> None:
+    b = "\\"
+    fields = tokenize(f'path="C:{b}dir{b}" user="bob" share="{b * 2}srv{b}x"').fields
+    assert fields == {"path": f"C:{b}dir{b}", "user": "bob", "share": f"{b * 2}srv{b}x"}
+    assert tokenize(f'a="x{b}" y" b=1').fields == {"a": f'x{b}" y', "b": "1"}
+
+
+def test_a_tab_is_part_of_a_value() -> None:
+    assert dict(tokenize('a="x"\tb="y"').fields) == {"a": 'x"\tb="y'}
 
 
 def test_repeated_keys_keep_the_first_value_and_are_counted() -> None:
@@ -91,10 +106,10 @@ def test_leading_spaces_and_trailing_line_ends_are_ignored() -> None:
 @pytest.mark.parametrize(
     ("text", "error"),
     [
-        ("", "no key=value"),
-        ("   \n", "no key=value"),
+        ("", "^no key=value pairs$"),
+        ("   \n", "^no key=value pairs$"),
         ("just text", "expected key=value at offset 0"),
-        ('a="1" text', "expected key=value at offset 6"),
+        ('a="1" text', "unterminated quote at offset 2"),
         ('a="unterminated', "unterminated quote at offset 2"),
         ('=value a="1"', "expected key=value at offset 0"),
         ('a-b="1"', "expected key=value at offset 0"),
@@ -122,10 +137,65 @@ def test_limits() -> None:
     assert tokenize(many).duplicates == 1
 
 
+# --- the long way: lines the fast path leaves to the scan ---------------------
+#
+# A line with an escape, a bare value with a space or a repeated key is
+# scanned character by character. These cases pin that scan down; the
+# fast path would hide its mistakes. SLOW makes any line take it.
+
+SLOW = ' zz="a"b"'
+
+
+def _slow(text: str) -> dict[str, str]:
+    fields = dict(tokenize(text + SLOW).fields)
+    assert fields.pop("zz") == 'a"b'
+    return fields
+
+
+def test_the_scan_reads_single_and_double_spaces_and_short_keys() -> None:
+    assert _slow("a=x b=1 c=y") == {"a": "x", "b": "1", "c": "y"}
+    assert _slow("a=x  b=1   c=y") == {"a": "x", "b": "1", "c": "y"}
+    assert _slow("a=p q  b=1") == {"a": "p q", "b": "1"}
+
+
+def test_the_scan_reads_quotes() -> None:
+    assert _slow('a=" x" b="y "') == {"a": " x", "b": "y "}
+    assert _slow('a="x"" b=1') == {"a": 'x"', "b": "1"}
+    assert _slow('a="" b=""') == {"a": "", "b": ""}
+    assert _slow('a="x"  y" b=1') == {"a": 'x"  y', "b": "1"}
+    assert _slow('a="x" "y" b=1') == {"a": 'x" "y', "b": "1"}
+    assert _slow('a="x"   b=1') == {"a": "x", "b": "1"}
+
+
+def test_the_scan_keeps_the_limits() -> None:
+    _slow("k" * MAX_KEY + "=1")
+    with pytest.raises(ParseError, match="key longer"):
+        _slow("k" * (MAX_KEY + 1) + "=1")
+    _slow('v="' + "x" * MAX_VALUE + '"')
+    with pytest.raises(ParseError, match="value of v longer"):
+        _slow('v="' + "x" * (MAX_VALUE + 1) + '"')
+    _slow("v=" + "x" * MAX_VALUE)
+
+
+@pytest.mark.parametrize("ending", ["\n", "\r\n", " ", "\0", " \r\n\0"])
+def test_line_ends_are_cut_off_whatever_their_length(ending: str) -> None:
+    assert dict(tokenize("a=12" + ending).fields) == {"a": "12"}
+    assert _slow("a=12") == {"a": "12"}
+    assert dict(tokenize("   a=12 b=3" + ending).fields) == {"a": "12", "b": "3"}
+
+
+def test_the_largest_log_occurrence() -> None:
+    from aio_syslog_netflow import parsers
+
+    assert parsers.sfos_occurrence({"log_occurrence": "123456789"}) == 123456789
+
+
 # --- properties ---------------------------------------------------------------
 
 _KEYS = st.from_regex(r"[A-Za-z0-9_]{1,12}", fullmatch=True)
-_QUOTED = st.text(st.characters(exclude_categories=["Cs"]), max_size=40)
+# No quote inside: one followed by " key=" would end the value there, as
+# it does in a real line; the tests above cover quotes inside values.
+_QUOTED = st.text(st.characters(exclude_categories=["Cs"], exclude_characters='"'), max_size=40)
 _BARE = st.from_regex(r"[A-Za-z0-9.%:()/-]{0,12}", fullmatch=True)
 
 
@@ -137,8 +207,7 @@ def _lines(draw: st.DrawFn) -> tuple[str, dict[str, str]]:
     for key in keys:
         if draw(st.booleans()):
             value = draw(_QUOTED)
-            escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-            parts.append(f'{key}="{escaped}"')
+            parts.append(f'{key}="{value}"')
         else:
             value = draw(_BARE)
             parts.append(f"{key}={value}")
@@ -173,6 +242,9 @@ _HOSTILE = [
     'a="' + "\\" * 8000 + '"',
     "a=" + " b" * 2000 + "=",
     " ".join(["k=v"] * 2000),
+    'a="' + '" k' * 2700,
+    'a="' + ('"  ' + "k" * 60) * 120,
+    'a=""' + " " * 8000 + "k",
 ]
 
 
@@ -184,3 +256,31 @@ def test_hostile_lines_take_linear_time(text: str) -> None:
     except ParseError:
         pass
     assert time.perf_counter() - started < 0.05
+
+
+# --- the fast path and the scan agree -------------------------------------------
+
+_ALPHABET = st.sampled_from(list('ab=" \\\t\n\x00é') + [" ", "\xa0", "k=", '" ', '="'])
+
+
+@given(st.lists(_ALPHABET, max_size=60).map("".join))
+def test_the_fast_path_and_the_scan_agree(text: str) -> None:
+    import re
+
+    from aio_syslog_netflow._sophos import tokenize as module
+
+    def outcome() -> object:
+        try:
+            tokens = module.tokenize(text)
+        except ParseError as error:
+            return str(error)
+        return (list(tokens.fields.items()), tokens.duplicates)
+
+    fast = outcome()
+    original = module._PLAIN_LINE
+    module._PLAIN_LINE = re.compile(r"(?!)")
+    try:
+        slow = outcome()
+    finally:
+        module._PLAIN_LINE = original
+    assert fast == slow

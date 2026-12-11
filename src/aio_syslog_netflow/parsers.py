@@ -17,7 +17,6 @@ There is no registry: the parsers are the objects below.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
 from datetime import tzinfo
 from typing import NamedTuple
 
@@ -33,12 +32,29 @@ __all__ = [
 ]
 
 
-@dataclass(frozen=True, slots=True)
 class Parser:
-    """A device parser. Use the ones this module provides."""
+    """A device parser: one of the objects this module provides.
 
-    name: str
-    _parse: Callable[[str, tzinfo], Parsed] = field(repr=False, compare=False)
+    Not to be made elsewhere; a subscription refuses any other. Two
+    parsers are equal only if they are the same object."""
+
+    __slots__ = ("_parse", "name")
+
+    def __init__(self, name: str, parse: Callable[[str, tzinfo], Parsed], *, _key: object) -> None:
+        if _key is not _BUILTIN:
+            raise TypeError("use a parser from aio_syslog_netflow.parsers")
+        self.name = name
+        self._parse = parse
+
+    def __repr__(self) -> str:
+        return f"<Parser {self.name}>"
+
+    def __reduce__(self) -> str:
+        # Pickled by name, so that a copy is this module's object again.
+        return _NAMES[self.name]
+
+
+_BUILTIN = object()
 
 
 #: Sophos Firewall (SFOS), both syslog formats: "Standard syslog
@@ -47,7 +63,11 @@ class Parser:
 #: ``timestamp`` of the message is the line's own time when its header
 #: has none: the ``timestamp`` field (standard), or ``date`` and ``time``
 #: read in the subscription's time zone (legacy).
-SOPHOS_SFOS = Parser("sophos_sfos", parse_sfos)
+SOPHOS_SFOS = Parser("sophos_sfos", parse_sfos, _key=_BUILTIN)
+
+#: Every parser, by name; also what pickling refers to.
+_NAMES = {"sophos_sfos": "SOPHOS_SFOS"}
+PARSERS: tuple[Parser, ...] = (SOPHOS_SFOS,)
 
 
 class SfosLogId(NamedTuple):

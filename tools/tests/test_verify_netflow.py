@@ -391,6 +391,20 @@ def test_flow_durations_and_flows_per_export_are_reported() -> None:
     assert facts["IPv6 flows"] == 0
 
 
+def test_largest_pairs_and_hosts_are_reported() -> None:
+    now = time.time()
+    flows = [_flow(now, start=now - 2, end=now - 1) for _ in range(3)]
+    report = _assessed(flows)
+    pairs = report.facts["largest pairs (bytes, flows)"]
+    assert isinstance(pairs, dict)
+    assert len(pairs) == 1
+    assert pairs == {"192.0.2.10 -> 198.51.100.20 99": "300 / 3"}
+    hosts = report.facts["largest hosts (bytes out / in)"]
+    assert isinstance(hosts, dict)
+    assert hosts == {"192.0.2.10": "300 / 0", "198.51.100.20": "0 / 300"}
+    assert report.facts["pairs"] == 1
+
+
 def test_address_elements_of_an_unusual_length_keep_only_their_length() -> None:
     anonymizer = Anonymizer()
     assert verify_netflow._address(anonymizer, "5db8d8225db8d8225db8d822") == "[12 bytes]"

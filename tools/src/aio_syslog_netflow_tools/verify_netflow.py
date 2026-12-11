@@ -58,6 +58,10 @@ KINDS = dict(ELEMENTS.values())
 _Export = tuple[str, int, float]  # exporter, observation domain, arrival
 
 
+#: Pairs and hosts the report lists, largest first.
+TOP_TALKERS = 5
+
+
 class Capture:
     """The callback: counts everything, keeps the first exports whole."""
 
@@ -77,9 +81,12 @@ class Capture:
         self.backwards = 0
         self.missing = 0
         self.kept: dict[_Export, list[asnf.FlowRecord]] = {}
+        #: Who talked to whom, as the library's aggregator sums it.
+        self.talkers = asnf.FlowAggregator()
 
     def __call__(self, batch: asnf.FlowBatch) -> None:
         self.missing += sum(batch.missing.values())
+        self.talkers.add(batch)
         for flow in batch.flows:
             self._take(flow)
 
@@ -254,6 +261,24 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
             f"{statistics.median(capture.durations):.1f} / {max(capture.durations):.1f}",
         )
     report.fact("IPv6 flows", capture.ipv6)
+    talkers = capture.talkers.summary()
+    report.fact(
+        "largest pairs (bytes, flows)",
+        {
+            f"{pair.src} -> {pair.dst} {PROTOCOLS.get(pair.protocol or 0, str(pair.protocol))}": (
+                f"{pair.bytes} / {pair.flows}"
+            )
+            for pair in talkers.top_pairs(TOP_TALKERS)
+        },
+    )
+    report.fact(
+        "largest hosts (bytes out / in)",
+        {
+            host.address: f"{host.bytes_out} / {host.bytes_in}"
+            for host in talkers.top_hosts(TOP_TALKERS)
+        },
+    )
+    report.fact("pairs", len(talkers.pairs))
 
     if refused:
         report.add("Exports", WARN, f"refused: {refused}")

@@ -6,6 +6,23 @@ such; what comes from community reports and is not confirmed by Sophos
 is marked **unconfirmed**. A capture from a real firewall settles those
 points, and corrections are welcome.
 
+## Tested with a real firewall
+
+SFOS 22.0.3 (SFVH), "Standard syslog protocol", December 2026, with
+`asnf-verify-syslog` on macOS and the steps below (own CA, the collector's
+IP address as CN and SAN, no mutual TLS):
+
+- 484 lines in 121 s arrived over TLS, none lost, all in the standard
+  format; no control characters and one record per message, so SFOS 22
+  ends each message with a line feed.
+- The first lines came about 85 s after the collector started listening,
+  then up to 84 per second for a short while. Whether the firewall waits
+  before it (re)connects and then sends what it held back, or whether
+  the settings just took that long to apply, is **unconfirmed**. Give a
+  first test two minutes or more.
+- Not tested yet: mutual TLS (`--tls-client-ca` with the firewall's
+  Default CA) and the legacy "Device standard format".
+
 ## What the firewall does
 
 - **One switch.** A syslog server on the firewall (*System services >
@@ -108,8 +125,9 @@ If nothing arrives:
   CA. Try once without `--tls-client-ca`.
 - `rejected_acl` counted: the firewall sends from another address than
   `--source`.
-- Nothing counted: check the port, the host firewall on the collector,
-  and that the log types are ticked on the firewall.
+- Nothing counted: wait a little longer (the first lines took about
+  85 s in our test), then check the port, the host firewall on the
+  collector, and that the log types are ticked on the firewall.
 
 ## 4. In an integration
 

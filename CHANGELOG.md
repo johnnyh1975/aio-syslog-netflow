@@ -26,6 +26,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   time stamp. Golden files from a real SFOS 22 capture (one per log
   type), and a `sfos_tokenize` workload in `scripts/bench.py`.
 
+### Documentation
+
+- docs/sophos-tls.md: results of a TLS test against a real SFOS 22.0.3
+  (no loss, line feed as frame end, first lines after about 85 s).
+
 ### Fixed
 
 - NetFlow listeners stopped their periodic maintenance after the first

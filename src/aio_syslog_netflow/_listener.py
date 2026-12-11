@@ -711,11 +711,16 @@ class Listener:
         targets = self._targets(item)
         if not targets:
             return
-        decoded: dict[tuple[int, bool, str | None], SyslogMessage] = {}
+        decoded: dict[tuple[int, bool, str | None, bool], SyslogMessage] = {}
         counted = False
         for member in targets:
             subscription = member.subscription
-            key = (id(member.zone), subscription.keep_raw, subscription.legacy_encoding)
+            key = (
+                id(member.zone),
+                subscription.keep_raw,
+                subscription.legacy_encoding,
+                subscription.strip_control,
+            )
             message = decoded.get(key)
             if message is None:
                 message, problems = decode_syslog(
@@ -726,6 +731,7 @@ class Listener:
                     zone=member.zone,
                     keep_raw=subscription.keep_raw,
                     legacy_encoding=subscription.legacy_encoding,
+                    strip_control=subscription.strip_control,
                 )
                 decoded[key] = message
                 if not counted:

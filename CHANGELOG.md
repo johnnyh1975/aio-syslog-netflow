@@ -7,6 +7,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `Subscription(strip_control=True)` removes terminal escape sequences
+  and replaces every other control character but tab with U+FFFD in all
+  fields of a syslog message, for text shown to people.
 - docs/threat-model.md: assets, actors, threats with their mitigations,
   tests and residual risks, and advice for consumers.
 - `SubscriptionHandle.health()` returns a `Health`: `ok`, `degraded` or

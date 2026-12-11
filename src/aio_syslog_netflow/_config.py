@@ -189,6 +189,11 @@ class Subscription:
 
     ``keep_raw`` keeps the text after PRI, cut to 1 KiB, in each message.
 
+    ``strip_control`` cleans message text for display: terminal escape
+    sequences (colours, cursor moves, window titles) are removed, and
+    every other control character but tab becomes U+FFFD, in every field.
+    Off by default, so that what the sender sent is delivered as sent.
+
     ``legacy_encoding`` is the character set of senders that do not send
     UTF-8, such as older devices writing ``cp1252`` or ``latin-1``.
     Messages that are valid UTF-8 are always read as UTF-8; only the
@@ -212,6 +217,7 @@ class Subscription:
     keep_raw: bool = False
     legacy_encoding: str | None = None
     netflow: NetFlowFilter | None = None
+    strip_control: bool = False
 
     def __init__(
         self,
@@ -225,6 +231,7 @@ class Subscription:
         keep_raw: bool = False,
         legacy_encoding: str | None = None,
         netflow: NetFlowFilter | None = None,
+        strip_control: bool = False,
     ) -> None:
         if isinstance(sources, str | bytes):
             raise ConfigError("sources", "expected a list of addresses, not a single string")
@@ -237,6 +244,7 @@ class Subscription:
         object.__setattr__(self, "keep_raw", keep_raw)
         object.__setattr__(self, "legacy_encoding", legacy_encoding)
         object.__setattr__(self, "netflow", netflow)
+        object.__setattr__(self, "strip_control", strip_control)
 
     def validate(self) -> Allowlist:
         """Raise :class:`ConfigError` naming the first invalid field.
@@ -261,7 +269,7 @@ class Subscription:
             or not 0 <= self.max_severity <= 7
         ):
             raise ConfigError("max_severity", f"{self.max_severity!r} is not between 0 and 7")
-        for name in ("include_no_pri", "keep_raw"):
+        for name in ("include_no_pri", "keep_raw", "strip_control"):
             # A truthy string such as "false" would quietly mean True.
             if not isinstance(getattr(self, name), bool):
                 raise ConfigError(name, f"{getattr(self, name)!r} is not True or False")
@@ -291,6 +299,7 @@ class Subscription:
             ("timezone", None),
             ("keep_raw", False),
             ("legacy_encoding", None),
+            ("strip_control", False),
         ):
             if getattr(self, name) != default:
                 raise ConfigError(name, "applies to syslog ports only")

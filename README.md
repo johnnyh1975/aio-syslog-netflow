@@ -83,7 +83,9 @@ when nobody can tell whose message it was, reach every subscription on
 the port in `batch.losses`: `oversize`, `framing_errors`, `truncated` (a
 TCP connection ended mid-message), `ring_overflow` (UDP only; TCP stops
 reading instead), `internal_errors` and, on Linux, `kernel_drops` read
-from `/proc/net/udp`. Losses that concern no current subscription
+from `/proc/net/udp`. They arrive even when nothing else does: a batch
+may hold no messages and only losses (it is still true in `if batch:`).
+Losses that concern no current subscription
 (`unrouted`, `discarded_on_close`) appear only in the statistics.
 
 Every limit (ring, connections, batch size, tracked exporters) is

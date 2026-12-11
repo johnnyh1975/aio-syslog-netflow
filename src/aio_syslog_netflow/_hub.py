@@ -91,6 +91,13 @@ class Hub:
         key = _key(spec)
         async with self._locked(key):
             listener = self._listeners.get(key)
+            if listener is not None and len(listener) == 0:
+                # Its last subscription is leaving and the release waits
+                # for this lock: close it now, so that it is not mistaken
+                # for a conflict, nor kept with the leaver's settings.
+                del self._listeners[key]
+                await listener.close()
+                listener = None
             if listener is not None and listener.spec != spec:
                 raise ListenerConflictError(
                     f"{spec.transport.upper()} port {spec.port} is already used with other "
@@ -137,13 +144,14 @@ class Hub:
 class SubscriptionHandle:
     """A live subscription: change it, read its statistics, close it."""
 
-    __slots__ = ("_closed", "_hub", "_listener", "_member")
+    __slots__ = ("_closed", "_closing", "_hub", "_listener", "_member")
 
     def __init__(self, hub: Hub, listener: Listener, member: _Member) -> None:
         self._hub = hub
         self._listener = listener
         self._member = member
         self._closed = False
+        self._closing: asyncio.Future[None] | None = None
 
     @property
     def subscription(self) -> Subscription:
@@ -212,16 +220,21 @@ class SubscriptionHandle:
     async def close(self, *, flush: bool = True) -> None:
         """Stop receiving. With ``flush``, deliver what is already queued first.
 
-        Closing twice does nothing. The last subscription of a port
-        releases it. Cancelled while flushing, the subscription is closed
-        all the same; what it had not received yet is counted as
-        ``discarded_on_close``.
+        Closing again waits for the first close to finish, then does
+        nothing. The last subscription of a port releases it. Cancelled
+        while flushing, the subscription is closed all the same; what it
+        had not received yet is counted as ``discarded_on_close``.
         """
-        if self._closed:
+        if self._closing is not None:
+            await asyncio.shield(self._closing)
             return
         self._closed = True
+        self._closing = asyncio.get_running_loop().create_future()
         try:
             if flush:
                 await self._listener.drain()
         finally:
-            await self._hub._release(self._listener, self._member)
+            try:
+                await self._hub._release(self._listener, self._member)
+            finally:
+                self._closing.set_result(None)

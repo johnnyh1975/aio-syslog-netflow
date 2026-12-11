@@ -12,6 +12,7 @@ import pytest
 
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow._listener import Listener
+from aio_syslog_netflow._syslog.framing import MAX_MESSAGE
 
 from .conftest import requires_ipv6, send_udp
 
@@ -367,5 +368,33 @@ async def test_a_failing_read_in_a_burst_is_counted(udp_port: int) -> None:
         send_udp(udp_port, b"<13>first")
         await until(lambda: len(collector.messages) == 1)
         assert flat(handle)["socket_errors"] == 1
+    finally:
+        await handle.close()
+
+
+async def test_a_message_of_the_largest_size_with_a_line_end_is_taken(udp_port: int) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(udp(udp_port), sub(got))
+    largest = b"<14>" + b"x" * (MAX_MESSAGE - 4)
+    try:
+        send_udp(udp_port, largest + b"\r\n", largest + b"\x00", largest + b"y")
+        await until(lambda: len(got.messages) == 2)
+        await until(lambda: flat(handle)["oversize"] == 1)
+    finally:
+        await handle.close()
+
+
+async def test_losses_reach_a_subscription_that_gets_no_messages(udp_port: int) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(udp(udp_port), sub(got, max_severity=0))
+    try:
+        send_udp(udp_port, b"<14>" + b"x" * 9000, b"<14>info, filtered")
+        await until(lambda: len(got.batches) == 1)
+        batch = got.batches[0]
+        assert (len(batch), dict(batch.losses), bool(batch)) == (0, {"oversize": 1}, True)
+        send_udp(udp_port, b"<14>filtered again")
+        await until(lambda: flat(handle)["filtered"] == 2)
+        await asyncio.sleep(0.25)
+        assert len(got.batches) == 1  # nothing new to report
     finally:
         await handle.close()

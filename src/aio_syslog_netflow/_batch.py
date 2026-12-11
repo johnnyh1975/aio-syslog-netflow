@@ -35,6 +35,11 @@ class Batch:
     def __len__(self) -> int:
         return len(self.messages)
 
+    def __bool__(self) -> bool:
+        # Always true: a batch can carry only ``losses`` (every message lost,
+        # or filtered), and ``if batch:`` must not drop that.
+        return True
+
 
 @dataclass(frozen=True, slots=True)
 class FlowBatch:

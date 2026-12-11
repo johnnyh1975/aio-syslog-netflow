@@ -1,0 +1,23 @@
+{
+  "source": "SFOS 22 (SFVH), Standard syslog protocol, UDP; real capture 2026-12-11, anonymised by asnf-verify-syslog, stand-ins fixed by hand",
+  "facility": 3,
+  "severity": 6,
+  "msg": "device_name=\"device1\" timestamp=\"2026-12-11T20:12:24+0100\" device_model=\"SFVH\" device_serial_id=\"device2\" log_id=\"065709617507\" log_type=\"Event\" log_component=\"API\" log_subtype=\"Admin\" status=\"Successful\" severity=\"Information\" log_version=1 user_name=\"admin\" src_ip=\"192.0.2.2\" message=\"Administrator 'admin' logged in successfully to Web Admin Console.\"",
+  "fields": {
+    "device_name": "device1",
+    "timestamp": "2026-12-11T20:12:24+0100",
+    "device_model": "SFVH",
+    "device_serial_id": "device2",
+    "log_id": "065709617507",
+    "log_type": "Event",
+    "log_component": "API",
+    "log_subtype": "Admin",
+    "status": "Successful",
+    "severity": "Information",
+    "log_version": "1",
+    "user_name": "admin",
+    "src_ip": "192.0.2.2",
+    "message": "Administrator 'admin' logged in successfully to Web Admin Console."
+  },
+  "duplicates": 0
+}

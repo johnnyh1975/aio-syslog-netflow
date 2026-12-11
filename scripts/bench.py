@@ -10,8 +10,9 @@ keeps the budget from being spent on nothing.
 
 WHAT IS MEASURED. Pure decoding, no sockets: a NetFlow v5 export of 30
 flows through ``NetflowDecoder`` (sequence tracking included), an RFC
-5424 and an RFC 3164 line through ``decode_syslog``, and octet-counted
-TCP framing. Each workload reports nanoseconds per unit (flow, message).
+5424 and an RFC 3164 line through ``decode_syslog``, octet-counted TCP
+framing, and a real SFOS firewall line through the SFOS tokenizer. Each
+workload reports nanoseconds per unit (flow, message).
 
     python scripts/bench.py run                     # this checkout
     python scripts/bench.py ab --base ../main/src   # base against this one
@@ -45,7 +46,7 @@ ROUNDS = 5
 REPEATS = 5
 #: Seconds one repeat of one workload should take, roughly.
 TARGET = 0.2
-WORKLOADS = ("netflow_v5", "syslog_rfc5424", "syslog_rfc3164", "tcp_framing")
+WORKLOADS = ("netflow_v5", "syslog_rfc5424", "syslog_rfc3164", "tcp_framing", "sfos_tokenize")
 
 _RECEIVED = 1_796_889_601.5
 _HEADER = struct.Struct("!HHIIIIBBH")
@@ -57,6 +58,9 @@ _RFC5424 = (
     b"Connection allowed by rule 7"
 )
 _RFC3164 = b"<134>Dec 10 08:29:00 fw.example.org sshd[4242]: Accepted publickey for admin"
+#: A firewall line of a real SFOS 22 capture (anonymised): 53 fields,
+#: the most frequent and longest kind a Sophos firewall sends.
+_SFOS = ROOT / "tests" / "corpus" / "sophos" / "sfos22-firewall-firewall-rule-allowed.json"
 
 
 def _v5_exports(count: int) -> list[bytes]:
@@ -128,11 +132,21 @@ def _workloads() -> dict[str, tuple[int, Callable[[], object]]]:
     def tcp_framing() -> object:
         return TcpFramer().feed(stream)
 
+    sfos_line = json.loads(_SFOS.read_text(encoding="utf-8"))["msg"]
+
+    def sfos_tokenize() -> object:
+        # Imported on the first call: a base tree from before M2 has no
+        # tokenizer, and that must not stop its other workloads.
+        from aio_syslog_netflow._sophos.tokenize import tokenize
+
+        return tokenize(sfos_line)
+
     return {
         "netflow_v5": (30, netflow_v5),
         "syslog_rfc5424": (1, syslog(_RFC5424)),
         "syslog_rfc3164": (1, syslog(_RFC3164)),
         "tcp_framing": (100, tcp_framing),
+        "sfos_tokenize": (1, sfos_tokenize),
     }
 
 
@@ -156,7 +170,7 @@ def measure(target: float = TARGET, repeats: int = REPEATS) -> dict[str, float |
     for name, (units, call) in workloads.items():
         try:
             call()
-        except (TypeError, AttributeError) as error:
+        except (ImportError, TypeError, AttributeError) as error:
             print(f"{name}: {error!r}", file=sys.stderr)
             results[name] = None
             continue

@@ -1,0 +1,22 @@
+{
+  "source": "SFOS 22 (SFVH), Standard syslog protocol, UDP; real capture 2026-12-11, anonymised by asnf-verify-syslog, stand-ins fixed by hand",
+  "facility": 3,
+  "severity": 6,
+  "msg": "device_name=\"device1\" timestamp=\"2026-12-11T20:13:00+0100\" device_model=\"SFVH\" device_serial_id=\"device2\" log_id=\"128526618031\" log_type=\"System Health\" log_component=\"SSL\" log_subtype=\"Usage\" log_version=1 severity=\"Information\" non_ssl_count=76 ssl_count=206 decrypted_count=0",
+  "fields": {
+    "device_name": "device1",
+    "timestamp": "2026-12-11T20:13:00+0100",
+    "device_model": "SFVH",
+    "device_serial_id": "device2",
+    "log_id": "128526618031",
+    "log_type": "System Health",
+    "log_component": "SSL",
+    "log_subtype": "Usage",
+    "log_version": "1",
+    "severity": "Information",
+    "non_ssl_count": "76",
+    "ssl_count": "206",
+    "decrypted_count": "0"
+  },
+  "duplicates": 0
+}

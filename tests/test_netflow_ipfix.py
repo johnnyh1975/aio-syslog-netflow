@@ -374,15 +374,27 @@ def test_samplers_and_exporting_processes_are_bounded(monkeypatch: pytest.Monkey
         ]
     )
     assert [r.sampling_rate for r in parse(decoder, data).records] == [99, 99]
-    for domain in range(MAX_CONTEXTS + 1):
+    rate = ipfix([options_template(300, [(149, 4)], [(34, 4)]), a_set(300, u(0, 4) + u(5, 4))])
+    others = [f"2001:db8::{n:x}" for n in range(MAX_CONTEXTS)]
+    for address in others:
+        decoder.decode(rate, exporter=address, received_at=RECEIVED)
+    assert len(decoder._contexts) == MAX_CONTEXTS
+    assert (EXPORTER, 0) not in decoder._contexts
+    assert (others[-1], 0) in decoder._contexts
+
+
+def test_one_address_cannot_push_out_the_options_of_others() -> None:
+    decoder = TemplateDecoder()
+    parse(decoder, sampling_options([(149, 4)], [(34, 4)], u(0, 4) + u(100, 4)))
+    for domain in range(1, 300):
         rate = ipfix(
             [options_template(300, [(149, 4)], [(34, 4)]), a_set(300, u(domain, 4) + u(5, 4))],
             domain=domain,
         )
-        parse(decoder, rate)
-    assert len(decoder._contexts) == MAX_CONTEXTS
-    assert (EXPORTER, 0) not in decoder._contexts
-    assert (EXPORTER, MAX_CONTEXTS) in decoder._contexts
+        decoder.decode(rate, exporter="192.0.2.66", received_at=RECEIVED)
+    mine = [key for key in decoder._contexts if key[0] == "192.0.2.66"]
+    assert mine == [("192.0.2.66", domain) for domain in range(296, 300)]
+    assert parse(decoder, PLAIN_FLOW).records[0].sampling_rate == 100
 
 
 # --- whole or nothing -------------------------------------------------------

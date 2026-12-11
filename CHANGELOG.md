@@ -5,6 +5,23 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- NetFlow v9/IPFIX: a refused template redefinition no longer leaves an
+  entry behind in the record of when templates were sent (a sender could
+  grow it without bound).
+- IPFIX flow times from `flowStartSysUpTime`/`flowEndSysUpTime` with the
+  exporter's start time are right after its 32-bit uptime wraps (49.7
+  days).
+- One datagram adds at most 32 new template IDs (a datagram packed with
+  thousands held the event loop for about 0.2 s); template IDs below 256
+  are refused.
+- Options (sampling rate, start time) are kept for at most 4 exporting
+  processes per sender address, so one address cannot push out the
+  others'.
+- Saved v9 templates with field types of 32768 and above (Cisco NSEL)
+  are loaded again.
+
 ## [0.1.0] - 2026-12-10
 
 ### Added

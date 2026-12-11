@@ -24,7 +24,10 @@ version 5, as are any bytes past an IPFIX message's length.
 
 Records become :class:`FlowRecord` s. Addresses are the IPv4 or IPv6
 element that is filled in; ``packets`` and ``bytes`` the delta counts
-(the total counts if an exporter sends only those); start and end the
+(the total counts if an exporter sends only those, then the counts after
+the observation point, ``postOctetDeltaCount``, then a firewall's
+``initiatorOctets``; a count that is present, even 0, is never replaced
+by the next one: OPNsense sends ``IN`` and an ``OUT`` of 0); start and end the
 absolute flow times if the record has them, otherwise the times relative
 to the export (``flowStartDeltaMicroseconds``) or to the exporter's
 uptime (``flowStartSysUpTime``: with the version 9 header's uptime, for
@@ -309,8 +312,8 @@ class TemplateDecoder:
                 _take_int(flow, "sourceTransportPort"),
                 _take_int(flow, "destinationTransportPort"),
                 _take_int(flow, "protocolIdentifier"),
-                _take_count(flow, "packetDeltaCount", "packetTotalCount"),
-                _take_count(flow, "octetDeltaCount", "octetTotalCount"),
+                _take_count(flow, _PACKET_COUNTS),
+                _take_count(flow, _OCTET_COUNTS),
                 _take_time(
                     flow,
                     _ABSOLUTE_STARTS,
@@ -452,9 +455,28 @@ def _take_int(flow: dict[str, object], name: str) -> int | None:
     return value
 
 
-def _take_count(flow: dict[str, object], delta: str, total: str) -> int | None:
-    count = _take_int(flow, delta)
-    return _take_int(flow, total) if count is None else count
+#: Where a record's packets and bytes are read from, in order: the first
+#: element present is taken (and leaves ``extra``), the others stay.
+_PACKET_COUNTS: Final = (
+    "packetDeltaCount",
+    "packetTotalCount",
+    "postPacketDeltaCount",
+    "initiatorPackets",  # Cisco ASA (NSEL) and other firewalls
+)
+_OCTET_COUNTS: Final = (
+    "octetDeltaCount",
+    "octetTotalCount",
+    "postOctetDeltaCount",
+    "initiatorOctets",
+)
+
+
+def _take_count(flow: dict[str, object], names: tuple[str, ...]) -> int | None:
+    for name in names:
+        count = _take_int(flow, name)
+        if count is not None:
+            return count
+    return None
 
 
 def _is_address(value: object) -> bool:
@@ -538,6 +560,9 @@ def _rate(record: dict[str, object]) -> int | None:
     population = _int(record.get("samplingPopulation"))
     if size and population:
         return max(1, population // size)
+    probability = record.get("samplingProbability")  # PSAMP (RFC 5477)
+    if type(probability) is float and 1e-9 <= probability <= 1.0:
+        return max(1, round(1 / probability))
     return None
 
 

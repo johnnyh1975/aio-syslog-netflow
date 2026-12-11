@@ -222,3 +222,72 @@ async def test_subscriptions_with_and_without_the_parser_on_one_port(udp_port: i
     finally:
         await one.close()
         await two.close()
+
+
+def test_the_error_names_what_an_sfos_line_starts_with() -> None:
+    with pytest.raises(ParseError) as raised:
+        parse_sfos('device="XG" log_type="Firewall"', BERLIN)
+    assert str(raised.value) == (
+        "not an SFOS line: it starts with neither device_name= nor device=SFW"
+    )
+
+
+# --- review findings ---------------------------------------------------------------
+
+
+def test_a_legacy_time_in_the_hosts_zone_keeps_the_offset_it_had() -> None:
+    from aio_syslog_netflow._localtime import LOCAL_TIME
+
+    parsed = parse_sfos('device="SFW" date=2026-12-11 time=20:12:02', LOCAL_TIME)
+    assert parsed.timestamp is not None
+    assert isinstance(parsed.timestamp.tzinfo, timezone)
+
+
+def test_a_legacy_time_whose_zone_has_no_offset_for_it_is_left_out() -> None:
+    from datetime import tzinfo
+
+    class Unknowable(tzinfo):
+        """Like the host's zone before the range time_t covers."""
+
+        def utcoffset(self, dt: datetime | None) -> timedelta:
+            raise OverflowError("timestamp out of range for platform time_t")
+
+        def dst(self, dt: datetime | None) -> timedelta:
+            return timedelta(0)
+
+        def tzname(self, dt: datetime | None) -> str:
+            return "?"
+
+    line = 'device="SFW" date=0001-01-01 time=00:00:00'
+    assert parse_sfos(line, Unknowable()).timestamp is None
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'device_name="d" timestamp="0001-01-01T00:00:00+0100"',
+        'device_name="d" timestamp="9999-12-31T23:59:59-0100"',
+        'device_name="d" timestamp="2026-12-11T20:12:02+0199"',
+        'device="SFW" date=0001-01-01 time=00:00:00',
+    ],
+)
+def test_times_a_consumer_could_not_convert_are_left_out(line: str) -> None:
+    assert parse_sfos(line, BERLIN).timestamp is None
+
+
+def test_parsers_are_ours_alone_and_equal_only_to_themselves() -> None:
+    with pytest.raises(TypeError, match=r"^use a parser from aio_syslog_netflow\.parsers$"):
+        parsers.Parser("sophos_sfos", parse_sfos, _key=object())
+    assert parsers.SOPHOS_SFOS == parsers.SOPHOS_SFOS
+    assert repr(parsers.SOPHOS_SFOS) == "<Parser sophos_sfos>"
+    assert parsers.PARSERS == (parsers.SOPHOS_SFOS,)
+
+
+def test_a_parser_and_a_parsed_message_survive_pickling() -> None:
+    import pickle
+
+    assert pickle.loads(pickle.dumps(parsers.SOPHOS_SFOS))  # noqa: S301 -- our own bytes is parsers.SOPHOS_SFOS
+    message, _, _ = _decode(FIREWALL["msg"])
+    again = pickle.loads(pickle.dumps(message))  # noqa: S301 -- our own bytes
+    assert again == message
+    assert again.fields == FIREWALL["fields"]

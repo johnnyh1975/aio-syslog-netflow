@@ -12,8 +12,11 @@ protocol", December 2026, and Sophos' documentation):
   System Health values never are (``system=5.30%``), and older firmware
   sent bare values with spaces (``ether_type=Unknown (0x0000)``). A bare
   value therefore runs to the next `` key=``, not to the next space.
-- Sophos documents no escaping. A backslash before a quote is taken as
-  an escape all the same, so that a quote inside a value cannot end it.
+- Sophos documents no escaping, and a value can hold a quote
+  (``message="User "admin" failed"``) or end in a backslash (a Windows
+  path). A quoted value therefore ends at the quote that ends the line or
+  is followed by spaces and the next ``key=``; backslashes are text.
+- Pairs are separated by spaces only. A tab is part of a value.
 - Keys may repeat (Sophos NC-118327); the first value wins and the line
   says how many repeated.
 
@@ -38,15 +41,15 @@ MAX_VALUE: Final = 8192
 
 _KEY = re.compile(r"[A-Za-z0-9_]+=")
 _SPACE = " "
-#: The common line, in C: pairs with plain quoted values (no quote or
-#: backslash inside) or bare values without spaces, one or more spaces
+#: The common line, in C: pairs with plain quoted values (no quote
+#: inside) or bare values without spaces, one or more spaces
 #: apart. Possessive quantifiers, so a line that is not of this shape
 #: fails in linear time and goes the long way.
 #: The limits are part of the pattern: a longer key or value is not plain.
-_PLAIN_VALUE = rf'(?:"[^"\\]{{0,{MAX_VALUE}}}+"|[^\s"]{{0,{MAX_VALUE}}}+)'
+_PLAIN_VALUE = rf'(?:"[^"]{{0,{MAX_VALUE}}}+"|[^\s"]{{0,{MAX_VALUE}}}+)'
 _PLAIN_PAIR = rf"[A-Za-z0-9_]{{1,{MAX_KEY}}}+={_PLAIN_VALUE}"
 _PLAIN_LINE = re.compile(rf"{_PLAIN_PAIR}(?: ++{_PLAIN_PAIR})*+")
-_PLAIN_PAIRS = re.compile(r'([A-Za-z0-9_]++)=(?:"([^"\\]*+)"|([^\s"]*+))')
+_PLAIN_PAIRS = re.compile(r'([A-Za-z0-9_]++)=(?:"([^"]*+)"|([^\s"]*+))')
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,30 +119,25 @@ def _plain(text: str, start: int, end: int) -> Tokens | None:
 
 
 def _quoted(text: str, start: int, end: int) -> tuple[str, int]:
-    """The value of a quote at ``start``: up to the quote that is followed
-    by a space or the end of the line and not escaped by a backslash."""
+    """The value of a quote at ``start``: up to the quote that ends the
+    line or is followed by spaces and the next ``key=``. A quote inside a
+    value (``message="User "admin" failed"``) and backslashes stay as
+    they are: Sophos documents no escaping."""
     search = start + 1
     while True:
         close = text.find('"', search, end)
         if close < 0:
             raise ParseError(f"unterminated quote at offset {start}")
-        if (close + 1 == end or text[close + 1] == _SPACE) and not _escaped(text, close, start):
+        after = close + 1
+        if after == end:
             break
+        if text[after] == _SPACE:
+            while after < end and text[after] == _SPACE:
+                after += 1
+            if after == end or _KEY.match(text, after, end):
+                break
         search = close + 1
-    value = text[start + 1 : close]
-    if "\\" in value:
-        value = value.replace('\\"', '"').replace("\\\\", "\\")
-    return value, close + 1
-
-
-def _escaped(text: str, at: int, floor: int) -> bool:
-    """Whether the character at ``at`` follows an odd run of backslashes."""
-    run = 0
-    at -= 1
-    while at > floor and text[at] == "\\":
-        run += 1
-        at -= 1
-    return run % 2 == 1
+    return text[start + 1 : close], close + 1
 
 
 def _bare(text: str, start: int, end: int) -> tuple[str, int]:

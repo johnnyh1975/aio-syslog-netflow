@@ -23,9 +23,10 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone, tzinfo
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from types import MappingProxyType
 from typing import Final, Literal
+from zoneinfo import ZoneInfo
 
 from ..errors import ParseError
 from .tokenize import tokenize
@@ -33,7 +34,7 @@ from .tokenize import tokenize
 Kind = Literal["standard", "legacy"]
 
 _TIMESTAMP: Final = re.compile(
-    r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)([+-])(\d\d):?(\d\d)", re.ASCII
+    r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)([+-])(\d\d):?([0-5]\d)", re.ASCII
 )
 _DATE: Final = re.compile(r"(\d{4})-(\d\d)-(\d\d)", re.ASCII)
 _TIME: Final = re.compile(r"(\d\d):(\d\d):(\d\d)", re.ASCII)
@@ -90,10 +91,8 @@ def _standard_time(value: str | None) -> datetime | None:
         return None
     year, month, day, hour, minute, second, sign, off_h, off_m = match.groups()
     offset = timedelta(hours=int(off_h), minutes=int(off_m))
-    if offset >= timedelta(hours=24):
-        return None
     try:
-        return datetime(
+        stamp = datetime(
             int(year),
             int(month),
             int(day),
@@ -102,8 +101,9 @@ def _standard_time(value: str | None) -> datetime | None:
             int(second),
             tzinfo=timezone(-offset if sign == "-" else offset),
         )
-    except ValueError:  # 2026-02-30, 25:00
+    except ValueError:  # 2026-02-30, 25:00, an offset of 24 hours or more
         return None
+    return _usable(stamp)
 
 
 def _legacy_time(date: str | None, time: str | None, zone: tzinfo) -> datetime | None:
@@ -116,6 +116,28 @@ def _legacy_time(date: str | None, time: str | None, zone: tzinfo) -> datetime |
     year, month, date_of_month = (int(part) for part in day.groups())
     hour, minute, second = (int(part) for part in clock.groups())
     try:
-        return datetime(year, month, date_of_month, hour, minute, second, tzinfo=zone)
+        stamp = datetime(year, month, date_of_month, hour, minute, second, tzinfo=zone)
     except ValueError:
         return None
+    if not isinstance(zone, ZoneInfo | timezone):
+        # A tzinfo that is not a fixed rule (the host's local time) could
+        # mean another instant tomorrow; pin the offset it has now, as
+        # RFC 3164 time stamps are.
+        try:
+            offset = stamp.utcoffset()
+        except (ValueError, OverflowError):
+            return None
+        if offset is None:  # pragma: no cover - a tzinfo that knows no offset
+            return None
+        stamp = stamp.replace(tzinfo=timezone(offset))
+    return _usable(stamp)
+
+
+def _usable(stamp: datetime) -> datetime | None:
+    """``stamp``, or None if a consumer converting it to UTC would fail
+    (year 1 with a positive offset, year 9999 with a negative one)."""
+    try:
+        stamp.astimezone(UTC)
+    except (ValueError, OverflowError):
+        return None
+    return stamp

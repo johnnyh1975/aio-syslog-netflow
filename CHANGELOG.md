@@ -19,7 +19,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   describes the format and the fields of a real capture.
 - Groundwork for the SFOS parser (M2), not public yet: a linear
   tokenizer for Sophos Firewall key=value lines (quoted and bare values,
-  bare values with spaces, double spaces, escaped quotes, repeated keys;
+  bare values with spaces, double spaces, quotes inside quoted values,
+  backslashes as text, repeated keys;
   at most 256 fields, keys of 64 and values of 8 KiB), golden files from
   a real SFOS 22 capture (one per log type), and a `sfos_tokenize`
   workload in `scripts/bench.py` (about 20 µs for a 53-field firewall

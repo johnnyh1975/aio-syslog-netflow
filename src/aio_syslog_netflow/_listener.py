@@ -49,6 +49,7 @@ from datetime import tzinfo
 from types import MappingProxyType
 from typing import Any, cast
 
+from . import parsers
 from ._allowlist import Allowlist, IPAddress
 from ._batch import Batch, FlowBatch
 from ._bind import bind_socket, receive_buffer
@@ -65,7 +66,6 @@ from ._syslog.message import Format, SyslogMessage, decode_syslog
 from ._tls import HANDSHAKE_TIMEOUT, file_stamps, load_context
 from ._transport import Transport
 from .errors import ConfigError, ParseError
-from .parsers import Parser
 
 _LOGGER = logging.getLogger("aio_syslog_netflow")
 
@@ -716,9 +716,10 @@ class Listener:
         targets = self._targets(item)
         if not targets:
             return
-        # Decoded once per distinct set of options; the parser's verdict
-        # (fields, or an error) once per parser on top of that.
-        decoded: dict[tuple[object, ...], _Decoded] = {}
+        # Decoded once per distinct set of options, and read by each
+        # parser once on top of that.
+        decoded: dict[tuple[object, ...], SyslogMessage] = {}
+        parsed: dict[tuple[object, ...], _Decoded] = {}
         counted = False
         for member in targets:
             subscription = member.subscription
@@ -727,10 +728,9 @@ class Listener:
                 subscription.keep_raw,
                 subscription.legacy_encoding,
                 subscription.strip_control,
-                subscription.parser,
             )
-            entry = decoded.get(key)
-            if entry is None:
+            message = decoded.get(key)
+            if message is None:
                 message, problems = decode_syslog(
                     item.data,
                     source=str(item.address),
@@ -741,12 +741,16 @@ class Listener:
                     legacy_encoding=subscription.legacy_encoding,
                     strip_control=subscription.strip_control,
                 )
+                decoded[key] = message
                 if not counted:
                     counted = True
                     for problem in problems:
                         self._counters[str(problem)] += 1
+            parser_key = (*key, id(subscription.parser))
+            entry = parsed.get(parser_key)
+            if entry is None:
                 entry = _parse(message, subscription.parser, member.zone)
-                decoded[key] = entry
+                parsed[parser_key] = entry
             message, failed, duplicates = entry
             member.parse_errors += failed
             member.duplicate_keys += duplicates
@@ -1155,7 +1159,7 @@ class Listener:
 _Decoded = tuple[SyslogMessage, int, int]
 
 
-def _parse(message: SyslogMessage, parser: Parser | None, zone: tzinfo) -> _Decoded:
+def _parse(message: SyslogMessage, parser: parsers.Parser | None, zone: tzinfo) -> _Decoded:
     """``message`` with what ``parser`` reads from it. A line the parser
     cannot read, or one with a syslog header (device lines have none),
     is delivered as it is and counted."""

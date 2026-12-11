@@ -8,7 +8,7 @@ from enum import StrEnum
 from ..errors import ParseError
 from .ipfix import TemplateDecoder
 from .record import FlowRecord
-from .sequence import Numbering, SequenceTracker
+from .sequence import Numbering, SequenceTracker, stream
 from .v5 import clock_is_off, parse_v5
 
 #: NetFlow versions this library decodes: 5, 9 and IPFIX (10).
@@ -44,6 +44,8 @@ class Export:
     missing_template: int = 0
     templates_seen: int = 0
     capped: bool = False
+    data_sets: int = 0
+    times_out_of_range: int = 0
 
 
 class NetflowDecoder:
@@ -75,7 +77,7 @@ class NetflowDecoder:
         except ParseError:
             return Refusal.MALFORMED
         gap = self._tracker.observe(
-            exporter, header.observation_domain, header.flow_sequence, header.count
+            exporter, stream(5, header.observation_domain), header.flow_sequence, header.count
         )
         return Export(
             version,
@@ -99,7 +101,7 @@ class NetflowDecoder:
         # cannot be counted: the next export's number is taken as it comes.
         gap = self._tracker.observe(
             exporter,
-            header.observation_domain,
+            stream(header.version, header.observation_domain),
             header.sequence,
             len(export.records) + export.options,
             complete=not (export.missing_template or export.capped),
@@ -119,4 +121,6 @@ class NetflowDecoder:
             export.missing_template,
             export.templates_seen,
             export.capped,
+            export.data_sets,
+            export.times_out_of_range,
         )

@@ -59,7 +59,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Final, cast
 
-from .._vendor.netflume.parse import TemplateStore, parse_v9_or_ipfix
+from .._vendor.netflume.parse import V9_DOMAIN, TemplateStore, parse_v9_or_ipfix
 from ..errors import ParseError
 from .clock import absolute_time
 from .elements import ELEMENTS, IDS
@@ -83,9 +83,15 @@ MAX_DOMAINS_PER_EXPORTER: Final = 4
 MAX_TEMPLATE_FIELDS: Final = 64
 MIN_DATA_RECORD: Final = 8
 MIN_OPTIONS_RECORD: Final = 4
-#: Records (flows and options) one message may yield; a 64 KiB message of
-#: the shortest data records holds about 8,000.
-MAX_RECORDS: Final = 8192
+#: Records (flows and options) one message may yield. A 64 KiB message of
+#: the shortest data records holds about 8,000, and decoding them would
+#: hold the event loop for up to 40 ms in one piece; real exporters fill
+#: datagrams of one MTU, a few hundred records at most.
+MAX_RECORDS: Final = 2048
+#: How far an absolute flow time may lie from the export time before it is
+#: taken as unset (``flow_times_out_of_range``): a year either way, far
+#: beyond any clock error, near enough that every consumer can convert it.
+MAX_FLOW_TIME_OFFSET: Final = 366 * 86_400.0
 #: New template IDs one message may add; further new ones are refused
 #: (``templates_rejected``) until the exporter sends them again. Each new
 #: one costs a pass over the store, so this bounds what one datagram costs.
@@ -148,6 +154,11 @@ class TemplateExport:
     templates_seen: int = 0
     #: Whether the message held more records than MAX_RECORDS.
     capped: bool = False
+    #: Data sets the message held, with records or without: each costs a
+    #: lookup, so they count towards the work budget too.
+    data_sets: int = 0
+    #: Absolute flow times too far from the export time, taken as unset.
+    times_out_of_range: int = 0
 
 
 @dataclass(slots=True)
@@ -171,6 +182,7 @@ class _Store(TemplateStore):
     def __init__(self, **bounds: int) -> None:
         # No events: nothing here reads them, and they would pile up.
         super().__init__(max_pending=0, **bounds)  # type: ignore[no-untyped-call]
+        self.split_versions = True
         self.now = 0.0
         self.seen: dict[_Key, float] = {}
         self.provisional: set[_Key] = set()
@@ -246,7 +258,7 @@ class TemplateDecoder:
     """Decodes version 9 and IPFIX exports for one listener; keeps the
     templates and the exporters' options."""
 
-    __slots__ = ("_contexts", "store")
+    __slots__ = ("_contexts", "contexts_evicted", "store")
 
     def __init__(self) -> None:
         self.store = _Store(
@@ -260,6 +272,7 @@ class TemplateDecoder:
             max_new_per_message=MAX_NEW_TEMPLATES_PER_MESSAGE,
         )
         self._contexts: OrderedDict[tuple[str, int], _Context] = OrderedDict()
+        self.contexts_evicted = 0
 
     def decode(self, data: bytes, *, exporter: str, received_at: float) -> TemplateExport:
         """The flows of one export. Raises :class:`ParseError`."""
@@ -271,10 +284,17 @@ class TemplateDecoder:
             parse_v9_or_ipfix(data, exporter, self.store, stats, ELEMENTS),  # type: ignore[no-untyped-call]
         )
         domain = header.observation_domain
-        key = (exporter, domain)
+        # v9 and IPFIX from one address are different exporting processes,
+        # as in the template store.
+        key = (exporter, domain | V9_DOMAIN if header.version == V9 else domain)
         for option in options:
             self._learn(key, option)
         context = self._contexts.get(key, _NO_CONTEXT)
+        if context is not _NO_CONTEXT and flows:
+            # Data keeps an exporting process's options, as it keeps its
+            # templates: not the first to go when others send options.
+            self._contexts.move_to_end(key)
+        out_of_range = [0]
         clock_off = abs(header.export_time - received_at) > CLOCK_TOLERANCE
         shift = received_at - header.export_time if clock_off else 0.0
         version = header.version
@@ -299,6 +319,7 @@ class TemplateDecoder:
                     header,
                     context,
                     shift,
+                    out_of_range,
                 ),  # fmt: skip
                 _take_time(
                     flow,
@@ -308,6 +329,7 @@ class TemplateDecoder:
                     header,
                     context,
                     shift,
+                    out_of_range,
                 ),  # fmt: skip
                 _take_int(flow, "ingressInterface"),
                 _take_int(flow, "egressInterface"),
@@ -327,6 +349,8 @@ class TemplateDecoder:
             clock_off,
             stats["templates_seen"],
             bool(stats["capped"]),
+            stats["data_sets"],
+            out_of_range[0],
         )
 
     def export_state(self, accepts: Callable[[str], str | None], now: float) -> dict[str, Any]:
@@ -336,7 +360,8 @@ class TemplateDecoder:
         templates = [
             {
                 "exporter": exporter,
-                "domain": domain,
+                "domain": domain & _MAX_U32,
+                "netflow_version": V9 if domain & V9_DOMAIN else IPFIX,
                 "template_id": tid,
                 "options": options,
                 "fields": [_spec(name, length) for name, _, length in fields],
@@ -369,16 +394,17 @@ class TemplateDecoder:
             template = _template(entry)
             if template is None:
                 continue
-            exporter, domain, tid, options, specs, seen_at = template
+            exporter, domain, tid, options, specs, seen_at, version = template
             address = accepts(exporter)
             if address is None or now - seen_at > MAX_TEMPLATE_AGE:
                 continue
-            key = (address, domain, tid)
-            if key in store.templates or not store.has_room(address, domain):
+            stored = domain | V9_DOMAIN if version == V9 else domain
+            key = (address, stored, tid)
+            if key in store.templates or not store.has_room(address, stored):
                 continue  # what was learned since the start is newer
             fields = [_field(*spec) for spec in specs]
             store.now = min(seen_at, now)
-            store.put(address, domain, tid, fields, options)
+            store.put(address, stored, tid, fields, options)
             if key in store.templates:
                 store.provisional.add(key)
                 loaded += 1
@@ -396,8 +422,10 @@ class TemplateDecoder:
             mine = [other for other in contexts if other[0] == key[0]]
             if len(mine) >= MAX_CONTEXTS_PER_EXPORTER:
                 del contexts[mine[0]]  # this address's own, used least recently
+                self.contexts_evicted += 1
             elif len(contexts) >= MAX_CONTEXTS:
                 contexts.popitem(last=False)
+                self.contexts_evicted += 1
             context = contexts[key] = _Context()
         else:
             self._contexts.move_to_end(key)
@@ -459,15 +487,22 @@ def _take_time(  # noqa: PLR0913 -- the record, where to look, and three anchors
     header: TemplateHeader,
     context: _Context,
     shift: float,
+    out_of_range: list[int],
 ) -> float | None:
     """A flow time in seconds since the epoch, from the first element that
-    the record has and that can be read; None if there is none."""
+    the record has and that can be read; None if there is none. An
+    absolute time further than MAX_FLOW_TIME_OFFSET from the export time
+    is counted in ``out_of_range`` and stays in ``extra`` as it came."""
     for name, divisor in absolute:
         value = flow.get(name)
         # Zero is an unset field, not 1970 (or 1900).
         if type(value) in (int, float) and value:
+            seconds = cast(float, value) / divisor
+            if abs(seconds - header.export_time) > MAX_FLOW_TIME_OFFSET:
+                out_of_range[0] += 1
+                return None
             del flow[name]
-            return cast(float, value) / divisor + shift
+            return seconds + shift
     anchor = header.export_time + shift
     micros = _int(flow.get(delta))
     if micros is not None:
@@ -548,14 +583,19 @@ def _whole(value: object, low: int, high: int) -> bool:
 
 def _template(
     entry: object,
-) -> tuple[str, int, int, bool, list[list[int]], float] | None:
+) -> tuple[str, int, int, bool, list[list[int]], float, int] | None:
     """One saved template, checked field by field; None if it is not one."""
     if not isinstance(entry, dict):
         return None
     exporter, domain, tid = entry.get("exporter"), entry.get("domain"), entry.get("template_id")
     options, specs, seen_at = entry.get("options"), entry.get("fields"), entry.get("seen_at")
+    # Saved by 0.1.0, before v9 and IPFIX were kept apart: taken as IPFIX;
+    # a v9 exporter's template is learned again from its next copy.
+    version = entry.get("netflow_version", IPFIX)
     if not (
-        isinstance(exporter, str)
+        version in (V9, IPFIX)
+        and type(version) is int
+        and isinstance(exporter, str)
         and _whole(domain, 0, _MAX_U32)
         and _whole(tid, 256, 0xFFFF)
         and type(options) is bool
@@ -573,6 +613,7 @@ def _template(
         options,
         cast(list[list[int]], specs),
         float(cast(float, seen_at)),
+        version,
     )
 
 

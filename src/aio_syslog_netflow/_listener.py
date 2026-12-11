@@ -163,6 +163,7 @@ _COUNTERS = (
     "kernel_drops",
     "discarded_on_close",
     "connections_open",
+    "connections_accepted",
     "connections_rejected",
     "connections_idle_closed",
     "connections_evicted",
@@ -175,6 +176,7 @@ _COUNTERS = (
     "portions_budget_exhausted",
     "socket_errors",
     "internal_errors",
+    "tls_handshakes",
     "tls_handshake_failures",
     "tls_reloads",
     "tls_reload_failures",
@@ -938,6 +940,7 @@ class Listener:
                 )
             return False
         self._connections.add(connection)
+        self._counters["connections_accepted"] += 1
         self._counters["connections_open"] = len(self._connections)
         if self._paused:
             connection.pause()
@@ -1344,6 +1347,7 @@ class _TcpConnection(asyncio.Protocol):
             transport.abort()
             listener.connection_closed(self)
             return
+        listener.count("tls_handshakes")
         self._transport = upgraded
         if not self._reading:
             # The listener paused reading while the handshake ran.

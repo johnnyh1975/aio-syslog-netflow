@@ -9,6 +9,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Listener counters `connections_accepted` (TCP and TLS connections let
+  in) and `tls_handshakes` (finished handshakes), so a silent device can
+  be told from one that never connected.
 - Device parsers: `Subscription(parser=asnf.parsers.SOPHOS_SFOS)` reads
   Sophos Firewall (SFOS) lines into `message.fields` (values as text, in
   the line's order), sets `message.parser="sophos_sfos"` and
@@ -29,7 +32,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Documentation
 
 - docs/sophos-tls.md: results of a TLS test against a real SFOS 22.0.3
-  (no loss, line feed as frame end, first lines after about 85 s).
+  and mutual TLS (no loss, line feed as frame end), and that SFOS
+  connects over TLS only when its syslog setting is saved.
 
 ### Fixed
 
@@ -44,6 +48,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added (tools)
 
+- `asnf-verify-syslog` over TCP or TLS shows connections and TLS
+  handshakes in every progress line, and when nothing arrived says
+  whether no connection came, or one came and sent nothing.
 - `asnf-verify-syslog` reads with the library's SFOS parser and reports
   whether it read every Sophos line ("Sophos parser"); Sophos lines now
   also feed "Device clock". `asnf-validate` checks the parser on a
@@ -51,6 +58,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed (tools)
 
+- `asnf-verify-syslog` broke its own callback rule under load (24 ms
+  for a burst of Sophos lines over TLS): its callback now only counts
+  and buffers, the analysis runs in slices between batches. Its report
+  also says when mutual TLS (a client CA) was on.
 - `asnf-validate` on macOS says how to add the second loopback address
   its shared-port check needs, and its kernel-drop check is skipped there
   instead of claiming `/proc/net/udp`.

@@ -93,17 +93,23 @@ async def settled(read: Callable[[], int], quiet: float = 0.3, seconds: float = 
 
 
 async def listen(
-    duration: float, count: Callable[[], int], unit: str, started: float, report: Report
+    duration: float,
+    count: Callable[[], int],
+    unit: str,
+    started: float,
+    report: Report,
+    extra: Callable[[], str] | None = None,
 ) -> None:
     """Wait ``duration`` seconds (0: until Ctrl-C), showing how many
-    ``unit`` arrived. Ctrl-C ends the wait, not the command, so the report
-    still comes."""
+    ``unit`` arrived, and ``extra()`` after them if given. Ctrl-C ends the
+    wait, not the command, so the report still comes."""
     try:
         while not duration or time.monotonic() - started < duration:
             left = duration - (time.monotonic() - started) if duration else PROGRESS_EVERY
             await asyncio.sleep(min(PROGRESS_EVERY, max(left, 0)))
             elapsed = time.monotonic() - started
-            report.out.write(f"      ... {count()} {unit} after {elapsed:.0f} s\n")
+            more = f"; {extra()}" if extra is not None else ""
+            report.out.write(f"      ... {count()} {unit} after {elapsed:.0f} s{more}\n")
             report.out.flush()
     except asyncio.CancelledError:
         task = asyncio.current_task()

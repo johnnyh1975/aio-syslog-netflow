@@ -18,12 +18,14 @@ tested against.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import re
 import statistics
 import sys
 import time
-from collections import Counter
+from collections import Counter, deque
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -47,8 +49,16 @@ SEVERITIES = ("emerg", "alert", "crit", "err", "warning", "notice", "info", "deb
 _SOPHOS_KIND = re.compile(r'\blog_(?:type|component|subtype)="([^"]*)"')
 
 
+#: Messages looked at in one go between yields to the event loop.
+DIGEST_SLICE = 50
+#: Messages held for analysis at most; more are counted but not analysed.
+MAX_PENDING = 100_000
+
+
 class Capture:
-    """The callback: counts everything, keeps a varied set of samples."""
+    """The callback: counts and buffers, as callbacks should. The analysis
+    (formats, Sophos line shapes, samples) runs in slices between batches,
+    see :meth:`digest_while`, and in :meth:`finish`."""
 
     def __init__(self, samples: int) -> None:
         self.max_samples = samples
@@ -69,13 +79,37 @@ class Capture:
         self.samples: list[asnf.SyslogMessage] = []
         self._kinds: Counter[tuple[str, ...]] = Counter()
         self._seen: set[str] = set()
+        self._pending: deque[asnf.SyslogMessage] = deque()
+        #: Messages counted but not analysed (more than MAX_PENDING waiting).
+        self.not_analysed = 0
 
     def __call__(self, batch: asnf.Batch) -> None:
-        for message in batch.messages:
-            self._take(message)
+        self.count += len(batch.messages)
+        room = MAX_PENDING - len(self._pending)
+        if room < len(batch.messages):
+            self.not_analysed += len(batch.messages) - max(room, 0)
+        self._pending.extend(batch.messages[: max(room, 0)])
+
+    def digest(self, limit: int | None = None) -> int:
+        """Analyse up to ``limit`` waiting messages (all without one)."""
+        done = 0
+        while self._pending and (limit is None or done < limit):
+            self._take(self._pending.popleft())
+            done += 1
+        return done
+
+    async def digest_while(self, running: Callable[[], bool]) -> None:
+        """Analyse in slices, yielding to the event loop after each."""
+        while running():
+            done = self.digest(DIGEST_SLICE)
+            # Nothing waiting: look again shortly (a new batch has no signal).
+            await asyncio.sleep(0 if done else 0.05)
+
+    def finish(self) -> None:
+        """Analyse what is still waiting."""
+        self.digest()
 
     def _take(self, message: asnf.SyslogMessage) -> None:
-        self.count += 1
         self.formats[str(message.format)] += 1
         self.severities[
             SEVERITIES[message.severity] if message.severity is not None else "none"
@@ -145,8 +179,22 @@ def _record(anonymizer: Anonymizer, message: asnf.SyslogMessage) -> dict[str, An
     }
 
 
+def connection_progress(listener: dict[str, Any]) -> str:
+    """Connections and TLS handshakes so far, for the progress lines."""
+    text = f"connections {listener.get('connections_accepted', 0)}"
+    if "tls_handshakes" in listener and (
+        listener["tls_handshakes"] or listener.get("tls_handshake_failures")
+    ):
+        text += (
+            f", TLS handshakes {listener['tls_handshakes']} ok"
+            f" / {listener.get('tls_handshake_failures', 0)} failed"
+        )
+    return text
+
+
 def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: float) -> None:
     """Turn what was received into the report's checks."""
+    capture.finish()
     listener = stats["listener"]
     if capture.count == 0:
         hint = "check the device's syslog target (this machine's address, port, protocol)"
@@ -161,6 +209,23 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
                 f"{listener['rejected_acl']} packets came from other senders: check --source "
                 "(the device may send from another interface's address)"
             )
+        elif listener.get("tls_handshakes"):
+            hint = (
+                f"{listener['tls_handshakes']} TLS connections were set up but sent nothing: "
+                "check which logs are ticked for this server on the device"
+            )
+        elif listener.get("connections_accepted"):
+            hint = (
+                f"{listener['connections_accepted']} connections opened but sent nothing: "
+                "check which logs are ticked for this server on the device"
+            )
+        elif "connections_accepted" in listener:
+            hint = (
+                "no connection reached this port: check the device's syslog target "
+                "(this machine's address, port, TLS on or off) and this machine's firewall; "
+                "a Sophos Firewall connects over TCP/TLS only after its syslog server "
+                "setting is saved again"
+            )
         report.add("Messages from the device", FAILED, f"none in {seconds:.0f} s; {hint}")
         return
     peak = max(capture.per_second.values())
@@ -174,6 +239,8 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
     report.fact("severities", dict(capture.severities))
     report.fact("most frequent app names", dict(capture.apps.most_common(10)))
     report.fact("longest message (bytes)", capture.max_bytes)
+    if capture.not_analysed:
+        report.fact("messages counted but not analysed (too many at once)", capture.not_analysed)
     if capture.control:
         report.add(
             "Control characters",
@@ -319,14 +386,29 @@ async def receive(
     report.add(
         "Listening",
         OK,
-        f"{spec.transport.upper()} port {spec.port}, accepting {', '.join(sources)}"
+        f"{spec.transport.upper()} port {spec.port}"
+        + (
+            ", mutual TLS (client CA)"
+            if spec.tls is not None and spec.tls.client_ca is not None
+            else ""
+        )
+        + f", accepting {', '.join(sources)}"
         + (f" for {duration:.0f} s; Ctrl-C ends early" if duration else "; Ctrl-C ends"),
     )
     started = time.monotonic()
+    listening = True
+    digesting = asyncio.create_task(capture.digest_while(lambda: listening))
     try:
-        await listen(duration, lambda: capture.count, "messages", started, report)
+
+        def connections() -> str:
+            return connection_progress(handle.stats()["listener"])
+
+        extra = None if spec.transport is asnf.Transport.UDP else connections
+        await listen(duration, lambda: capture.count, "messages", started, report, extra)
     finally:
+        listening = False
         await handle.close()
+        await digesting
     seconds = max(time.monotonic() - started, 1e-3)
     assess(report, capture, handle.stats(), seconds)
     if dump is not None and capture.samples:

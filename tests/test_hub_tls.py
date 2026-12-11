@@ -162,7 +162,9 @@ async def test_messages_arrive_over_tls_in_both_framings(
         assert flat(handle)["connections_open"] == 1
         writer.close()
         await until(lambda: flat(handle)["connections_open"] == 0)
-        assert flat(handle)["tls_handshake_failures"] == 0
+        stats = flat(handle)
+        assert (stats["connections_accepted"], stats["tls_handshakes"]) == (1, 1)
+        assert stats["tls_handshake_failures"] == 0
     finally:
         await handle.close()
 
@@ -204,6 +206,8 @@ async def test_a_plain_tcp_sender_fails_the_handshake_and_frees_its_slot(
         await until(lambda: flat(handle)["tls_handshake_failures"] == 1)
         await until(lambda: flat(handle)["connections_open"] == 0)
         assert got.messages == []
+        stats = flat(handle)
+        assert (stats["connections_accepted"], stats["tls_handshakes"]) == (1, 0)
         writer.close()
     finally:
         await handle.close()
@@ -236,6 +240,7 @@ async def test_a_sender_no_subscription_wants_costs_no_handshake(
         stats = flat(handle)
         assert stats["rejected_acl"] == 1
         assert stats["tls_handshake_failures"] == 0
+        assert (stats["connections_accepted"], stats["tls_handshakes"]) == (0, 0)
     finally:
         await handle.close()
 

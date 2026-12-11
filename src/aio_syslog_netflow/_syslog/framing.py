@@ -34,11 +34,14 @@ def strip_datagram(data: bytes) -> bytes:
 class TcpFramer:
     """Turns a TCP byte stream into messages; one instance per connection.
 
-    The buffer never holds more than one message plus its length prefix
-    (or its CR LF). A violation is reported through :attr:`error`.
+    Without a limit, the buffer never holds more than one message plus its
+    length prefix (or its CR LF) between calls. With one, it also holds
+    the rest of the last read until :meth:`feed` is called again, so that
+    a large read is framed a portion at a time (see :attr:`more`). A
+    violation is reported through :attr:`error`.
     """
 
-    __slots__ = ("_buffer", "_error", "_scanned", "max_message")
+    __slots__ = ("_buffer", "_error", "_more", "_scanned", "max_message")
 
     def __init__(self, max_message: int = MAX_MESSAGE) -> None:
         self.max_message = max_message
@@ -48,6 +51,13 @@ class TcpFramer:
         # a long line arriving in small pieces is scanned once, not again
         # with every piece.
         self._scanned = 0
+        self._more = False
+
+    @property
+    def more(self) -> bool:
+        """The last :meth:`feed` stopped at its limit: call it again (with
+        no data) for the messages still buffered."""
+        return self._more
 
     @property
     def buffered(self) -> int:
@@ -58,8 +68,11 @@ class TcpFramer:
         """Why the stream broke, once it has; the connection should then be closed."""
         return self._error
 
-    def feed(self, data: bytes) -> list[bytes]:
+    def feed(self, data: bytes, limit: int = 0) -> list[bytes]:
         """Messages completed by ``data``, in order. Empty messages are dropped.
+
+        With ``limit``, at most that many; the rest stays buffered and
+        :attr:`more` says so.
 
         Never raises for bad input. A framing violation sets :attr:`error`
         and still returns the messages completed before it, so a bad frame
@@ -67,12 +80,16 @@ class TcpFramer:
         the stream position is lost: the buffer is cleared and every later
         call returns nothing.
         """
+        self._more = False
         if self._error is not None:
             return []
         self._buffer += data
         messages: list[bytes] = []
         try:
             while self._buffer:
+                if limit and len(messages) >= limit:
+                    self._more = True
+                    break
                 first = self._buffer[0]
                 if first in _SEPARATORS:
                     del self._buffer[0]
@@ -101,6 +118,7 @@ class TcpFramer:
         buffered = bytes(self._buffer).lstrip(_SEPARATORS)
         self._buffer.clear()
         self._scanned = 0
+        self._more = False
         if self._error is not None or not buffered:
             return None, False
         line = buffered.rstrip(_SEPARATORS)

@@ -1,7 +1,9 @@
 """Which senders a consumer accepts.
 
-Checked before anything a sender sent is decoded, so a stranger costs one
-set lookup. Addresses are normalised first: a dual-stack socket reports
+Checked before anything a sender sent is decoded. A listed host costs a
+set lookup, any other address a scan of the listed networks; the
+listener remembers the answer per sender, so a sender seen before costs
+one dict lookup either way. Addresses are normalised first: a dual-stack socket reports
 IPv4 senders as ``::ffff:a.b.c.d``, and a link-local IPv6 sender may carry
 a scope (``fe80::1%eth0``). The scope is dropped on both sides: an entry
 ``fe80::1%eth0`` accepts ``fe80::1`` arriving on any interface, because the

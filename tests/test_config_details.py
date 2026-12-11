@@ -163,19 +163,31 @@ async def test_a_conflict_names_every_owner(udp_port: int) -> None:
         await second.close()
 
 
-async def test_a_conflict_with_a_port_that_is_being_released(udp_port: int) -> None:
+async def test_a_port_that_is_being_released_takes_new_settings(udp_port: int) -> None:
     hub = asnf.get_hub()
     handle = await hub.subscribe(udp(udp_port), sub(Collector()))
     other = asnf.ListenerSpec(asnf.Transport.UDP, udp_port, bind="127.0.0.1")
-    # The subscription has left, the port is not released yet.
+    # The subscription has left, the port is not released yet: the
+    # listener it leaves behind is closed, not reported as a conflict.
     closing = asyncio.create_task(handle.close(flush=False))
     await asyncio.sleep(0)
-    with pytest.raises(asnf.ListenerConflictError) as caught:
-        await hub.subscribe(other, sub(Collector()))
-    await closing
-    assert str(caught.value) == (
-        f"UDP port {udp_port} is already used with other settings by another subscription"
-    )
+    second = await hub.subscribe(other, sub(Collector(), owner="b"))
+    try:
+        await closing
+        assert second.spec == other
+        assert [entry["owners"] for entry in hub.listeners()] == [["b"]]
+    finally:
+        await second.close()
+
+
+async def test_a_second_close_waits_for_the_first(udp_port: int) -> None:
+    hub = asnf.get_hub()
+    handle = await hub.subscribe(udp(udp_port), sub(Collector()))
+    first = asyncio.create_task(handle.close())
+    await asyncio.sleep(0)
+    await handle.close()
+    assert hub.listeners() == []
+    await first
 
 
 async def test_updating_a_handle_names_the_problem(udp_port: int) -> None:

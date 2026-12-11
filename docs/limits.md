@@ -21,15 +21,17 @@ an issue.
 | `_listener.RING_BYTES` | 4 MiB | received data waiting to be decoded, payload plus 288 bytes per entry | UDP: the datagram is dropped, `ring_overflow`. TCP: reading pauses (`paused_reading`) until the ring drains |
 | `_bind.DEFAULT_RCVBUF` | 1 MiB (requested) | the kernel receive buffer | the kernel drops datagrams, `kernel_drops` (Linux) |
 | `_syslog.framing.MAX_MESSAGE` | 8,192 bytes | one syslog message | UDP: `oversize`. TCP: `framing_errors`; messages before it are delivered, then the connection is closed |
-| `_listener.READ_BURST` | 64 | UDP datagrams read straight from the socket after each one asyncio hands over | the rest is read in the next loop turn. A datagram read this way is read into `MAX_MESSAGE + 1` bytes (NetFlow: 65,536), so `rx_bytes` counts an oversized syslog datagram as 8,193 bytes |
+| `_listener.READ_BURST` | 64 | UDP datagrams read straight from the socket after each one asyncio hands over | the rest is read in the next loop turn. A datagram read this way is read into `MAX_MESSAGE + 3` bytes (NetFlow: 65,538), so `rx_bytes` counts an oversized syslog datagram as 8,195 bytes. A syslog message of `MAX_MESSAGE` bytes followed by CR LF or NUL is taken |
 | `_listener.MAX_NETFLOW_DATAGRAM` | 65,535 bytes | one NetFlow datagram | `oversize` |
-| TCP backlog per connection | one read (asyncio reads at most 256 KiB) | messages framed from one read that do not fit into the ring yet | reading from that connection stops until the ring has room |
+| `_listener.FRAME_PORTION` | 500 messages | messages framed from a TCP or TLS read at once. A read (up to 256 KiB, a TLS read somewhat more) is kept as bytes and framed a portion per loop turn | the rest waits unframed and all TCP reading pauses until the ring has taken it, so one connection holds at most one read |
 | `_listener.RING_BYTES // 2` | 2 MiB | ring use at which TCP stops reading | all TCP connections pause (`paused_reading`) until it drains. A paused TLS connection still holds what asyncio's TLS layer had read, up to about 256 KiB each (about 8 MiB for 32 connections); plain TCP leaves it in the kernel |
 | `_listener.MAX_CONNECTIONS` | 32 | open TCP connections | the new connection is closed, `connections_rejected` (a stranger counts under `rejected_acl` only) |
 | `_listener.MAX_CONNECTIONS_PER_SOURCE` | 4 | TCP connections from one sender | as above |
 | `_tls.HANDSHAKE_TIMEOUT` | 10 s | a TLS sender that connects but does not finish the handshake | the connection is closed, `tls_handshake_failures` |
 | `_listener.MAINTENANCE_INTERVAL` | 30 s | how soon a renewed TLS certificate is loaded (also idle checks and kernel drops) | until then new connections get the previous certificate |
 | `_listener.IDLE_TIMEOUT` | 1 hour | a TCP connection that sends nothing | closed, `connections_idle_closed` |
+| `_listener.FIRST_MESSAGE_TIMEOUT` | 60 s | a TCP or TLS connection that has not sent a complete message since it opened | closed at the next maintenance (within 90 s), `connections_idle_closed`. With every slot taken, the connection silent longest gives its slot to a new one once it has been silent this long, `connections_evicted` |
+| `_listener.ADMISSION_CACHE` | 4,096 | senders whose admission and routing are remembered per listener | emptied and built again; a change of subscriptions empties it too |
 | `_budget.WorkBudget` | 2,000 units or 5 ms | work in one event-loop turn (one unit per message or flow, at least one per datagram) | the rest waits for the next turn, `portions_budget_exhausted` |
 | `_listener.LOG_INTERVAL` | 60 s | log lines per kind of problem | further ones are not logged; the counters still count |
 

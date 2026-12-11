@@ -66,6 +66,21 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A TCP or TLS read of many small messages is framed a portion (500) at
+  a time instead of whole, so one read no longer holds the event loop for
+  about 100 ms nor several MiB of framed messages.
+- Connections that send no complete message within 60 s are closed, and
+  with every slot taken the longest-silent one gives way
+  (`connections_evicted`): idle connections can no longer hold all 32
+  slots for an hour.
+- Losses reach a subscription even when it has no messages to deliver;
+  `Batch` is always true, like `FlowBatch`.
+- A UDP syslog message of the largest size followed by CR LF or NUL is no
+  longer counted as `oversize`.
+- Subscribing while a port's last subscription is closing no longer raises
+  a false `ListenerConflictError`; a second `close()` waits for the first.
+- Admission and routing are remembered per sender, so a stranger no longer
+  costs a scan of every listed network for each message.
 - NetFlow v9/IPFIX: a refused template redefinition no longer leaves an
   entry behind in the record of when templates were sent (a sender could
   grow it without bound).

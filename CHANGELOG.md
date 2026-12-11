@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- docs/threat-model.md: assets, actors, threats with their mitigations,
+  tests and residual risks, and advice for consumers.
 - `FlowBatch.recovered` and `FlowBatch.recovered_exports`: late flows
   (or exports) per exporter that filled a gap an earlier batch reported
   as missing, so a subscription can tell reordering from loss.

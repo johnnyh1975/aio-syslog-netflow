@@ -1,0 +1,138 @@
+# Threat model
+
+What this library protects, against whom, how, and what it leaves to the
+consumer. It is the reasoning behind [limits.md](limits.md), which lists
+the values. Review it when a milestone adds a transport, a payload or a
+release path.
+
+## What it is, in one paragraph
+
+A library inside a long-running asyncio process (typically Home
+Assistant) that binds UDP, TCP or TLS ports, receives syslog and NetFlow
+from devices on the local network, and hands parsed batches to callbacks
+of consumers in the same process. It has no runtime dependencies; NetFlow
+v9/IPFIX decoding is a vendored, patched copy of netflume. A separate
+tools package (`aio-syslog-netflow-tools`) checks a setup and can write
+anonymised captures that users share in bug reports.
+
+## Assets
+
+| Asset | Why it matters |
+| --- | --- |
+| A1 The host process's event loop | Home Assistant runs everything on one loop. A stall of 100 ms is visible to users; a stall of seconds breaks automations. |
+| A2 The host's memory | A receiver that grows without bound takes the whole home automation down with it. |
+| A3 Integrity of delivered data | Consumers turn log lines and flows into sensors, alerts and possibly actions (block a device). Forged or misattributed data leads to wrong decisions. |
+| A4 Confidentiality of what is received | Firewall logs and flows name devices, users, domains and visited sites. |
+| A5 Honest loss reporting | "Nothing happened" and "we lost what happened" must be told apart, or a consumer reports a quiet network that was in fact flooded. |
+| A6 The published packages | A tampered release on PyPI would run inside every Home Assistant that installs an integration using it. |
+| A7 Shared captures | Dumps made with the tools leave the user's network in issue reports. |
+
+## Actors and trust boundaries
+
+```
+ internet ─┊─ router/firewall ─┊─ LAN senders ──(UDP/TCP/TLS)──▶ Listener ──▶ consumer callbacks
+           ┊                   ┊  (listed devices,               (allowlist,     (trusted, same
+           ┊                   ┊   other LAN hosts,               bounds,         process)
+           ┊                   ┊   forged sources)                budget)
+ maintainer ──▶ GitHub (main ruleset, CI) ──▶ release workflow (env pypi, reviewer) ──▶ PyPI ──▶ users
+ netflume upstream ──▶ vendor script (pinned tag + sdist hash) ──▶ _vendor/ + patches
+```
+
+| Actor | Trusted for | Not trusted for |
+| --- | --- | --- |
+| T1 Listed device (e.g. the Sophos Firewall) | being the source of its data | well-formed data: firmware bugs, odd formats, bursts |
+| T2 Another LAN host | nothing | anything; it can send to the port and forge UDP source addresses |
+| T3 The internet | nothing | the ports must not be reachable from it (see assumptions) |
+| T4 Consumer code in the process | everything: it shares the process | its callbacks being fast or bug-free |
+| T5 Whoever can write the TLS certificate files | the certificate | (same trust as the host's file system) |
+| T6 Maintainer, CI, GitHub, PyPI | publishing | acting outside the protected paths |
+| T7 netflume upstream | code reviewed at a pinned tag | later releases without review |
+| T8 A reader of a shared capture | nothing | anything not anonymised |
+
+## Assumptions
+
+- The listening ports are reachable from the local network only. The
+  library cannot tell a port forward from the internet from a LAN sender.
+- The host, its file system and the Python interpreter are trusted.
+- Consumers in the process are trusted code; their callbacks may be slow
+  or raise, but they are not hostile.
+- Plain UDP and TCP carry no proof of origin and no confidentiality.
+  Only TLS, with a client CA (mutual TLS), proves who sent a syslog line.
+  NetFlow has no authenticated transport at all.
+
+## Threats and mitigations
+
+IDs are stable; reference them in issues and pull requests.
+
+### Availability (A1, A2, A5)
+
+| ID | Threat | Mitigation | Evidence | Residual |
+| --- | --- | --- | --- | --- |
+| D1 | A stranger (T2) floods the port | Allowlist before anything is parsed (`admit`, cached for 4,096 sources); strangers cost one lookup and count under `rejected_acl` | `tests/test_allowlist.py`, `tests/test_hub_udp.py` | Kernel and socket buffer still take the datagrams |
+| D2 | A listed or forged sender floods faster than decoding | Byte ring of 4 MiB; UDP drops with `ring_overflow`, TCP pauses reading; losses reach every subscription in `Batch.losses` and in `health()` | `tests/test_listener_internals.py`, `tests/test_load.py` | One sender can crowd out the others: no per-sender fairness yet (planned before 1.0) |
+| D3 | One message, datagram or connection holds the loop | Work budget of 2,000 units or 5 ms per turn; TCP framed 500 messages per turn; `MAX_RECORDS` 2,048 per NetFlow datagram (about 10 ms worst case) | `tests/test_budget.py`, `tests/test_netflow_bounds.py`, `scripts/bench_listener.py` | A single NetFlow datagram is not split across turns |
+| D4 | Input built to make a parser or regex slow (ReDoS, nested structures, empty sets) | Parsers are linear by construction; every compiled pattern of library and tools is run over hostile 8 KiB inputs with a time bound; Hypothesis property tests | `tests/test_linear_time.py`, `tests/test_regex_time.py`, `tests/test_properties.py` | New patterns are covered automatically; new non-regex loops need their own bound |
+| D5 | State tables grown by forged sources (exporters, templates, option contexts, TCP connections) | Every table has a ceiling and a per-address quota, with eviction that prefers what was never used (templates) or heard from least recently | `tests/test_netflow_bounds.py`, `tests/test_netflume_hardening.py`, limits.md | Forging many addresses evicts real exporters' state; `exporters_evicted` and `templates_evicted` show it |
+| D6 | Slow or silent TCP/TLS clients hold connection slots (slowloris) | 32 connections, 4 per source; 10 s TLS handshake timeout; 60 s for a first message, after which the slot can be taken; 1 h idle timeout | `tests/test_hub_tcp.py`, `tests/test_hub_tls.py` | A forged-source TCP connection needs a completed handshake, so only real LAN hosts can do this |
+| D7 | A slow or raising consumer callback | Batched delivery at most 10 times a second; slow callbacks are logged; exceptions are caught, counted and logged; `health()` reports them | `tests/test_hub_udp.py`, `tests/test_health.py` | A callback that blocks still blocks the loop: consumers must only count and buffer |
+| D8 | Losses that go unnoticed | Kernel drops (Linux), ring overflow, framing errors, NetFlow sequence gaps, losses for nobody (`unrouted`) are all counted; `health()` turns them into `degraded`/`failing` | `tests/test_health.py`, `tests/test_netflow_sequence.py` | Kernel drops are read every 30 s, Linux only |
+| D9 | A log file flood from repeated problems | Each kind of problem is logged at most once a minute; counters keep counting | `tests/test_listener_details.py` | — |
+
+### Integrity (A3)
+
+| ID | Threat | Mitigation | Evidence | Residual |
+| --- | --- | --- | --- | --- |
+| I1 | A LAN host forges UDP datagrams with a listed device's address | None possible on UDP. TLS with a client CA for syslog | `docs/sophos-tls.md` | **Consumers must treat UDP syslog and all NetFlow as claims, not facts.** Do not take irreversible actions (blocking, alerts to the police) on one line alone |
+| I2 | A sender is attributed to the wrong subscription | Routing by the allowlist of each subscription, per exact source address; a subscription sees only its senders | `tests/test_allowlist.py`, `tests/test_hub_udp.py` | Several subscriptions listing the same sender each get its data (by design) |
+| I3 | Crafted fields mislead consumers (timestamps in the far future, hostnames with control characters, huge numbers) | Times outside a day of clock error (v5) or 366 days (v9/IPFIX) are replaced or unset and counted; header fields bounded by RFC 5424 limits; integers decoded by size; `raw` cut to 1,024 characters | `tests/test_netflow_v5.py`, `tests/test_netflow_ipfix_details.py`, `tests/test_syslog_rfc5424.py` | Message text is delivered as sent: consumers must escape it before showing it in HTML or using it in templates |
+| I4 | Saved NetFlow templates (`import_templates`) poison decoding after a restart | State is validated, limited to accepted exporters, to the port's bounds and to templates sent within a day; a live template always wins | `tests/test_netflow_template_state.py` | The state file is as trusted as the host's file system |
+| I5 | A renewed TLS certificate is half written | The new context is loaded first; on failure the old one stays, the attempt is counted (`tls_reload_failures`) and retried | `tests/test_hub_tls.py` | Connections opened before a client CA change keep the old trust until they close |
+
+### Confidentiality (A4, A7)
+
+| ID | Threat | Mitigation | Evidence | Residual |
+| --- | --- | --- | --- | --- |
+| C1 | Log content leaks through the library's own logs | Log lines name ports, owners, counts and, for TLS handshake failures, the sender address; never message content | code review of every `_LOGGER` call | Consumer logs are the consumer's matter |
+| C2 | Statistics or diagnostics leak addresses | `stats()` and `health()` carry no addresses | code review; counters only | Consumers' diagnostics must apply their own redaction |
+| C3 | Eavesdropping on the LAN | TLS for syslog (TLS 1.2 or later, no session tickets, optional mutual TLS) | `tests/test_hub_tls.py` | UDP/TCP syslog and all NetFlow are plain text on the wire |
+| C4 | Shared captures reveal the user's network | Tools anonymise addresses (v4, v6, MAC), host and user names, e-mail addresses, URLs, key/value pairs by key, certificate names, paths; reports go through the same anonymiser | `tools/tests/` | Anonymisation is best effort on free text: the tools ask users to read a dump before sharing it |
+| C5 | Private data committed to the repository | `scripts/check_private_data.py` in CI (private, public and ULA addresses, MACs, e-mail addresses) | `tests/test_check_private_data.py` | Values written in pieces in tests on purpose |
+
+### Supply chain and release (A6)
+
+| ID | Threat | Mitigation | Evidence | Residual |
+| --- | --- | --- | --- | --- |
+| S1 | A malicious or broken runtime dependency | None: the library has no runtime dependencies | `pyproject.toml` | — |
+| S2 | A tampered or changed netflume | Vendored from a pinned tag commit and a checked sdist hash; local patches kept as files; CI checks the copy against tag plus patches | `scripts/vendor_netflume.py --check`, `tests/test_vendor_script.py` | Upstream changes need a manual review before an update |
+| S3 | A change reaches main without review | Ruleset on main: pull request required, no force push or deletion, 8 required checks including CodeQL | GitHub settings | The maintainer can bypass as admin |
+| S4 | A release from an unreviewed commit or a stolen token | Trusted publishing (OIDC, no stored token); environment `pypi` with a required reviewer and only `main`/`v*`; the workflow refuses commits not on main | `.github/workflows/release.yml` | The reviewer's GitHub account is the key |
+| S5 | A release that differs from its source | Reproducible build from a fresh clone with pinned build tools and `SOURCE_DATE_EPOCH`; CI builds twice and compares hashes; an existing version on PyPI is compared, not overwritten | `scripts/normalize_sdist.py`, `scripts/check_published.py`, `.github/workflows/ci.yml` | Build tools are pinned by version, not by hash |
+| S6 | Compromised GitHub Actions | Actions pinned by commit SHA; `zizmor` and `actionlint` in CI; Dependabot for updates | `.github/workflows/` | Trust in GitHub-hosted runners |
+| S7 | Tools pulling in a different library version | The tools pin the library exactly | `tests/test_version_pin.py` | — |
+
+## Out of scope
+
+- Ports reachable from the internet. Do not forward them.
+- Hostile code in the same process.
+- Authenticating UDP senders; no standard exists for syslog or NetFlow.
+- Denial of service against the kernel's network stack or the LAN.
+- What consumers do with the data, beyond the advice below.
+
+## Advice for consumers
+
+1. Offer the bind address in the configuration; bind to the LAN
+   interface, not every address, where the host has several networks.
+2. List single device addresses, not networks, in subscriptions.
+3. Prefer syslog over TLS with a client CA where the device supports it.
+4. Treat received data as claims (I1); confirm before acting on it.
+5. Escape message text before showing it in HTML or templates (I3).
+6. Keep callbacks short: count, buffer, return (D7).
+7. Raise a repair issue from `handle.health()` only after a problem has
+   persisted over a few updates, and clear it when health is `ok` again.
+8. Store `export_templates()` state where only the process can write it (I4).
+
+## Open items
+
+- Per-sender fairness in the ring (D2), before 1.0.
+- A public API snapshot test, before 1.0.
+- Hash-pinned build requirements and an SBOM (S5), optional.

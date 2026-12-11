@@ -92,6 +92,9 @@ Every limit (ring, connections, batch size, tracked exporters) is
 listed with what happens when it is reached in
 [docs/limits.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/limits.md).
 
+What the library defends against, and what it leaves to consumers, is in
+[docs/threat-model.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/threat-model.md).
+
 `handle.stats()` returns two groups: `listener` (counters of the shared
 port) and `subscription` (`delivered`, `filtered`, `pending`, `batches`,
 `callback_errors`, `discarded_on_close`, and how long the callback took).

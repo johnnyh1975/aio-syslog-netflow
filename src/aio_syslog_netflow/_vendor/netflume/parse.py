@@ -156,7 +156,8 @@ class TemplateStore:
     def __init__(self, max_templates=MAX_TEMPLATES,
                  max_pending=MAX_PENDING_TEMPLATES, max_per_exporter=None,
                  max_domains=None, max_fields=None, min_data_record=None,
-                 min_options_record=None, max_records=None):
+                 min_options_record=None, max_records=None,
+                 max_new_per_message=None):
         self.templates = OrderedDict()
         self.learned = 0
         self.evicted = 0
@@ -176,6 +177,10 @@ class TemplateStore:
         # shorter, and a ceiling on the records one message may yield.
         self.min_options_record = min_options_record
         self.max_records = max_records
+        # aio-syslog-netflow: new template IDs one message may add; each
+        # costs a pass over the store to make room, so a datagram packed
+        # with thousands of them would hold the caller for a long time.
+        self.max_new_per_message = max_new_per_message
         self.rejected = 0
         self.redefined = 0
         self._per_exporter = Counter()
@@ -466,6 +471,20 @@ def parse_data_record(data, off, set_end, fields, ipfix, dedupe=False):
     return rec, off
 
 
+def _refused(store, exporter, domain, tid, stats):
+    """aio-syslog-netflow: whether a template is left unlearned. IDs below
+    256 are reserved and no data set can use them; past
+    ``max_new_per_message`` new IDs, further new ones wait for the
+    exporter's next copy. Both count as rejected."""
+    limit = getattr(store, "max_new_per_message", None)
+    if tid >= 256 and (
+            limit is None or stats["templates_new"] < limit
+            or (exporter, domain, tid) in store.templates):
+        return False
+    store.rejected += 1
+    return True
+
+
 def parse_v9_or_ipfix(data, exporter, store, stats=None, ie=IE):
     """Returns (header, flow records, option records).
 
@@ -548,6 +567,8 @@ def parse_v9_or_ipfix(data, exporter, store, stats=None, ie=IE):
                     # truncated template is trustworthy either.
                     break
                 stats["templates_seen"] += 1
+                if _refused(store, exporter, hdr["domain"], tid, stats):
+                    continue
                 if store.put(exporter, hdr["domain"], tid, fields):
                     stats["templates_new"] += 1
 
@@ -588,6 +609,8 @@ def parse_v9_or_ipfix(data, exporter, store, stats=None, ie=IE):
                 if not fields:
                     break
                 stats["templates_seen"] += 1
+                if _refused(store, exporter, hdr["domain"], tid, stats):
+                    continue
                 if store.put(exporter, hdr["domain"], tid, fields, options=True):
                     stats["templates_new"] += 1
 

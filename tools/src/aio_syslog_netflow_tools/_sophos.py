@@ -27,7 +27,7 @@ _STANDARD = re.compile(r'^\s*device_name="[^"]*"\s.*\blog_component=')
 _RECORD_START = re.compile(r'(?<!\w)(?:device="SFW"|device_name="[^"]*"\s+timestamp=)')
 
 #: key=value with the value quoted (a backslash escapes) or bare.
-_PAIR = re.compile(r'([A-Za-z0-9_]+)=("(?:[^"\\]|\\.)*"|[^\s"]*)')
+_PAIR = re.compile(r'(?<![A-Za-z0-9_])([A-Za-z0-9_]+)=("(?:[^"\\]|\\.)*"|[^\s"]*)')
 _TIMESTAMP = re.compile(r'\btimestamp="?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:?\d\d)"?')
 _OCCURRENCE = re.compile(r'\blog_occurrence="?(\d{1,9})"?')
 #: Control characters other than tab; LF and NUL inside a message mean

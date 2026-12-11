@@ -181,6 +181,17 @@ def test_bad_frame_keeps_the_good_messages_before_it() -> None:
     assert framer.buffered == 0
 
 
+def test_a_bad_frame_that_ends_the_read_leaves_the_framer_empty() -> None:
+    # Found by the property test: the skipped line's end was the last byte.
+    framer = TcpFramer()
+    assert framer.feed(b"012 x\n") == []
+    assert framer.feed(b"012 x\x00") == []
+    assert (framer.resyncs, framer.buffered) == (2, 0)
+    framer = TcpFramer(max_message=10)
+    assert framer.feed(b"x" * 12 + b"\n") == [b"x" * 10]
+    assert framer.buffered == 0
+
+
 def test_after_a_bad_frame_the_stream_goes_on() -> None:
     framer = TcpFramer()
     assert framer.feed(b"012 x\n<14>fine\n") == [b"<14>fine"]

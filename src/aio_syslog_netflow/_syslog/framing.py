@@ -103,8 +103,10 @@ class TcpFramer:
                 del buffer[:skipped]
                 self._skip -= skipped
                 continue
-            if self._skip_line and not self._skip_to_line_end():
-                break
+            if self._skip_line:
+                if not self._skip_to_line_end():
+                    break
+                continue  # the line end may have been the last byte
             if limit and len(messages) >= limit:
                 self._more = True
                 break

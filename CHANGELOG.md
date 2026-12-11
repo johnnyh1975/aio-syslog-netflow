@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-11
+
 ### Added
 
 - Device parsers: `Subscription(parser=asnf.parsers.SOPHOS_SFOS)` reads
@@ -17,14 +19,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   keys in `duplicate_keys`. Helpers `parsers.sfos_kind`,
   `parsers.sfos_log_id` and `parsers.sfos_occurrence`. docs/sophos.md
   describes the format and the fields of a real capture.
-- Groundwork for the SFOS parser (M2), not public yet: a linear
-  tokenizer for Sophos Firewall key=value lines (quoted and bare values,
+- The tokenizer behind it is linear and bounded: quoted and bare values,
   bare values with spaces, double spaces, quotes inside quoted values,
-  backslashes as text, repeated keys;
-  at most 256 fields, keys of 64 and values of 8 KiB), golden files from
-  a real SFOS 22 capture (one per log type), and a `sfos_tokenize`
-  workload in `scripts/bench.py` (about 20 µs for a 53-field firewall
-  line).
+  backslashes as text, repeated keys; at most 256 fields, keys of 64
+  and values of 8 KiB. About 10 µs per real firewall line including the
+  time stamp. Golden files from a real SFOS 22 capture (one per log
+  type), and a `sfos_tokenize` workload in `scripts/bench.py`.
 
 ### Fixed
 

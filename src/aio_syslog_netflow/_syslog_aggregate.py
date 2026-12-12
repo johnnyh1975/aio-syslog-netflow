@@ -236,11 +236,6 @@ class SyslogAggregator:
         added = 0
         try:
             for message in messages:
-                # The values first: a message counts everywhere or nowhere.
-                values = []
-                for _index, name, own, _table in lookups:
-                    value = getattr(message, name) if own else message.fields.get(name)
-                    values.append(value[:MAX_VALUE] if isinstance(value, str) else None)
                 severity = message.severity
                 slot = _NO_SEVERITY if severity is None else int(severity)
                 entry = senders.get(message.source)
@@ -251,10 +246,14 @@ class SyslogAggregator:
                 entry[0] += 1
                 entry[slot + 1] += 1
                 severities[slot] += 1
-                for (index, _name, _own, table), value in zip(lookups, values, strict=True):
-                    if value is None:
+                for index, name, own, table in lookups:
+                    value = getattr(message, name) if own else message.fields.get(name)
+                    # Not text (an integration's own message, say): missing,
+                    # so nothing below can fail halfway through a message.
+                    if value.__class__ is not str:
                         self._missing[index] += 1
                         continue
+                    value = value[:MAX_VALUE]
                     seen = table.get(value)
                     if seen is None:
                         if len(table) >= self._max_values:

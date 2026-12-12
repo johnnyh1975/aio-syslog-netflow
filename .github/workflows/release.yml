@@ -185,13 +185,25 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.verify.outputs.sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
+
+      # The commit `verify` tested and found on main; the checkout above
+      # is the ref the run was started on, which may have moved since.
+      - name: Go to the tested commit
+        env:
+          SHA: ${{ needs.verify.outputs.sha }}
+        run: |
+          if [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Not a commit id: $SHA"
+            exit 1
+          fi
+          git checkout --quiet --detach "$SHA"
 
       - name: Install the build tools, pinned by hash
         run: pip install --require-hashes -r build-requirements.txt
@@ -209,7 +221,8 @@ jobs:
         run: |
           umask 022
           git clone --quiet --no-local . /tmp/release-src
-          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
           cd /tmp/release-src
           git ls-files -z | xargs -0 touch -h -d "@$SOURCE_DATE_EPOCH"
           python -m build --outdir "$GITHUB_WORKSPACE/dist"

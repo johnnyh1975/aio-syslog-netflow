@@ -209,7 +209,8 @@ jobs:
           PIP_CONSTRAINT: ${{ github.workspace }}/build-requirements.txt
           PIP_REQUIRE_HASHES: "1"
         run: |
-          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
           git ls-files -z | xargs -0 touch -h -d "@$SOURCE_DATE_EPOCH"
           for out in first second; do
             python -m build --outdir "/tmp/$out/dist"

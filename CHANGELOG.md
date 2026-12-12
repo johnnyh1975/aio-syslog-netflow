@@ -5,6 +5,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `EventRule` and `EventDetector`: events from syslog messages, as
+  syslog-ng's grouping-by does. A rule matches fields or message
+  attributes (exact strings or regular expressions) and a highest
+  severity, groups by a key (default the sender), and fires an `Event`
+  when `count` matches arrive within `within` seconds, then stays quiet
+  for `cooldown` seconds. Up to 64 rules, state bounded by `max_keys`
+  (`evicted`, `suppressed`, `prune()`); about 0.5 µs per message for
+  three rules.
+
 ### Changed
 
 - NetFlow v9 and IPFIX: a template of fixed-length fields is worked out

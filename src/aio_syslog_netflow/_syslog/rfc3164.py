@@ -90,7 +90,8 @@ _TAG = re.compile(
 )
 
 
-@dataclass(frozen=True, slots=True)
+# Not frozen: built once per message and never handed out.
+@dataclass(slots=True)
 class Envelope3164:
     timestamp: datetime
     hostname: str | None
@@ -102,6 +103,9 @@ class Envelope3164:
 #: A timestamp further from the arrival than this is not believed: it can
 #: only come from a 29 February two years off, or from a broken clock.
 _MAX_DISTANCE = timedelta(days=366)
+#: Closer than this to the arrival, this year's date is the closest: the
+#: others are at least 365 days minus this away.
+_HALF_YEAR = timedelta(days=182)
 
 
 def _pinned(stamp: datetime) -> datetime | None:
@@ -174,6 +178,15 @@ def _closest_year(
     best: tuple[timedelta, datetime] | None = None
     try:
         local = received.astimezone(zone)
+        # Most lines are of this year, and a time within half a year of
+        # the arrival is closer than any a year off: the others are not
+        # built (two datetimes in a zone, a third of the header's cost).
+        try:
+            candidate = datetime(local.year, month, day, hour, minute, second, tzinfo=zone)
+            if abs(candidate - local) < _HALF_YEAR:
+                return _pinned(candidate)
+        except (ValueError, OverflowError):
+            pass
         for year in (local.year - 1, local.year, local.year + 1):
             try:
                 candidate = datetime(year, month, day, hour, minute, second, tzinfo=zone)

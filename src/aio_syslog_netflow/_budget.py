@@ -12,10 +12,11 @@ from collections import deque
 from collections.abc import Callable
 
 #: Memory per ring entry on top of its payload: the entry object, the
-#: sender's address, the arrival time and the queue slot, 240 to 270 bytes
-#: on CPython 3.13 as measured by tests/test_load.py. Counting it keeps
-#: the ring's byte limit true for a flood of tiny datagrams too.
-ENTRY_OVERHEAD = 288
+#: sender's address and its text, the arrival time and the queue slot, 250
+#: to 330 bytes on CPython 3.13 and 3.14 as measured by tests/test_load.py.
+#: Counting it keeps the ring's byte limit true for a flood of tiny
+#: datagrams too.
+ENTRY_OVERHEAD = 320
 
 
 #: 1/FAIR_RESERVE of a ring is kept for senders below their fair share: in

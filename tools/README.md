@@ -230,6 +230,16 @@ which lines are about the same device.
 **Read the file before you share it.** Free text can name anything, and a
 best effort is not a guarantee.
 
+## Inside Home Assistant
+
+The [Diagnose integration](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/diagnose-integration.md)
+runs these checks from Home Assistant's configuration pages, on Home
+Assistant OS too. It imports this package as a library and uses only
+what `aio_syslog_netflow_tools` exports (`Report`, the status names,
+`Progress`), plus `validate.validate`, `verify_syslog.receive` and
+`verify_netflow.receive` with a `progress` callback instead of console
+lines. The commands stay as they are.
+
 ## Versioning
 
 This distribution pins the library to the exact same version. The commands

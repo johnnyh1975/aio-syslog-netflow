@@ -43,6 +43,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   diagnostics download (addresses replaced) and optionally fire the
   Sophos Firewall presets as `asnf_diagnose_event`. They replace the
   test-only `asnf_probe`; its Home Assistant tests now run on them.
+- README and tools/README: the diagnose integration for testers on Home
+  Assistant (install through HACS as a custom repository).
 - Tools: captures are written in a thread, so a caller's event loop does
   not block; the tools export `Report` and the status names.
 

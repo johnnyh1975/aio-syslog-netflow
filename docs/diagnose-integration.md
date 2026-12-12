@@ -11,6 +11,23 @@ It is operated from the configuration pages only: no panel, no dashboard
 cards, no entities. Like the tools, it only listens; it sends nothing to
 a device.
 
+## Install
+
+1. HACS → three-dot menu → *Custom repositories* → add
+   `https://github.com/johnnyh1975/aio-syslog-netflow` as *Integration*.
+2. Download "aio-syslog-netflow Diagnose" and restart Home Assistant.
+3. *Settings → Devices & services → Add integration → aio-syslog-netflow
+   Diagnose*, then choose the diagnose entry or a listening entry.
+
+HACS installs a release tag; the integration is available from the first
+release that contains it. Home Assistant 2025.1 or newer.
+
+Home Assistant OS opens no ports by itself: a device reaches the
+listener on the port you choose, as long as nothing else holds it. To
+check a device that another integration already receives on the same
+port with the same settings, use the same port: the library's hub shares
+it.
+
 ## Checks
 
 Add the integration once ("aio-syslog-netflow Diagnose"), then open

@@ -56,6 +56,7 @@ WORKLOADS = (
     "sfos_tokenize",
     "flow_aggregate",
     "flow_aggregate_churn",
+    "flow_aggregate_fan_out",
     "syslog_aggregate",
 )
 
@@ -188,6 +189,14 @@ def _workloads() -> dict[str, tuple[int, Callable[[], object]]]:
         aggregator.add(churn)
         return aggregator
 
+    def flow_aggregate_fan_out() -> object:
+        from aio_syslog_netflow import FlowAggregator
+
+        # Every source local: each flow also counts a peer and a port.
+        aggregator = FlowAggregator(local_networks=["0.0.0.0/0", "::/0"], fan_out=True)
+        aggregator.add(flows)
+        return aggregator
+
     # 200 RFC 5424 messages of 20 senders, decoded once, with two fields.
     messages = [
         decode_syslog(
@@ -215,6 +224,7 @@ def _workloads() -> dict[str, tuple[int, Callable[[], object]]]:
         "sfos_tokenize": (1, sfos_tokenize),
         "flow_aggregate": (len(flows), flow_aggregate),
         "flow_aggregate_churn": (len(churn), flow_aggregate_churn),
+        "flow_aggregate_fan_out": (len(flows), flow_aggregate_fan_out),
         "syslog_aggregate": (len(messages), syslog_aggregate),
     }
 

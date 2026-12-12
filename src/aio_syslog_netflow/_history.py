@@ -66,6 +66,15 @@ class FlowChange:
     ratio: float | None
 
 
+@dataclass(frozen=True, slots=True)
+class HistoryRank:
+    """One name of a kind in :meth:`FlowHistory.top`, with its rate in
+    bits per second (in the current window, or at its peak)."""
+
+    name: object
+    bits_per_second: float
+
+
 class _Window:
     __slots__ = ("end", "hosts", "hosts_complete", "networks", "protocols", "start", "total")
 
@@ -157,7 +166,7 @@ class FlowHistory:
 
     def top(
         self, count: int, *, kind: Kind = "host", by: Literal["current", "peak"] = "current"
-    ) -> tuple[tuple[object, float], ...]:
+    ) -> tuple[HistoryRank, ...]:
         """The ``count`` names of ``kind`` with the highest rate (bits per
         second): in the current window (``by="current"``), or at their
         highest over the kept windows (``by="peak"``). Highest first,
@@ -179,7 +188,7 @@ class FlowHistory:
                 if rate > best.get(name, -1.0):
                     best[name] = rate
         ranked = sorted(best.items(), key=lambda item: (-item[1], str(item[0])))
-        return tuple(ranked[:count])
+        return tuple(HistoryRank(name, rate) for name, rate in ranked[:count])
 
 
 def _table(window: _Window, kind: str) -> dict[object, tuple[int, int]]:

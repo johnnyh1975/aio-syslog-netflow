@@ -178,14 +178,19 @@ summary.field("src_ip").top(10)    # ValueCount("192.0.2.10", 42), ...
 ```
 
 `fields` names keys of `SyslogMessage.fields` (what a parser such as
-`parsers.SOPHOS_SFOS` read) or one of `hostname`, `app_name`, `procid`
-and `msgid`; at most 16. Values are cut to 256 characters. The tables
-hold `max_senders` senders and `max_values` values per field (16 to
-16,384, default 1,024); when one is full, its least frequent tenth is
-folded into `other_senders` or the field's `other`, so the counts that
-remain are exact. `missing` counts messages without the field.
-`summary.messages` always equals the sum of the severities, and of the
-senders plus `other_senders`. `detach()` hands a closed window over to
+`parsers.SOPHOS_SFOS` read) or one of `source`, `hostname`, `app_name`,
+`procid`, `msgid` and `msg`, the message's own attributes, the same
+names `EventRule` reads; at most 16. Values are cut to 256 characters.
+The tables hold `max_senders` senders and `max_values` values per field
+(16 to 16,384, default 1,024); when one is full, its least frequent
+tenth is folded into `other_senders` or the field's `other`, so the
+counts that remain are exact, unless a value had been folded away
+earlier in the window and came back (its earlier count stays in
+`other`). `missing` counts messages without the field, or with a value
+that is not text. `summary.messages` always equals the sum of the
+severities, and of the senders plus `other_senders`. `summary.losses`
+is a mapping by reason and `summary.incomplete` says whether there were
+any, as for flows; `per_second()` is None for a window of no length. `detach()` hands a closed window over to
 build its summary in an executor thread, as for flows. Not thread-safe.
 
 ## Repeated messages: RepeatFilter
@@ -565,8 +570,8 @@ after all (`missing` beyond `recovered`, per exporter), so a view can mark
 that window instead of showing a dip in traffic.
 
 `fan_out=True` (needs `local_networks`) counts, for every local host,
-how many different addresses it sent flows to (`host.peers`) and how
-many different destination ports (`host.ports`, per protocol, without
+how many different addresses it sent flows to (`host.peer_count`) and how
+many different destination ports (`host.port_count`, per protocol, without
 ICMP). A camera that suddenly talks to 3,000 addresses, or a host that
 tries 500 ports, stands out without keeping every pair: up to 64 values
 are counted exactly, above that a 256-byte HyperLogLog sketch estimates
@@ -580,11 +585,16 @@ aggregator = asnf.FlowAggregator(local_networks=["192.0.2.0/24"], fan_out=True)
 ...
 summary = aggregator.rotate()
 for host in summary.hosts:
-    if host.peers is not None and host.peers > 500:
-        warn(host.address, host.peers, summary.top_peers(host.address, 5))
+    if host.peer_count is not None and host.peer_count > 500:
+        warn(host.address, host.peer_count, summary.top_peers(host.address, 5))
 ```
 
-What counts as unusual for a host stays with the integration.
+With `ipv6_prefix`, IPv6 peers count by their prefix, as everywhere in
+the aggregator: a host talking to 3,000 addresses in one /64 has one
+peer there. A local host folded into `other_hosts` loses its counts and
+starts again if it comes back in the window. `top_peers()` builds an
+index of the pairs on its first call, so asking for every host costs one
+pass. What counts as unusual for a host stays with the integration.
 
 ### Now against before: FlowHistory
 

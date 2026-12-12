@@ -50,6 +50,7 @@ REPEATS = 5
 TARGET = 0.2
 WORKLOADS = (
     "netflow_v5",
+    "ipfix_decode",
     "syslog_rfc5424",
     "syslog_rfc3164",
     "tcp_framing",
@@ -109,6 +110,49 @@ def _v5_exports(count: int) -> list[bytes]:
     ]
 
 
+def _ipfix_exports(count: int) -> tuple[bytes, list[bytes]]:
+    """An IPFIX template message, then ``count`` consecutive messages of
+    30 flows each with the v5 export's fields, times in milliseconds."""
+    fields = [
+        (8, 4), (12, 4), (15, 4), (10, 4), (14, 4), (2, 8), (1, 8), (152, 8), (153, 8),
+        (7, 2), (11, 2), (6, 1), (4, 1), (5, 1), (16, 4), (17, 4), (9, 1), (13, 1),
+    ]  # fmt: skip
+    specs = b"".join(struct.pack("!HH", element, length) for element, length in fields)
+    template = struct.pack("!HHHH", 2, 8 + len(specs), 256, len(fields)) + specs
+    now_ms = int(_RECEIVED * 1000)
+    address = socket.inet_aton
+    record = b"".join(
+        struct.pack(
+            "!4s4s4sIIQQQQHHBBBIIBB",
+            address("192.0.2.10"),
+            address("198.51.100.20"),
+            address("203.0.113.1"),
+            3,
+            4,
+            12,
+            3456,
+            now_ms - 3000,
+            now_ms - 500,
+            50_123 + i,
+            443,
+            0x18,
+            6,
+            0,
+            64_496,
+            64_511,
+            24,
+            16,
+        )
+        for i in range(30)
+    )
+    data = struct.pack("!HH", 256, 4 + len(record)) + record
+
+    def message(body: bytes, sequence: int) -> bytes:
+        return struct.pack("!HHIII", 10, 16 + len(body), int(_RECEIVED), sequence, 0) + body
+
+    return message(template, 0), [message(data, 30 * n) for n in range(count)]
+
+
 def _workloads() -> dict[str, tuple[int, Callable[[], object]]]:
     """Name: (units per call, call). Imported here, from whatever is on
     ``sys.path`` first, so that ``--src`` decides which tree is measured."""
@@ -126,6 +170,18 @@ def _workloads() -> dict[str, tuple[int, Callable[[], object]]]:
         data = exports[position[0] % len(exports)]
         position[0] += 1
         return decoder.decode(data, exporter="192.0.2.1", received_at=_RECEIVED)
+
+    # The template once, then data messages only: what a steady exporter
+    # sends between its template refreshes.
+    ipfix_template, ipfix_messages = _ipfix_exports(256)
+    ipfix_decoder = NetflowDecoder()
+    ipfix_decoder.decode(ipfix_template, exporter="192.0.2.1", received_at=_RECEIVED)
+    ipfix_position = [0]
+
+    def ipfix_decode() -> object:
+        data = ipfix_messages[ipfix_position[0] % len(ipfix_messages)]
+        ipfix_position[0] += 1
+        return ipfix_decoder.decode(data, exporter="192.0.2.1", received_at=_RECEIVED)
 
     def syslog(line: bytes) -> Callable[[], object]:
         def decode() -> object:
@@ -218,6 +274,7 @@ def _workloads() -> dict[str, tuple[int, Callable[[], object]]]:
 
     return {
         "netflow_v5": (30, netflow_v5),
+        "ipfix_decode": (30, ipfix_decode),
         "syslog_rfc5424": (1, syslog(_RFC5424)),
         "syslog_rfc3164": (1, syslog(_RFC3164)),
         "tcp_framing": (100, tcp_framing),

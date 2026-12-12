@@ -8,7 +8,8 @@ valid or not, in ``rfc5424/machine_test.go``: an independent reading of
 the RFC's grammar to check ours against. This writes
 ``tests/corpus/go-syslog/rfc5424.json`` with each input (bytes as
 Latin-1 text, so every byte survives JSON), the verdict and the comment
-above it. Inputs built with ``fmt.Sprintf`` or other code, not plain
+above it, and copies go-syslog's ``LICENSE`` beside it, as the MIT
+licence asks. Inputs built with ``fmt.Sprintf`` or other code, not plain
 string literals, are left out.
 """
 
@@ -131,6 +132,8 @@ def main() -> None:
         "cases": cases,
     }
     TARGET.write_text(json.dumps(document, indent=1, ensure_ascii=True) + "\n")
+    licence = (args.checkout / "LICENSE").read_text(encoding="utf-8")
+    (TARGET.parent / "LICENSE").write_text(licence, encoding="utf-8")
     print(f"{len(cases)} vectors, {skipped} left out -> {TARGET.relative_to(ROOT)}")
 
 

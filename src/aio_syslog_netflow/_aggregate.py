@@ -29,7 +29,7 @@ import operator
 import socket
 import time
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Final, Protocol
 
@@ -157,9 +157,11 @@ class HostTotals:
     #: With ``fan_out=True``, for a local address: how many different
     #: addresses it sent flows to, and how many different (protocol,
     #: destination port); ``None`` otherwise. Exact up to 64, estimated
-    #: above (within about 6.5 %), as ``fan_out_estimated`` says.
-    peers: int | None = None
-    ports: int | None = None
+    #: above (within about 6.5 %), as ``fan_out_estimated`` says. With
+    #: ``ipv6_prefix``, IPv6 peers count by their prefix; a host folded
+    #: into ``other_hosts`` starts counting again if it comes back.
+    peer_count: int | None = None
+    port_count: int | None = None
     fan_out_estimated: bool = False
 
     __reduce__ = reduce_frozen
@@ -333,6 +335,10 @@ class FlowSummary:
     protocols: tuple[ProtocolTotals, ...] = ()
     ports: tuple[PortTotals, ...] = ()
     other_ports: FlowTotals = FlowTotals(0, 0, 0)
+    # Built on the first top_peers(): source -> {destination: sums}.
+    _peers_by_source: dict[str, dict[str, list[int]]] | None = field(
+        default=None, init=False, compare=False, repr=False
+    )
 
     # Comparable, but not hashable: the mappings inside are not.
     __hash__ = None  # type: ignore[assignment]
@@ -381,9 +387,12 @@ class FlowSummary:
         into ``other_pairs`` is not there). ``host`` as the summary names
         it (with ``ipv6_prefix``, the prefix)."""
         count = max(operator.index(count), 0)
-        peers: dict[str, list[int]] = {}
-        for pair in self.pairs:
-            if pair.src == host:
+        index = self._peers_by_source
+        if index is None:
+            # Once per summary: asking for every host is then one pass.
+            index = {}
+            for pair in self.pairs:
+                peers = index.setdefault(pair.src, {})
                 entry = peers.get(pair.dst)
                 if entry is None:
                     peers[pair.dst] = [pair.bytes, pair.packets, pair.flows]
@@ -391,6 +400,8 @@ class FlowSummary:
                     entry[0] += pair.bytes
                     entry[1] += pair.packets
                     entry[2] += pair.flows
+            object.__setattr__(self, "_peers_by_source", index)
+        peers = index.get(host, {})
         ranked = sorted(peers.items(), key=lambda item: (-item[1][0], -item[1][2], item[0]))
         return tuple(PeerTotals(address, *values) for address, values in ranked[:count])
 

@@ -12,10 +12,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   our verdict matches theirs everywhere but in four deliberate
   leniencies (non-UTF-8 after a BOM, SD names over 32 characters, an
   unescaped `]` inside a quoted value, a backslash before another
-  character); versions other than 1 stay refused.
+  character); versions other than 1 stay refused. go-syslog's licence
+  lies beside them.
 - `FlowAggregator(fan_out=True)` (with `local_networks`): per local host,
-  how many different addresses (`HostTotals.peers`) and destination
-  ports (`HostTotals.ports`) it sent to, exact up to 64 and estimated by
+  how many different addresses (`HostTotals.peer_count`) and destination
+  ports (`HostTotals.port_count`) it sent to, exact up to 64 and estimated by
   a 256-byte HyperLogLog sketch above (`fan_out_estimated`, within about
   6.5 %); about 0.5 µs more per flow. `FlowSummary.top_peers(host,
   count)` (`PeerTotals`) sums a host's pairs per peer. A workload
@@ -24,7 +25,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   reduced form; `series(kind, name)` (`HistoryPoint` with
   `bits_per_second`), `change(kind, name)` (`FlowChange`: current rate
   against the mean of the windows before) and `top(count, by="current"
-  | "peak")` for totals, hosts, named networks and protocols. A host
+  | "peak")` (`HistoryRank`) for totals, hosts, named networks and protocols. A host
   outside a window's largest counts as unknown, not zero.
 - `parsers.SOPHOS_SFOS` carries presets: `fields` for
   `SyslogAggregator`, `repeat_ignore` for `RepeatFilter` and nine event
@@ -38,11 +39,15 @@ versions follow [Semantic Versioning](https://semver.org/).
   failover, a VPN reconnect or a failed login checks the rules.
 - `SyslogAggregator`: messages of a window per severity, per sender
   (with its severities) and per value of chosen fields (keys of
-  `SyslogMessage.fields` or `hostname`, `app_name`, `procid`, `msgid`),
+  `SyslogMessage.fields`, or `source`, `hostname`, `app_name`, `procid`,
+  `msgid`, `msg` as `EventRule` names them),
   within fixed bounds, folding the least frequent tenth into `other`
   when a table is full. `rotate()`, `detach()` and `SyslogSummary`
-  (`per_second()`, `top_senders()`, `field()`) as for flows. A workload
-  `syslog_aggregate` in `scripts/bench.py`.
+  (`per_second()`, `top_senders()`, `field()`, `losses` as a mapping,
+  `incomplete`) as for flows; a value that is not text counts as
+  missing. A workload `syslog_aggregate` in `scripts/bench.py`.
+- A workload `ipfix_decode` in `scripts/bench.py`: IPFIX data messages
+  against a learned template.
 - `RepeatFilter` folds repeats of a syslog message into a count, as
   rsyslog and syslog-ng do ("last message repeated N times"): the first
   passes, the same message from the same sender within `window` seconds

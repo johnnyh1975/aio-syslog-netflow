@@ -7,19 +7,22 @@ counts, a parser or the integration names the fields (an SFOS line's
 ``log_type`` or ``src_ip``, say). Values the tables have no room for are
 folded into an ``other`` count, as in :class:`FlowAggregator`: the
 least frequent tenth goes when a table is full, so the counts of what
-stays are exact for this window.
+stays are exact for this window, unless it had been folded away earlier
+in the window and came back (its earlier count stays in ``other``).
 """
 
 from __future__ import annotations
 
 import operator
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Final
 
 from ._aggregate import FOLD_SHARE, MAX_ENTRIES, MIN_ENTRIES
 from ._batch import Batch
+from ._frozen import reduce_frozen
 from ._names import Severity
 from ._syslog.message import SyslogMessage
 from .errors import ConfigError
@@ -31,8 +34,11 @@ MAX_FIELDS: Final = 16
 MAX_VALUE: Final = 256
 #: Longest field name.
 MAX_FIELD_NAME: Final = 64
-#: Fields read from the message itself rather than from ``fields``.
-MESSAGE_FIELDS: Final = frozenset(("hostname", "app_name", "procid", "msgid"))
+#: Names read from the message itself rather than from ``fields``: the
+#: same as :class:`EventRule` reads (``msg`` cut to ``MAX_VALUE`` like
+#: any value).
+MESSAGE_FIELDS: Final = frozenset(("source", "hostname", "app_name", "procid", "msgid", "msg"))
+_NO_LOSSES: Final[Mapping[str, int]] = MappingProxyType({})
 
 #: Index of messages without a severity in a sender's counts.
 _NO_SEVERITY: Final = 8
@@ -96,7 +102,8 @@ class SyslogSummary:
     """The messages of one window, from ``start`` to ``end`` (seconds
     since the epoch). ``messages`` equals the sum of ``severities``, and
     the sum of the senders' messages and ``other_senders``. ``losses``
-    sums the batches' losses by reason."""
+    sums the batches' losses by reason, as :class:`FlowSummary` does;
+    ``incomplete`` says whether there were any."""
 
     start: float
     end: float
@@ -105,18 +112,28 @@ class SyslogSummary:
     senders: tuple[SenderTotals, ...]
     other_senders: int
     fields: tuple[FieldValues, ...]
-    losses: tuple[tuple[str, int], ...] = ()
+    losses: Mapping[str, int] = _NO_LOSSES
+
+    # Comparable, but not hashable: the mapping inside is not.
+    __hash__ = None  # type: ignore[assignment]
+    # Picklable and deep-copyable despite the read-only mapping.
+    __reduce__ = reduce_frozen
 
     @property
     def seconds(self) -> float:
         """The window's length."""
         return self.end - self.start
 
-    def per_second(self, count: int) -> float:
-        """``count`` messages as a rate over the window; 0.0 for a window
-        of no length."""
+    @property
+    def incomplete(self) -> bool:
+        """Whether the batches of the window reported anything lost."""
+        return any(count > 0 for count in self.losses.values())
+
+    def per_second(self, count: int) -> float | None:
+        """``count`` messages as a rate over the window; None for a window
+        of no length, as :meth:`FlowSummary.bits_per_second`."""
         seconds = self.seconds
-        return count / seconds if seconds > 0 else 0.0
+        return count / seconds if seconds > 0 else None
 
     def top_senders(self, count: int) -> tuple[SenderTotals, ...]:
         """The ``count`` senders with the most messages."""
@@ -135,7 +152,10 @@ class SyslogAggregator:
 
     ``fields`` names the fields whose values are counted: keys of
     ``SyslogMessage.fields`` (what a parser such as ``parsers.SOPHOS_SFOS``
-    read), or one of ``hostname``, ``app_name``, ``procid``, ``msgid``.
+    read), or one of ``source``, ``hostname``, ``app_name``, ``procid``,
+    ``msgid`` and ``msg``, which name the message's own attributes (as in
+    :class:`EventRule`; a parsed field of one of those names is not
+    reachable). A value that is not text counts as missing.
     ``max_senders`` and ``max_values`` bound the tables (per field).
 
     Not thread-safe; use it in the event loop, where callbacks run.
@@ -216,6 +236,11 @@ class SyslogAggregator:
         added = 0
         try:
             for message in messages:
+                # The values first: a message counts everywhere or nowhere.
+                values = []
+                for _index, name, own, _table in lookups:
+                    value = getattr(message, name) if own else message.fields.get(name)
+                    values.append(value[:MAX_VALUE] if isinstance(value, str) else None)
                 severity = message.severity
                 slot = _NO_SEVERITY if severity is None else int(severity)
                 entry = senders.get(message.source)
@@ -226,12 +251,10 @@ class SyslogAggregator:
                 entry[0] += 1
                 entry[slot + 1] += 1
                 severities[slot] += 1
-                for index, name, own, table in lookups:
-                    value = getattr(message, name) if own else message.fields.get(name)
+                for (index, _name, _own, table), value in zip(lookups, values, strict=True):
                     if value is None:
                         self._missing[index] += 1
                         continue
-                    value = value[:MAX_VALUE]
                     seen = table.get(value)
                     if seen is None:
                         if len(table) >= self._max_values:
@@ -286,7 +309,7 @@ class SyslogAggregator:
                     self._fields, self._values, self._other_values, self._missing, strict=True
                 )
             ),
-            losses=tuple(sorted(self._losses.items())),
+            losses=MappingProxyType(dict(sorted(self._losses.items()))),
         )
 
 

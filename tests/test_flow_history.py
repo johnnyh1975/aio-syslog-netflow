@@ -13,6 +13,10 @@ A, B, C = "192.0.2.1", "192.0.2.2", "192.0.2.3"
 R = "198.51.100.1"
 
 
+def ranks(top: tuple[asnf.HistoryRank, ...]) -> tuple[tuple[object, float], ...]:
+    return tuple((rank.name, rank.bits_per_second) for rank in top)
+
+
 def window(
     clock: Clock, flows: list[asnf.FlowRecord], seconds: float = 100.0, **kwargs: object
 ) -> asnf.FlowSummary:
@@ -107,14 +111,15 @@ def test_top_now_and_at_peak() -> None:
     history.add(window(clock, [flow(A, R, nbytes=1000), flow(B, R, nbytes=10)]))
     history.add(window(clock, [flow(A, R, nbytes=10), flow(B, R, nbytes=500)]))
     history.add(window(clock, [], seconds=0))  # no length: skipped
-    assert history.top(5, by="peak") == ((R, 80.8), (A, 80.0), (B, 40.0))
-    assert history.top(2, kind="host", by="peak") == ((R, 80.8), (A, 80.0))
+    assert ranks(history.top(5, by="peak")) == ((R, 80.8), (A, 80.0), (B, 40.0))
+    assert ranks(history.top(2, kind="host", by="peak")) == ((R, 80.8), (A, 80.0))
     assert history.top(3) == ()  # the current window has no length
     history.add(window(clock, [flow(A, R, nbytes=10), flow(B, R, nbytes=500)]))
-    assert history.top(3) == ((R, 40.8), (B, 40.0), (A, 0.8))
+    assert ranks(history.top(3)) == ((R, 40.8), (B, 40.0), (A, 0.8))
+    assert history.top(1)[0] == asnf.HistoryRank(R, 40.8)
     assert history.top(-1) == ()
-    assert history.top(1, kind="protocol") == ((6, 40.8),)
-    assert history.top(1, kind="total") == ((None, 40.8),)
+    assert ranks(history.top(1, kind="protocol")) == ((6, 40.8),)
+    assert ranks(history.top(1, kind="total")) == ((None, 40.8),)
     assert history.top(1, kind="network") == ()
 
 

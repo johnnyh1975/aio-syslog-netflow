@@ -13,6 +13,7 @@ from hypothesis import strategies as st
 
 from aio_syslog_netflow._netflow.ipfix import (
     MAX_NEW_TEMPLATES_PER_MESSAGE,
+    MAX_TEMPLATE_RECORDS,
     TemplateDecoder,
 )
 
@@ -112,7 +113,8 @@ def test_one_message_learns_a_bounded_number_of_new_templates() -> None:
     elapsed = time.perf_counter() - began
     store = decoder.store
     assert store.learned - learned == MAX_NEW_TEMPLATES_PER_MESSAGE
-    assert store.rejected == 5_000 - MAX_NEW_TEMPLATES_PER_MESSAGE
+    # Template records past MAX_TEMPLATE_RECORDS are not read at all.
+    assert store.rejected == MAX_TEMPLATE_RECORDS - MAX_NEW_TEMPLATES_PER_MESSAGE
     assert len(store.templates) == 256
     assert elapsed < 0.1
 

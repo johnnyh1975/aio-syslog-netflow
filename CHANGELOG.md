@@ -87,6 +87,19 @@ versions follow [Semantic Versioning](https://semver.org/).
   `update()` or `close()` of a subscription is closed at once
   (`connections_closed_acl`), not at its next message, and no longer
   counts in `rejected_acl`.
+- Review 3, NetFlow v9 and IPFIX: relative flow times (`flowStart/End
+  DeltaMicroseconds`) are held to the same 366-day bound as absolute ones
+  and counted in `flow_times_out_of_range`; one datagram decodes at most
+  16,384 field values, 256 template records and 1,024 sets
+  (`records_capped`); a template counts as used only once a record was
+  decoded with it, and among used ones the least recently used goes, so
+  forged addresses with empty data sets no longer push out a real
+  exporter's templates; a sampling rate or start time not said again for
+  a day is forgotten (`option_contexts_expired`), and rates above 2^24 are
+  no rate; NTP times after February 2036 are read; IPv6 addresses are
+  written with `inet_ntop` (about twelve times faster, same text);
+  `health()` counts gaps and missing templates of the subscription's own
+  exporters only. Vendored netflume patch 0008.
 - The tools' `--dump` and `--report` replace more (review 3): values of
   keys that hold a secret (`password`, `psk`, `wpa_passphrase`, `api_key`,
   `token`, `community`, `pin`, ...) and bearer tokens, JSON web tokens and

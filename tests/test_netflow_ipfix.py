@@ -18,6 +18,7 @@ from aio_syslog_netflow._netflow.elements import ELEMENTS
 from aio_syslog_netflow._netflow.ipfix import (
     MAX_CONTEXTS,
     MAX_SAMPLERS,
+    MAX_SETS,
     MAX_TEMPLATE_AGE,
     MAX_TEMPLATE_FIELDS,
     TemplateDecoder,
@@ -747,7 +748,9 @@ def test_a_datagram_of_empty_sets_is_quick_and_counted() -> None:
     # About 20 ms here, 60 ms on a CI runner with coverage; before the fix
     # it was seconds. The bound only has to tell those apart.
     assert time.perf_counter() - started < 0.5
-    assert result.data_sets == 16_379
+    # Sets past MAX_SETS are left (review 3, N-3).
+    assert result.data_sets == MAX_SETS + 1
+    assert result.capped
 
 
 # --- records cut short and templates that expire ------------------------------

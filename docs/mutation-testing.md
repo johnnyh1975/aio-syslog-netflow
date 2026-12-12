@@ -65,7 +65,7 @@ kernel drops and local time (the modules of part 1 left out via
 killed 38 of them on recheck. Tests were added for the real gaps
 (`tests/test_listener_details.py`, `tests/test_config_details.py`): the
 exact text of every log message and configuration error, counters that
-must keep adding up (empty, unrouted, problems, pause, idle closes,
+must keep adding up (empty, unrouted, problems, pause, evictions,
 internal errors, discarded on close), losses as differences and only
 from when a subscription joined, the delivery timer (earliest due batch,
 moved forward, never in the past, a due batch behind one that waits),

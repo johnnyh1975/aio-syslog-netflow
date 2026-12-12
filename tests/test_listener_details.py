@@ -598,9 +598,21 @@ async def test_accepted_connections_use_keepalive(tcp_port: int) -> None:
         assert transport is not None
         sock = transport.get_extra_info("socket")
         assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE) == 1
-        if hasattr(socket, "TCP_KEEPIDLE"):
-            idle = sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE)
-            assert idle == _listener.KEEPALIVE_IDLE
+        expected = {
+            "TCP_KEEPIDLE": _listener.KEEPALIVE_IDLE,
+            "TCP_KEEPALIVE": _listener.KEEPALIVE_IDLE,
+            "TCP_KEEPINTVL": _listener.KEEPALIVE_INTERVAL,
+            "TCP_KEEPCNT": _listener.KEEPALIVE_COUNT,
+        }
+        found = {n: v for n, v in expected.items() if hasattr(socket, n)}
+        assert found  # every supported system has at least one of them
+        for name, value in found.items():
+            assert sock.getsockopt(socket.IPPROTO_TCP, getattr(socket, name)) == value
+        # A dead peer is found within about two minutes.
+        dead_after = _listener.KEEPALIVE_IDLE + _listener.KEEPALIVE_INTERVAL * (
+            _listener.KEEPALIVE_COUNT
+        )
+        assert dead_after <= 120
     finally:
         writer.close()
         await listener.close()
@@ -620,11 +632,10 @@ async def test_received_bytes_and_idle_time_on_tcp(tcp_port: int) -> None:
         await until(lambda: len(got.messages) == 1)
         assert listener.stats()["rx_bytes"] == len(line)
         assert only_connection(listener).last_activity == 200.0
-        idle_limit = 200.0 + _listener.IDLE_TIMEOUT
-        assert listener.close_idle_connections(now=idle_limit) == 0
-        assert listener.close_idle_connections(now=idle_limit + 1) == 1
-        assert listener.close_idle_connections(now=0.0) == 0
-        assert listener.stats()["connections_idle_closed"] == 1
+        clock.now = 200.0 + 86400.0
+        listener._maintain()
+        assert len(listener._connections) == 1
+        assert "connections_idle_closed" not in listener.stats()
     finally:
         writer.close()
         await listener.close()

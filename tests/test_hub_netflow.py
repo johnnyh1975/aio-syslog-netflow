@@ -677,10 +677,10 @@ async def test_a_failing_maintenance_step_is_counted_and_the_next_turn_still_com
     try:
         listener = handle._listener
 
-        def broken(now: float | None = None) -> int:
+        def broken(member: object) -> object:
             raise RuntimeError("bug")
 
-        monkeypatch.setattr(listener, "close_idle_connections", broken)
+        monkeypatch.setattr(listener, "_sample", broken)
         previous = listener._maintenance
         with caplog.at_level(logging.ERROR, logger="aio_syslog_netflow"):
             listener._maintain()

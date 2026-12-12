@@ -79,18 +79,26 @@ READ_BURST = 64
 #: TCP connections in total and per sender.
 MAX_CONNECTIONS = 32
 MAX_CONNECTIONS_PER_SOURCE = 4
-#: A TCP connection that sends nothing this long is closed.
-IDLE_TIMEOUT = 3600.0
-#: A TCP or TLS connection that has not sent one complete message this
-#: long after it opened is closed: it only holds a slot. Once all slots
-#: are taken, a connection silent this long gives its slot to a new one.
-FIRST_MESSAGE_TIMEOUT = 60.0
+#: The listener never closes an admitted TCP or TLS connection because it
+#: is quiet: some senders (Sophos SFOS over TLS among them) do not connect
+#: again once a collector closed on them. Dead peers are found by TCP
+#: keepalive instead. A connection gives its slot up only when a new one
+#: needs it: one that has not sent a complete message EVICT_AFTER after
+#: it opened when every slot is taken, or the quietest of the same sender
+#: (silent EVICT_AFTER) when that sender has used its share; a sender that
+#: connects again has mostly given the old connection up.
+EVICT_AFTER = 60.0
 #: Messages framed from a connection's read at a time. A read holds up to
 #: 256 KiB; framed whole it could be 100,000 messages and a 100 ms stall.
 #: The rest stays unframed, and reading pauses, until the ring takes these.
 FRAME_PORTION = 500
-#: Seconds of silence before TCP keepalive probes a connection.
-KEEPALIVE_IDLE = 300
+#: TCP keepalive: probes start after KEEPALIVE_IDLE seconds of silence and
+#: repeat every KEEPALIVE_INTERVAL seconds; KEEPALIVE_COUNT unanswered ones
+#: end the connection. A dead or vanished peer is found in about two
+#: minutes, a live but quiet one is never disturbed (as syslog-ng does).
+KEEPALIVE_IDLE = 60
+KEEPALIVE_INTERVAL = 10
+KEEPALIVE_COUNT = 6
 #: How often idle connections and kernel drops are checked.
 MAINTENANCE_INTERVAL = 30.0
 #: Snapshots kept for a subscription's health: HEALTH_WINDOW and the one
@@ -165,8 +173,8 @@ _COUNTERS = (
     "connections_open",
     "connections_accepted",
     "connections_rejected",
-    "connections_idle_closed",
     "connections_evicted",
+    "connections_broken",
     "paused_reading",
     "no_pri",
     "rfc5424_invalid",
@@ -181,6 +189,7 @@ _COUNTERS = (
     "tls_reloads",
     "tls_reload_failures",
     "tls_closed_for_new_client_ca",
+    "tls_kept_for_new_client_ca",
 )
 
 _NETFLOW_COUNTERS = (
@@ -951,17 +960,21 @@ class Listener:
     def connection_opened(self, connection: _TcpConnection, source: IPAddress) -> bool:
         """Whether ``connection`` from ``source`` may stay open.
 
-        With every slot taken, the connection silent longest gives its slot
-        up if it has been silent for FIRST_MESSAGE_TIMEOUT: connections
-        that only hold a slot cannot keep real senders out.
+        A connection that only holds a slot gives it up to the new one (see
+        EVICT_AFTER); one that has delivered is never pushed out by a stranger.
         """
+        now = self._clock()
+        own = [c for c in self._connections if c.source == source]
+        if len(own) >= MAX_CONNECTIONS_PER_SOURCE:
+            quiet = min(own, key=lambda c: c.last_activity)
+            if now - quiet.last_activity >= EVICT_AFTER:
+                self._evict(quiet)
         if len(self._connections) >= MAX_CONNECTIONS:
-            now = self._clock()
-            quiet = min(self._connections, key=lambda c: c.last_message)
-            if now - quiet.last_message >= FIRST_MESSAGE_TIMEOUT:
-                self._connections.discard(quiet)
-                quiet.abort()
-                self._counters["connections_evicted"] += 1
+            unused = [
+                c for c in self._connections if c.messages == 0 and now - c.opened_at >= EVICT_AFTER
+            ]
+            if unused:
+                self._evict(min(unused, key=lambda c: c.opened_at))
         if len(self._connections) >= MAX_CONNECTIONS or (
             sum(1 for c in self._connections if c.source == source) >= MAX_CONNECTIONS_PER_SOURCE
         ):
@@ -982,6 +995,12 @@ class Listener:
             connection.pause()
         return True
 
+    def _evict(self, connection: _TcpConnection) -> None:
+        self._connections.discard(connection)
+        connection.abort()
+        self._counters["connections_evicted"] += 1
+        self._counters["connections_open"] = len(self._connections)
+
     def connection_closed(self, connection: _TcpConnection) -> None:
         self._connections.discard(connection)
         self._counters["connections_open"] = len(self._connections)
@@ -996,7 +1015,6 @@ class Listener:
         # The next turn is scheduled whatever happens: a bug in one step
         # must not end health samples, idle checks and reloads for good.
         try:
-            self.close_idle_connections()
             for member in self._members:
                 member.samples.append(self._sample(member))
             if self._kernel_inode is not None and (
@@ -1047,12 +1065,18 @@ class Listener:
         self._counters["tls_reloads"] += 1
         _LOGGER.info("Syslog on TLS port %s loaded its renewed certificate", self.spec.port)
         if new_trust:
-            # Open connections were let in by the old client CA, which may
-            # trust a sender the new one does not: they reconnect.
-            stale = [c for c in self._connections if c.context is not context]
-            for connection in stale:
-                connection.close()
-            self._counters["tls_closed_for_new_client_ca"] += len(stale)
+            # Open connections were let in by the old client CA. Those whose
+            # verified chain holds a certificate the new CA file still has
+            # stay: closing them could silence a sender that does not
+            # connect again. The others reconnect under the new trust.
+            anchors = {bytes(der) for der in context.get_ca_certs(binary_form=True)}
+            for connection in [c for c in self._connections if c.context is not context]:
+                if connection.chain() & anchors:
+                    connection.context = context
+                    self._counters["tls_kept_for_new_client_ca"] += 1
+                else:
+                    connection.close()
+                    self._counters["tls_closed_for_new_client_ca"] += 1
         return True
 
     def handshake_started(self, task: asyncio.Task[None]) -> None:
@@ -1069,23 +1093,6 @@ class Listener:
             _LOGGER.warning(
                 "TLS handshake with %s on port %s failed: %s", source, self.spec.port, reason
             )
-
-    def close_idle_connections(self, now: float | None = None) -> int:
-        """Close TCP connections idle for longer than the timeout, and those
-        that sent no complete message within FIRST_MESSAGE_TIMEOUT."""
-        now = self._clock() if now is None else now
-        idle = [
-            c
-            for c in self._connections
-            if now - c.last_activity > IDLE_TIMEOUT
-            or (c.messages == 0 and now - c.opened_at > FIRST_MESSAGE_TIMEOUT)
-        ]
-        if not idle:
-            return 0  # also where there are no connections: UDP and NetFlow
-        for connection in idle:
-            connection.close()
-        self._counters["connections_idle_closed"] += len(idle)
-        return len(idle)
 
     async def _read_kernel_drops(self) -> int | None:
         inode = self._kernel_inode
@@ -1303,6 +1310,15 @@ class _UdpProtocol(asyncio.DatagramProtocol):
         self._listener.count("socket_errors")
 
 
+#: Keepalive options by name; TCP_KEEPALIVE is macOS's name for the idle time.
+_KEEPALIVE = (
+    ("TCP_KEEPIDLE", KEEPALIVE_IDLE),
+    ("TCP_KEEPALIVE", KEEPALIVE_IDLE),
+    ("TCP_KEEPINTVL", KEEPALIVE_INTERVAL),
+    ("TCP_KEEPCNT", KEEPALIVE_COUNT),
+)
+
+
 class _TcpConnection(asyncio.Protocol):
     """One TCP or TLS connection; frames its stream and feeds the listener.
 
@@ -1354,9 +1370,11 @@ class _TcpConnection(asyncio.Protocol):
         if sock is not None:
             try:
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-                if hasattr(socket, "TCP_KEEPIDLE"):
-                    # Linux waits two hours by default, longer than the idle timeout.
-                    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, KEEPALIVE_IDLE)
+                # Systems wait two hours by default before the first probe.
+                for name, value in _KEEPALIVE:
+                    option = getattr(socket, name, None)
+                    if option is not None:
+                        sock.setsockopt(socket.IPPROTO_TCP, option, value)
             except OSError:  # pragma: no cover - a socket that refuses keeps working
                 pass
         context = self._listener.tls_context
@@ -1464,6 +1482,9 @@ class _TcpConnection(asyncio.Protocol):
         return None  # close the connection
 
     def connection_lost(self, exc: Exception | None) -> None:
+        if exc is not None and self.source is not None:
+            # Reset by the peer, or keepalive found it gone.
+            self._listener.count("connections_broken")
         self._take_partial()
         if self._listener.closed:
             # Aborted after the listener cleared its queues.
@@ -1527,6 +1548,12 @@ class _TcpConnection(asyncio.Protocol):
     def close(self) -> None:
         if self._transport is not None:
             self._transport.close()
+
+    def chain(self) -> set[bytes]:
+        """The DER certificates of the sender's verified chain (empty without one)."""
+        tls = self._transport.get_extra_info("ssl_object") if self._transport else None
+        chain = tls.get_verified_chain() if tls is not None else None
+        return {bytes(der) for der in chain or ()}
 
     def abort(self) -> None:
         if self._transport is not None:

@@ -5,6 +5,24 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- TCP and TLS connections are no longer closed for being quiet: the
+  1-hour idle timeout and the 60-second first-message timeout are gone,
+  because Sophos SFOS does not connect again over TLS once a collector
+  closed on it. TCP keepalive now probes after 60 s, every 10 s, six
+  times (Linux and macOS), so a peer that is gone is found in about two
+  minutes; such ends count as `connections_broken`. The counter
+  `connections_idle_closed` is removed.
+- A connection gives its slot up only when a new one needs it
+  (`_listener.EVICT_AFTER`, 60 s): with every slot taken, only one that
+  never sent a complete message; a sender at its 4 connections replaces
+  its own quietest one. A connection that has delivered is never pushed
+  out by another sender.
+- A changed client CA file keeps the TLS connections whose verified
+  chain it still contains (`tls_kept_for_new_client_ca`) and closes only
+  the others (`tls_closed_for_new_client_ca`).
+
 ### Added
 
 - `FlowAggregator`: sums NetFlow flows per (source, destination,

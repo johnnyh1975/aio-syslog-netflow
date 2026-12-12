@@ -236,7 +236,7 @@ def test_options_are_checked(options: dict[str, Any], field: str) -> None:
 
 
 def test_summaries_are_frozen_and_pickle() -> None:
-    agg = asnf.FlowAggregator()
+    agg = asnf.FlowAggregator(networks={"192.0.2.0/24": "LAN"})
     agg.add([flow()])
     summary = agg.rotate()
     with pytest.raises(AttributeError):
@@ -438,3 +438,249 @@ def test_pairs_fold_by_bytes_not_packets() -> None:
     summary = agg.rotate()
     assert "192.0.2.99" not in {p.src for p in summary.pairs}
     assert summary.other_pairs == asnf.FlowTotals(1, 900, 1)
+
+
+# --- named networks ---------------------------------------------------------------
+
+
+NETWORKS = {
+    "192.0.2.0/24": "LAN",
+    "192.0.2.128/25": "IoT",  # more specific than LAN: wins
+    "2001:db8:1::/48": "LAN",
+    "198.51.100.0/24": "Guests",
+}
+
+
+def test_named_networks_sum_per_name_and_pair_of_names() -> None:
+    agg = asnf.FlowAggregator(networks=NETWORKS)
+    agg.add(
+        [
+            flow("192.0.2.1", "203.0.113.1", nbytes=10, packets=1),  # LAN -> none
+            flow("192.0.2.200", "203.0.113.1", nbytes=20, packets=2),  # IoT -> none
+            flow("2001:db8:1::5", "192.0.2.130", nbytes=30, packets=3),  # LAN -> IoT
+            flow("198.51.100.4", "192.0.2.2", nbytes=40, packets=4),  # Guests -> LAN
+            flow(None, "192.0.2.2", nbytes=50),  # unaddressed: not counted here
+        ]
+    )
+    summary = agg.rotate()
+    network = {h.address: h.network for h in summary.hosts}
+    assert network == {
+        "192.0.2.1": "LAN",
+        "192.0.2.2": "LAN",
+        "192.0.2.200": "IoT",
+        "192.0.2.130": "IoT",
+        "2001:db8:1::5": "LAN",
+        "198.51.100.4": "Guests",
+        "203.0.113.1": None,
+    }
+    assert summary.networks == (
+        asnf.NetworkTotals("LAN", 40, 4, 2, 40, 4, 1),
+        asnf.NetworkTotals("IoT", 20, 2, 1, 30, 3, 1),
+        asnf.NetworkTotals("Guests", 40, 4, 1, 0, 0, 0),
+        asnf.NetworkTotals(None, 0, 0, 0, 30, 3, 2),
+    )
+    assert summary.networks[0].bytes == 80
+    assert summary.network_pairs == (
+        asnf.NetworkPairTotals("Guests", "LAN", 40, 4, 1),
+        asnf.NetworkPairTotals("LAN", "IoT", 30, 3, 1),
+        asnf.NetworkPairTotals("IoT", None, 20, 2, 1),
+        asnf.NetworkPairTotals("LAN", None, 10, 1, 1),
+    )
+
+
+def test_without_named_networks_there_are_no_network_sums() -> None:
+    agg = asnf.FlowAggregator()
+    agg.add([flow()])
+    summary = agg.rotate()
+    assert (summary.networks, summary.network_pairs) == ((), ())
+    assert {h.network for h in summary.hosts} == {None}
+
+
+def test_network_sums_are_never_folded() -> None:
+    agg = asnf.FlowAggregator(max_pairs=MIN_ENTRIES, max_hosts=MIN_ENTRIES, networks=NETWORKS)
+    agg.add(flow(f"192.0.2.{i}", f"198.51.100.{i}", nbytes=i + 1) for i in range(200))
+    summary = agg.rotate()
+    assert summary.other_hosts.flows > 0
+    lan = sum(i + 1 for i in range(128))
+    iot = sum(i + 1 for i in range(128, 200))
+    assert summary.network_pairs == (
+        asnf.NetworkPairTotals("IoT", "Guests", iot, 400 - 256, 72),
+        asnf.NetworkPairTotals("LAN", "Guests", lan, 256, 128),
+    )
+    assert [n.name for n in summary.networks] == ["Guests", "IoT", "LAN"]
+
+
+def test_network_sums_start_again_with_the_window() -> None:
+    agg = asnf.FlowAggregator(networks=NETWORKS)
+    agg.add([flow("192.0.2.1", "203.0.113.1")])
+    assert agg.rotate().networks
+    summary = agg.rotate()
+    assert summary.networks == ()
+    assert summary.network_pairs == ()
+
+
+def test_named_networks_match_mapped_and_scoped_addresses() -> None:
+    agg = asnf.FlowAggregator(networks={"fe80::/10": "link", "192.0.2.0/24": "LAN"})
+    agg.add([flow("fe80::1%eth0", "::ffff:192.0.2.7"), flow("not an address", "192.0.2.300")])
+    network = {h.address: h.network for h in agg.rotate().hosts}
+    assert network == {
+        "fe80::1%eth0": "link",
+        "::ffff:192.0.2.7": "LAN",
+        "not an address": None,
+        "192.0.2.300": None,
+    }
+
+
+def test_the_most_specific_network_wins_whatever_the_order() -> None:
+    first = {"192.0.2.0/26": "small", "192.0.2.0/24": "large", "192.0.2.0/25": "middle"}
+    agg = asnf.FlowAggregator(networks=first)
+    agg.add([flow("192.0.2.1", "192.0.2.65"), flow("192.0.2.129", "192.0.2.0")])
+    network = {h.address: h.network for h in agg.rotate().hosts}
+    assert network == {
+        "192.0.2.1": "small",
+        "192.0.2.65": "middle",
+        "192.0.2.129": "large",
+        "192.0.2.0": "small",
+    }
+
+
+@pytest.mark.parametrize(
+    ("networks", "message"),
+    [
+        (["192.0.2.0/24"], "networks: expected a mapping of network to name"),
+        ({}, "networks: name 1 to 1024 networks"),
+        ({"192.0.2.0/33": "x"}, "networks: '192.0.2.0/33' is not an IP address or network"),
+        ({"192.0.2.0/24": ""}, "networks: the name of '192.0.2.0/24' must be 1 to 64 characters"),
+        ({"192.0.2.0/24": "  "}, "networks: the name of '192.0.2.0/24' must be 1 to 64 characters"),
+        (
+            {"192.0.2.0/24": "x" * 65},
+            "networks: the name of '192.0.2.0/24' must be 1 to 64 characters",
+        ),
+        ({"192.0.2.0/24": 1}, "networks: the name of '192.0.2.0/24' must be 1 to 64 characters"),
+        (
+            {"192.0.2.0/24": "a", "192.0.2.1/24": "b"},
+            "networks: '192.0.2.1/24' has two names",
+        ),
+        (
+            {f"192.0.2.{i}/32": f"n{i}" for i in range(65)},
+            "networks: use at most 64 different names",
+        ),
+        (
+            {f"2001:db8::{i:x}/128": "n" for i in range(1025)},
+            "networks: name 1 to 1024 networks",
+        ),
+    ],
+)
+def test_named_networks_are_checked(networks: Any, message: str) -> None:
+    with pytest.raises(asnf.ConfigError) as raised:
+        asnf.FlowAggregator(networks=networks)
+    assert str(raised.value) == message
+
+
+def test_named_networks_at_their_bounds() -> None:
+    # 1,024 prefixes and 64 names, one of them padded with spaces.
+    names = {f"2001:db8::{i:x}/128": f"n{i % 63}" for i in range(1023)}
+    agg = asnf.FlowAggregator(networks={**names, "192.0.2.0/24": " padded "})
+    agg.add([flow("192.0.2.1", "2001:db8::3fe")])
+    network = {h.address: h.network for h in agg.rotate().hosts}
+    assert network == {"192.0.2.1": "padded", "2001:db8::3fe": f"n{1022 % 63}"}
+    long = asnf.FlowAggregator(networks={"192.0.2.0/24": "x" * 64, "192.0.2.0/25": "same"})
+    long.add([flow("192.0.2.200", "192.0.2.1")])
+    assert {h.network for h in long.rotate().hosts} == {"x" * 64, "same"}
+    same = asnf.FlowAggregator(networks={"192.0.2.0/24": "a", "192.0.2.1/24": "a"})
+    same.add([flow("192.0.2.1", "192.0.2.2")])
+    assert {h.network for h in same.rotate().hosts} == {"a"}
+
+
+# --- IPv6 prefixes ---------------------------------------------------------------
+
+
+def test_ipv6_addresses_count_as_their_prefix() -> None:
+    agg = asnf.FlowAggregator(
+        ipv6_prefix=64,
+        local_networks=["2001:db8:1::/48"],
+        networks={"2001:db8:1:2::/64": "LAN"},
+    )
+    agg.add(
+        [
+            flow("2001:db8:1:2::a", "2001:db8:ff::1", nbytes=10),
+            flow("2001:db8:1:2:aaaa::1", "2001:db8:ff::2", nbytes=20),  # same /64
+            flow("fe80::1%eth0", "192.0.2.1", nbytes=40),  # scope dropped, IPv4 kept
+            flow("::ffff:192.0.2.9", "not:an:address", nbytes=80),  # both kept
+        ]
+    )
+    summary = agg.rotate()
+    assert [(p.src, p.dst, p.bytes) for p in summary.pairs] == [
+        ("::ffff:192.0.2.9", "not:an:address", 80),
+        ("fe80::/64", "192.0.2.1", 40),
+        ("2001:db8:1:2::/64", "2001:db8:ff::/64", 30),
+    ]
+    hosts = {h.address: (h.flows_out, h.flows_in, h.local, h.network) for h in summary.hosts}
+    assert hosts["2001:db8:1:2::/64"] == (2, 0, True, "LAN")
+    assert hosts["2001:db8:ff::/64"] == (0, 2, False, None)
+    assert agg.ipv6_prefix == 64
+
+
+def test_ipv6_prefix_memo_starts_again_when_full(monkeypatch: pytest.MonkeyPatch) -> None:
+    from aio_syslog_netflow import _aggregate
+
+    monkeypatch.setattr(_aggregate, "_GROUP_MEMO", 2)
+    agg = asnf.FlowAggregator(ipv6_prefix=48)
+    agg.add(flow(f"2001:db8:{i:x}::1", f"2001:db8:{i:x}::2") for i in range(5))
+    agg.add([flow("2001:db8:4::9", "2001:db8:4::8")])
+    group = agg._group
+    assert group is not None
+    assert len(group._memo) <= 2
+    pairs = {(p.src, p.flows) for p in agg.rotate().pairs}
+    assert ("2001:db8:4::/48", 2) in pairs
+    assert len(pairs) == 5
+
+
+@pytest.mark.parametrize("value", [15, 128, True, 64.0, "64"])
+def test_ipv6_prefix_is_checked(value: Any) -> None:
+    with pytest.raises(asnf.ConfigError) as raised:
+        asnf.FlowAggregator(ipv6_prefix=value)
+    assert str(raised.value) == f"ipv6_prefix: {value!r} is not between 16 and 127"
+
+
+def test_ipv6_prefix_bounds() -> None:
+    for prefix, expected in ((16, "2001::/16"), (127, "2001:db8::2/127")):
+        agg = asnf.FlowAggregator(ipv6_prefix=prefix)
+        agg.add([flow("2001:db8::3", "192.0.2.1")])
+        assert agg.rotate().pairs[0].src == expected
+    assert asnf.FlowAggregator().ipv6_prefix is None
+
+
+@settings(max_examples=60, deadline=None)
+@given(
+    st.lists(
+        st.tuples(
+            st.integers(0, 255),
+            st.integers(0, 255),
+            st.integers(0, 10**6),
+            st.booleans(),
+        ),
+        max_size=200,
+    )
+)
+def test_network_sums_add_up(items: list[tuple[int, int, int, bool]]) -> None:
+    agg = asnf.FlowAggregator(
+        max_pairs=MIN_ENTRIES, max_hosts=MIN_ENTRIES, networks=NETWORKS, ipv6_prefix=64
+    )
+    agg.add(
+        flow(
+            f"192.0.2.{s}" if v6 else f"2001:db8:1:{s:x}::1",
+            f"198.51.100.{d}",
+            nbytes=b,
+        )
+        for s, d, b, v6 in items
+    )
+    summary = agg.rotate()
+    addressed = summary.total.bytes - summary.unaddressed.bytes
+    assert sum(n.bytes_out for n in summary.networks) == addressed
+    assert sum(n.bytes_in for n in summary.networks) == addressed
+    assert sum(p.bytes for p in summary.network_pairs) == addressed
+    assert sum(p.flows for p in summary.network_pairs) == summary.total.flows
+    assert [n.bytes for n in summary.networks] == sorted(
+        (n.bytes for n in summary.networks), reverse=True
+    )

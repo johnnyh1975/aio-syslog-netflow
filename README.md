@@ -334,6 +334,32 @@ networks, any width), each
 host says whether it is `local`, and `summary.directions` splits the
 traffic into `outbound`, `inbound`, `internal` and `external`.
 
+`networks` names networks, and the most specific prefix wins:
+
+```python
+aggregator = asnf.FlowAggregator(
+    networks={
+        "192.0.2.0/24": "LAN",
+        "192.0.2.128/25": "IoT",
+        "198.51.100.0/24": "Guests",
+        "2001:db8:1::/48": "LAN",
+    },
+    ipv6_prefix=64,
+)
+summary = aggregator.rotate()
+for network in summary.networks:  # one entry per name, None for the rest
+    print(network.name, network.bytes_out, network.bytes_in)
+for pair in summary.network_pairs:  # "IoT" -> None: IoT to the Internet
+    print(pair.src, "->", pair.dst, pair.bytes)
+```
+
+Each host says its `network`. `networks` and `network_pairs` are summed
+as the flows come in and never folded, so they stay exact however many
+hosts there are; they cost about 0.35 µs per flow. `ipv6_prefix=64`
+counts every IPv6 address as its /64 (`2001:db8:1:2::/64`), in pairs,
+hosts and lookups, so a device that changes its temporary addresses
+stays one host. IPv4 addresses stay as they are.
+
 ## Test it on your machine and with your device
 
 The commands live in a separate distribution,

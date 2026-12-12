@@ -5,6 +5,18 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Home Assistant tests (tests_ha, own CI job): a small integration
+  built as the integration guide says, run with
+  pytest-homeassistant-custom-component against Home Assistant 2026.2:
+  setup and unload free the port, reload binds again, two entries share
+  a port and each gets only its sender, events reach the bus, a port
+  taken by another program retries, and stopping Home Assistant closes
+  without an unload. The harness fails on any task or timer left behind.
+- Integration guide: close the handle on `EVENT_HOMEASSISTANT_STOP` too,
+  since Home Assistant does not unload entries when it stops.
+
 ## [0.6.0] - 2026-12-12
 
 ### Added

@@ -70,6 +70,34 @@ jobs:
       - name: Run the tools' tests
         run: pytest tools/tests -v --cov=aio_syslog_netflow_tools --cov-report=term-missing
 
+  home-assistant:
+    # The library inside a real Home Assistant core, as an integration
+    # uses it: setup, unload, reload, a shared port, events on the bus,
+    # stop. The harness fails a test that leaves tasks or timers behind.
+    # Own job: pytest-homeassistant-custom-component pins its own pytest.
+    name: Home Assistant (setup, unload, shared port)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install the harness and the library
+        run: |
+          pip install -r tests_ha/requirements.txt "mypy==2.4.1"
+          pip install -e .
+
+      - name: mypy --strict on the probe integration and its tests
+        run: mypy --config-file tests_ha/mypy.ini tests_ha
+
+      - name: Run the Home Assistant tests
+        run: pytest -c tests_ha/pytest.ini tests_ha -v
+
   lint:
     name: Lint (ruff)
     runs-on: ubuntu-latest
@@ -89,10 +117,10 @@ jobs:
         run: pip install "ruff==0.17.3"
 
       - name: Ruff check
-        run: ruff check src tests scripts tools --output-format=github
+        run: ruff check src tests tests_ha scripts tools --output-format=github
 
       - name: Ruff format check
-        run: ruff format --check src tests scripts tools
+        run: ruff format --check src tests tests_ha scripts tools
 
   typing:
     name: Typing (mypy --strict)

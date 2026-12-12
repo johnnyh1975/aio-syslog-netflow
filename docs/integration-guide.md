@@ -51,6 +51,12 @@ async def async_setup_entry(hass, entry):
         ),
     )
     entry.runtime_data = Data(handle=handle, receiver=receiver)
+
+    async def on_stop(event):
+        await handle.close()
+
+    # Home Assistant does not unload entries when it stops.
+    entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, on_stop))
     return True
 
 
@@ -67,6 +73,10 @@ async def async_unload_entry(hass, entry):
   before a reload binds it again. An open handle keeps its port bound until
   the process ends, and the last handle on a port releases it.
   `close()` delivers what is still queued first.
+- Close on `EVENT_HOMEASSISTANT_STOP` as well: Home Assistant does not
+  unload config entries when it stops, so without it the last batch is
+  never delivered and TCP or TLS senders see no orderly close. A second
+  `close()` after an unload does nothing.
 
 ## 3. The configuration flow
 
@@ -249,6 +259,14 @@ From the [threat model](threat-model.md#advice-for-consumers):
   [limits.md](limits.md).
 
 ## 11. Testing your integration
+
+- [tests_ha](../tests_ha) in this repository is a working example: a
+  small integration (`asnf_probe`) built as this guide says, tested with
+  `pytest-homeassistant-custom-component` against a real Home Assistant
+  core. It covers setup and unload, a reload, two entries sharing a
+  port, events on the bus, a port taken by another program
+  (`ConfigEntryNotReady`) and stopping Home Assistant. Sockets are off
+  by default in that harness: the `socket_enabled` fixture turns them on.
 
 - Test with real sockets on the loopback interface (`127.0.0.1` as
   sender and `bind`), as the library's own tests do. Port 0 is not

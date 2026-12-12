@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- NetFlow: two exporting processes on one address with the same
+  observation domain are reported instead of keyed apart by source port
+  (review 3, N-2): `templates_churned` (a template changed again within
+  5 minutes of its last change), `exports_unlearned` (numbering still not
+  learned after 32 exports) and the health problem `exporters_sharing`.
 - `FlowSummary.protocols` (`ProtocolTotals`, with `.name`) sums every
   flow per IP protocol; with `by_port=True`, `FlowSummary.ports`
   (`PortTotals`) and `other_ports` sum them per (protocol, destination

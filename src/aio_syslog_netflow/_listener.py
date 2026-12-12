@@ -260,6 +260,8 @@ _NETFLOW_COUNTERS = (
     "records_capped",
     "records_truncated",
     "flow_times_out_of_range",
+    "templates_churned",
+    "exports_unlearned",
     "unrouted",
     "portions",
     "portions_budget_exhausted",
@@ -377,6 +379,11 @@ class _Member:
     #: whose template had not come yet.
     gap_total: int = 0
     missing_template_total: int = 0
+    #: Templates changing back and forth, and exports of exporters whose
+    #: numbering is still not learned: two exporting processes sharing an
+    #: address and observation domain.
+    churned_total: int = 0
+    unlearned_total: int = 0
     #: SENDER_LOSSES of the senders this subscription accepts.
     sender_losses: dict[str, int] = field(default_factory=dict)
     delivered: int = 0
@@ -903,6 +910,8 @@ class Listener:
         counters["missing_template"] += export.missing_template
         counters["records_capped"] += export.capped
         counters["records_truncated"] += export.records_truncated
+        counters["templates_churned"] += export.templates_churned
+        counters["exports_unlearned"] += export.unlearned
         counters["flow_times_out_of_range"] += export.times_out_of_range
         # A v9 or IPFIX record may carry long text and octet arrays (as hex,
         # twice their size): charged by the datagram it came from, too.
@@ -921,6 +930,8 @@ class Listener:
             member.pending_bytes += cost
             member.gap_total += export.missing - export.recovered
             member.missing_template_total += export.missing_template
+            member.churned_total += export.templates_churned
+            member.unlearned_total += export.unlearned
             if export.missing:
                 missing = member.missing_exports if by_exports else member.missing
                 missing[exporter] = missing.get(exporter, 0) + export.missing
@@ -1523,6 +1534,8 @@ class Listener:
             tls_reload_failures=get("tls_reload_failures", 0),
             missing=missing,
             missing_template=member.missing_template_total,
+            templates_churned=member.churned_total,
+            exports_unlearned=member.unlearned_total,
         )
 
     def health(self, member: _Member, *, closed: bool) -> Health:

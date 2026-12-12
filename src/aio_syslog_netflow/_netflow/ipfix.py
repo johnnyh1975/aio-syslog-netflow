@@ -123,6 +123,13 @@ MAX_CONTEXTS_PER_EXPORTER: Final = MAX_DOMAINS_PER_EXPORTER
 MAX_SAMPLERS: Final = 16
 #: Seconds since a template was last sent after which it is not loaded again.
 MAX_TEMPLATE_AGE: Final = 86_400.0
+
+#: Seconds within which a template whose layout changes again counts as
+#: churning (``templates_churned``). An exporter changes a template when
+#: it is configured, rarely twice within minutes; two exporting processes
+#: on one address and observation domain that use the same template ID
+#: change it back and forth every time either sends its templates.
+CHURN_WINDOW: Final = 300.0
 #: The format of :meth:`TemplateDecoder.export_state`.
 STATE_VERSION: Final = 1
 _MAX_U32: Final = (1 << 32) - 1
@@ -181,6 +188,8 @@ class TemplateExport:
     #: Data sets that ended in a record cut short (non-zero bytes after
     #: the last whole record, where only zero padding may be).
     records_truncated: int = 0
+    #: Templates changed again within CHURN_WINDOW of their last change.
+    templates_churned: int = 0
 
 
 @dataclass(slots=True)
@@ -211,6 +220,10 @@ class _Store(TemplateStore):
         self.seen: dict[_Key, float] = {}
         self.provisional: set[_Key] = set()
         self.expired = 0
+        # When each template last changed its layout, and how often one
+        # changed again within CHURN_WINDOW of its last change.
+        self.changed_at: dict[_Key, float] = {}
+        self.churned = 0
 
     def has_room(self, exporter: str, domain: int) -> bool:
         """Whether a template of this exporter and domain fits without
@@ -235,6 +248,11 @@ class _Store(TemplateStore):
                 # The exporter's own copy of a loaded template.
                 self.provisional.discard(key)
                 self.redefined = redefined
+        if self.redefined != redefined:
+            last = self.changed_at.get(key)
+            if last is not None and self.now - last < CHURN_WINDOW:
+                self.churned += 1
+            self.changed_at[key] = self.now
         return changed
 
     def _drop(self, key: _Key) -> None:
@@ -242,6 +260,7 @@ class _Store(TemplateStore):
         super()._drop(key)  # type: ignore[no-untyped-call]
         self.seen.pop(key, None)
         self.provisional.discard(key)
+        self.changed_at.pop(key, None)
 
 
 def parse_template_header(data: bytes) -> TemplateHeader:
@@ -309,6 +328,7 @@ class TemplateDecoder:
         header = parse_template_header(data)
         self.store.now = received_at
         stats: Counter[str] = Counter()
+        churned = self.store.churned
         _, flows, options = cast(
             "tuple[object, list[dict[str, object]], list[dict[str, object]]]",
             parse_v9_or_ipfix(data, exporter, self.store, stats, ELEMENTS),  # type: ignore[no-untyped-call]
@@ -384,6 +404,7 @@ class TemplateDecoder:
             stats["sets"],
             out_of_range[0],
             stats["records_truncated"],
+            self.store.churned - churned,
         )
 
     def expire(self, now: float) -> int:
@@ -412,6 +433,9 @@ class TemplateDecoder:
         seen = self.store.seen
         for key in seen:
             seen[key] += seconds
+        changed = self.store.changed_at
+        for key in changed:
+            changed[key] += seconds
         for context in self._contexts.values():
             context.seen_at += seconds
 

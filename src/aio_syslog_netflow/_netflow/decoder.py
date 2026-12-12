@@ -47,6 +47,12 @@ class Export:
     data_sets: int = 0
     times_out_of_range: int = 0
     records_truncated: int = 0
+    #: Templates changed again soon after an earlier change (version 9
+    #: and IPFIX): two exporting processes on one address and domain.
+    templates_churned: int = 0
+    #: The exporter's numbering rule is still not known after
+    #: ``sequence.UNLEARNED_AFTER`` exports.
+    unlearned: bool = False
 
 
 class NetflowDecoder:
@@ -90,6 +96,7 @@ class NetflowDecoder:
             gap.numbering,
             header.trailing_bytes,
             clock_is_off(header, received_at),
+            unlearned=gap.unlearned,
         )
 
     def _decode_templated(self, data: bytes, exporter: str, received_at: float) -> Export | Refusal:
@@ -125,4 +132,6 @@ class NetflowDecoder:
             export.data_sets,
             export.times_out_of_range,
             export.records_truncated,
+            export.templates_churned,
+            gap.unlearned,
         )

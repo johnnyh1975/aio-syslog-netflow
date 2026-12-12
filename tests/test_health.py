@@ -154,6 +154,7 @@ def test_the_values_are_stable() -> None:
         "tls_reload_failed",
         "flows_missing",
         "missing_templates",
+        "exporters_sharing",
         "sender_silent",
         "silent",
     ]
@@ -405,3 +406,11 @@ def test_every_batch_of_the_window_raising_is_failing() -> None:
     now = replace(then, delivered=6, batches=6, callback_errors=6)
     health = assess(now, then, closed=False, started_at=0.0, window=10.0)
     assert dict(health.problems) == {P.CALLBACK_FAILING: 1}
+
+
+def test_exporters_sharing_an_address_and_domain_degrade() -> None:
+    churn = check(replace(ZERO, delivered=1, templates_churned=2))
+    assert churn.status is S.DEGRADED
+    assert dict(churn.problems) == {P.EXPORTERS_SHARING: 2}
+    unlearned = check(replace(ZERO, delivered=1, exports_unlearned=5))
+    assert dict(unlearned.problems) == {P.EXPORTERS_SHARING: 5}

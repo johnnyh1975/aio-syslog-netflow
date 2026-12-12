@@ -76,6 +76,13 @@ LEARN_AFTER_SAME_COUNT = 8
 #: other one says, before the other rule replaces it.
 RELEARN_AFTER = 3
 
+#: Exports of one exporting process after which a rule still not learned
+#: is reported (``Gap.unlearned``). A real exporter is learned within
+#: LEARN_AFTER_SAME_COUNT exports; one that is not after this many is
+#: most likely two exporting processes that share an address and an
+#: observation domain, whose sequence numbers interleave.
+UNLEARNED_AFTER = 32
+
 
 class Numbering(StrEnum):
     """What an exporter's sequence number counts."""
@@ -95,6 +102,8 @@ class Gap:
     out_of_order: bool = False
     restarted: bool = False
     numbering: Numbering | None = None
+    #: The rule is still not known after UNLEARNED_AFTER exports.
+    unlearned: bool = False
 
 
 @dataclass(slots=True)
@@ -109,6 +118,7 @@ class _State:
     behind: int = 0  # exports in a row behind ``expected``
     gaps: list[tuple[int, int]] = field(default_factory=list)  # (start, length)
     unsure: bool = False  # the last export's flows were not all counted
+    exports: int = 0  # exports seen while learning
 
 
 _V9_STREAM = 1 << 32
@@ -183,7 +193,7 @@ class SequenceTracker:
         return gap
 
     def _fresh(self, sequence: int, count: int) -> _State:
-        state = _State(sequence, count, self._fixed)
+        state = _State(sequence, count, self._fixed, exports=1)
         if self._fixed is not None:
             state.expected = (sequence + _span(self._fixed, count)) % _WRAP
         return state
@@ -196,7 +206,9 @@ class SequenceTracker:
                 state.expected = sequence
         if numbering is None:
             _learn(state, sequence, count)
-            return Gap(numbering=state.numbering)
+            state.exports += 1
+            unlearned = state.numbering is None and state.exports >= UNLEARNED_AFTER
+            return Gap(numbering=state.numbering, unlearned=unlearned)
         following = (sequence + _span(numbering, count)) % _WRAP
         if sequence == state.expected:
             state.expected, state.behind, state.agreed = following, 0, 0

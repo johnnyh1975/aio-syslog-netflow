@@ -77,6 +77,7 @@ an issue.
 | `_netflow.sequence.REORDER_WINDOW` | 4,096 | how far behind a late export may be, in the exporter's unit | further behind is a restart |
 | `_netflow.sequence.RESTART_STREAK` | 3 | late exports in a row | the third is a restart; the exporter's numbering is learned again |
 | `_netflow.sequence.LEARN_AFTER`, `LEARN_AFTER_SAME_COUNT` | 3, 8 | exports in a row that must fit one numbering rule, of differing sizes or all the same size | the rule is learned; until then no gap is reported (`exporters_learning`) |
+| `_netflow.sequence.UNLEARNED_AFTER` | 32 | exports of one exporting process whose numbering is still not learned | each further export counts in `exports_unlearned` and the health problem `exporters_sharing`: most likely two processes share an address and observation domain |
 | `_netflow.sequence.RELEARN_AFTER` | 3 | exports in a row that fit the other rule exactly | the rule is replaced |
 | `_netflow.v5.CLOCK_TOLERANCE` | 1 day | how far the exporter's clock may be off | flows are dated from the arrival time, `exporter_clock_off` (v9 and IPFIX: flow times are moved by the clock's error) |
 | `_netflow.ipfix.MAX_TEMPLATES` | 256 | v9 and IPFIX templates per port | templates that never decoded data go first, so that addresses that only send templates cannot push out one in use; among them the least recently used of the address holding the most, `templates_evicted`; its data is `missing_template` until it is sent again. v9 and IPFIX templates of one address are kept apart |
@@ -92,6 +93,7 @@ an issue.
 | `_netflow.ipfix.MAX_FLOW_TIME_OFFSET` | 366 days | how far an absolute v9/IPFIX flow time may lie from the export time | the time is taken as unset (it stays in `extra`), `flow_times_out_of_range` |
 | `_netflow.ipfix.MAX_NEW_TEMPLATES_PER_MESSAGE` | 32 | template IDs one datagram may add (each new one costs a pass over the store) | further new ones are refused, `templates_rejected`, until the exporter sends them again; IDs below 256 are always refused |
 | `_netflow.ipfix.MAX_TEMPLATE_AGE` | 1 day | how long ago a template may have been sent last | a held template is forgotten at the next maintenance turn, `templates_expired`; `import_templates` leaves it out |
+| `_netflow.ipfix.CHURN_WINDOW` | 5 min | time since a template last changed its layout | a further change counts in `templates_churned` and the health problem `exporters_sharing`; a single change (a new configuration) does not |
 | `_netflow.ipfix.MAX_CONTEXTS`, `MAX_CONTEXTS_PER_EXPORTER`, `MAX_SAMPLERS` | 256, 4, 16 | exporting processes whose options (sampling rate, start time) are kept, in all and per sender address, samplers per process | the one heard from least recently (options or data) is forgotten, first the sender's own, `option_contexts_evicted`; a further sampler gets the process's last rate |
 
 `exporters_evicted` should stay at zero. If it grows, something is sending

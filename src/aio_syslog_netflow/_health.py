@@ -67,6 +67,11 @@ class HealthProblem(StrEnum):
     #: Data records arrived for templates the port does not know, past the
     #: first minutes after the start.
     MISSING_TEMPLATES = "missing_templates"
+    #: NetFlow templates changed back and forth, or an exporter's sequence
+    #: numbers never settled into a rule: most likely two exporting
+    #: processes on one address with the same observation domain. Give
+    #: each its own observation domain (or its own address).
+    EXPORTERS_SHARING = "exporters_sharing"
     #: Senders that sent before have been silent for
     #: ``Subscription.silent_after`` seconds; the count is how many.
     SENDER_SILENT = "sender_silent"
@@ -120,6 +125,8 @@ class Sample:
     tls_reload_failures: int
     missing: int
     missing_template: int
+    templates_churned: int = 0
+    exports_unlearned: int = 0
 
 
 def assess(
@@ -172,6 +179,11 @@ def assess(
     templates = now.missing_template - then.missing_template
     if templates > 0 and now.at - started_at > TEMPLATE_GRACE:
         found[HealthProblem.MISSING_TEMPLATES] = templates
+    sharing = (now.templates_churned - then.templates_churned) + (
+        now.exports_unlearned - then.exports_unlearned
+    )
+    if sharing > 0:
+        found[HealthProblem.EXPORTERS_SHARING] = sharing
     if quiet_senders and not silent:
         found[HealthProblem.SENDER_SILENT] = quiet_senders
     if not found:

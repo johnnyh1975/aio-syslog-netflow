@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import UTC, datetime, tzinfo
 from enum import StrEnum
 from types import MappingProxyType
@@ -87,6 +87,111 @@ class SyslogMessage:
     __reduce__ = reduce_frozen
 
 
+# Messages are built past the frozen dataclass's generated __init__, which
+# sets each of the nineteen fields through object.__setattr__ (about as
+# costly as reading an RFC 3164 header). The slot descriptors are called
+# directly instead, as FlowRecord's make_record does. The unpacking fails
+# at import if a field is added or removed.
+_FIELDS: Final = tuple(f.name for f in fields(SyslogMessage))
+_SETTERS: Final = tuple(getattr(SyslogMessage, name).__set__ for name in _FIELDS)
+(
+    _set_received_at,
+    _set_source,
+    _set_transport,
+    _set_facility,
+    _set_severity,
+    _set_format,
+    _set_timestamp,
+    _set_hostname,
+    _set_app_name,
+    _set_procid,
+    _set_msgid,
+    _set_structured_data,
+    _set_msg,
+    _set_fields,
+    _set_parser,
+    _set_raw,
+    _set_fields_partial,
+    _set_tls_peer,
+) = _SETTERS
+_new = object.__new__
+
+
+def make_message(  # noqa: PLR0913 -- one parameter per field
+    received_at: float,
+    source: str,
+    transport: Transport,
+    facility: Facility | None,
+    severity: Severity | None,
+    format: Format,  # noqa: A002 -- the field's name
+    timestamp: datetime | None,
+    hostname: str | None,
+    app_name: str | None,
+    procid: str | None,
+    msgid: str | None,
+    structured_data: StructuredData,
+    msg: str,
+    fields: Mapping[str, str],
+    parser: str | None,
+    raw: str | None,
+    fields_partial: bool,  # noqa: FBT001 -- positional, as the fields
+    tls_peer: TlsPeer | None,
+) -> SyslogMessage:
+    """The same as ``SyslogMessage(...)`` with every field given in order."""
+    message: SyslogMessage = _new(SyslogMessage)
+    _set_received_at(message, received_at)
+    _set_source(message, source)
+    _set_transport(message, transport)
+    _set_facility(message, facility)
+    _set_severity(message, severity)
+    _set_format(message, format)
+    _set_timestamp(message, timestamp)
+    _set_hostname(message, hostname)
+    _set_app_name(message, app_name)
+    _set_procid(message, procid)
+    _set_msgid(message, msgid)
+    _set_structured_data(message, structured_data)
+    _set_msg(message, msg)
+    _set_fields(message, fields)
+    _set_parser(message, parser)
+    _set_raw(message, raw)
+    _set_fields_partial(message, fields_partial)
+    _set_tls_peer(message, tls_peer)
+    return message
+
+
+def with_fields(  # noqa: PLR0913
+    message: SyslogMessage,
+    fields: Mapping[str, str],
+    parser: str,
+    timestamp: datetime | None,
+    hostname: str | None,
+    fields_partial: bool,  # noqa: FBT001
+) -> SyslogMessage:
+    """``dataclasses.replace(message, ...)`` for what a device parser read,
+    without replace()'s field walk and keyword __init__."""
+    return make_message(
+        message.received_at,
+        message.source,
+        message.transport,
+        message.facility,
+        message.severity,
+        message.format,
+        timestamp,
+        hostname,
+        message.app_name,
+        message.procid,
+        message.msgid,
+        message.structured_data,
+        message.msg,
+        fields,
+        parser,
+        message.raw,
+        fields_partial,
+        message.tls_peer,
+    )
+
+
 def decode_syslog(
     data: bytes,
     *,
@@ -166,43 +271,39 @@ def decode_syslog(
             # timestamp is read as RFC 5424 all the same: facility and
             # severity None, counted in no_pri. All-nil text such as
             # "1 - - - - - - hi" stays plain text.
-            return SyslogMessage(
-                received_at=received_at,
-                source=source,
-                transport=transport,
-                facility=facility,
-                severity=severity,
-                format=Format.RFC5424,
-                timestamp=modern.timestamp,
-                hostname=modern.hostname,
-                app_name=modern.app_name,
-                procid=modern.procid,
-                msgid=modern.msgid,
-                structured_data=modern.structured_data,
-                msg=modern.msg,
-                raw=raw,
-                tls_peer=tls_peer,
+            return make_message(
+                received_at,
+                source,
+                transport,
+                facility,
+                severity,
+                Format.RFC5424,
+                modern.timestamp,
+                modern.hostname,
+                modern.app_name,
+                modern.procid,
+                modern.msgid,
+                modern.structured_data,
+                modern.msg,
+                _EMPTY,
+                None,
+                raw,
+                False,  # noqa: FBT003
+                tls_peer,
             ), problems
 
     text = text.removeprefix(_BOM)
     legacy = parse_rfc3164(text, received=datetime.fromtimestamp(received_at, UTC), zone=zone)
-    return SyslogMessage(
-        received_at=received_at,
-        source=source,
-        transport=transport,
-        facility=facility,
-        severity=severity,
-        format=Format.NONE if legacy is None else Format.RFC3164,
-        timestamp=None if legacy is None else legacy.timestamp,
-        hostname=None if legacy is None else legacy.hostname,
-        app_name=None if legacy is None else legacy.app_name,
-        procid=None if legacy is None else legacy.procid,
-        msgid=None,
-        structured_data=_EMPTY_SD,
-        msg=text if legacy is None else legacy.msg,
-        raw=raw,
-        tls_peer=tls_peer,
-    ), problems
+    if legacy is None:
+        return make_message(
+            received_at, source, transport, facility, severity, Format.NONE,
+            None, None, None, None, None, _EMPTY_SD, text, _EMPTY, None, raw, False, tls_peer,
+        ), problems  # fmt: skip
+    return make_message(
+        received_at, source, transport, facility, severity, Format.RFC3164,
+        legacy.timestamp, legacy.hostname, legacy.app_name, legacy.procid, None,
+        _EMPTY_SD, legacy.msg, _EMPTY, None, raw, False, tls_peer,
+    ), problems  # fmt: skip
 
 
 #: Terminal escape sequences: CSI (``ESC [`` parameters, then a final

@@ -45,7 +45,7 @@ import ssl
 import time
 from collections import deque
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import tzinfo
 from types import MappingProxyType
 from typing import Any, cast
@@ -64,7 +64,7 @@ from ._netflow.decoder import NetflowDecoder, Refusal
 from ._netflow.ipfix import TemplateDecoder
 from ._netflow.sequence import Numbering
 from ._syslog.framing import CutMessage, TcpFramer, strip_datagram
-from ._syslog.message import Format, SyslogMessage, decode_syslog
+from ._syslog.message import Format, SyslogMessage, decode_syslog, with_fields
 from ._tls import (
     HANDSHAKE_TIMEOUT,
     FileStamp,
@@ -349,6 +349,8 @@ class _Pending:
     peer: TlsPeer | None = None
     #: The framer cut the message to the limit.
     cut: bool = False
+    #: ``str(address)``, worked out once per sender, not per message.
+    source: str = ""
 
 
 @dataclass(slots=True, eq=False)
@@ -450,8 +452,12 @@ class Listener:
         # Connections holding framed messages the ring had no room for,
         # in arrival order; drained before reading resumes.
         self._backlogged: list[_TcpConnection] = []
-        self._admitted: dict[str, IPAddress | None] = {}
-        self._routes: dict[IPAddress, list[_Member]] = {}
+        self._admitted: dict[str, tuple[IPAddress, str] | None] = {}
+        # The text of each admitted address (str() of an IPv6Address costs
+        # microseconds), and routes by it: a str hashes in C, an
+        # IPAddress in Python.
+        self._texts: dict[IPAddress, str] = {}
+        self._routes: dict[str, list[_Member]] = {}
         self._paused = False
         self._maintenance: asyncio.TimerHandle | None = None
         self._delivery_timer: asyncio.TimerHandle | None = None
@@ -639,6 +645,7 @@ class Listener:
             Allowlist.union(m.allowlist for m in self._members) if self._members else None
         )
         self._admitted.clear()
+        self._texts.clear()
         self._routes.clear()
         if self._allowlist is not None:
             # Connections of senders no subscription wants any more are
@@ -657,6 +664,11 @@ class Listener:
         Remembered per host string until the subscriptions change, so a
         known sender, and a stranger seen before, cost one dict lookup.
         """
+        sender = self.admit_sender(host)
+        return None if sender is None else sender[0]
+
+    def admit_sender(self, host: str) -> tuple[IPAddress, str] | None:
+        """:meth:`admit`, with the normalised sender's text."""
         try:
             return self._admitted[host]
         except KeyError:
@@ -666,8 +678,19 @@ class Listener:
         address = self._allowlist.accepts(host)
         if len(self._admitted) >= ADMISSION_CACHE:
             self._admitted.clear()
-        self._admitted[host] = address
-        return address
+        sender = None if address is None else (address, self.text_of(address))
+        self._admitted[host] = sender
+        return sender
+
+    def text_of(self, address: IPAddress) -> str:
+        """``str(address)``, remembered for admitted senders."""
+        text = self._texts.get(address)
+        if text is None:
+            text = str(address)
+            if len(self._texts) >= ADMISSION_CACHE:
+                self._texts.clear()
+            self._texts[address] = text
+        return text
 
     def count(self, name: str, amount: int = 1) -> None:
         self._counters[name] += amount
@@ -678,7 +701,7 @@ class Listener:
         no message follows it."""
         self._counters[name] += amount
         if source is not None:
-            for member in self._accepting(source):
+            for member in self._accepting(source, self.text_of(source)):
                 member.sender_losses[name] = member.sender_losses.get(name, 0) + amount
         self._schedule()
 
@@ -688,13 +711,20 @@ class Listener:
         address: IPAddress,
         transport: Transport,
         peer: TlsPeer | None = None,
+        source: str | None = None,
     ) -> bool:
-        """Queue one framed message; ``False`` if the ring has no room for it."""
+        """Queue one framed message; ``False`` if the ring has no room for it.
+        ``source`` is ``str(address)`` if the caller knows it."""
         if not data and not self._netflow:  # an empty export is malformed
             self._counters["empty"] += 1
             return True
-        item = _Pending(data, address, transport, self._wall(), peer, type(data) is CutMessage)
-        if not self._ring.push(item, len(data), address):
+        if source is None:
+            source = self.text_of(address)
+        item = _Pending(
+            data, address, transport, self._wall(), peer, type(data) is CutMessage, source
+        )
+        # Owned by the text: one sender, one text, and a str hashes in C.
+        if not self._ring.push(item, len(data), source):
             return False
         self._schedule()
         return True
@@ -704,9 +734,11 @@ class Listener:
         trailing line end and NUL some senders add; a NetFlow export whole."""
         return datagram if self._netflow else strip_datagram(datagram)
 
-    def enqueue(self, data: bytes, address: IPAddress, transport: Transport) -> None:
+    def enqueue(
+        self, data: bytes, address: IPAddress, transport: Transport, source: str | None = None
+    ) -> None:
         """Queue one datagram's message, or drop and count it if there is no room."""
-        if self.offer(data, address, transport):
+        if self.offer(data, address, transport, None, source):
             return
         self._counters["ring_overflow"] += 1
         if self._throttle.allow("ring_overflow"):
@@ -819,17 +851,17 @@ class Listener:
                 )
         return 1
 
-    def _accepting(self, address: IPAddress) -> list[_Member]:
-        targets = self._routes.get(address)
+    def _accepting(self, address: IPAddress, text: str) -> list[_Member]:
+        targets = self._routes.get(text)
         if targets is None:
             targets = [m for m in self._members if address in m.allowlist]
             if len(self._routes) >= ADMISSION_CACHE:
                 self._routes.clear()
-            self._routes[address] = targets
+            self._routes[text] = targets
         return targets
 
     def _targets(self, item: _Pending) -> list[_Member]:
-        targets = self._accepting(item.address)
+        targets = self._accepting(item.address, item.source)
         if not targets:
             # The subscription that accepted it left, or changed its sources.
             self._counters["unrouted"] += 1
@@ -839,7 +871,7 @@ class Listener:
         # Decoded even if nobody takes it any more (rare: a subscription
         # left after admission), so that its sequence number is not
         # later mistaken for lost flows.
-        exporter = str(item.address)
+        exporter = item.source
         began = time.perf_counter()
         export = cast(NetflowDecoder, self._decoder).decode(
             item.data, exporter=exporter, received_at=item.received_at
@@ -897,6 +929,9 @@ class Listener:
         targets = self._targets(item)
         if not targets:
             return
+        if len(targets) == 1:
+            self._route_one(item, targets[0])
+            return
         # Decoded once per distinct set of options, and read by each
         # parser once on top of that.
         decoded: dict[tuple[object, ...], SyslogMessage] = {}
@@ -917,7 +952,7 @@ class Listener:
             if message is None:
                 message, problems = decode_syslog(
                     item.data,
-                    source=str(item.address),
+                    source=item.source,
                     transport=item.transport,
                     received_at=item.received_at,
                     zone=member.zone,
@@ -950,6 +985,42 @@ class Listener:
                 member.pending_bytes += len(item.data)
             else:
                 member.filtered += 1
+
+    def _route_one(self, item: _Pending, member: _Member) -> None:
+        """:meth:`_route` for a sender only one subscription takes, the
+        usual case: no tables of what was decoded for whom."""
+        subscription = member.subscription
+        message, problems = decode_syslog(
+            item.data,
+            source=item.source,
+            transport=item.transport,
+            received_at=item.received_at,
+            zone=member.zone,
+            keep_raw=subscription.keep_raw,
+            legacy_encoding=subscription.legacy_encoding,
+            strip_control=subscription.strip_control,
+            tls_peer=item.peer,
+        )
+        for problem in problems:
+            self._counters[str(problem)] += 1
+        parser = subscription.parser
+        if parser is not None:
+            message, failed, duplicates, partial = _parse(
+                message, parser, member.zone, cut=item.cut
+            )
+            member.parse_errors += failed
+            member.duplicate_keys += duplicates
+            member.parse_partial += partial
+        now = self._clock()
+        source = message.source
+        _seen(member, source, now)
+        if message.timestamp is not None:
+            _clock_sample(member, source, _offset_of(message), now)
+        if subscription.wants(message.severity):
+            member.pending.append(message)
+            member.pending_bytes += len(item.data)
+        else:
+            member.filtered += 1
 
     def _deliver(self, *, force: bool = False) -> None:
         now = self._clock()
@@ -1530,14 +1601,14 @@ def _parse(
     except ParseError:
         return message, 1, 0, 0
     return (
-        replace(
+        with_fields(
             message,
-            fields=parsed.fields,
-            parser=parser.name,
-            timestamp=parsed.timestamp,
+            parsed.fields,
+            parser.name,
+            parsed.timestamp,
             # A device line has no syslog header; the device names itself.
-            hostname=message.hostname or _device_name(parsed.fields),
-            fields_partial=parsed.partial or cut,
+            message.hostname or _device_name(parsed.fields),
+            parsed.partial or cut,
         ),
         0,
         parsed.duplicates,
@@ -1600,10 +1671,11 @@ class _UdpProtocol(asyncio.DatagramProtocol):
         listener = self._listener
         listener.count("rx_datagrams")
         listener.count("rx_bytes", len(data))
-        source = listener.admit(addr[0])
-        if source is None:
+        sender = listener.admit_sender(addr[0])
+        if sender is None:
             listener.count("rejected_acl")
             return
+        source, text = sender
         # A syslog message of the largest size still fits with the CR LF or
         # NUL some senders append; a read that filled the slack was cut.
         prepared = listener.prepare(data)
@@ -1611,7 +1683,7 @@ class _UdpProtocol(asyncio.DatagramProtocol):
         if len(data) >= limit + _READ_SLACK or len(prepared) > limit:
             listener.count_loss("oversize", source)
             return
-        listener.enqueue(prepared, source, Transport.UDP)
+        listener.enqueue(prepared, source, Transport.UDP, text)
 
     def error_received(self, exc: Exception) -> None:
         self._listener.count("socket_errors")
@@ -1671,6 +1743,7 @@ class _TcpConnection(asyncio.Protocol):
         self._framer = TcpFramer(listener.spec.message_limit)
         self._backlog: deque[bytes] = deque()
         self.source: IPAddress | None = None
+        self.source_text: str | None = None
         self.last_activity = 0.0
         self.opened_at = 0.0
         #: When the last complete message came (the opening, before one).
@@ -1705,6 +1778,7 @@ class _TcpConnection(asyncio.Protocol):
             transport.abort()
             return
         self.source = source
+        self.source_text = self._listener.text_of(source)
         if not self._listener.connection_opened(self, source):
             self._closed_here = True
             transport.abort()
@@ -1789,7 +1863,7 @@ class _TcpConnection(asyncio.Protocol):
     def _receive(self, data: bytes) -> None:
         listener = self._listener
         self.last_activity = listener._clock()
-        if self.source is None or listener.admit(str(self.source)) is None:
+        if self.source is None or listener.admit(self.source_text or str(self.source)) is None:
             # The subscriptions that accepted this sender are gone.
             listener.count("connections_closed_acl")
             self.close()
@@ -1860,7 +1934,9 @@ class _TcpConnection(asyncio.Protocol):
         framed_more = False
         while source is not None:
             while self._backlog:
-                if not self._listener.offer(self._backlog[0], source, self._kind, self.peer):
+                if not self._listener.offer(
+                    self._backlog[0], source, self._kind, self.peer, self.source_text
+                ):
                     return False
                 self._backlog.popleft()
             if self._framer.more:

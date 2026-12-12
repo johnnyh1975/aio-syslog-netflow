@@ -9,5 +9,75 @@
     "abort": {
       "already_configured": "Der Diagnose-Eintrag existiert schon. Starte die Prüfungen über seinen Konfigurieren-Knopf."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Prüfung starten",
+        "description": "Jede Prüfung hört nur zu, an kein Gerät wird etwas gesendet. Berichte werden anonymisiert unter asnf_diagnose/ im Konfigurationsordner gespeichert.",
+        "menu_options": {
+          "machine": "Diese Maschine prüfen",
+          "throughput": "Durchsatz messen (etwa eine Minute)",
+          "syslog": "Syslog-Gerät prüfen",
+          "netflow": "NetFlow-Gerät prüfen"
+        }
+      },
+      "syslog": {
+        "title": "Syslog-Gerät prüfen",
+        "description": "Richte das Syslog des Geräts auf diese Home-Assistant-Maschine und den Port unten, dann starte. Die Prüfung hört die gewählten Minuten zu und berichtet, was ankam.",
+        "data": {
+          "source": "Adresse des Geräts (oder Netz)",
+          "port": "Port",
+          "transport": "Transport",
+          "minutes": "Minuten zuhören",
+          "time_zone": "Zeitzone des Geräts (leer: die von Home Assistant)",
+          "capture": "Anonymisierte Beispielzeilen speichern",
+          "tls_cert": "TLS-Zertifikatsdatei",
+          "tls_key": "TLS-Schlüsseldatei",
+          "tls_client_ca": "Client-CA-Datei (gegenseitiges TLS)"
+        },
+        "data_description": {
+          "source": "Nur Nachrichten von dieser Adresse werden angenommen. Mehrere: mit Komma trennen.",
+          "tls_cert": "Nur für TLS: Pfad im Konfigurationsordner, z. B. ssl/syslog.pem."
+        }
+      },
+      "netflow": {
+        "title": "NetFlow-Gerät prüfen",
+        "description": "Richte den NetFlow-Export des Geräts auf diese Home-Assistant-Maschine und den Port unten, dann starte.",
+        "data": {
+          "source": "Adresse des Geräts (oder Netz)",
+          "port": "Port",
+          "minutes": "Minuten zuhören",
+          "capture": "Anonymisierte Beispiel-Exporte speichern"
+        }
+      },
+      "result": {
+        "title": "Ergebnis",
+        "description": "{summary}\n\nBericht: `{report}`\nBeispieldatei: `{capture}`"
+      }
+    },
+    "progress": {
+      "machine": "Diese Maschine wird geprüft. Das dauert einige Sekunden.",
+      "throughput": "Es wird gemessen, wie viel diese Maschine ohne Verlust annimmt. Das dauert etwa eine Minute.",
+      "syslog": "Hört zu: {count} Nachrichten nach {elapsed} s.",
+      "netflow": "Hört zu: {count} Flows nach {elapsed} s."
+    },
+    "error": {
+      "invalid_source": "Gib eine IP-Adresse oder ein Netz wie 192.0.2.0/24 ein.",
+      "invalid_time_zone": "Unbekannte Zeitzone. Nutze einen Namen wie Europe/Berlin.",
+      "tls_cert_missing": "TLS braucht eine Zertifikatsdatei.",
+      "tls_file_missing": "Eine TLS-Datei wurde nicht gefunden.",
+      "tls_without_tls": "TLS-Dateien gelten nur mit Transport TLS.",
+      "invalid_listener": "Diese Empfangseinstellungen sind ungültig."
+    }
+  },
+  "selector": {
+    "transport": {
+      "options": {
+        "udp": "UDP",
+        "tcp": "TCP",
+        "tls": "TLS"
+      }
+    }
   }
 }

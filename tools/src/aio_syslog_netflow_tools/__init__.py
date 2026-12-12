@@ -8,8 +8,19 @@ none sends anything to a device. See README.md.
 from __future__ import annotations
 
 from ._cli import Progress, ProgressCallback
+from ._report import FAILED, OK, SKIPPED, WARN, CheckResult, Report
 
-#: What a caller other than the commands may rely on: the Home Assistant
-#: diagnose integration passes a :data:`ProgressCallback` to
-#: ``verify_syslog.receive`` and ``verify_netflow.receive``.
-__all__ = ["Progress", "ProgressCallback"]
+#: What a caller other than the commands may rely on. The Home Assistant
+#: diagnose integration runs ``validate.validate``, ``verify_syslog.receive``
+#: and ``verify_netflow.receive`` on a :class:`Report` of its own, with a
+#: :data:`ProgressCallback` instead of console lines.
+__all__ = [
+    "FAILED",
+    "OK",
+    "SKIPPED",
+    "WARN",
+    "CheckResult",
+    "Progress",
+    "ProgressCallback",
+    "Report",
+]

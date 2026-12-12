@@ -9,5 +9,75 @@
     "abort": {
       "already_configured": "The diagnose entry already exists. Run the checks from its Configure button."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Run a check",
+        "description": "Each check only listens; nothing is sent to a device. Reports are saved anonymised under asnf_diagnose/ in your configuration folder.",
+        "menu_options": {
+          "machine": "Check this machine",
+          "throughput": "Measure throughput (about a minute)",
+          "syslog": "Check a syslog device",
+          "netflow": "Check a NetFlow device"
+        }
+      },
+      "syslog": {
+        "title": "Check a syslog device",
+        "description": "Point the device's syslog at this Home Assistant machine on the port below, then start. The check listens for the chosen minutes and reports what arrived.",
+        "data": {
+          "source": "Device address (or network)",
+          "port": "Port",
+          "transport": "Transport",
+          "minutes": "Minutes to listen",
+          "time_zone": "Device time zone (empty: Home Assistant's)",
+          "capture": "Save anonymised sample lines",
+          "tls_cert": "TLS certificate file",
+          "tls_key": "TLS key file",
+          "tls_client_ca": "Client CA file (mutual TLS)"
+        },
+        "data_description": {
+          "source": "Only messages from this address are taken. Several: separate with commas.",
+          "tls_cert": "Only for TLS: path in the configuration folder, e.g. ssl/syslog.pem."
+        }
+      },
+      "netflow": {
+        "title": "Check a NetFlow device",
+        "description": "Point the device's NetFlow export at this Home Assistant machine on the port below, then start.",
+        "data": {
+          "source": "Device address (or network)",
+          "port": "Port",
+          "minutes": "Minutes to listen",
+          "capture": "Save anonymised sample exports"
+        }
+      },
+      "result": {
+        "title": "Result",
+        "description": "{summary}\n\nReport: `{report}`\nSample file: `{capture}`"
+      }
+    },
+    "progress": {
+      "machine": "Checking this machine. This takes a few seconds.",
+      "throughput": "Measuring how much this machine takes without loss. This takes about a minute.",
+      "syslog": "Listening: {count} messages after {elapsed} s.",
+      "netflow": "Listening: {count} flows after {elapsed} s."
+    },
+    "error": {
+      "invalid_source": "Enter an IP address or a network such as 192.0.2.0/24.",
+      "invalid_time_zone": "Unknown time zone. Use a name such as Europe/Berlin.",
+      "tls_cert_missing": "TLS needs a certificate file.",
+      "tls_file_missing": "A TLS file was not found.",
+      "tls_without_tls": "TLS files are only used with transport TLS.",
+      "invalid_listener": "These listener settings are not valid."
+    }
+  },
+  "selector": {
+    "transport": {
+      "options": {
+        "udp": "UDP",
+        "tcp": "TCP",
+        "tls": "TLS"
+      }
+    }
   }
 }

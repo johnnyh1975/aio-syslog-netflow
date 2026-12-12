@@ -78,7 +78,9 @@ async def test_verify_reports_and_writes_an_anonymised_capture(
     }
     assert report.facts["protocols"] == {"TCP": 10}
     assert report.facts["sampling"] == {"none": 10}
-    (exporter,) = report.facts["exporters"].values()
+    exporters = report.facts["exporters"]
+    assert isinstance(exporters, dict)
+    (exporter,) = exporters.values()
     assert (exporter["versions"], exporter["exports"], exporter["flows"]) == ([5], 5, 10)
     assert exporter["decode_us"] is not None
     lines = dump.read_text().splitlines()

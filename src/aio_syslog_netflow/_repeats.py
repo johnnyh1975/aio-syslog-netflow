@@ -8,9 +8,9 @@ over), the count comes out as a :class:`Repeat`, so a flood of one line
 becomes the line and one count, and nothing is lost from the totals.
 
 "The same message" is the sender, the severity, the app name and the
-text. For lines that a parser read into fields (a Sophos line carries
-its own time in them), the fields count instead of the text, less those
-named in ``ignore_fields``.
+text. For lines a parser read into fields (a Sophos line carries its
+own time in them), the ``name=value`` pairs named in ``ignore_fields``
+are left out of the text first.
 """
 
 from __future__ import annotations
@@ -31,6 +31,9 @@ MIN_WINDOW: Final = 1.0
 MAX_WINDOW: Final = 3600.0
 #: Field names ``ignore_fields`` may hold, at most.
 MAX_IGNORED: Final = 32
+#: How far a message's time may lie before its run's start without
+#: being taken as the wall clock stepping back.
+CLOCK_STEP: Final = 5.0
 
 _Key = tuple[object, ...]
 
@@ -46,13 +49,28 @@ class Repeat:
 
 
 class _Run:
-    __slots__ = ("count", "last", "message", "until")
+    __slots__ = ("count", "last", "message", "start", "until")
 
     def __init__(self, message: SyslogMessage, until: float) -> None:
         self.message = message
+        self.start = message.received_at
         self.until = until
         self.count = 0
         self.last = message.received_at
+
+
+def _without(text: str, name: str, value: str) -> str:
+    """``text`` with the pair ``name="value"`` (or unquoted) cut to
+    ``name``: the first one that stands on its own, between spaces or the
+    ends of the text, not one inside another value."""
+    for pair in (f'{name}="{value}"', f"{name}={value}"):
+        start = text.find(pair)
+        while start >= 0:
+            end = start + len(pair)
+            if (start == 0 or text[start - 1] == " ") and (end == len(text) or text[end] == " "):
+                return text[:start] + name + text[end:]
+            start = text.find(pair, start + 1)
+    return text
 
 
 class RepeatFilter:
@@ -62,8 +80,10 @@ class RepeatFilter:
     At most ``max_keys`` messages are watched (16 to 16,384, default
     1,024); a new one past that ends the run watched longest, early, and
     counts it in :attr:`evicted`. Times are the messages' ``received_at``,
-    so the result does not depend on when the filter runs. Not
-    thread-safe.
+    so the result does not depend on when the filter runs; a time more
+    than 5 seconds before a run's start is taken as the wall clock
+    stepping back, and ends the run instead of holding messages for the
+    size of the step. Not thread-safe.
     """
 
     def __init__(
@@ -118,15 +138,17 @@ class RepeatFilter:
         return len(self._runs)
 
     def _key(self, message: SyslogMessage) -> _Key:
+        text = message.msg
         fields = message.fields
         if fields:
-            ignored = self._ignored
-            content: object = tuple(
-                sorted((name, value) for name, value in fields.items() if name not in ignored)
-            )
-        else:
-            content = message.msg
-        return (message.source, message.severity, message.app_name, content)
+            # The parser read the fields from the text: the text less the
+            # ignored ``name=value`` pairs stands for them, and costs two
+            # replacements instead of a tuple of every field.
+            for name in self._ignored:
+                value = fields.get(name)
+                if value is not None:
+                    text = _without(text, name, value)
+        return (message.source, message.severity, message.app_name, text)
 
     def filter(
         self, messages: Batch | Iterable[SyslogMessage]
@@ -141,7 +163,7 @@ class RepeatFilter:
             key = self._key(message)
             run = runs.get(key)
             now = message.received_at
-            if run is not None and now < run.until:
+            if run is not None and run.start - CLOCK_STEP <= now < run.until:
                 run.count += 1
                 run.last = now
                 self.held += 1
@@ -165,7 +187,13 @@ class RepeatFilter:
         repeats end silently."""
         when = time.time() if now is None else now
         ended: list[Repeat] = []
-        for key in [key for key, run in self._runs.items() if run.until <= when]:
+        # A run that starts after ``when`` is from before the wall clock
+        # stepped back: it ends too, instead of holding for the step.
+        for key in [
+            key
+            for key, run in self._runs.items()
+            if run.until <= when or run.start > when + CLOCK_STEP
+        ]:
             run = self._runs.pop(key)
             if run.count:
                 ended.append(Repeat(run.message, run.count, run.last))

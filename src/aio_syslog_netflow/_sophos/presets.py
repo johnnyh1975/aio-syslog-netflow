@@ -6,6 +6,11 @@ Rules marked CHECKED were matched against lines of a real SFOS 22.0.3
 (tests/corpus/sophos); the others follow Sophos's log documentation and
 the naming the real lines show, and are not yet checked on a device:
 they are a starting point an integration may adjust.
+
+Every rule gives at most 10 events a minute, whatever its key: keys such
+as ``src_ip`` come from whoever sends the traffic. Rules keyed by the
+message text have a short cooldown, so a flapping gateway is one event
+per change, not one per line.
 """
 
 from __future__ import annotations
@@ -43,6 +48,7 @@ RULES: Final = (
         count=20,
         within=60,
         cooldown=600,
+        max_per_minute=10,
     ),
     # Failed logins to the admin console or API, per source address. The
     # successful line is CHECKED (log_subtype="Admin",
@@ -54,6 +60,7 @@ RULES: Final = (
         count=3,
         within=300,
         cooldown=900,
+        max_per_minute=10,
     ),
     # Failed user authentication (VPN, captive portal, client), per
     # source address. Not checked on a device.
@@ -64,17 +71,24 @@ RULES: Final = (
         count=5,
         within=300,
         cooldown=900,
+        max_per_minute=10,
     ),
     # Intrusion prevention and advanced threat protection, per source.
     # Not checked on a device.
-    EventRule("ips_alert", match={"log_type": "IDP"}, key="src_ip", cooldown=300),
-    EventRule("atp_alert", match={"log_type": "ATP"}, key="src_ip", cooldown=300),
+    EventRule(
+        "ips_alert", match={"log_type": "IDP"}, key="src_ip", cooldown=300, max_per_minute=10
+    ),
+    EventRule(
+        "atp_alert", match={"log_type": "ATP"}, key="src_ip", cooldown=300, max_per_minute=10
+    ),
     # A gateway going down or coming back (WAN failover), per message so
     # that down and up both arrive. Not checked on a device.
     EventRule(
         "gateway_status",
         match={"log_type": "Event", "message": re.compile(r"(?i)\bgateway\b")},
         key="message",
+        cooldown=30,
+        max_per_minute=10,
     ),
     # VPN tunnels coming up or going down, per message. Not checked.
     EventRule(
@@ -86,12 +100,25 @@ RULES: Final = (
         },
         key="message",
         cooldown=60,
+        max_per_minute=10,
     ),
     # High availability changes. Not checked on a device.
-    EventRule("ha_status", match={"log_type": "Event", "log_component": "HA"}, key="message"),
+    EventRule(
+        "ha_status",
+        match={"log_type": "Event", "log_component": "HA"},
+        key="message",
+        cooldown=30,
+        max_per_minute=10,
+    ),
     # Anything the firewall rates Critical or worse (the severity field:
     # SFOS lines carry their own). CHECKED for the field's spelling.
-    EventRule("severe", match={"severity": _SEVERE}, key="log_component", cooldown=300),
+    EventRule(
+        "severe",
+        match={"severity": _SEVERE},
+        key="log_component",
+        cooldown=300,
+        max_per_minute=10,
+    ),
 )
 
 #: Rules matched against real SFOS lines.

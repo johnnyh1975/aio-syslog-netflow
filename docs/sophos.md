@@ -153,7 +153,10 @@ detector = asnf.EventDetector(sfos.rules)
   minute), `admin_login_failed` (3 within 5 minutes), `user_login_failed`
   (5 within 5 minutes), `ips_alert`, `atp_alert`, `gateway_status`,
   `vpn_tunnel`, `ha_status` and `severe` (Critical or worse, by the
-  line's own `severity` field: SFOS lines carry it there).
+  line's own `severity` field: SFOS lines carry it there). Every rule
+  gives at most 10 events a minute, and the rules keyed by the message
+  text have a 30 to 60 second cooldown, so a flapping gateway is one
+  event per change.
 
 `rules_checked` names the rules matched against real lines of SFOS
 22.0.3: `denied_traffic` and `severe`. The others follow Sophos's log

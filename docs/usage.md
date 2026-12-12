@@ -201,7 +201,7 @@ the rest, as rsyslog and syslog-ng do with "last message repeated N
 times":
 
 ```python
-repeats = asnf.RepeatFilter(window=30, ignore_fields=("timestamp", "log_id"))
+repeats = asnf.RepeatFilter(window=30, ignore_fields=asnf.parsers.SOPHOS_SFOS.repeat_ignore)
 
 def on_batch(batch: asnf.Batch) -> None:
     passed, ended = repeats.filter(batch)
@@ -216,13 +216,17 @@ for repeat in repeats.flush():
 ```
 
 The same message means the same sender, severity, app name and text.
-For lines a parser read into fields, the fields count instead of the
-text, less those named in `ignore_fields`: a Sophos line carries its own
-time and log ID, which differ on every repeat. Times are the messages'
-`received_at`, so the result does not depend on when the filter runs.
-At most `max_keys` messages are watched (default 1,024); past that, the
-run watched longest ends early and `evicted` counts it. Feed the
-`SyslogAggregator` the whole batch, before the filter, if its counts
+For lines a parser read into fields, the text counts less the
+`name=value` pairs named in `ignore_fields`: a Sophos line carries its
+own time and a repeat count (`timestamp`, `log_occurrence`), which
+differ on every repeat; its `log_id` names the kind of event and stays.
+Times are the messages' `received_at`, so the result does not depend on
+when the filter runs; a time more than 5 seconds before a run's start
+(the wall clock set back) ends the run. It costs about 3 µs per parsed
+Sophos line with the SFOS `repeat_ignore`, 0.4 µs without ignored
+fields. At most `max_keys` messages are watched (default 1,024); past
+that, the run watched longest ends early and `evicted` counts it. Feed
+the `SyslogAggregator` the whole batch, before the filter, if its counts
 should include the repeats.
 
 ## Events: EventRule and EventDetector
@@ -255,11 +259,20 @@ def on_batch(batch: asnf.Batch) -> None:
 `match` names parsed fields, or `source`, `hostname`, `app_name`,
 `procid`, `msgid` and `msg`; a string must be equal, a compiled regular
 expression must be found (`search`). A message that lacks a value does
-not match. Each (rule, key) keeps the times of its last matches; at most
-`max_keys` groups are kept across all rules (default 1,024), the one
-touched longest ago gives way (`evicted`), and `prune()` drops groups
+not match. Each (rule, key) keeps the times of its last matches; each
+rule keeps at most `max_keys` groups (default 1,024), so a rule whose
+key a sender controls cannot push out another rule's groups. The group
+touched longest ago gives way (`evicted`; `evicted_cooling` counts
+those still in their cooldown, which is what rotating keys to get past
+a cooldown looks like), and `prune()` drops groups
 with nothing left to count. Matches during a cooldown are counted in
-`suppressed`. Times are the messages' `received_at`. The regular
+`suppressed`. `max_per_minute` bounds a rule's events over all its keys:
+a key such as `src_ip` comes from whoever sends the traffic, and a
+thousand sources would otherwise be a thousand events (`limited` counts
+the ones held back). A rule with `count=1` and no cooldown keeps no
+state at all. Times are the messages' `received_at`; a time more than 5
+seconds before what a group saw last is taken as the wall clock set
+back, and the group starts afresh instead of staying quiet. The regular
 expressions run on every message: keep them simple and anchored.
 Baselines and notification policy stay with the integration.
 

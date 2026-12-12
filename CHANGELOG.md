@@ -30,8 +30,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `parsers.SOPHOS_SFOS` carries presets: `fields` for
   `SyslogAggregator`, `repeat_ignore` for `RepeatFilter` and nine event
   `rules` (denied traffic, failed admin and user logins, IPS, ATP,
-  gateway, VPN, HA, severe); `rules_checked` names the two matched
-  against real SFOS 22.0.3 lines, the others await a capture.
+  gateway, VPN, HA, severe), each at most 10 events a minute;
+  `rules_checked` names the two matched against real SFOS 22.0.3
+  lines, the others await a capture. A parser's attributes are
+  read-only: every integration in the process shares it.
 - `asnf-verify-syslog` runs the SFOS presets over the parsed lines and
   reports which event rules fired (marking those not yet checked on a
   device; the keys, mostly addresses, stay out of the report) and how
@@ -52,17 +54,21 @@ versions follow [Semantic Versioning](https://semver.org/).
   rsyslog and syslog-ng do ("last message repeated N times"): the first
   passes, the same message from the same sender within `window` seconds
   is held back, and the run ends as a `Repeat` (message, count, last
-  arrival). Lines a parser read into fields compare by their fields,
-  less `ignore_fields` (a Sophos line's own time). Bounded by `max_keys`,
-  timed by `received_at`, nothing lost from the totals.
+  arrival). Lines a parser read into fields compare by their text less
+  the `name=value` pairs of `ignore_fields` (a Sophos line's own time).
+  Bounded by `max_keys`, timed by `received_at` (a wall clock set back
+  ends the runs instead of holding them), nothing lost from the totals.
 - `EventRule` and `EventDetector`: events from syslog messages, as
   syslog-ng's grouping-by does. A rule matches fields or message
   attributes (exact strings or regular expressions) and a highest
   severity, groups by a key (default the sender), and fires an `Event`
   when `count` matches arrive within `within` seconds, then stays quiet
-  for `cooldown` seconds. Up to 64 rules, state bounded by `max_keys`
-  (`evicted`, `suppressed`, `prune()`); about 0.5 µs per message for
-  three rules.
+  for `cooldown` seconds. `max_per_minute` bounds a rule's events over
+  all its keys (`limited`). Up to 64 rules, each with its own `max_keys`
+  groups, so one rule cannot push out another's (`evicted`,
+  `evicted_cooling`, `suppressed`, `prune()`); a wall clock set back
+  resets a group instead of silencing it. Rules and detectors pickle
+  and deep-copy. About 0.5 µs per message for three rules.
 
 ### Changed
 

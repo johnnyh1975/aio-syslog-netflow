@@ -84,16 +84,22 @@ Batches reach a subscription at most ten times a second, earlier when
 function: it runs in the event loop and is never awaited, so a coroutine
 function is refused with `ConfigError`.
 
-Everything not delivered is counted by reason. Losses before routing,
-when nobody can tell whose message it was, reach every subscription on
+Everything not delivered is counted by reason. Losses before routing
+reach the subscriptions on
 the port in `batch.losses`: `oversize`, `framing_errors` (a TCP frame
 with a bad length, skipped to the next line feed, NUL or frame start),
 `truncated` (a TCP connection ended inside an octet-counted frame; a
 last line without its line feed is delivered), `tls_on_plain_port` (a sender speaks
 TLS to a plain TCP port), `ring_overflow` (UDP only; TCP stops
 reading instead), `internal_errors` and, on Linux, `kernel_drops` read
-from `/proc/net/udp`. They arrive even when nothing else does: a batch
-may hold no messages and only losses (it is still true in `if batch:`).
+from `/proc/net/udp`. `oversize`, `framing_errors`, `truncated` and
+`tls_on_plain_port` come from a sender that was let in, and go only to
+the subscriptions that accept that sender: another integration's faulty
+device on a shared port is not this subscription's loss, and does not
+turn its `health()` to failing. The others go to every subscription on
+the port. Losses arrive even when nothing else does, within the
+delivery interval: a batch may hold no messages and only losses (it is
+still true in `if batch:`).
 Losses that concern no current subscription
 (`unrouted`, `discarded_on_close`) appear only in the statistics.
 

@@ -12,6 +12,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   (review 3, N-2): `templates_churned` (a template changed again within
   5 minutes of its last change), `exports_unlearned` (numbering still not
   learned after 32 exports) and the health problem `exporters_sharing`.
+- docs/comparison.md: a systematic comparison with 13 syslog and
+  NetFlow libraries, Home Assistant integrations and collectors, on one
+  catalogue of 32 criteria, at their releases of 12 December 2026, with
+  the evidence and where the others are better.
 - `FlowSummary.protocols` (`ProtocolTotals`, with `.name`) sums every
   flow per IP protocol; with `by_port=True`, `FlowSummary.ports`
   (`PortTotals`) and `other_ports` sum them per (protocol, destination

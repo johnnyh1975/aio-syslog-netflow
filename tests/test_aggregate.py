@@ -1109,8 +1109,7 @@ def test_a_full_table_at_the_largest_bound_stays_quick() -> None:
 
     agg = asnf.FlowAggregator(max_pairs=MAX_ENTRIES, max_hosts=MAX_ENTRIES)
     flows = [
-        flow(f"2001:db8::{n:x}", "198.51.100.1", nbytes=n + 1)
-        for n in range(MAX_ENTRIES + 10)
+        flow(f"2001:db8::{n:x}", "198.51.100.1", nbytes=n + 1) for n in range(MAX_ENTRIES + 10)
     ]
     agg.add(flows[:MAX_ENTRIES])
     began = time.perf_counter()

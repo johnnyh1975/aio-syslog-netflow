@@ -1,24 +1,19 @@
 --- a/src/aio_syslog_netflow/_vendor/netflume/parse.py
 +++ b/src/aio_syslog_netflow/_vendor/netflume/parse.py
-@@ -22,7 +22,7 @@
- import struct
+@@ -23,5 +23,5 @@
  import time
  from collections import Counter, OrderedDict, deque
 -from socket import inet_ntoa
 +from socket import AF_INET6, inet_ntoa, inet_ntop
  
  from .events import TemplateLearned
- from .ie import IE
-@@ -41,6 +41,7 @@
- #: IPFIX dateTimeMicroseconds and dateTimeNanoseconds are NTP timestamps rather
+@@ -42,4 +42,5 @@
  #: than counts since the UNIX epoch. See :func:`decode_value`.
  NTP_EPOCH = 2208988800
 +_TEN_ZEROS = bytes(10)
  
  #: Values meaning "this field was not filled in". A template carrying both the
- #: IPv4 and the IPv6 spelling of one field, IE 8 and IE 27 both being src_addr,
-@@ -93,7 +94,12 @@
-             # "::ffff:192.168.1.10" where ipaddress gives "::ffff:c0a8:10a",
+@@ -94,5 +95,10 @@
              # and dual-stack exporters do send those. Two spellings of one
              # address is a silent duplicate in anything that groups by string.
 -            return str(ipaddress.IPv6Address(raw))
@@ -30,9 +25,7 @@
 +            return inet_ntop(AF_INET6, raw)
          if kind == "ntp" and len(raw) == 8:
              # RFC 7011 6.1.9 and 6.1.10: dateTimeMicroseconds and
-             # dateTimeNanoseconds are 64-bit NTP timestamps: seconds since
-@@ -106,7 +112,13 @@
-             word = int.from_bytes(raw, "big")
+@@ -107,5 +113,11 @@
              if word == 0:
                  return 0        # an unset field, not midnight in 1900
 -            return ((word >> 32) - NTP_EPOCH) + (word & 0xFFFFFFFF) / 4294967296.0
@@ -45,9 +38,7 @@
 +            return (seconds - NTP_EPOCH) + (word & 0xFFFFFFFF) / 4294967296.0
          if kind == "mac":
              return ":".join(f"{b:02x}" for b in raw)
-         if kind == "string":
-@@ -157,7 +169,9 @@
-                  max_pending=MAX_PENDING_TEMPLATES, max_per_exporter=None,
+@@ -158,5 +170,7 @@
                   max_domains=None, max_fields=None, min_data_record=None,
                   min_options_record=None, max_records=None,
 -                 max_new_per_message=None):
@@ -56,9 +47,7 @@
 +                 use_needs_records=False):
          self.templates = OrderedDict()
          self.learned = 0
-         self.evicted = 0
-@@ -181,6 +195,18 @@
-         # costs a pass over the store to make room, so a datagram packed
+@@ -182,4 +196,16 @@
          # with thousands of them would hold the caller for a long time.
          self.max_new_per_message = max_new_per_message
 +        # aio-syslog-netflow: what else one message may cost. Field values
@@ -75,9 +64,7 @@
 +        self.use_needs_records = use_needs_records
          self.rejected = 0
          self.redefined = 0
-         self._per_exporter = Counter()
-@@ -251,6 +277,9 @@
-             pool = [k for k in self.templates if k not in self._used]
+@@ -252,4 +278,7 @@
              if not pool:
                  pool = list(self.templates)
 +                if self.use_needs_records:
@@ -85,9 +72,7 @@
 +                    continue
              if quotas:
                  held = Counter(k[0] for k in pool)
-                 most = max(held.values())
-@@ -284,6 +313,10 @@
-             self.learned += 1
+@@ -285,4 +314,8 @@
              if old is not None:
                  self.redefined += 1
 +            if self._events.maxlen == 0:
@@ -96,9 +81,7 @@
 +                return True
              # The event gets a copy. The list handed in stays in the store and
              # is what every later record for this ID is cut up by, so an event
-             # carrying the same object would let a consumer that appends to
-@@ -327,10 +360,17 @@
-             return (None, False)
+@@ -328,8 +361,15 @@
          # Reading counts as use: an exporter still sending data for a template
          # must not have it evicted by a flood of addresses that never send any.
 -        self.templates.move_to_end(key)
@@ -116,9 +99,7 @@
 +
      def layout(self, key, fields):
          """aio-syslog-netflow: (min_len, dedupe) of a stored template."""
-         cached = self._layouts.get(key)
-@@ -573,11 +613,22 @@
- 
+@@ -574,9 +614,20 @@
      records = []
      options = []
 +    # aio-syslog-netflow: what this message has cost so far (see the store).
@@ -140,9 +121,7 @@
 +            break
          if off + set_len > msg_end:
              # v9 has no message length, so a set running off the end of the
-             # datagram is the only sign that one arrived short.
-@@ -588,6 +639,12 @@
- 
+@@ -589,4 +640,10 @@
          if set_id == tmpl_set:
              while body + 4 <= set_end:
 +                template_records += 1
@@ -153,9 +132,7 @@
 +                    break
                  tid, field_count = struct.unpack_from("!HH", data, body)
                  body += 4
-                 if field_count == 0:
-@@ -612,6 +669,12 @@
-             # Options templates carry metadata such as the sampling rate. Store
+@@ -613,4 +670,10 @@
              # them so their data sets can be walked without desyncing.
              while body + 6 <= set_end:
 +                template_records += 1
@@ -166,17 +143,14 @@
 +                    break
                  if ipfix:
                      tid, field_count, _scope_count = struct.unpack_from(
-                         "!HHH", data, body)
-@@ -669,18 +732,29 @@
-                 dedupe = len(set(names)) != len(names)
+@@ -670,4 +733,6 @@
              limit = store.max_records
              capped = False
 +            width = len(fields)
 +            before = len(sink)
              while set_end - body >= min_len:
                  if limit is not None and len(records) + len(options) >= limit:
-                     # aio-syslog-netflow: the rest of the message is left.
-                     stats["capped"] += 1
+@@ -676,4 +741,8 @@
                      capped = True
                      break
 +                if max_fields is not None and fields_decoded + width > max_fields:
@@ -185,8 +159,7 @@
 +                    break
                  rec, new_body = parse_data_record(data, body, set_end, fields,
                                                    ipfix, dedupe)
-                 if rec is None or new_body <= body:
-                     break
+@@ -682,4 +751,9 @@
                  body = new_body
                  sink.append(rec)
 +                fields_decoded += width
@@ -196,4 +169,3 @@
 +                stop = True
              # aio-syslog-netflow: padding after the last record is zeros
              # (RFC 7011, 3.3.1); anything else left is a record cut short.
-             if not capped and body < set_end and any(data[body:set_end]):

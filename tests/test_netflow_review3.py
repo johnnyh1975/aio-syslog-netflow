@@ -99,7 +99,7 @@ def test_an_empty_data_set_does_not_make_a_forged_template_used() -> None:
             decoder, ipfix([template(tid, fields), a_set(tid, v4("192.0.2.1") * 2)]), exporter=real
         )
     for n in range(300):
-        forger = f"10.{n // 256}.{n % 256}.1"
+        forger = f"2001:db8::{n + 1:x}"
         parse(decoder, ipfix([template(256, fields), a_set(256, b"")]), exporter=forger)
     held = [key for key in decoder.store.templates if key[0] == real]
     assert len(held) == 6
@@ -112,7 +112,7 @@ def test_among_used_templates_the_least_recently_used_goes() -> None:
     real = "198.51.100.7"
     parse(decoder, ipfix([template(256, fields), a_set(256, v4("192.0.2.1") * 2)]), exporter=real)
     for n in range(300):
-        forger = f"10.{n // 256}.{n % 256}.1"
+        forger = f"2001:db8::{n + 1:x}"
         parse(
             decoder,
             ipfix([template(256, fields), a_set(256, v4("192.0.2.1") * 2)]),

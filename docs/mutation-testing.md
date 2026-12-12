@@ -290,4 +290,25 @@ The 46 that survive are equivalent (and the `_clock` mutant went with the line):
 | `_learn`: `agreed = 0` → `1` when no rule fits | The next fitting rule differs from the cleared candidate and resets it to 0. |
 | `_learn`: `counts[-2:]` → `[-3:]` | Only whether more than one count was seen matters. |
 
-`_syslog/framing.py` (325 mutants) follows in its own change.
+`_syslog/framing.py`: 325 mutants, 75 survived the 11 test files that
+use the framer. Tests were added in `tests/test_syslog_framing.py`:
+`more` before and after a feed, the message and step limits exactly
+(a bad frame is two steps, a separator run one), `skipped` and `cut`
+adding up, `finish` after a feed stopped by its limit (a separator or
+NUL left at either end, an unfinished frame from `0` to `9`, `:` not a
+digit), `finish` while skipping and the state it resets, a last line
+exactly at the limit and cut ones counted, a line skip keeping no frame
+start without octet counting, octet-counted frames exactly at the limit
+and cut ones that arrived whole, a cut frame making the connection
+octet-counted, lines exactly at and one past the window, the cut text
+keeping its spaces, the first byte (not the second) of a line checked
+on an octet-counted connection, resyncs adding up, nothing kept at the
+end of a skip without a frame start, and `_could_begin` at each of its
+edges. The 24 that survive are equivalent:
+
+| Where | Why no test can tell |
+|---|---|
+| `_scanned` → `None` or `1` at its resets, and a `None` start for its two `find` calls (9) | `None` searches from 0; a line never ends at its first byte, which a separator run took before. Only the time to rescan changes. |
+| `_skip`, `_skip_line`, `_octets` → `None`, also at the reset in `finish` (6) | `None` is false as well, and only ever tested for truth. |
+| `find(b" ", 0, ...)` start → `None` or `1`; `head` one byte longer (3) | The first byte is a digit, never the space; six or seven bytes without a space are refused alike. |
+| `FramingError` texts (6) | `feed` catches the error and counts a resync; the text is never read. |

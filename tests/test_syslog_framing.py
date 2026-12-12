@@ -4,7 +4,13 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from aio_syslog_netflow._syslog.framing import MAX_MESSAGE, TcpFramer, strip_datagram
+from aio_syslog_netflow._syslog.framing import (
+    MAX_MESSAGE,
+    CutMessage,
+    TcpFramer,
+    _could_begin,
+    strip_datagram,
+)
 
 
 def _resynced(framer: TcpFramer, data: bytes) -> None:
@@ -334,3 +340,143 @@ def test_skipped_counts_the_rest_of_a_cut_line() -> None:
     assert framer.feed(b"<14>" + b"x" * 20 + b"\n") == [b"<14>xxxxxx"]
     assert framer.cut == 1
     assert framer.skipped == 15  # the rest and its line feed
+
+
+# --- review 3 mutation test -------------------------------------------------
+
+
+def small() -> TcpFramer:
+    """A framer with a limit of four bytes: a window of six."""
+    return TcpFramer(max_message=4)
+
+
+def octet_counted() -> TcpFramer:
+    framer = small()
+    assert framer.feed(b"4 abcd") == [b"abcd"]
+    return framer
+
+
+def test_more_is_false_until_a_limit_stops_a_feed() -> None:
+    framer = TcpFramer()
+    assert framer.more is False
+    assert framer.feed(b"a\n") == [b"a"]
+    assert framer.more is False
+
+
+def test_the_limit_counts_messages_and_steps_exactly() -> None:
+    assert TcpFramer().feed(b"a\nb\n", limit=1) == [b"a"]
+    # Two steps for a bad frame, one for a separator run, one for the line.
+    assert TcpFramer().feed(b"0x\n\ra\n", limit=1) == [b"a"]
+    framer = TcpFramer()
+    assert framer.feed(b"0x\n0y\na\n", limit=1) == []
+    assert framer.more is True
+
+
+def test_skipped_bytes_add_up() -> None:
+    framer = small()
+    assert framer.feed(b"8 abcdefgh8 abcdefgh") == [b"abcd", b"abcd"]
+    assert framer.skipped == 8
+    framer = small()
+    assert framer.feed(b"abcdefgh\nabcdefgh\n") == [b"abcd", b"abcd"]
+    assert (framer.skipped, framer.cut) == (10, 2)
+
+
+@pytest.mark.parametrize(
+    ("data", "last"),
+    [
+        (b"a\n\x00b", (b"b", False)),  # a separator left by the limit
+        (b"a\nb\x00", (b"b", False)),
+        (b"a\n0123", (None, True)),  # an unfinished frame, from 0 ...
+        (b"a\n9123", (None, True)),  # ... to 9
+        (b"a\n:abc", (b":abc", False)),
+    ],
+)
+def test_finish_after_a_limit(data: bytes, last: tuple[bytes | None, bool]) -> None:
+    framer = TcpFramer()
+    assert framer.feed(data, limit=1) == [b"a"]
+    assert framer.finish() == last
+
+
+def test_finish_while_skipping_returns_nothing_and_resets() -> None:
+    framer = small()
+    assert framer.feed(b"abcdefghij", limit=1) == [b"abcd"]
+    assert framer.finish() == (None, False)
+    assert framer.more is False
+    assert framer.feed(b"ab\n") == [b"ab"]
+    framer = octet_counted()
+    framer.finish()
+    assert framer.feed(b"0bad 4 <14>") == []  # no longer octet-counted: skips to a line end
+
+
+def test_finish_cuts_only_past_the_limit_and_counts_each() -> None:
+    framer = small()
+    framer.feed(b"abcd")
+    line, _ = framer.finish()
+    assert (line, type(line), framer.cut) == (b"abcd", bytes, 0)
+    for cut in (1, 2):
+        framer.feed(b"abcde")
+        assert framer.finish() == (b"abcd", False)
+        assert framer.cut == cut
+
+
+def test_a_line_skip_keeps_no_frame_start_without_octet_counting() -> None:
+    framer = small()
+    assert framer.feed(b"abcdefgh 12") == [b"abcd"]
+    assert framer.skipped == 7
+
+
+def test_octet_counted_frames_at_and_past_the_limit() -> None:
+    framer = small()
+    assert framer.feed(b"4 abcd") == [b"abcd"]
+    assert framer.cut == 0
+    assert type(small().feed(b"4 abcd")[0]) is bytes
+    assert small().feed(b"8 abcd") == [CutMessage(b"abcd")]
+    assert small().feed(b"8 abc\x00wxyz") == [b"abc"]
+
+
+def test_a_cut_frame_makes_the_connection_octet_counted() -> None:
+    framer = small()
+    assert framer.feed(b"8 abcdefgh") == [b"abcd"]
+    assert framer.feed(b"0bad 4 <14>") == [b"<14>"]
+
+
+def test_lines_at_and_past_the_limit() -> None:
+    assert small().feed(b"abcdef") == [CutMessage(b"abcd")]
+    assert small().feed(b"abc efgh") == [b"abc "]
+    assert small().feed(b"abc\refgh") == [b"abc"]
+    framer = small()
+    assert framer.feed(b"abcd\n") == [b"abcd"]
+    assert framer.cut == 0
+    assert framer.feed(b"abcde\nabcde\n") == [b"abcd", b"abcd"]
+    assert framer.cut == 2
+
+
+def test_octet_counting_checks_the_first_byte_of_a_line() -> None:
+    assert octet_counted().feed(b"<abcdefg") == [CutMessage(b"<abc")]
+
+
+def test_resyncs_and_skips_on_an_octet_counted_connection_add_up() -> None:
+    framer = octet_counted()
+    assert framer.feed(b"0bad xyz") == []
+    assert framer.skipped == 8  # no frame start at the end to keep
+    framer = octet_counted()
+    framer.feed(b"xxxxxxxx")
+    framer.feed(b"\nyyyyyyyy")
+    assert framer.resyncs == 2
+
+
+@pytest.mark.parametrize(
+    ("text", "could"),
+    [
+        (b"x", False),
+        (b"0", False),
+        (b"12345", True),
+        (b"123456", False),
+        (b"1 a", False),
+        (b"1 <x", False),
+        (b"1 <123", True),
+        (b"1 <1234", False),
+    ],
+)
+def test_could_begin_a_frame_start(text: bytes, could: bool) -> None:
+    assert _could_begin(text) is could

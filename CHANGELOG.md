@@ -101,6 +101,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   if no message follows it; at most 10 new connections per second and
   sender (`connections_rate_limited`); a TLS connection in its handshake
   when the client CA or CRL changes is checked at the next maintenance.
+- Review 3, FlowAggregator: `max_pairs` and `max_hosts` are at most
+  16,384 (were 100,000: a fold took 157 ms and a summary 677 ms there).
+  `detach()` closes a window at no cost and returns a `FlowWindow` whose
+  `summary()` may run in an executor thread. The settings are read-only
+  properties. The window's length is measured on the monotonic clock.
+  `local_networks` as one string is refused with a clear message, and
+  `top_pairs()`/`top_hosts()` take whole numbers only.
 - Review 3, NetFlow v9 and IPFIX: relative flow times (`flowStart/End
   DeltaMicroseconds`) are held to the same 366-day bound as absolute ones
   and counted in `flow_times_out_of_range`; one datagram decodes at most

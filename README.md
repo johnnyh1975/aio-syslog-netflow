@@ -132,6 +132,7 @@ They only receive: none sends anything to a device or changes it.
 ```bash
 pip install aio-syslog-netflow-tools   # or: pip install "aio-syslog-netflow[tools]"
 asnf-validate                          # the library on this machine, no device needed
+asnf-validate --throughput             # also: how much this machine takes (sends only to itself)
 asnf-verify-syslog --source 192.0.2.1  # what your device sends
 asnf-verify-netflow --source 192.0.2.1 # what your device exports
 ```

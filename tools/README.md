@@ -86,6 +86,21 @@ Firewall uses) it checks instead that a sender without a client
 certificate is refused; whether your device's client certificate gets
 in shows only with the device itself.
 
+To find out how much this machine takes, add `--throughput`:
+
+```bash
+asnf-validate --throughput
+```
+
+It sends Sophos syslog lines over UDP, then NetFlow v5 exports, to
+itself on 127.0.0.1 at rising rates (two seconds each, about a minute in
+all) and reports the highest rate that arrived without loss, in lines and
+flows a second, and how late the event loop ran meanwhile. It sends
+nothing to any other address. Below 1,000 lines or 3,000 flows a second
+it warns: a busy firewall can send that much. A home firewall usually
+sends tens to a few hundred lines a second; compare with what
+`asnf-verify-syslog` measures from your device.
+
 `--report validate.json` also writes the report as JSON, to attach to an issue.
 In it and in the printed report, addresses and names are replaced as in a
 capture (with the same stand-ins as the command's `--dump`, a certificate's

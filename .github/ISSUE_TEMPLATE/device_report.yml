@@ -80,6 +80,15 @@ body:
       label: Report of asnf-verify-netflow (the file from --report)
       description: Paste the JSON, or attach the file.
       render: json
+  - type: input
+    id: machine
+    attributes:
+      label: The machine the receiver ran on (optional)
+      description: >
+        For example "Raspberry Pi 4, HA OS" or "HA Green". With
+        `asnf-validate --throughput` you can add what it takes there
+        without loss; it sends only to itself.
+      placeholder: "Raspberry Pi 4: 6,000 Sophos lines/s, 40,000 flows/s"
   - type: textarea
     id: notes
     attributes:

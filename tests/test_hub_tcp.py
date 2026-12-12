@@ -610,6 +610,39 @@ async def test_a_connection_silent_for_long_gives_way_when_all_are_taken(
         await handle.close()
 
 
+async def test_a_half_line_of_a_connection_we_close_is_truncated_not_delivered(
+    tcp_port: int,
+) -> None:
+    """The sender's end of stream makes its last line a message; a close
+    of ours cuts the stream off, and what was half sent is a loss."""
+    got = Collector()
+    spec = asnf.ListenerSpec(asnf.Transport.TCP, tcp_port, max_connections=1)
+    handle = await asnf.get_hub().subscribe(spec, sub(got, ("127.0.0.0/8",)))
+    writers = []
+    try:
+        reader, writer = await connect(tcp_port, "127.0.0.1")
+        writers.append(writer)
+        writer.write(b"<14>whole\n<14>half of a li")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 1)
+        listener: Listener = handle._listener
+        clock = listener._clock
+        # Time runs on, but the first sender has been silent for long.
+        listener._clock = lambda: clock() + _listener.GIVE_WAY_AFTER + 1
+        _, writer = await connect(tcp_port, "127.0.0.2")
+        writers.append(writer)
+        writer.write(b"<14>newcomer\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 2)  # noqa: PLR2004
+        assert await closed_by_peer(reader)
+        await until(lambda: flat(handle)["truncated"] == 1)
+        assert [m.msg for m in got.messages] == ["whole", "newcomer"]
+    finally:
+        for writer in writers:
+            writer.close()
+        await handle.close()
+
+
 async def test_max_connections_sets_the_limit_and_the_share(tcp_port: int) -> None:
     got = Collector()
     spec = asnf.ListenerSpec(asnf.Transport.TCP, tcp_port, max_connections=1)

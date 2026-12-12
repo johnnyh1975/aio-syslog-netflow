@@ -243,8 +243,9 @@ def test_rfc3164_round_trips(
         minute,
         second,
     )
-    # The closest year is never more than half a year (plus a day) away.
-    assert abs(stamp - received) <= timedelta(days=184)
+    # At most 31 days ahead, and less than a year back (it would be the
+    # next year's date otherwise).
+    assert -timedelta(days=366) < stamp - received <= timedelta(days=31)
 
 
 _ZONES = st.sampled_from(

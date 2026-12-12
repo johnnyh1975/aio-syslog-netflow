@@ -1775,6 +1775,9 @@ class _TcpConnection(asyncio.Protocol):
         # This side closed or aborted the connection; the reason is
         # counted where that happened.
         self._closed_here = False
+        # The stream ended because this side closed it: a last line
+        # without its line feed is then cut off, not the sender's last.
+        self._cut_off = False
         # With mutual TLS, data that comes before the handshake task has
         # read the sender's certificate (and checked a pin) is held, and
         # taken only once it has: it is the sender's, and may be refused.
@@ -1990,11 +1993,14 @@ class _TcpConnection(asyncio.Protocol):
     def _take_partial(self) -> None:
         """At the end of the stream, a last line without its line feed still
         counts as a message (as rsyslog does); an unfinished counted frame
-        is counted as truncated. What was read but not framed yet is framed
-        first, a portion per turn."""
+        is counted as truncated. Where this side closed the connection, the
+        stream did not end there: such a line is cut off, and counted as
+        truncated too. What was read but not framed yet is framed first, a
+        portion per turn."""
         if self.source is None or self._ended:
             return
         self._ended = True
+        self._cut_off = self._closed_here
         if self._listener.closed:
             self._finish()
         elif not self.drain():
@@ -2009,12 +2015,14 @@ class _TcpConnection(asyncio.Protocol):
         self._ended = False
         partial, truncated = self._framer.finish()
         self._count_framing()
-        if truncated:
-            self._listener.count_loss("truncated", self.source)
         if partial and self._listener.closed:
             self._listener.count("discarded_on_close")
+        elif partial and self._cut_off:
+            truncated = True
         elif partial:
             self._backlog.append(partial)
+        if truncated:
+            self._listener.count_loss("truncated", self.source)
 
     @property
     def held(self) -> int:

@@ -602,9 +602,23 @@ async def check_ports(report: Report, ports: tuple[tuple[asnf.Transport, int], .
             )
         except asnf.BindError as err:
             report.add(name, WARN, explain_bind_error(err, port))
+        except asnf.ListenerConflictError as err:
+            # Only inside a program that already listens there through the
+            # library, such as Home Assistant: the port serves that program.
+            report.add(
+                name,
+                OK,
+                f"used in this program by {_owners(err)}; checks with the same settings share it",
+            )
         else:
             await handle.close()
             report.add(name, OK)
+
+
+def _owners(err: asnf.ListenerConflictError) -> str:
+    """Who holds a port, without the parts after the first dot (entry ids)."""
+    names = sorted({owner.split(".", 1)[0] for owner in err.owners})
+    return ", ".join(names) or "another subscription"
 
 
 async def check_privileged(report: Report) -> None:
@@ -618,6 +632,8 @@ async def check_privileged(report: Report) -> None:
         report.add(name, OK, "needs privileges here, as expected; use 5140")
     except asnf.PortInUseError:
         report.add(name, OK, "used by another program (usually a syslog daemon); use 5140")
+    except asnf.ListenerConflictError as err:
+        report.add(name, OK, f"used in this program by {_owners(err)}")
     else:
         await handle.close()
         report.add(name, OK, "can be bound (running with privileges); 5140 is still advised")
@@ -763,7 +779,7 @@ async def validate(
         await _guarded(report, check.__name__, check)
     await _guarded(report, "check_tls", lambda report: check_tls(report, tls))
     if check_usual_ports:
-        await check_ports(report, USUAL_PORTS)
+        await _guarded(report, "check_ports", lambda report: check_ports(report, USUAL_PORTS))
     if throughput:
         await _guarded(report, "check_throughput", check_throughput)
 

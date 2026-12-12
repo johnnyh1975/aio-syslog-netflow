@@ -182,3 +182,98 @@ async def test_check_a_netflow_device_without_exports_warns(
     assert "Flows from the device" in page["description_placeholders"]["summary"]
     assert page["description_placeholders"]["capture"] == "-"
     assert len(_reports(tmp_path)) == 1
+
+
+def _port_is_free(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        try:
+            sock.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+async def test_closing_the_dialog_ends_a_check_without_files(
+    hass: HomeAssistant, entry: MockConfigEntry, tmp_path: Path, udp_port: int
+) -> None:
+    form = await _choose(hass, entry, "syslog")
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"],
+        {
+            "source": "127.0.0.1",
+            "port": udp_port,
+            "transport": "udp",
+            "minutes": 5,
+            "time_zone": "",
+            "capture": True,
+        },
+    )
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    await asyncio.sleep(0.3)
+    assert not _port_is_free(udp_port)
+    hass.config_entries.options.async_abort(result["flow_id"])
+    # The cancelled check closes its listener in an executor job.
+    for _ in range(100):
+        if _port_is_free(udp_port):
+            break
+        await asyncio.sleep(0.05)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert _port_is_free(udp_port)
+    assert _reports(tmp_path) == []
+    assert _reports(tmp_path, "*.jsonl") == []
+
+
+async def test_check_this_machine_with_a_listening_entry_on_the_port(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    udp_port: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Inside Home Assistant a listening entry holds the usual ports; the
+    machine check says so instead of failing."""
+    from aio_syslog_netflow_tools import validate
+
+    import aio_syslog_netflow as asnf
+
+    monkeypatch.setattr(validate, "USUAL_PORTS", ((asnf.Transport.UDP, udp_port),))
+    listening = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "kind": "listener",
+            "payload": "syslog",
+            "sources": ["192.0.2.1"],
+            "port": udp_port,
+            "transport": "udp",
+            "time_zone": "",
+            "sfos": False,
+            "sfos_events": False,
+            "silent_minutes": 0,
+        },
+    )
+    listening.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(listening.entry_id)
+    page = await _finish(hass, await _choose(hass, entry, "machine"))
+    summary = page["description_placeholders"]["summary"]
+    assert "0 FAILED" in summary
+    assert f"used in this program by {DOMAIN}" in summary
+    assert await hass.config_entries.async_unload(listening.entry_id)
+
+
+async def test_tls_files_that_do_not_load_are_refused(
+    hass: HomeAssistant, entry: MockConfigEntry, tmp_path: Path, udp_port: int
+) -> None:
+    (tmp_path / "junk.pem").write_text("not a certificate\n")
+    form = await _choose(hass, entry, "syslog")
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"],
+        {
+            "source": "127.0.0.1",
+            "port": udp_port,
+            "transport": "tls",
+            "minutes": 1,
+            "time_zone": "",
+            "capture": False,
+            "tls_cert": "junk.pem",
+        },
+    )
+    assert result["errors"] == {"base": "invalid_tls_files"}

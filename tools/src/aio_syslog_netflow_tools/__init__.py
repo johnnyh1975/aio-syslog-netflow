@@ -9,11 +9,13 @@ from __future__ import annotations
 
 from ._cli import Progress, ProgressCallback
 from ._report import FAILED, OK, SKIPPED, WARN, CheckResult, Report
+from ._throughput import check_throughput
 
 #: What a caller other than the commands may rely on. The Home Assistant
-#: diagnose integration runs ``validate.validate``, ``verify_syslog.receive``
-#: and ``verify_netflow.receive`` on a :class:`Report` of its own, with a
-#: :data:`ProgressCallback` instead of console lines.
+#: diagnose integration runs ``validate.validate``, :func:`check_throughput`,
+#: ``verify_syslog.receive`` and ``verify_netflow.receive`` on a
+#: :class:`Report` of its own, with a :data:`ProgressCallback` instead of
+#: console lines (cancelling such a check ends it without a report).
 __all__ = [
     "FAILED",
     "OK",
@@ -23,4 +25,5 @@ __all__ = [
     "Progress",
     "ProgressCallback",
     "Report",
+    "check_throughput",
 ]

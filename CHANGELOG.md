@@ -45,6 +45,16 @@ versions follow [Semantic Versioning](https://semver.org/).
   test-only `asnf_probe`; its Home Assistant tests now run on them.
 - README and tools/README: the diagnose integration for testers on Home
   Assistant (install through HACS as a custom repository).
+- Fixes from the review before 0.7.0: closing a check's dialog or
+  stopping Home Assistant cancels the check without writing files, and
+  kills the throughput sender; "Check this machine" reports a port held
+  by a listening entry as in use by this program instead of failing (and
+  a crashing port check no longer voids the report); minimum Home
+  Assistant 2025.2 with the progress bar and live count only where
+  available; report names carry milliseconds; UDP and TCP entries on one
+  port are distinct; TLS files that do not load are refused in the form,
+  and a missing certificate at start retries; recorder hint for events;
+  tools export `check_throughput`.
 - Tools: captures are written in a thread, so a caller's event loop does
   not block; the tools export `Report` and the status names.
 

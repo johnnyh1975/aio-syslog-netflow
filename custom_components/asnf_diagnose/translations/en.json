@@ -45,7 +45,8 @@
       }
     },
     "abort": {
-      "already_configured": "This entry already exists."
+      "already_configured": "This entry already exists.",
+      "already_in_progress": "Adding this entry is already in progress."
     },
     "error": {
       "invalid_source": "Enter an IP address or a network such as 192.0.2.0/24.",
@@ -53,7 +54,8 @@
       "tls_cert_missing": "TLS needs a certificate file.",
       "tls_file_missing": "A TLS file was not found.",
       "tls_without_tls": "TLS files are only used with transport TLS.",
-      "invalid_listener": "These listener settings are not valid."
+      "invalid_listener": "These listener settings are not valid.",
+      "invalid_tls_files": "The TLS files do not load: check that the certificate and key match and are PEM."
     }
   },
   "options": {
@@ -63,7 +65,7 @@
         "description": "Each check only listens; nothing is sent to a device. Reports are saved anonymised under asnf_diagnose/ in your configuration folder.",
         "menu_options": {
           "machine": "Check this machine",
-          "throughput": "Measure throughput (about a minute)",
+          "throughput": "Measure throughput (about a minute; Home Assistant may respond slowly meanwhile)",
           "syslog": "Check a syslog device",
           "netflow": "Check a NetFlow device"
         }
@@ -114,7 +116,8 @@
       "tls_cert_missing": "TLS needs a certificate file.",
       "tls_file_missing": "A TLS file was not found.",
       "tls_without_tls": "TLS files are only used with transport TLS.",
-      "invalid_listener": "These listener settings are not valid."
+      "invalid_listener": "These listener settings are not valid.",
+      "invalid_tls_files": "The TLS files do not load: check that the certificate and key match and are PEM."
     }
   },
   "selector": {

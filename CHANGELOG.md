@@ -80,6 +80,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- docs/performance.md: re-measured after review 3, main against 0.4.0 on
+  the same machine; the earlier TCP/TLS top rates are marked as not
+  reached again.
 - Release and CI (review 3): the release builds in its own job that
   installs only the hash-pinned build tools; tests run before it in
   another job, and every later job checks the files against the SHA-256

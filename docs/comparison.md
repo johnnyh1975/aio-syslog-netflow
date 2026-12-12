@@ -169,8 +169,8 @@ exists but is off or unlimited by default.
 
 - **Speed.** The Go, Rust and C programs use several cores and are far
   faster. This library runs in one Python event loop: on a 4-core
-  cloud container about 300,000 NetFlow v5 flows/s, about 90,000 IPFIX
-  flows/s, and 20,000 to 40,000 syslog messages/s over UDP without
+  cloud container about 225,000 to 300,000 NetFlow v5 flows/s, 60,000
+  to 90,000 IPFIX flows/s, and 20,000 to 40,000 syslog messages/s over UDP without
   loss ([performance.md](performance.md)). That is plenty for a home
   or small office firewall, not for an ISP.
 - **Storage, search and dashboards.** Akvorado (ClickHouse and a web

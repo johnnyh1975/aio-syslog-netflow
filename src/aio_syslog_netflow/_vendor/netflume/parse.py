@@ -372,14 +372,17 @@ class TemplateStore:
             self._used.add(key)
 
     def layout(self, key, fields):
-        """aio-syslog-netflow: (min_len, dedupe) of a stored template."""
+        """aio-syslog-netflow: (min_len, dedupe, plan) of a stored
+        template; ``plan`` as :func:`record_plan`, None if the template
+        needs the general path."""
         cached = self._layouts.get(key)
         if cached is None or cached[0] is not fields:
             names = [f[0] for f in fields]
-            cached = (fields, record_min_length(fields),
-                      len(set(names)) != len(names))
+            dedupe = len(set(names)) != len(names)
+            cached = (fields, record_min_length(fields), dedupe,
+                      None if dedupe else record_plan(fields))
             self._layouts[key] = cached
-        return cached[1], cached[2]
+        return cached[1], cached[2], cached[3]
 
     def __len__(self):
         return len(self.templates)
@@ -451,6 +454,55 @@ def parse_v5(data, exporter, stats=None):
         # Not a decode failure: what arrived is real and is returned.
         stats["truncated"] += 1
     return hdr, records, options
+
+
+def _ipv6_text(raw):
+    """decode_value's text for a 16-byte IPv6 address."""
+    if raw[:10] == _TEN_ZEROS:
+        return str(ipaddress.IPv6Address(raw))
+    return inet_ntop(AF_INET6, raw)
+
+
+def _hex(raw):
+    return raw.hex()
+
+
+def converter(kind, length):
+    """aio-syslog-netflow: a function that turns the raw bytes of a field
+    of this kind and fixed length into exactly what decode_value gives,
+    chosen once per template instead of once per value. The common kinds
+    get a direct function; the others call decode_value itself."""
+    if kind == "ipv4" and length == 4:
+        return inet_ntoa
+    if kind == "ipv6" and length == 16:
+        return _ipv6_text
+    if kind == "uint" or (kind == "unsigned" and length <= 8):
+        return int.from_bytes
+    if kind in _DECODED_KINDS:
+        return lambda raw, kind=kind: decode_value(raw, kind)
+    # Any other kind takes decode_value's fallback.
+    return int.from_bytes if 0 < length <= 8 else _hex
+
+
+#: Kinds that decode_value handles itself (any other falls back).
+_DECODED_KINDS = frozenset(
+    ("ipv4", "ipv6", "ntp", "mac", "string", "uint", "unsigned", "int",
+     "float", "hex"))
+
+
+def record_plan(fields):
+    """aio-syslog-netflow: for a template of fixed-length fields only,
+    ``(size, ((name, start, end, convert), ...))``; None when a field has a
+    variable length or the record no bytes."""
+    plan = []
+    start = 0
+    for name, kind, flen in fields:
+        if flen == 0xFFFF:
+            return None
+        plan.append((name, start, start + flen, converter(kind, flen)))
+        start += flen
+    # A record of no bytes would never move on.
+    return (start, tuple(plan)) if start else None
 
 
 def read_template_fields(data, off, end, ipfix, count=None, ie=IE):
@@ -725,11 +777,13 @@ def parse_v9_or_ipfix(data, exporter, store, stats=None, ie=IE):
             # Decided once per template rather than once per set or record:
             # hardly any template repeats a key, and this is the hot path.
             if hasattr(store, "layout"):
-                min_len, dedupe = store.layout((exporter, domain, set_id), fields)
+                min_len, dedupe, plan = store.layout(
+                    (exporter, domain, set_id), fields)
             else:
                 min_len = record_min_length(fields)
                 names = [f[0] for f in fields]
                 dedupe = len(set(names)) != len(names)
+                plan = None
             limit = store.max_records
             capped = False
             width = len(fields)
@@ -744,10 +798,20 @@ def parse_v9_or_ipfix(data, exporter, store, stats=None, ie=IE):
                     stats["capped"] += 1
                     capped = True
                     break
-                rec, new_body = parse_data_record(data, body, set_end, fields,
-                                                  ipfix, dedupe)
-                if rec is None or new_body <= body:
-                    break
+                if plan is not None:
+                    # aio-syslog-netflow: fixed-length fields, their
+                    # offsets and conversions worked out once per template.
+                    size, steps = plan
+                    new_body = body + size
+                    if new_body > set_end:
+                        break
+                    rec = {name: convert(data[body + start:body + end])
+                           for name, start, end, convert in steps}
+                else:
+                    rec, new_body = parse_data_record(data, body, set_end,
+                                                      fields, ipfix, dedupe)
+                    if rec is None or new_body <= body:
+                        break
                 body = new_body
                 sink.append(rec)
                 fields_decoded += width

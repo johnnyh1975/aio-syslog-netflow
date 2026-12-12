@@ -5,6 +5,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- NetFlow v9 and IPFIX: a template of fixed-length fields is worked out
+  once (offsets and conversions per field), so a record costs about a
+  third less (9.5 to 6.3 µs per flow for a 13-field record); records
+  without a sampling element skip the sampling lookups. Same results,
+  checked by a differential test over the corpus and random templates
+  (netflume patch 0009).
+
 ## [0.5.0] - 2026-12-12
 
 ### Added

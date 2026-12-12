@@ -193,3 +193,29 @@ IPFIX at its ceiling. The syslog decoders got faster. Streams lose
 nothing and the sender is slowed instead. The worst loop lateness stayed
 between 15 and 35 ms at the top rates for both, set by the garbage
 collector as described above.
+
+## IPFIX and v9: a plan per template (0.6.0)
+
+A template of fixed-length fields (nearly every one) is now worked out
+once: each field's offset and its conversion (integer, address, time)
+are chosen when the template arrives, and a record is one dictionary
+built from slices, instead of one `decode_value` per field that tries
+each kind in turn. A record with no sampling element skips the eight
+lookups for a sampling rate. Templates with a variable-length field take
+the old path.
+
+12 December 2026, alternating with main on the same machine, the 13-field
+IPFIX record of `tests/netflow.py`, 30 records a message:
+
+| | main (0.5.0) | plan per template |
+| --- | ---: | ---: |
+| decode per flow | 9.2 to 9.9 µs | 6.2 to 6.5 µs |
+
+About a third less per flow. End to end (`scripts/bench_listener.py
+--payload ipfix`, two runs each) 3,000 messages a second (90,000 flows)
+arrived without loss in both new runs (main: 0 and 0.5 %); at 4,000 one
+new run lost 1.8 % and one 26 % (main: 27 and 38 %). The ceiling moved
+up a little; the rest of the cost is the socket, the ring and building
+the records. A differential test (`tests/test_netflow_compiled.py`)
+decodes the corpus and random templates both ways and requires the same
+result.

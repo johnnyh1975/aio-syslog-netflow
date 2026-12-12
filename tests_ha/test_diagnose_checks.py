@@ -40,7 +40,7 @@ async def entry(hass: HomeAssistant, tmp_path: Path) -> MockConfigEntry:
 async def _choose(hass: HomeAssistant, entry: MockConfigEntry, check: str) -> dict[str, Any]:
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["machine", "throughput", "syslog", "netflow"]
+    assert all(c in result["menu_options"] for c in ("machine", "throughput", "syslog", "netflow"))
     return dict(
         await hass.config_entries.options.async_configure(
             result["flow_id"], {"next_step_id": check}
@@ -79,6 +79,29 @@ async def test_check_this_machine_shows_a_result_and_writes_a_report(
     assert not any(r["status"] == "FAILED" for r in data["results"])
     assert hass.data[DOMAIN]["last"]["machine"]["check"] == "machine"
     assert entry.options == {}
+
+
+async def test_the_menu_shows_the_last_result_again(
+    hass: HomeAssistant, entry: MockConfigEntry, tmp_path: Path
+) -> None:
+    """A phone that locks loses the dialog; the check finishes anyway."""
+    first = await hass.config_entries.options.async_init(entry.entry_id)
+    assert "latest" not in first["menu_options"]
+    hass.config_entries.options.async_abort(first["flow_id"])
+    await _finish(hass, await _choose(hass, entry, "machine"))
+    menu = await hass.config_entries.options.async_init(entry.entry_id)
+    assert "latest" in menu["menu_options"]
+    page: dict[str, Any] = dict(
+        await hass.config_entries.options.async_configure(
+            menu["flow_id"], {"next_step_id": "latest"}
+        )
+    )
+    assert page["step_id"] == "latest"
+    [report] = _reports(tmp_path)
+    assert page["description_placeholders"]["report"] == f"{DOMAIN}/{report.name}"
+    assert "0 FAILED" in page["description_placeholders"]["summary"]
+    done = await hass.config_entries.options.async_configure(page["flow_id"], {})
+    assert done["type"] is FlowResultType.CREATE_ENTRY
 
 
 async def test_measure_throughput(

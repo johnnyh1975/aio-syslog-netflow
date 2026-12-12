@@ -79,6 +79,11 @@ async def run_check(
         outcome.path = target
     if dump is not None and "capture" in report.facts:  # the check wrote it
         outcome.dump = dump
+    # Kept even when nobody waits for it: the app may have lost its
+    # connection (a phone that locked), and the menu offers it again.
+    store = hass.data.setdefault(DOMAIN, {})
+    store["latest"] = outcome
+    store.setdefault("last", {})[check] = as_dict(outcome)
     return outcome
 
 

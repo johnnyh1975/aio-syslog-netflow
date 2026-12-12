@@ -67,7 +67,8 @@
           "machine": "Diese Maschine prüfen",
           "throughput": "Durchsatz messen (etwa eine Minute; Home Assistant reagiert währenddessen eventuell langsam)",
           "syslog": "Syslog-Gerät prüfen",
-          "netflow": "NetFlow-Gerät prüfen"
+          "netflow": "NetFlow-Gerät prüfen",
+          "latest": "Letztes Ergebnis anzeigen"
         }
       },
       "syslog": {
@@ -101,6 +102,10 @@
       },
       "result": {
         "title": "Ergebnis",
+        "description": "{summary}\n\nBericht: `{report}`\nBeispieldatei: `{capture}`"
+      },
+      "latest": {
+        "title": "Letztes Ergebnis",
         "description": "{summary}\n\nBericht: `{report}`\nBeispieldatei: `{capture}`"
       }
     },

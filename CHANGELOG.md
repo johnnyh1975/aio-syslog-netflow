@@ -5,6 +5,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Diagnose integration: "Show the last result" in the menu. A check
+  finishes even when the app lost its connection (a phone that locked),
+  and its result page was gone; it can now be opened again.
+
 ### Fixed
 
 - Diagnose integration: the device time zone may stay empty again in

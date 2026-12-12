@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Documentation
+
+- docs/performance.md: first measurement on a real Home Assistant
+  (Proxmox VM) through the Diagnose integration.
+
 ## [0.7.0] - 2026-12-12
 
 ### Added

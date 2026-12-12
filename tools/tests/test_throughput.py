@@ -169,3 +169,34 @@ async def test_without_an_interpreter_the_check_says_why(monkeypatch: pytest.Mon
     assert [(r.name, r.status, r.detail) for r in report.results] == [
         ("Throughput", SKIPPED, "no Python interpreter to run the sender with")
     ]
+
+
+async def test_a_step_that_makes_the_loop_late_is_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The host program must not hang while the check overloads it."""
+    monkeypatch.setattr(throughput, "STOP_LATENESS", 0.0)
+
+    async def busy() -> None:  # a loop turn that is surely late
+        await asyncio.sleep(0.05)
+        __import__("time").sleep(0.01)
+
+    task = asyncio.get_running_loop().create_task(busy())
+    started = asyncio.get_running_loop().time()
+    measured = await throughput._one_rate("syslog", 200, 5.0)
+    await task
+    assert measured.stopped
+    assert asyncio.get_running_loop().time() - started < 3.0  # not the five seconds
+    assert measured.lost_share == 1.0
+    assert throughput.best([measured]) is None
+
+
+def test_the_verdict_names_a_stopped_step() -> None:
+    stopped = throughput.Step(2_000, 0.0, 0, 10, 250.0, stopped=True)
+    status, detail = judged([step(1_000), stopped])
+    assert status == OK
+    assert detail == (
+        "1,000 lines/s without loss (stopped at 2,000/s: the event loop was 250 ms late); "
+        "event loop at most 3 ms late"
+    )
+    report = Report("test", out=io.StringIO())
+    throughput._judge(report, "T", "lines", [step(100), stopped], 1)
+    assert report.facts == {"T steps": "100/s 0.0% lost, 2,000/s stopped (250 ms late)"}

@@ -18,6 +18,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `asnf-validate --throughput` stops a step at once when the event loop
+  falls 200 ms behind (`STOP_LATENESS`), and reports it as "stopped".
+  In Home Assistant an overload step had held the loop for 616 ms.
+- Diagnose integration: the diagnostics' recent messages also name the
+  parser and, for Sophos lines, `log_type`, `log_component` and
+  `log_subtype` (never message text or addresses).
 - Sophos parser: real legacy lines ("Device standard format", SFOS
   22.0.3) were not recognised. They start with `device=` and a value
   other than the documented `SFW`; a line is now legacy when `date=` and

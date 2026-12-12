@@ -219,3 +219,25 @@ up a little; the rest of the cost is the socket, the ring and building
 the records. A differential test (`tests/test_netflow_compiled.py`)
 decodes the corpus and random templates both ways and requires the same
 result.
+
+## A real Home Assistant: Proxmox VM (0.7.0)
+
+The first numbers from a real installation rather than a test machine:
+Home Assistant OS in a Proxmox VM, run through the Diagnose integration
+(`asnf_diagnose` 0.7.0), check "Throughput" and "Machine", 12 December
+2026. The checks run in Home Assistant's own event loop, beside
+everything else the installation does.
+
+| check | without loss | lost above |
+| --- | ---: | ---: |
+| Sophos syslog over UDP | 20,000 lines/s | 33.3 % at 40,000/s |
+| NetFlow v5 | 90,000 flows/s | 6.6 % at 300,000/s |
+
+The event loop was at most 27 ms late (syslog) and 21 ms late
+(NetFlow). The machine check passed 17 of 18 (one skipped: no
+certificate of its own given for TLS); the kernel granted a 2 MiB UDP
+receive buffer, and its burst of 20,000 datagrams arrived complete, at
+about 27,000 messages a second, with no kernel drops.
+
+A Sophos firewall at home sends tens to a few hundred lines a second,
+so this leaves room by a factor of about a hundred.

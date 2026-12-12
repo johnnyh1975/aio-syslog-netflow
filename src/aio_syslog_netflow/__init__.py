@@ -40,7 +40,7 @@ from ._health import Health, HealthProblem, HealthStatus
 from ._hub import Hub, SubscriptionHandle, get_hub
 from ._netflow.record import FlowRecord
 from ._syslog.message import Format, SyslogMessage
-from ._tls import TlsSettings, TlsVersion
+from ._tls import TlsPeer, TlsSettings, TlsVersion
 from ._transport import Transport
 from .errors import (
     AddressNotAvailableError,
@@ -85,6 +85,7 @@ __all__ = [
     "Subscription",
     "SubscriptionHandle",
     "SyslogMessage",
+    "TlsPeer",
     "TlsSettings",
     "TlsVersion",
     "Transport",

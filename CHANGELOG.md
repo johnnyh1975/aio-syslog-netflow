@@ -38,6 +38,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   the CA that is not pinned is refused right after the handshake,
   before anything it sent is taken (`tls_fingerprint_rejected`, counted
   for `health()` with the failed handshakes).
+- With mutual TLS, `SyslogMessage.tls_peer` (`TlsPeer`: common name,
+  DNS and IP subject alternative names, SHA-256) names the certificate
+  the sender presented. Data that arrives before the handshake task has
+  read it is held until then.
 - A renewed TLS file is also noticed when a copy keeps its modification
   time and size (`cp -p`): the stamp now holds the change time and the
   device as well.

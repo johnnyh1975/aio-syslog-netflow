@@ -11,6 +11,7 @@ from types import MappingProxyType
 from typing import Final
 
 from .._frozen import reduce_frozen
+from .._tls import TlsPeer
 from .._transport import Transport
 from ..errors import ParseError
 from .pri import split_pri
@@ -70,6 +71,8 @@ class SyslogMessage:
     #: The parser read only part of the line (cut short, or over a
     #: limit): ``fields`` holds what it could read.
     fields_partial: bool = False
+    #: The sender's verified certificate, on a TLS port with ``client_ca``.
+    tls_peer: TlsPeer | None = None
 
     # Comparable, but not hashable: the mappings inside are not.
     __hash__ = None  # type: ignore[assignment]
@@ -87,6 +90,7 @@ def decode_syslog(
     keep_raw: bool = False,
     legacy_encoding: str | None = None,
     strip_control: bool = False,
+    tls_peer: TlsPeer | None = None,
 ) -> tuple[SyslogMessage, list[Problem]]:
     """Decode one message. Never raises for bad input: problems are returned instead.
 
@@ -159,6 +163,7 @@ def decode_syslog(
                 structured_data=modern.structured_data,
                 msg=modern.msg,
                 raw=raw,
+                tls_peer=tls_peer,
             ), problems
 
     text = text.removeprefix(_BOM)
@@ -178,6 +183,7 @@ def decode_syslog(
         structured_data=_EMPTY_SD,
         msg=text if legacy is None else legacy.msg,
         raw=raw,
+        tls_peer=tls_peer,
     ), problems
 
 

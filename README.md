@@ -184,7 +184,11 @@ senders' certificates with `client_fingerprints=["AB:CD:...", ...]`
 prints it; up to 64). A certificate of the CA that is not pinned is
 refused right after the handshake, before anything it sent is read
 (`tls_fingerprint_rejected`, which counts for `handle.health()` like a
-failed handshake). TLS 1.2 is the oldest
+failed handshake). With `client_ca`, every message carries the
+sender's verified certificate as `message.tls_peer` (`subject`, the
+common name; `names`, its DNS and IP subject alternative names;
+`fingerprint`), so a consumer can tell which device sent it whatever
+address it came from. TLS 1.2 is the oldest
 version accepted (`min_version=asnf.TlsVersion.TLS_1_3` raises it). A
 certificate or key that cannot be loaded, or a key with a password,
 raises `ConfigError` naming the field before the port is bound. A

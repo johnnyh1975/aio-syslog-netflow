@@ -63,7 +63,14 @@ from ._netflow.ipfix import TemplateDecoder
 from ._netflow.sequence import Numbering
 from ._syslog.framing import TcpFramer, strip_datagram
 from ._syslog.message import Format, SyslogMessage, decode_syslog
-from ._tls import HANDSHAKE_TIMEOUT, FileStamp, file_stamps, fingerprint, load_context
+from ._tls import (
+    HANDSHAKE_TIMEOUT,
+    FileStamp,
+    TlsPeer,
+    file_stamps,
+    load_context,
+    peer_of,
+)
 from ._transport import Transport
 from .errors import ConfigError, ParseError
 
@@ -273,6 +280,7 @@ class _Pending:
     address: IPAddress
     transport: Transport
     received_at: float
+    peer: TlsPeer | None = None
 
 
 @dataclass(slots=True, eq=False)
@@ -570,12 +578,18 @@ class Listener:
     def count(self, name: str, amount: int = 1) -> None:
         self._counters[name] += amount
 
-    def offer(self, data: bytes, address: IPAddress, transport: Transport) -> bool:
+    def offer(
+        self,
+        data: bytes,
+        address: IPAddress,
+        transport: Transport,
+        peer: TlsPeer | None = None,
+    ) -> bool:
         """Queue one framed message; ``False`` if the ring has no room for it."""
         if not data and not self._netflow:  # an empty export is malformed
             self._counters["empty"] += 1
             return True
-        item = _Pending(data, address, transport, self._wall())
+        item = _Pending(data, address, transport, self._wall(), peer)
         if not self._ring.push(item, len(data), address):
             return False
         self._schedule()
@@ -791,6 +805,7 @@ class Listener:
                     keep_raw=subscription.keep_raw,
                     legacy_encoding=subscription.legacy_encoding,
                     strip_control=subscription.strip_control,
+                    tls_peer=item.peer,
                 )
                 decoded[key] = message
                 if not counted:
@@ -1102,7 +1117,7 @@ class Listener:
                 self.spec.port,
             )
 
-    def fingerprint_rejected(self, source: IPAddress, der: bytes | None) -> None:
+    def fingerprint_rejected(self, source: IPAddress, peer: TlsPeer | None) -> None:
         """A sender's certificate is valid but not one of the pinned ones."""
         self._counters["tls_fingerprint_rejected"] += 1
         if self._throttle.allow("tls_fingerprint_rejected"):
@@ -1111,7 +1126,7 @@ class Listener:
                 "add it to tls.client_fingerprints if it is yours",
                 source,
                 self.spec.port,
-                "none" if der is None else fingerprint(der),
+                "none" if peer is None else peer.fingerprint,
             )
 
     def handshake_failed(self, source: IPAddress, error: BaseException) -> None:
@@ -1395,9 +1410,12 @@ class _TcpConnection(asyncio.Protocol):
         self._resyncs = 0
         self._first = True
         self._reading = True
-        # With pinned certificates, data that comes before the handshake
-        # task has checked the pin is held, and taken only once it has.
+        # With mutual TLS, data that comes before the handshake task has
+        # read the sender's certificate (and checked a pin) is held, and
+        # taken only once it has: it is the sender's, and may be refused.
         self._held: list[bytes] | None = None
+        #: The sender's verified certificate, once the handshake is done.
+        self.peer: TlsPeer | None = None
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         assert isinstance(transport, asyncio.Transport)  # noqa: S101 -- asyncio's contract
@@ -1430,7 +1448,7 @@ class _TcpConnection(asyncio.Protocol):
             # Nothing is read in clear; start_tls takes the stream over.
             transport.pause_reading()
             self._handshaking = True
-            if self._listener.spec.tls is not None and self._listener.spec.tls.client_fingerprints:
+            if self._listener.spec.tls is not None and self._listener.spec.tls.client_ca:
                 self._held = []
             task = self._listener._loop.create_task(self._handshake(transport, context, source))
             self._listener.handshake_started(task)
@@ -1471,15 +1489,13 @@ class _TcpConnection(asyncio.Protocol):
             return
         listener.count("tls_handshakes")
         self._transport = upgraded
+        self.peer = peer_of(upgraded.get_extra_info("ssl_object"))
         pins = listener.spec.tls.client_fingerprints if listener.spec.tls is not None else ()
-        if pins:
-            tls = upgraded.get_extra_info("ssl_object")
-            der = tls.getpeercert(binary_form=True) if tls is not None else None
-            if der is None or fingerprint(der) not in pins:
-                self._held = None
-                listener.fingerprint_rejected(source, der)
-                upgraded.abort()
-                return
+        if pins and (self.peer is None or self.peer.fingerprint not in pins):
+            self._held = None
+            listener.fingerprint_rejected(source, self.peer)
+            upgraded.abort()
+            return
         held, self._held = self._held, None
         for data in held or ():
             self.data_received(data)
@@ -1555,7 +1571,7 @@ class _TcpConnection(asyncio.Protocol):
         framed_more = False
         while source is not None:
             while self._backlog:
-                if not self._listener.offer(self._backlog[0], source, self._kind):
+                if not self._listener.offer(self._backlog[0], source, self._kind, self.peer):
                     return False
                 self._backlog.popleft()
             if self._framer.more:

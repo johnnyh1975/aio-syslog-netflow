@@ -11,6 +11,7 @@ import dataclasses
 import hashlib
 import ipaddress
 import os
+import pickle
 import shutil
 import socket
 import ssl
@@ -26,7 +27,7 @@ import pytest
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow import _listener
 from aio_syslog_netflow._listener import Listener
-from aio_syslog_netflow._tls import file_stamps
+from aio_syslog_netflow._tls import MAX_PEER_NAMES, file_stamps, peer_of
 
 from .test_hub_udp import Collector, flat, until
 
@@ -102,7 +103,12 @@ def pki(tmp_path_factory: pytest.TempPathFactory) -> Pki:
     server = _issue(
         directory, "server", server_ca, "subjectAltName=DNS:syslog.example.org,IP:127.0.0.1\n"
     )
-    client = _issue(directory, "client", client_ca, "extendedKeyUsage=clientAuth\n")
+    client = _issue(
+        directory,
+        "client",
+        client_ca,
+        "extendedKeyUsage=clientAuth\nsubjectAltName=DNS:fw1.example.org,IP:192.0.2.1\n",
+    )
     stranger = _issue(directory, "stranger", other_ca, "extendedKeyUsage=clientAuth\n")
     other_client = _issue(directory, "other-client", client_ca, "extendedKeyUsage=clientAuth\n")
     return Pki(directory, server_ca[0], server, client_ca[0], client, stranger, other_client)
@@ -675,3 +681,89 @@ def test_a_copy_that_keeps_size_and_modification_time_is_noticed(tmp_path: Path)
     assert (before[0][0], before[0][2]) == (after[0][0], after[0][2])
     assert before != after
     assert file_stamps(asnf.TlsSettings(str(tmp_path / "missing.pem"))) == (None,)
+
+
+async def test_messages_over_mutual_tls_name_the_sender_certificate(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int
+) -> None:
+    settings = dataclasses.replace(tls_files, client_ca=str(pki.client_ca))
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(got))
+    try:
+        _, writer = await connect_tls(tcp_port, client_context(pki, pki.client))
+        writer.write(b"<14>first\n<14>second\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 2)
+        peer = asnf.TlsPeer("client", ("fw1.example.org", "192.0.2.1"), sha256_of(pki.client[0]))
+        assert [m.tls_peer for m in got.messages] == [peer, peer]
+        again = pickle.loads(pickle.dumps(got.messages[0]))  # noqa: S301 -- our own bytes
+        assert again.tls_peer == peer
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_without_a_client_ca_there_is_no_peer(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int
+) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, tls_files), sub(got))
+    try:
+        _, writer = await connect_tls(tcp_port, client_context(pki, pki.client))
+        writer.write(b"<14>anonymous\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 1)
+        assert got.messages[0].tls_peer is None
+        writer.close()
+    finally:
+        await handle.close()
+
+
+class FakeTls:
+    def __init__(self, der: bytes | None, details: dict[str, Any]) -> None:
+        self._der = der
+        self._details = details
+
+    def getpeercert(self, binary_form: bool = False) -> Any:
+        return self._der if binary_form else self._details
+
+
+def test_peer_details_are_bounded() -> None:
+    names = [("DNS", f"host{i}.example.org") for i in range(20)]
+    details = {
+        "subject": (
+            (("organizationName", "Example"),),
+            (("commonName", "first"),),
+            (("commonName", "second"),),
+        ),
+        "subjectAltName": (
+            ("DNS", "x" * 254),  # too long
+            ("email", "admin@example.org"),  # not a name the peer is reached by
+            ("IP Address", "192.0.2.1"),
+            ("DNS", "host0.example.org"),
+            ("DNS", ""),
+            *names,
+        ),
+    }
+    peer = peer_of(FakeTls(b"der", details))
+    assert peer is not None
+    assert peer.subject == "first"
+    assert peer.names == ("192.0.2.1", *(f"host{i}.example.org" for i in range(15)))
+    assert len(peer.names) == MAX_PEER_NAMES
+    assert peer.fingerprint == hashlib.sha256(b"der").hexdigest()
+
+
+def test_peer_details_may_be_missing() -> None:
+    assert peer_of(None) is None
+    assert peer_of(FakeTls(None, {})) is None
+    assert peer_of(FakeTls(b"der", {})) == asnf.TlsPeer(
+        None, (), hashlib.sha256(b"der").hexdigest()
+    )
+    long_name = {"subject": ((("commonName", "y" * 254),),)}
+    assert peer_of(FakeTls(b"der", long_name)) == asnf.TlsPeer(
+        None, (), hashlib.sha256(b"der").hexdigest()
+    )
+    edge = {"subject": ((("commonName", "y" * 253),),), "subjectAltName": (("DNS", "z" * 253),)}
+    peer = peer_of(FakeTls(b"der", edge))
+    assert peer is not None
+    assert (peer.subject, peer.names) == ("y" * 253, ("z" * 253,))

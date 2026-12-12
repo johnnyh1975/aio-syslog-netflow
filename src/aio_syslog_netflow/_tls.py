@@ -14,6 +14,7 @@ import ssl
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Any
 
 from .errors import ConfigError
 
@@ -144,6 +145,56 @@ def _fingerprints(pins: Iterable[str]) -> tuple[str, ...]:
 def fingerprint(der: bytes) -> str:
     """The SHA-256 of a DER certificate, as pins are spelled."""
     return hashlib.sha256(der).hexdigest()
+
+
+#: Most subject alternative names kept per sender certificate, and the
+#: longest kept (a DNS name has at most 253 characters).
+MAX_PEER_NAMES = 16
+MAX_PEER_NAME = 253
+
+
+@dataclass(frozen=True, slots=True)
+class TlsPeer:
+    """The verified certificate a TLS sender presented (mutual TLS only).
+
+    ``subject`` is its common name, ``names`` its subject alternative
+    names (DNS names and IP addresses, at most 16), ``fingerprint`` the
+    SHA-256 of its DER form, as ``client_fingerprints`` spells it. A
+    consumer can tell by them which device sent, whatever address it
+    came from.
+    """
+
+    subject: str | None
+    names: tuple[str, ...]
+    fingerprint: str
+
+
+def _short(value: object) -> str | None:
+    return value if isinstance(value, str) and 0 < len(value) <= MAX_PEER_NAME else None
+
+
+def peer_of(tls: Any) -> TlsPeer | None:
+    """The verified sender certificate of an ``ssl.SSLObject``, or ``None``
+    when the sender presented none (a port without ``client_ca``)."""
+    if tls is None:
+        return None
+    der = tls.getpeercert(binary_form=True)
+    if der is None:
+        return None
+    details = tls.getpeercert() or {}
+    subject = None
+    for rdn in details.get("subject", ()):
+        for key, value in rdn:
+            if key == "commonName" and subject is None:
+                subject = _short(value)
+    names: list[str] = []
+    for kind, value in details.get("subjectAltName", ()):
+        name = _short(value)
+        if kind in {"DNS", "IP Address"} and name is not None and name not in names:
+            names.append(name)
+            if len(names) == MAX_PEER_NAMES:
+                break
+    return TlsPeer(subject, tuple(names), fingerprint(der))
 
 
 #: A file's modification and change time, size, device and inode.

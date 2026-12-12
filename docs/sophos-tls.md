@@ -119,7 +119,9 @@ firewall's CA (its subject names your firewall), since any certificate of
 that CA is accepted from the addresses in `--source`. In the library,
 `TlsSettings(client_fingerprints=[...])` narrows that to the firewall's
 own syslog certificate: read its SHA-256 with
-`openssl x509 -noout -fingerprint -sha256 -in firewall.pem`.
+`openssl x509 -noout -fingerprint -sha256 -in firewall.pem`. Each
+message then carries that certificate in `message.tls_peer`, which tells
+several firewalls apart even behind one address.
 
 Every progress line shows the connections and TLS handshakes so far,
 so you see whether the firewall connected at all. The report shows

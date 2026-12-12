@@ -204,7 +204,6 @@ async def test_closing_the_dialog_ends_a_check_without_files(
             "port": udp_port,
             "transport": "udp",
             "minutes": 5,
-            "time_zone": "",
             "capture": True,
         },
     )
@@ -277,3 +276,15 @@ async def test_tls_files_that_do_not_load_are_refused(
         },
     )
     assert result["errors"] == {"base": "invalid_tls_files"}
+
+
+def test_the_time_zone_may_stay_empty() -> None:
+    """An empty required text field blocks the form in the frontend."""
+    import voluptuous as vol
+
+    from custom_components.asnf_diagnose import config_flow
+
+    for schema in (config_flow._syslog_schema({}), config_flow._listen_syslog_schema({})):
+        (key,) = (k for k in schema.schema if k == "time_zone")
+        assert isinstance(key, vol.Optional)
+        assert not isinstance(key, vol.Required)

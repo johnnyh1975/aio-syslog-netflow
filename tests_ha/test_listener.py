@@ -257,7 +257,6 @@ async def test_the_flow_adds_a_listening_entry_once(hass: HomeAssistant, udp_por
         "source": "127.0.0.1",
         "port": udp_port,
         "transport": "udp",
-        "time_zone": "",
         "sfos": True,
         "sfos_events": True,
         "silent_minutes": 15,

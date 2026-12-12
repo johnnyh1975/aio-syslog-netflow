@@ -115,7 +115,7 @@ class DiagnoseConfigFlow(ConfigFlow, domain=DOMAIN):
         }
         if payload == "netflow":
             return data
-        zone = values["time_zone"].strip()
+        zone = values.get("time_zone", "").strip()
         if zone and await dt_util.async_get_time_zone(zone) is None:
             errors["time_zone"] = "invalid_time_zone"
             return None
@@ -185,8 +185,8 @@ def _syslog_schema(defaults: dict[str, Any]) -> vol.Schema:
                 )
             ),
             vol.Required("minutes", default=defaults.get("minutes", 2)): _minutes(),
-            vol.Required(
-                "time_zone", default=defaults.get("time_zone", "")
+            vol.Optional(
+                "time_zone", description={"suggested_value": defaults.get("time_zone")}
             ): selector.TextSelector(),
             vol.Required("capture", default=defaults.get("capture", False)): bool,
             vol.Optional(
@@ -214,8 +214,8 @@ def _listen_syslog_schema(defaults: dict[str, Any]) -> vol.Schema:
                     options=["udp", "tcp", "tls"], translation_key="transport"
                 )
             ),
-            vol.Required(
-                "time_zone", default=defaults.get("time_zone", "")
+            vol.Optional(
+                "time_zone", description={"suggested_value": defaults.get("time_zone")}
             ): selector.TextSelector(),
             vol.Required("sfos", default=defaults.get("sfos", True)): bool,
             vol.Required("sfos_events", default=defaults.get("sfos_events", False)): bool,
@@ -357,7 +357,7 @@ class DiagnoseOptionsFlow(OptionsFlow):
                 sources = _sources(user_input["source"])
             except ValueError:
                 errors["source"] = "invalid_source"
-            zone_name = user_input["time_zone"].strip() or self.hass.config.time_zone
+            zone_name = user_input.get("time_zone", "").strip() or self.hass.config.time_zone
             zone = await dt_util.async_get_time_zone(zone_name)
             if zone is None:
                 errors["time_zone"] = "invalid_time_zone"

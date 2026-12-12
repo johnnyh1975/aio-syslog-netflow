@@ -5,6 +5,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Diagnose integration: the device time zone may stay empty again in
+  "Check a syslog device" and the syslog listening entry. It was a
+  required field with an empty default, which the frontend refused as
+  not filled in.
+
 ### Documentation
 
 - docs/performance.md: first measurement on a real Home Assistant

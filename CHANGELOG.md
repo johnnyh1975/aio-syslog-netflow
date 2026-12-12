@@ -5,6 +5,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A corpus of real exporters' NetFlow v5, v9 and IPFIX datagrams
+  (`tests/corpus/netflow/telegraf`, from Telegraf's test captures, MIT),
+  anonymised by `scripts/import_telegraf_netflow.py`. Every case decodes
+  to the same flows and options records as Telegraf reads from it.
+
 ### Changed
 
 - GitHub releases follow the Roomba+ and Denon AVR Plus standard:

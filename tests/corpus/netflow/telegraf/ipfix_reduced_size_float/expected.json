@@ -1,0 +1,15 @@
+{
+ "flows": [
+  {
+   "src": null,
+   "dst": null,
+   "src_port": null,
+   "dst_port": null,
+   "protocol": null,
+   "bytes": 1024,
+   "packets": null,
+   "src_mac": null
+  }
+ ],
+ "options": 0
+}

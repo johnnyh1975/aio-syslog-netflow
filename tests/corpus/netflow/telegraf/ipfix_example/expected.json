@@ -1,0 +1,295 @@
+{
+ "flows": [
+  {
+   "src": "192.0.2.2",
+   "dst": "198.51.100.3",
+   "src_port": 51008,
+   "dst_port": 443,
+   "protocol": 6,
+   "bytes": 52,
+   "packets": 1,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "198.51.100.5",
+   "src_port": 54330,
+   "dst_port": 443,
+   "protocol": 6,
+   "bytes": 80,
+   "packets": 2,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "198.51.100.3",
+   "src_port": 51024,
+   "dst_port": 443,
+   "protocol": 6,
+   "bytes": 52,
+   "packets": 1,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "192.0.2.1",
+   "src_port": 58246,
+   "dst_port": 53,
+   "protocol": 17,
+   "bytes": 140,
+   "packets": 2,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "192.0.2.1",
+   "src_port": 58879,
+   "dst_port": 53,
+   "protocol": 17,
+   "bytes": 112,
+   "packets": 2,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "192.0.2.1",
+   "src_port": 56439,
+   "dst_port": 53,
+   "protocol": 17,
+   "bytes": 154,
+   "packets": 2,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "198.51.100.2",
+   "src_port": 57795,
+   "dst_port": 443,
+   "protocol": 17,
+   "bytes": 5853,
+   "packets": 43,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "198.51.100.14",
+   "src_port": 57622,
+   "dst_port": 1900,
+   "protocol": 17,
+   "bytes": 784,
+   "packets": 4,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "198.51.100.13",
+   "src_port": 54458,
+   "dst_port": 443,
+   "protocol": 17,
+   "bytes": 6105,
+   "packets": 60,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "198.51.100.1",
+   "src_port": 60758,
+   "dst_port": 443,
+   "protocol": 6,
+   "bytes": 52,
+   "packets": 1,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "198.51.100.4",
+   "src_port": 58432,
+   "dst_port": 443,
+   "protocol": 6,
+   "bytes": 40,
+   "packets": 1,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "192.0.2.1",
+   "src_port": 36397,
+   "dst_port": 53,
+   "protocol": 17,
+   "bytes": 138,
+   "packets": 2,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "192.0.2.1",
+   "src_port": 39786,
+   "dst_port": 53,
+   "protocol": 17,
+   "bytes": 112,
+   "packets": 2,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "198.51.100.11",
+   "src_port": 52370,
+   "dst_port": 443,
+   "protocol": 6,
+   "bytes": 860,
+   "packets": 5,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "192.0.2.1",
+   "src_port": 44461,
+   "dst_port": 53,
+   "protocol": 17,
+   "bytes": 150,
+   "packets": 2,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "198.51.100.11",
+   "src_port": 52376,
+   "dst_port": 443,
+   "protocol": 6,
+   "bytes": 860,
+   "packets": 5,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "192.0.2.1",
+   "src_port": 51858,
+   "dst_port": 53,
+   "protocol": 17,
+   "bytes": 158,
+   "packets": 2,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "192.0.2.1",
+   "src_port": 34970,
+   "dst_port": 53,
+   "protocol": 17,
+   "bytes": 150,
+   "packets": 2,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "192.0.2.1",
+   "src_port": 52794,
+   "dst_port": 53,
+   "protocol": 17,
+   "bytes": 144,
+   "packets": 2,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "192.0.2.1",
+   "src_port": 43629,
+   "dst_port": 53,
+   "protocol": 17,
+   "bytes": 142,
+   "packets": 2,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "192.0.2.1",
+   "src_port": 48781,
+   "dst_port": 53,
+   "protocol": 17,
+   "bytes": 132,
+   "packets": 2,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "192.0.2.1",
+   "src_port": 43078,
+   "dst_port": 53,
+   "protocol": 17,
+   "bytes": 120,
+   "packets": 2,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "198.51.100.12",
+   "src_port": 49880,
+   "dst_port": 443,
+   "protocol": 6,
+   "bytes": 11855,
+   "packets": 80,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "198.51.100.6",
+   "src_port": 43438,
+   "dst_port": 443,
+   "protocol": 6,
+   "bytes": 4552,
+   "packets": 16,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "198.51.100.9",
+   "src_port": 59884,
+   "dst_port": 443,
+   "protocol": 6,
+   "bytes": 58028,
+   "packets": 63,
+   "src_mac": null
+  },
+  {
+   "src": "198.51.100.7",
+   "dst": "192.0.2.2",
+   "src_port": 443,
+   "dst_port": 49448,
+   "protocol": 6,
+   "bytes": 659,
+   "packets": 7,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "198.51.100.10",
+   "src_port": 58246,
+   "dst_port": 443,
+   "protocol": 17,
+   "bytes": 3248,
+   "packets": 17,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "198.51.100.8",
+   "src_port": 37792,
+   "dst_port": 443,
+   "protocol": 6,
+   "bytes": 16640,
+   "packets": 125,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.2",
+   "dst": "192.0.2.1",
+   "src_port": 50077,
+   "dst_port": 53,
+   "protocol": 17,
+   "bytes": 120,
+   "packets": 2,
+   "src_mac": null
+  }
+ ],
+ "options": 2
+}

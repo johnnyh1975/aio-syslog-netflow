@@ -63,7 +63,9 @@ def _printable(token: str) -> bool:
     return token.isascii() and token.isprintable() and " " not in token
 
 
-@dataclass(frozen=True, slots=True)
+# Not frozen: built once per message and never handed out, and a frozen
+# dataclass's __init__ costs a Python call per field.
+@dataclass(slots=True)
 class Envelope5424:
     timestamp: datetime | None
     hostname: str | None
@@ -115,8 +117,10 @@ def _timestamp(value: str | None) -> datetime | None:
     try:
         parsed = datetime.fromisoformat(whole + offset)
         # 0001-01-01T00:00:00+23:59 parses but cannot be converted to UTC;
-        # a consumer doing so must not be the one to fail.
-        parsed.astimezone(UTC)
+        # a consumer doing so must not be the one to fail. Offsets are
+        # under a day, so only the first and the last year can.
+        if parsed.year in (1, 9999):
+            parsed.astimezone(UTC)
     except (ValueError, OverflowError):
         raise ParseError("timestamp is not a valid date and time") from None
     return parsed
@@ -253,7 +257,7 @@ def parse_rfc5424(text: str) -> Envelope5424:
         scanner.expect(" ")
         msg = text[scanner.pos :].removeprefix(_BOM)
     long_names = any(
-        len(sd_id) > MAX_SD_NAME or any(len(name) > MAX_SD_NAME for name in params)
+        len(sd_id) > MAX_SD_NAME or max(map(len, params), default=0) > MAX_SD_NAME
         for sd_id, params in structured.items()
     )
     return Envelope5424(

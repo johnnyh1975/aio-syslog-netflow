@@ -22,7 +22,7 @@ import ipaddress
 import struct
 import time
 from collections import Counter, OrderedDict, deque
-from socket import inet_ntoa
+from socket import AF_INET6, inet_ntoa, inet_ntop
 
 from .events import TemplateLearned
 from .ie import IE
@@ -41,6 +41,7 @@ SUPPORTED_VERSIONS = (5, 9, 10)
 #: IPFIX dateTimeMicroseconds and dateTimeNanoseconds are NTP timestamps rather
 #: than counts since the UNIX epoch. See :func:`decode_value`.
 NTP_EPOCH = 2208988800
+_TEN_ZEROS = bytes(10)
 
 #: Values meaning "this field was not filled in". A template carrying both the
 #: IPv4 and the IPv6 spelling of one field, IE 8 and IE 27 both being src_addr,
@@ -93,7 +94,12 @@ def decode_value(raw, kind):
             # "::ffff:192.168.1.10" where ipaddress gives "::ffff:c0a8:10a",
             # and dual-stack exporters do send those. Two spellings of one
             # address is a silent duplicate in anything that groups by string.
-            return str(ipaddress.IPv6Address(raw))
+            # aio-syslog-netflow: only those (the first ten bytes zero) go
+            # through ipaddress; inet_ntop gives the same text for every
+            # other address at a twelfth of the cost.
+            if raw[:10] == _TEN_ZEROS:
+                return str(ipaddress.IPv6Address(raw))
+            return inet_ntop(AF_INET6, raw)
         if kind == "ntp" and len(raw) == 8:
             # RFC 7011 6.1.9 and 6.1.10: dateTimeMicroseconds and
             # dateTimeNanoseconds are 64-bit NTP timestamps: seconds since
@@ -106,7 +112,13 @@ def decode_value(raw, kind):
             word = int.from_bytes(raw, "big")
             if word == 0:
                 return 0        # an unset field, not midnight in 1900
-            return ((word >> 32) - NTP_EPOCH) + (word & 0xFFFFFFFF) / 4294967296.0
+            seconds = word >> 32
+            # aio-syslog-netflow: the seconds wrap on 7 February 2036 (NTP
+            # era 1); as RFC 4330 section 3 says, a value with its top bit
+            # clear is taken to be in era 1.
+            if not seconds & 0x80000000:
+                seconds += 1 << 32
+            return (seconds - NTP_EPOCH) + (word & 0xFFFFFFFF) / 4294967296.0
         if kind == "mac":
             return ":".join(f"{b:02x}" for b in raw)
         if kind == "string":
@@ -157,7 +169,9 @@ class TemplateStore:
                  max_pending=MAX_PENDING_TEMPLATES, max_per_exporter=None,
                  max_domains=None, max_fields=None, min_data_record=None,
                  min_options_record=None, max_records=None,
-                 max_new_per_message=None):
+                 max_new_per_message=None, max_fields_per_message=None,
+                 max_template_records=None, max_sets=None,
+                 use_needs_records=False):
         self.templates = OrderedDict()
         self.learned = 0
         self.evicted = 0
@@ -181,6 +195,18 @@ class TemplateStore:
         # costs a pass over the store to make room, so a datagram packed
         # with thousands of them would hold the caller for a long time.
         self.max_new_per_message = max_new_per_message
+        # aio-syslog-netflow: what else one message may cost. Field values
+        # decoded (a record of 64 one-byte fields costs eight of eight),
+        # template records read, and sets walked; past one, the rest of the
+        # message is left and counted in stats["capped"].
+        self.max_fields_per_message = max_fields_per_message
+        self.max_template_records = max_template_records
+        self.max_sets = max_sets
+        # aio-syslog-netflow: a template counts as used (kept when the store
+        # is full) only once a record was decoded with it, not when an
+        # empty data set named it; among used ones the least recently used
+        # goes.
+        self.use_needs_records = use_needs_records
         self.rejected = 0
         self.redefined = 0
         self._per_exporter = Counter()
@@ -251,6 +277,9 @@ class TemplateStore:
             pool = [k for k in self.templates if k not in self._used]
             if not pool:
                 pool = list(self.templates)
+                if self.use_needs_records:
+                    self._forget(pool[0])
+                    continue
             if quotas:
                 held = Counter(k[0] for k in pool)
                 most = max(held.values())
@@ -284,6 +313,10 @@ class TemplateStore:
             self.learned += 1
             if old is not None:
                 self.redefined += 1
+            if self._events.maxlen == 0:
+                # aio-syslog-netflow: no queue, so no event and no copies.
+                self.dropped += 1
+                return True
             # The event gets a copy. The list handed in stays in the store and
             # is what every later record for this ID is cut up by, so an event
             # carrying the same object would let a consumer that appends to
@@ -327,9 +360,16 @@ class TemplateStore:
             return (None, False)
         # Reading counts as use: an exporter still sending data for a template
         # must not have it evicted by a flood of addresses that never send any.
-        self.templates.move_to_end(key)
-        self._used.add(key)
+        if not self.use_needs_records:
+            self.templates.move_to_end(key)
+            self._used.add(key)
         return entry
+
+    def mark_used(self, key):
+        """aio-syslog-netflow: a record was decoded with this template."""
+        if key in self.templates:
+            self.templates.move_to_end(key)
+            self._used.add(key)
 
     def layout(self, key, fields):
         """aio-syslog-netflow: (min_len, dedupe) of a stored template."""
@@ -573,10 +613,21 @@ def parse_v9_or_ipfix(data, exporter, store, stats=None, ie=IE):
 
     records = []
     options = []
+    # aio-syslog-netflow: what this message has cost so far (see the store).
+    max_sets = getattr(store, "max_sets", None)
+    max_template_records = getattr(store, "max_template_records", None)
+    max_fields = getattr(store, "max_fields_per_message", None)
+    sets = template_records = fields_decoded = 0
+    stop = False
 
-    while off + 4 <= msg_end:
+    while off + 4 <= msg_end and not stop:
         set_id, set_len = struct.unpack_from("!HH", data, off)
         if set_len < 4:
+            break
+        sets += 1
+        stats["sets"] += 1
+        if max_sets is not None and sets > max_sets:
+            stats["capped"] += 1
             break
         if off + set_len > msg_end:
             # v9 has no message length, so a set running off the end of the
@@ -588,6 +639,12 @@ def parse_v9_or_ipfix(data, exporter, store, stats=None, ie=IE):
 
         if set_id == tmpl_set:
             while body + 4 <= set_end:
+                template_records += 1
+                if (max_template_records is not None
+                        and template_records > max_template_records):
+                    stats["capped"] += 1
+                    stop = True
+                    break
                 tid, field_count = struct.unpack_from("!HH", data, body)
                 body += 4
                 if field_count == 0:
@@ -612,6 +669,12 @@ def parse_v9_or_ipfix(data, exporter, store, stats=None, ie=IE):
             # Options templates carry metadata such as the sampling rate. Store
             # them so their data sets can be walked without desyncing.
             while body + 6 <= set_end:
+                template_records += 1
+                if (max_template_records is not None
+                        and template_records > max_template_records):
+                    stats["capped"] += 1
+                    stop = True
+                    break
                 if ipfix:
                     tid, field_count, _scope_count = struct.unpack_from(
                         "!HHH", data, body)
@@ -669,9 +732,15 @@ def parse_v9_or_ipfix(data, exporter, store, stats=None, ie=IE):
                 dedupe = len(set(names)) != len(names)
             limit = store.max_records
             capped = False
+            width = len(fields)
+            before = len(sink)
             while set_end - body >= min_len:
                 if limit is not None and len(records) + len(options) >= limit:
                     # aio-syslog-netflow: the rest of the message is left.
+                    stats["capped"] += 1
+                    capped = True
+                    break
+                if max_fields is not None and fields_decoded + width > max_fields:
                     stats["capped"] += 1
                     capped = True
                     break
@@ -681,6 +750,11 @@ def parse_v9_or_ipfix(data, exporter, store, stats=None, ie=IE):
                     break
                 body = new_body
                 sink.append(rec)
+                fields_decoded += width
+            if len(sink) > before and getattr(store, "use_needs_records", False):
+                store.mark_used((exporter, domain, set_id))
+            if capped:
+                stop = True
             # aio-syslog-netflow: padding after the last record is zeros
             # (RFC 7011, 3.3.1); anything else left is a record cut short.
             if not capped and body < set_end and any(data[body:set_end]):

@@ -559,7 +559,6 @@ class FlowAggregator:
                 Allowlist(local_networks, field="local_networks", limit_width=False)
             )
         )
-        self._clock = clock
         # The window's length is measured on a clock that NTP does not set:
         # a step of the wall clock would make it nil or hours long. A clock
         # given for tests measures both.

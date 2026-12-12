@@ -12,6 +12,10 @@ import pytest
 
 from aio_syslog_netflow._netflow.decoder import NetflowDecoder, Refusal
 from aio_syslog_netflow._netflow.ipfix import (
+    MAX_CONTEXTS,
+    MAX_CONTEXTS_PER_EXPORTER,
+    MAX_FLOW_TIME_OFFSET,
+    MAX_OPTIONS_AGE,
     MAX_TEMPLATE_AGE,
     MAX_TEMPLATE_FIELDS,
     STATE_VERSION,
@@ -262,3 +266,99 @@ def test_a_template_for_a_known_domain_loads_when_all_domains_are_used() -> None
 )
 def test_entries_at_the_edges_of_the_bounds_are_loaded(fields: list[list[int]]) -> None:
     assert TemplateDecoder().import_state(state(entry(fields=fields)), everyone, NOW) == 1
+
+
+# --- review 3 mutation test -------------------------------------------------
+
+SAMPLED_EVERY_10 = [options_template(300, [(149, 4)], [(34, 4)]), a_set(300, u(0, 4) + u(10, 4))]
+
+
+def sampling_options(domain: int = 0) -> bytes:
+    return ipfix(SAMPLED_EVERY_10, domain=domain)
+
+
+def test_v9_and_ipfix_options_from_one_address_stay_apart() -> None:
+    decoder = NetflowDecoder()
+    v9_options = [
+        options_template(300, [(1, 4)], [(34, 4)], v9=True),
+        a_set(300, u(0, 4) + u(10, 4)),
+    ]
+    decode(decoder, v9(v9_options))
+    v9_flow = [template(256, [(8, 4), (12, 4)], v9=True), a_set(256, bytes([192, 0, 2, 1]) * 2)]
+    (sampled,) = decode(decoder, v9(v9_flow, sequence=1)).records
+    assert sampled.sampling_rate == 10
+    (plain,) = decode(decoder, PLAIN_FLOW).records
+    assert plain.sampling_rate is None
+    assert plain.totals is False  # no counts at all: not running totals either
+
+
+def test_each_time_out_of_range_is_counted() -> None:
+    far = (EXPORT_SECS - 400 * 86_400) * 1000
+    data = ipfix([template(256, FLOW_FIELDS), a_set(256, flow(start_ms=far, end_ms=far))])
+    export = TemplateDecoder().decode(data, exporter=EXPORTER, received_at=RECEIVED)
+    assert export.times_out_of_range == 2
+    assert (export.records[0].start, export.records[0].end) == (None, None)
+
+
+def test_a_time_exactly_at_the_offset_bound_is_kept() -> None:
+    edge = int((EXPORT_SECS - MAX_FLOW_TIME_OFFSET) * 1000)
+    data = ipfix([template(256, FLOW_FIELDS), a_set(256, flow(start_ms=edge))])
+    export = TemplateDecoder().decode(data, exporter=EXPORTER, received_at=RECEIVED)
+    assert (export.times_out_of_range, export.records[0].start) == (0, edge / 1000)
+    # The same bound for a delta (eight bytes long, so it can reach it).
+    micros = int(MAX_FLOW_TIME_OFFSET * 1_000_000)
+    for delta, kept in ((micros, True), (micros + 1_000_000, False)):
+        record = bytes([192, 0, 2, 1]) + u(delta, 8)
+        data = ipfix([template(257, [(8, 4), (158, 8)]), a_set(257, record)])
+        export = TemplateDecoder().decode(data, exporter=EXPORTER, received_at=RECEIVED)
+        start = export.records[0].start
+        assert (start == EXPORT_SECS - MAX_FLOW_TIME_OFFSET) is kept
+        assert export.times_out_of_range == (0 if kept else 1)
+    far = u(micros + 1_000_000, 8)
+    data = ipfix([template(258, [(8, 4), (158, 8), (159, 8)]), a_set(258, u(1, 4) + far + far)])
+    export = TemplateDecoder().decode(data, exporter=EXPORTER, received_at=RECEIVED)
+    assert export.times_out_of_range == 2
+
+
+def test_a_template_sent_again_is_seen() -> None:
+    decoder = TemplateDecoder()
+    data = ipfix([template(256, FLOW_FIELDS)])
+    assert decoder.decode(data, exporter=EXPORTER, received_at=RECEIVED).templates_seen == 1
+    again = decoder.decode(data, exporter=EXPORTER, received_at=RECEIVED)
+    assert (again.templates_seen, again.templates_learned) == (1, 0)
+
+
+def test_expiry_counts_add_up() -> None:
+    decoder = TemplateDecoder()
+    for start in (0.0, MAX_TEMPLATE_AGE * 2):
+        decoder.decode(ipfix([template(256, FLOW_FIELDS)]), exporter=EXPORTER, received_at=start)
+        decoder.decode(sampling_options(), exporter=EXPORTER, received_at=start)
+        # The data template and the options template.
+        assert decoder.expire(start + MAX_TEMPLATE_AGE + 1) == 2
+    assert (decoder.store.expired, decoder.contexts_expired) == (4, 2)
+
+
+def test_options_exactly_a_day_old_are_kept() -> None:
+    decoder = TemplateDecoder()
+    decoder.decode(sampling_options(), exporter=EXPORTER, received_at=NOW)
+    decoder.expire(NOW + MAX_OPTIONS_AGE)
+    assert decoder.contexts_expired == 0
+
+
+def test_evicted_options_are_counted() -> None:
+    decoder = TemplateDecoder()
+    assert decoder.contexts_evicted == 0
+    for domain in range(MAX_CONTEXTS_PER_EXPORTER + 2):
+        decoder.decode(sampling_options(domain), exporter=EXPORTER, received_at=NOW)
+    assert decoder.contexts_evicted == 2
+    decoder = TemplateDecoder()
+    for index in range(MAX_CONTEXTS + 2):
+        exporter = f"2001:db8::{index:x}"
+        decoder.decode(sampling_options(), exporter=exporter, received_at=NOW)
+    assert decoder.contexts_evicted == 2
+
+
+def test_saved_templates_at_the_upper_edges_load_and_empty_ones_do_not() -> None:
+    edges = state(entry(template_id=0xFFFF, domain=(1 << 32) - 1))
+    assert TemplateDecoder().import_state(edges, everyone, NOW) == 1
+    assert TemplateDecoder().import_state(state(entry(fields=[])), everyone, NOW) == 0

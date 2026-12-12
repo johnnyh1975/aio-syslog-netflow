@@ -18,6 +18,7 @@ from aio_syslog_netflow._netflow.sequence import (
     Gap,
     Numbering,
     SequenceTracker,
+    _fill,
 )
 
 A, B = "192.0.2.1", "192.0.2.2"
@@ -190,6 +191,13 @@ def test_one_address_cannot_push_other_exporters_out() -> None:
     assert tracker.observe(B, 0, 1, 1) == G()  # still known
     assert tracker.observe(A, 0, 1, 1) == G()  # the oldest domain of A was forgotten
     assert tracker.observe(A, MAX_DOMAINS_PER_ADDRESS + 4, 1, 1) == G()
+
+
+def test_an_address_forgets_its_oldest_domains_first() -> None:
+    tracker = flows()
+    for domain in range(MAX_DOMAINS_PER_ADDRESS + 5):
+        tracker.observe(A, domain, 0, 1)
+    assert [tracker.numbering(A, domain) for domain in range(6)] == [None] * 5 + [Numbering.FLOWS]
 
 
 @given(st.integers(0, 2**32 - 1), st.lists(st.integers(1, 30), min_size=1, max_size=50))
@@ -465,3 +473,44 @@ def test_numbering_is_found_by_stream_or_by_bare_domain() -> None:
         assert tracker.numbering("192.0.2.1", domain) is Numbering.FLOWS
     assert tracker.numbering("192.0.2.1", 6) is None
     assert len({stream(5, 0), stream(9, 0), stream(10, 0)}) == 3
+
+
+def test_switching_the_rule_takes_relearn_after_exports_each_time() -> None:
+    tracker = SequenceTracker()
+    sequence = teach(tracker, Numbering.FLOWS)
+    # Right after learning: two exports that fit the other rule are not enough.
+    assert tracker.observe(A, 0, sequence - 4, 10) == G(out_of_order=True)
+    assert tracker.observe(A, 0, sequence - 3, 10) == G(out_of_order=True)
+    assert tracker.numbering(A, 0) is Numbering.FLOWS
+    # Nor after an export in step.
+    tracker = SequenceTracker()
+    sequence = teach(tracker, Numbering.FLOWS)
+    assert tracker.observe(A, 0, sequence, 10) == G()
+    assert tracker.observe(A, 0, sequence + 1, 10) == G(out_of_order=True)
+    assert tracker.observe(A, 0, sequence + 2, 10) == G(out_of_order=True)
+    assert tracker.numbering(A, 0) is Numbering.FLOWS
+
+
+def test_a_switched_rule_starts_afresh() -> None:
+    tracker = SequenceTracker()
+    for sequence, count in ((1000, 2), (1001, 3), (1002, 2), (1003, 3)):
+        tracker.observe(A, 0, sequence, count)
+    assert tracker.numbering(A, 0) is Numbering.EXPORTS
+    gaps = [tracker.observe(A, 0, 1004 + 30 * index, 30) for index in range(RELEARN_AFTER + 1)]
+    # The export that switches the rule is judged by the new rule: in step.
+    assert gaps[-1] == G()
+    last = 1004 + 30 * RELEARN_AFTER
+    # Neither the count towards switching back nor the streak behind
+    # carries over from before the switch.
+    assert tracker.observe(A, 0, last + 1, 30) == G(out_of_order=True)
+    assert tracker.observe(A, 0, last + 2, 30) == G(out_of_order=True)
+    assert tracker.numbering(A, 0) is Numbering.FLOWS
+
+
+def test_fill_takes_only_what_the_gap_holds() -> None:
+    gaps = [(100, 10), (110, 5)]
+    assert _fill(gaps, 110, 2) == 2  # starts where the first gap ends: the second
+    assert gaps == [(100, 10), (112, 3)]
+    gaps = [(100, 10)]
+    assert _fill(gaps, 105, 10) == 5
+    assert gaps == [(100, 5)]

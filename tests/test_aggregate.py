@@ -342,8 +342,18 @@ def test_local_networks_are_checked() -> None:
     with pytest.raises(asnf.ConfigError) as raised:
         asnf.FlowAggregator(local_networks=["192.0.2.0/33"])
     assert raised.value.field == "local_networks"
-    with pytest.raises(asnf.ConfigError):
+    with pytest.raises(asnf.ConfigError) as raised:
         asnf.FlowAggregator(local_networks="192.0.2.0/24")
+    assert str(raised.value) == "local_networks: is a single string, not a list of networks"
+    with pytest.raises(asnf.ConfigError) as raised:
+        asnf.FlowAggregator(local_networks=["nonsense"], ipv6_prefix=64)
+    assert raised.value.field == "local_networks"
+
+
+def test_unaddressed_flows_add_up() -> None:
+    agg = asnf.FlowAggregator()
+    agg.add([flow(src=None, nbytes=9, packets=3), flow(dst=None, nbytes=4, packets=1)])
+    assert agg.rotate().unaddressed == asnf.FlowTotals(13, 4, 2)
 
 
 # --- exact values (mutation test) ---------------------------------------------
@@ -658,12 +668,14 @@ def test_ipv6_prefix_is_checked(value: Any) -> None:
     [
         ({"networks": {"2001:db8:0:1::/64": "IoT"}}, "networks"),
         ({"local_networks": ["2001:db8::/56", "2001:db8::5"]}, "local_networks"),
-        ({"local_networks": iter(["2001:db8:0:1:2::/80"])}, "local_networks"),
+        # An iterator, made afresh for each run: a parameter is built once.
+        ({"local_networks": lambda: iter(["2001:db8:0:1:2::/80"])}, "local_networks"),
     ],
 )
 def test_an_ipv6_network_narrower_than_the_prefix_is_refused(
     options: dict[str, Any], field: str
 ) -> None:
+    options = {key: value() if callable(value) else value for key, value in options.items()}
     with pytest.raises(asnf.ConfigError) as raised:
         asnf.FlowAggregator(ipv6_prefix=56, **options)
     assert raised.value.field == field

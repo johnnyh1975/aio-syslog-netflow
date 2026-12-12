@@ -1,0 +1,198 @@
+# Integration guide
+
+How to build syslog or NetFlow reception into an integration, written for
+Home Assistant and true for any long-running asyncio application. Each
+section names the API it uses; [usage.md](usage.md) has the details.
+
+- [1. Depend on it](#1-depend-on-it)
+- [2. Subscribe on setup, close on unload](#2-subscribe-on-setup-close-on-unload)
+- [3. The configuration flow](#3-the-configuration-flow)
+- [4. Sharing a port with other integrations](#4-sharing-a-port-with-other-integrations)
+- [5. The callback](#5-the-callback)
+- [6. Changing options](#6-changing-options)
+- [7. Health and repair issues](#7-health-and-repair-issues)
+- [8. Diagnostics](#8-diagnostics)
+- [9. NetFlow templates across restarts](#9-netflow-templates-across-restarts)
+- [10. Security checklist](#10-security-checklist)
+- [11. Testing your integration](#11-testing-your-integration)
+
+## 1. Depend on it
+
+Pin the exact version, since the API may still change between 0.x
+releases:
+
+```json
+"requirements": ["aio-syslog-netflow==0.4.0"]
+```
+
+Do not list `aio-syslog-netflow-tools`: the commands are for people
+testing their device, not for Home Assistant. The library has no runtime
+dependencies, so it cannot clash with another integration's.
+
+## 2. Subscribe on setup, close on unload
+
+```python
+import aio_syslog_netflow as asnf
+
+
+async def async_setup_entry(hass, entry):
+    receiver = Receiver()  # your own object: buffers, counters, listeners
+    handle = await asnf.get_hub().subscribe(
+        asnf.ListenerSpec(
+            asnf.Transport.UDP,
+            entry.data["port"],
+            bind=entry.data.get("bind"),  # None: every address
+        ),
+        asnf.Subscription(
+            f"{DOMAIN}.{entry.entry_id}",
+            [entry.data["device_address"]],
+            receiver.on_batch,
+            silent_after=600,
+        ),
+    )
+    entry.runtime_data = Data(handle=handle, receiver=receiver)
+    return True
+
+
+async def async_unload_entry(hass, entry):
+    await entry.runtime_data.handle.close()
+    return True
+```
+
+- Call `get_hub()` inside the event loop. There is one hub per loop, so
+  every integration in the process shares it.
+- `owner` names the subscription in statistics and in conflicts. Make it
+  the domain plus the entry, so the user can tell which entry it is.
+- Close every handle on unload, and await it, so the port is free
+  before a reload binds it again. An open handle keeps its port bound until
+  the process ends, and the last handle on a port releases it.
+  `close()` delivers what is still queued first.
+
+## 3. The configuration flow
+
+Ask for the port, the sender addresses and, where the host has several
+networks, the bind address (advice 1 of the
+[threat model](threat-model.md#advice-for-consumers)). Usual ports: 5140
+for syslog over UDP or TCP (514 needs root), 6514 for syslog over TLS,
+2055 for NetFlow. `ListenerSpec(...).privileged` tells you before binding
+whether a port usually needs root.
+
+Building `ListenerSpec` and `Subscription` checks every value, and
+`subscribe()` binds the port. The errors map to the form:
+
+| Error | Meaning | Show it as |
+|---|---|---|
+| `ConfigError` | A value is invalid; `field` names it | An error on that field |
+| `PortInUseError` | Another program holds the port, for example rsyslog or another syslog integration that does not use this library | "Port in use", with the port |
+| `PermissionDeniedError` | The port needs root | Suggest a port above 1023 |
+| `AddressNotAvailableError` | The bind address is not one of this host's | An error on the bind address |
+| `ListenerConflictError` | An integration in this process uses the port with other settings; `owners` names it | "Used by …", with the owners |
+
+All derive from `AioSyslogNetflowError`, so one `except` catches the rest.
+To test a configuration before saving it, subscribe, then close at once.
+
+## 4. Sharing a port with other integrations
+
+Two integrations that subscribe with an equal `ListenerSpec` (transport,
+port, payload, bind, TLS settings, limits) share one socket. Each
+receives only the senders its own `sources` accept, so the user
+configures the device and its firewall once. A different `ListenerSpec`
+for a port in use raises `ListenerConflictError`. So keep your defaults
+at the library's defaults (no `max_message`, no `max_connections`)
+unless the user changes them, and let the user change the bind address,
+not a fixed one in your code.
+
+## 5. The callback
+
+The callback is a plain function, never awaited, run in the event loop.
+It gets a `Batch` (syslog) or `FlowBatch` (NetFlow) at most ten times a
+second. Count, buffer and return: no I/O, no waiting, no entity update
+per message.
+
+```python
+class Receiver:
+    def __init__(self) -> None:
+        self.recent: collections.deque[asnf.SyslogMessage] = collections.deque(maxlen=500)
+
+    def on_batch(self, batch: asnf.Batch) -> None:
+        self.recent.extend(batch.messages)
+```
+
+Let a `DataUpdateCoordinator` (or a timer) read the buffer on its own
+schedule. An exception in the callback is counted
+(`callback_errors`) and does not stop delivery, but it shows in
+`health()`.
+
+## 6. Changing options
+
+`handle.update(subscription)` replaces sources, filters and parser
+without binding again. The owner cannot change. A change to the
+`ListenerSpec` (port, transport, bind, TLS) needs `close()` and a new
+`subscribe()`; reloading the config entry does exactly that.
+
+## 7. Health and repair issues
+
+`handle.health()` sums up about the last five minutes: `status` is `ok`,
+`degraded` or `failing`, and `problems` maps each `HealthProblem` to a
+count. The problem names are stable: use them as translation keys.
+
+- Read it in your coordinator update, not in the callback.
+- Raise a repair issue only when a problem lasts over a few updates, and
+  delete it when the status is `ok` again. A problem that stops drops out
+  of the window by itself.
+- A device that stops sending loses nothing, so only `silent_after`
+  catches it (`silent`, `sender_silent`). Choose a value above the
+  device's usual pause.
+- Sophos Firewall over TLS does not reconnect after Home Assistant
+  restarted ([sophos-tls.md](sophos-tls.md)). `silent` is the
+  signal to tell the user to save the syslog server on the firewall again.
+
+## 8. Diagnostics
+
+`handle.stats()` and `handle.health()` carry no addresses and can go
+into diagnostics as they are. `handle.last_seen()` maps sender addresses
+to times: redact it, or leave it out. Message text is the device's data
+and never belongs in diagnostics.
+
+## 9. NetFlow templates across restarts
+
+NetFlow v9 and IPFIX need the exporter's templates, which it sends only
+every few minutes. Keep them in a `Store` so flows can be read right
+after a restart:
+
+```python
+handle = await hub.subscribe(spec, subscription)
+if saved := await store.async_load():
+    handle.import_templates(saved)
+...
+await store.async_save(handle.export_templates())  # e.g. on unload
+```
+
+Keep that file where only Home Assistant can write it (advice 8 of the
+threat model). NetFlow v5, which Sophos Firewall exports, has no
+templates.
+
+## 10. Security checklist
+
+From the [threat model](threat-model.md#advice-for-consumers):
+
+- List single device addresses, not networks, in `sources`.
+- Prefer syslog over TLS with a client CA where the device supports it.
+- Treat received data as claims: UDP senders can forge their address.
+  Confirm before acting on it, such as blocking a device.
+- Set `strip_control=True` for text shown to people, and escape it
+  before it goes into HTML or templates.
+- Every limit and what happens when it is reached is in
+  [limits.md](limits.md).
+
+## 11. Testing your integration
+
+- Test with real sockets on the loopback interface (`127.0.0.1` as
+  sender and `bind`), as the library's own tests do. Port 0 is not
+  accepted; pick a free high port.
+- Use addresses from the documentation ranges (192.0.2.0/24,
+  198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32) in fixtures.
+- Ask users who report a problem to run `asnf-validate` and
+  `asnf-verify-syslog` or `asnf-verify-netflow` from
+  [aio-syslog-netflow-tools](../tools/README.md): they show whether the
+  library works on their machine and what their device really sends.

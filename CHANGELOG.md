@@ -5,6 +5,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The README is reorganised for integration builders and testers: quick
+  start, an outline of the new integration guide
+  (`docs/integration-guide.md`), the test commands, known gaps, and links
+  to the documentation. The full reference for consumers moved to
+  `docs/usage.md` unchanged.
+
 ## [0.4.0] - 2026-12-12
 
 ### Changed

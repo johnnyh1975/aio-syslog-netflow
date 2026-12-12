@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from .._names import FACILITIES, SEVERITIES, Facility, Severity
+
 #: Highest valid PRI value: facility 23, severity 7.
 MAX_PRI = 191
 
 
-def split_pri(data: bytes) -> tuple[int, int, int] | None:
+def split_pri(data: bytes) -> tuple[Facility, Severity, int] | None:
     """``(facility, severity, offset of the rest)``, or ``None`` if ``data`` has no valid PRI.
 
     One to three digits between ``<`` and ``>``, no leading zero except
@@ -23,4 +25,4 @@ def split_pri(data: bytes) -> tuple[int, int, int] | None:
     value = int(digits)
     if value > MAX_PRI:
         return None
-    return value >> 3, value & 7, end + 1
+    return FACILITIES[value >> 3], SEVERITIES[value & 7], end + 1

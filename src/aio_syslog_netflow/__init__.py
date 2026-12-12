@@ -39,6 +39,7 @@ from ._config import ListenerSpec, NetFlowFilter, Payload, Subscription
 from ._exporters import ExporterStats
 from ._health import Health, HealthProblem, HealthStatus
 from ._hub import Hub, SubscriptionHandle, get_hub
+from ._names import Facility, Severity, protocol_name
 from ._netflow.record import FlowRecord
 from ._syslog.message import Format, SyslogMessage
 from ._tls import TlsPeer, TlsSettings, TlsVersion
@@ -61,6 +62,7 @@ __all__ = [
     "BindError",
     "ConfigError",
     "ExporterStats",
+    "Facility",
     "Directions",
     "FlowAggregator",
     "FlowBatch",
@@ -84,6 +86,7 @@ __all__ = [
     "Payload",
     "PermissionDeniedError",
     "PortInUseError",
+    "Severity",
     "Subscription",
     "SubscriptionHandle",
     "SyslogMessage",
@@ -94,4 +97,5 @@ __all__ = [
     "__version__",
     "get_hub",
     "parsers",
+    "protocol_name",
 ]

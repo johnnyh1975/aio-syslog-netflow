@@ -7,6 +7,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `asnf.Facility` and `asnf.Severity`: `SyslogMessage.facility` and
+  `.severity` are now these `IntEnum` members, so `severity.name` gives a
+  label. They are ints: comparisons, `max_severity=4` and JSON output are
+  unchanged. `asnf.protocol_name(6)` returns IANA's keyword (`"TCP"`)
+  for an IP protocol number, None for numbers without one. Code that
+  builds a `SyslogMessage` itself (in tests, say) passes the members;
+  plain ints still work at run time but no longer type-check.
 - NetFlow v9 and IPFIX: a data set that ends in a record cut short
   (non-zero bytes after the last whole record, where RFC 7011 allows
   only zero padding) is counted in `records_truncated` instead of being

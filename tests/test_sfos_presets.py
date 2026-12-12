@@ -42,7 +42,7 @@ def test_the_presets_are_valid_settings() -> None:
 
 def test_every_preset_field_is_in_real_lines() -> None:
     seen: set[str] = set()
-    for path in CORPUS.glob("*.json"):
+    for path in (*CORPUS.glob("*.json"), *CORPUS.parent.glob("sophos-legacy/*.json")):
         seen |= set(json.loads(path.read_text())["fields"])
     assert set(SFOS.fields) <= seen
     assert set(SFOS.repeat_ignore) <= seen
@@ -141,3 +141,14 @@ def test_twenty_real_legacy_denied_lines_make_one_event() -> None:
     assert message.parser == SFOS.name
     lines = [replace(message, received_at=1000.0 + n) for n in range(25)]
     assert fired(*lines) == [("denied_traffic", case["fields"]["src_ip"])]
+
+
+def test_presets_read_real_legacy_lines_as_standard_ones() -> None:
+    legacy = Path(__file__).parent / "corpus" / "sophos-legacy"
+    case = json.loads((legacy / "sfos22-legacy-firewall-firewall-rule-allowed.json").read_text())
+    message: asnf.SyslogMessage = _decode(case["msg"])[0]
+    for name in SFOS.fields:
+        assert name in message.fields, name
+    repeat = _decode(case["msg"].replace("time=21:11:22", "time=21:11:23"))[0]
+    passed, _ = asnf.RepeatFilter(ignore_fields=SFOS.repeat_ignore).filter((message, repeat))
+    assert passed == [message]

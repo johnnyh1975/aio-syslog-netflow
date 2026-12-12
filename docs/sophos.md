@@ -96,10 +96,18 @@ the host's local time keep the offset that applied when they were read.
 | legacy | "Device standard format (legacy)" | `device="…" date=… time=…` | `date=2026-12-11 time=20:12:02`, read in the subscription's `timezone` |
 
 `parsers.sfos_kind(fields)` tells them apart. Field names stay as the
-firewall sends them in both formats: legacy names (`priority`,
-`sent_bytes`, `src_country_code`) are not renamed to their standard
-counterparts (`severity`, `bytes_sent`, `src_country`). Sophos documents
-the mapping. Prefer the standard format.
+firewall sends them in both formats. A legacy line also gets the
+standard name of every field whose mapping real lines of one firewall in
+both formats confirm (`priority` → `severity`, `sent_bytes` →
+`bytes_sent`, `srczone` → `src_zone`, `src_country_code` →
+`src_country`, `application` → `app_name`, 24 pairs, listed in
+`aio_syslog_netflow._sophos.parser.LEGACY_NAMES`), added after the
+line's own fields. An empty legacy value gets no standard name, as the
+standard format leaves empty fields out, and a standard name the line
+already carries keeps its own value. So the presets and rules work on
+both formats; `RepeatFilter` presets also ignore legacy `date` and
+`time`. `device` and the legacy `timestamp` (epoch seconds in SSL
+lines) are not mapped. Prefer the standard format.
 
 Real legacy lines (SFOS 22.0.3, December 2026, in
 `tests/corpus/sophos-legacy/`) differ from the documentation in three

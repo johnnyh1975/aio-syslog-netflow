@@ -12,7 +12,7 @@ import pytest
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow import parsers
 from aio_syslog_netflow._listener import _parse
-from aio_syslog_netflow._sophos.parser import parse_sfos, sfos_kind
+from aio_syslog_netflow._sophos.parser import LEGACY_NAMES, parse_sfos, sfos_kind
 from aio_syslog_netflow._syslog.message import decode_syslog
 from aio_syslog_netflow.errors import ParseError
 
@@ -388,8 +388,13 @@ def test_every_real_legacy_line_is_a_legacy_line_with_its_time(path: Path) -> No
     assert not case["msg"].startswith('device="SFW"')
     parsed = parse_sfos(case["msg"], BERLIN)
     assert parsed.kind == "legacy"
-    assert dict(parsed.fields) == case["fields"]
-    assert list(parsed.fields) == list(case["fields"])
+    # The line's own fields first, in its order; standard names after.
+    assert list(parsed.fields)[: len(case["fields"])] == list(case["fields"])
+    assert {name: parsed.fields[name] for name in case["fields"]} == case["fields"]
+    for name, value in case["fields"].items():
+        standard = LEGACY_NAMES.get(name)
+        if standard is not None and value and standard not in case["fields"]:
+            assert parsed.fields[standard] == value
     assert parsed.duplicates == case["duplicates"]
     assert parsed.timestamp is not None
     assert parsed.timestamp.utcoffset() == timedelta(hours=1)
@@ -413,3 +418,41 @@ def test_real_legacy_lines_through_a_subscription() -> None:
         assert message.parser == parsers.SOPHOS_SFOS.name
         assert message.timestamp is not None
         assert message.timestamp.isoformat().startswith("2026-12-12T21:1")
+
+
+def test_legacy_lines_also_get_the_standard_names() -> None:
+    parsed = parse_sfos(
+        'device="fw" date=2026-12-12 time=21:11:20 priority=Notice srczone="LAN" '
+        'dstzone="" sent_bytes=0 severity="kept"',
+        BERLIN,
+    )
+    assert parsed.fields["priority"] == "Notice"  # the line's own name stays
+    assert parsed.fields["src_zone"] == "LAN"
+    assert parsed.fields["bytes_sent"] == "0"
+    assert "dst_zone" not in parsed.fields  # empty: the standard format leaves it out
+    assert parsed.fields["severity"] == "kept"  # a name in the line wins
+
+
+def test_the_standard_names_of_legacy_lines_are_the_ones_real_standard_lines_use() -> None:
+    standard: set[str] = set()
+    for path in CORPUS.glob("*.json"):
+        standard |= set(json.loads(path.read_text())["fields"])
+    legacy: set[str] = set()
+    for path in LEGACY_CASES:
+        legacy |= set(json.loads(path.read_text())["fields"])
+    assert set(LEGACY_NAMES) <= legacy
+    assert set(LEGACY_NAMES.values()) <= standard
+    # Legacy SSL lines already use some standard names (severity, con_id,
+    # app_name, the countries); there the line's own value wins.
+    assert set(LEGACY_NAMES.values()) & legacy == {
+        "app_name",
+        "con_id",
+        "dst_country",
+        "severity",
+        "src_country",
+    }
+
+
+def test_standard_lines_get_no_extra_names() -> None:
+    parsed = parse_sfos(FIREWALL["msg"], BERLIN)
+    assert dict(parsed.fields) == FIREWALL["fields"]

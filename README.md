@@ -142,6 +142,27 @@ names, e-mail addresses, URLs and certificate names replaced), which is
 what the device parsers and NetFlow decoding are tested against. Read it
 before you share it: anonymising free text is best effort.
 
+### On Home Assistant itself: no second computer
+
+The same checks run inside Home Assistant through the **aio-syslog-netflow
+Diagnose** integration, which lives in this repository and is operated
+only from the configuration pages:
+
+1. HACS → three-dot menu → *Custom repositories* → add
+   `https://github.com/johnnyh1975/aio-syslog-netflow` as *Integration*,
+   then download "aio-syslog-netflow Diagnose" and restart.
+2. *Settings → Devices & services → Add integration →
+   aio-syslog-netflow Diagnose → Diagnose entry*.
+3. *Configure* on that entry: check this machine, measure throughput, or
+   check a syslog or NetFlow device, with a progress display and a result
+   page. Reports and captures land anonymised in `asnf_diagnose/` in the
+   configuration folder.
+
+It can also keep listening to a device and report problems under
+*Repairs*. Details: [docs/diagnose-integration.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/diagnose-integration.md).
+Its version is the release tag; HACS offers it from the first release
+that contains it.
+
 ### Tested devices
 
 Checked with the device itself, not only against its documentation:
@@ -173,6 +194,7 @@ NetFlow v9 or IPFIX. [All device reports](https://github.com/johnnyh1975/aio-sys
 | [Performance](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/performance.md) | Measured throughput and how to measure it |
 | [Comparison](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/comparison.md) | How it compares with other syslog and NetFlow libraries and collectors, and where they are better |
 | [Tools](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/tools/README.md) | The test commands in detail |
+| [Diagnose integration](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/diagnose-integration.md) | The checks inside Home Assistant, and listening entries with repair issues |
 | [Changelog](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/CHANGELOG.md) | What changed in each release |
 
 ## Known gaps
@@ -215,8 +237,9 @@ pytest
 pytest tools/tests
 ```
 
-The Home Assistant tests run on their own, with the harness's pinned
-pytest:
+The Home Assistant tests (the diagnose integration in
+`custom_components/asnf_diagnose`) run on their own, with the harness's
+pinned pytest:
 
 ```bash
 pip install -r tests_ha/requirements.txt -e .

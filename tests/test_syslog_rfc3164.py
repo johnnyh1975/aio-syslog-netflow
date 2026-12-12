@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo
 
@@ -345,3 +346,64 @@ def test_a_zone_without_an_offset_gives_no_header() -> None:
 )
 def test_a_time_that_cannot_be_converted_to_utc_gives_no_header(text: str) -> None:
     assert parse_rfc3164(text, received=NOW, zone=timezone(timedelta(hours=5))) is None
+
+
+@pytest.mark.parametrize(
+    ("offset", "minutes"),
+    [("-05:30", -330), ("+23:00", 23 * 60), ("+05:59", 5 * 60 + 59), ("-11:00", -660)],
+)
+def test_iso_offsets_in_a_legacy_header(offset: str, minutes: int) -> None:
+    env = parse(f"2026-12-10T08:00:00{offset} host app: x")
+    assert env is not None
+    assert env.timestamp.utcoffset() == timedelta(minutes=minutes)
+
+
+def test_feb_29_a_year_back_is_found_past_a_year_without_it() -> None:
+    env = parse("Feb 29 10:00:00 host app: x", datetime(2025, 2, 15, 12, tzinfo=UTC))
+    assert env is not None
+    assert env.timestamp == datetime(2024, 2, 29, 10, tzinfo=BERLIN)
+
+
+def test_exactly_366_days_back_is_believed() -> None:
+    received = datetime(2025, 3, 1, 9, tzinfo=UTC)  # 10:00 in Berlin
+    env = parse("Feb 29 10:00:00 host app: x", received)
+    assert env is not None
+    assert env.timestamp == datetime(2024, 2, 29, 10, tzinfo=BERLIN)
+    assert parse("Feb 29 09:59:59 host app: x", received) is None
+
+
+def test_exactly_31_days_ahead_takes_the_next_year() -> None:
+    # 334 days back this year is 31 days ahead next year: the latest year.
+    received = datetime(2026, 12, 10, 7, tzinfo=UTC)  # 08:00 in Berlin
+    env = parse("Jan 10 08:00:00 host app: x", received)
+    assert env is not None
+    assert env.timestamp == datetime(2027, 1, 10, 8, tzinfo=BERLIN)
+    env = parse("Jan 10 08:00:01 host app: x", received)
+    assert env is not None
+    assert env.timestamp.year == 2026  # noqa: PLR2004
+
+
+def test_a_year_two_off_after_the_time_is_a_host_name() -> None:
+    env = parse("Dec 10 08:00:00 2028 host app: x")
+    assert env is not None
+    assert env.hostname == "2028"
+
+
+def test_an_impossible_date_with_a_fraction_is_no_header() -> None:
+    assert parse("Feb 30 10:00:00.500 host app: x") is None
+
+
+def test_the_hosts_own_time_zone_plays_no_part(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The machine's zone far from both UTC and the subscription's.
+    monkeypatch.setenv("TZ", "Pacific/Kiritimati")
+    time.tzset()
+    try:
+        received = datetime(2026, 12, 31, 12, tzinfo=UTC)  # 2027 in Kiritimati
+        env = parse("Dec 31 13:00:00 2025 host app: x", received)
+        assert env is not None
+        assert (env.timestamp.year, env.hostname) == (2025, "host")
+        # Before year 1 in UTC, though not in the machine's zone.
+        assert parse("0001-01-01T00:10:00+00:30 host app: x") is None
+    finally:
+        monkeypatch.undo()
+        time.tzset()

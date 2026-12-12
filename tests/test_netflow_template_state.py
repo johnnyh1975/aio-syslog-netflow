@@ -244,3 +244,16 @@ def test_loading_never_pushes_out_a_template_learned_since_the_start() -> None:
     for domain in (2, 3, 4):
         learn(other, ipfix([template_set(256, FLOW_FIELDS)], domain=domain))
     assert other.import_state(saved(before), everyone, NOW) == 0  # a fifth domain
+
+
+def test_a_saved_zero_length_field_meets_the_stores_bound_as_on_the_wire() -> None:
+    # Well-formed, so the store sees it and refuses it, as it refuses the
+    # same template from the exporter; no fields at all is not well-formed.
+    zero = {**copy.deepcopy(GOOD), "options": False, "fields": [[8, 0], [12, 4]]}
+    decoder = TemplateDecoder()
+    assert decoder.import_state({"version": 1, "templates": [zero]}, everyone, NOW) == 0
+    assert decoder.store.rejected == 1
+    empty = {**copy.deepcopy(GOOD), "options": False, "fields": []}
+    decoder = TemplateDecoder()
+    assert decoder.import_state({"version": 1, "templates": [empty]}, everyone, NOW) == 0
+    assert decoder.store.rejected == 0

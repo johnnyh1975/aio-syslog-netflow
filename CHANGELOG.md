@@ -12,7 +12,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   required field with an empty default, which the frontend refused as
   not filled in.
 - Diagnose integration: the result page showed every apostrophe as
-  `&#39;`; counts per kind now read `info (1899), notice (72)`.
+  `&#39;` and every `->` as `-&gt;`; counts per kind now read
+  `info (1899), notice (72)`, and nested facts (exporters) read
+  `key value; key value` instead of a Python dictionary.
 
 ### Documentation
 

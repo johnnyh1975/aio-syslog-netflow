@@ -297,3 +297,13 @@ def test_facts_show_mappings_without_quotes() -> None:
     assert checks._fact({"info": 1899, "notice": 72}) == "info (1899), notice (72)"
     assert checks._fact({}) == "-"
     assert checks._fact(1245) == "1245"
+    exporters = {"192.0.2.1": {"versions": [5], "exports": 906, "sampling_rate": None}}
+    assert checks._fact(exporters) == "192.0.2.1 (versions 5; exports 906; sampling_rate -)"
+
+
+def test_the_result_page_has_no_characters_the_frontend_escapes() -> None:
+    from custom_components.asnf_diagnose import checks
+
+    text = checks._displayable("{'192.0.2.2 -> 192.0.2.3 UDP': 'a < b & c > d'}")
+    assert not set("'<>&") & set(text)
+    assert "192.0.2.2 \u2192 192.0.2.3" in text

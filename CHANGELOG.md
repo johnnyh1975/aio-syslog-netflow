@@ -7,6 +7,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `FlowAggregator(fan_out=True)` (with `local_networks`): per local host,
+  how many different addresses (`HostTotals.peers`) and destination
+  ports (`HostTotals.ports`) it sent to, exact up to 64 and estimated by
+  a 256-byte HyperLogLog sketch above (`fan_out_estimated`, within about
+  6.5 %); about 0.5 µs more per flow. `FlowSummary.top_peers(host,
+  count)` (`PeerTotals`) sums a host's pairs per peer. A workload
+  `flow_aggregate_fan_out` in `scripts/bench.py`.
+- `FlowHistory(windows=12, max_hosts=64)`: the last flow summaries in
+  reduced form; `series(kind, name)` (`HistoryPoint` with
+  `bits_per_second`), `change(kind, name)` (`FlowChange`: current rate
+  against the mean of the windows before) and `top(count, by="current"
+  | "peak")` for totals, hosts, named networks and protocols. A host
+  outside a window's largest counts as unknown, not zero.
 - `parsers.SOPHOS_SFOS` carries presets: `fields` for
   `SyslogAggregator`, `repeat_ignore` for `RepeatFilter` and nine event
   `rules` (denied traffic, failed admin and user logins, IPS, ATP,

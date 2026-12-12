@@ -34,6 +34,7 @@ from ._aggregate import (
     NetworkPairTotals,
     NetworkTotals,
     PairTotals,
+    PeerTotals,
     PortTotals,
     ProtocolTotals,
 )
@@ -42,6 +43,7 @@ from ._config import ListenerSpec, NetFlowFilter, Payload, Subscription
 from ._events import Event, EventDetector, EventRule
 from ._exporters import ExporterStats
 from ._health import Health, HealthProblem, HealthStatus
+from ._history import FlowChange, FlowHistory, HistoryPoint
 from ._hub import Hub, SubscriptionHandle, get_hub
 from ._names import Facility, Severity, protocol_name
 from ._netflow.record import FlowRecord
@@ -84,6 +86,8 @@ __all__ = [
     "FieldValues",
     "FlowAggregator",
     "FlowBatch",
+    "FlowChange",
+    "FlowHistory",
     "FlowRecord",
     "FlowSummary",
     "FlowTotals",
@@ -92,6 +96,7 @@ __all__ = [
     "Health",
     "HealthProblem",
     "HealthStatus",
+    "HistoryPoint",
     "HostTotals",
     "Hub",
     "InterfaceTotals",
@@ -103,6 +108,7 @@ __all__ = [
     "PairTotals",
     "ParseError",
     "Payload",
+    "PeerTotals",
     "PermissionDeniedError",
     "PortInUseError",
     "PortTotals",

@@ -12,7 +12,7 @@ from __future__ import annotations
 import collections
 import logging
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +46,8 @@ class Listener:
         default_factory=lambda: collections.deque(maxlen=KEEP_RECENT)
     )
     health: asnf.Health | None = None
+    #: When the entry started listening; its counters count from here.
+    started: datetime = field(default_factory=dt_util.utcnow)
 
 
 def spec_for(hass: HomeAssistant, data: dict[str, Any]) -> asnf.ListenerSpec:

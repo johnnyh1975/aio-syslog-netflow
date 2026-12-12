@@ -45,7 +45,8 @@
       }
     },
     "abort": {
-      "already_configured": "Diesen Eintrag gibt es schon."
+      "already_configured": "Diesen Eintrag gibt es schon.",
+      "already_in_progress": "Dieser Eintrag wird bereits hinzugefügt."
     },
     "error": {
       "invalid_source": "Gib eine IP-Adresse oder ein Netz wie 192.0.2.0/24 ein.",
@@ -53,7 +54,8 @@
       "tls_cert_missing": "TLS braucht eine Zertifikatsdatei.",
       "tls_file_missing": "Eine TLS-Datei wurde nicht gefunden.",
       "tls_without_tls": "TLS-Dateien gelten nur mit Transport TLS.",
-      "invalid_listener": "Diese Empfangseinstellungen sind ungültig."
+      "invalid_listener": "Diese Empfangseinstellungen sind ungültig.",
+      "invalid_tls_files": "Die TLS-Dateien lassen sich nicht laden: Passen Zertifikat und Schlüssel zusammen, und sind sie im PEM-Format?"
     }
   },
   "options": {
@@ -63,7 +65,7 @@
         "description": "Jede Prüfung hört nur zu, an kein Gerät wird etwas gesendet. Berichte werden anonymisiert unter asnf_diagnose/ im Konfigurationsordner gespeichert.",
         "menu_options": {
           "machine": "Diese Maschine prüfen",
-          "throughput": "Durchsatz messen (etwa eine Minute)",
+          "throughput": "Durchsatz messen (etwa eine Minute; Home Assistant reagiert währenddessen eventuell langsam)",
           "syslog": "Syslog-Gerät prüfen",
           "netflow": "NetFlow-Gerät prüfen"
         }
@@ -114,7 +116,8 @@
       "tls_cert_missing": "TLS braucht eine Zertifikatsdatei.",
       "tls_file_missing": "Eine TLS-Datei wurde nicht gefunden.",
       "tls_without_tls": "TLS-Dateien gelten nur mit Transport TLS.",
-      "invalid_listener": "Diese Empfangseinstellungen sind ungültig."
+      "invalid_listener": "Diese Empfangseinstellungen sind ungültig.",
+      "invalid_tls_files": "Die TLS-Dateien lassen sich nicht laden: Passen Zertifikat und Schlüssel zusammen, und sind sie im PEM-Format?"
     }
   },
   "selector": {

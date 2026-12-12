@@ -149,8 +149,11 @@ async def listen(
             report.out.write(f"      ... {count()} {unit} after {elapsed:.0f} s{tail}\n")
             report.out.flush()
     except asyncio.CancelledError:
+        # Ctrl-C in a command cancels once and still wants the report. A
+        # caller with its own progress display (Home Assistant closing the
+        # dialog, or stopping) means it: the check ends without a report.
         task = asyncio.current_task()
-        if task is None or task.uncancel() > 0:  # cancelled by something else
+        if progress is not None or task is None or task.uncancel() > 0:
             raise
 
 

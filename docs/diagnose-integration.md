@@ -20,7 +20,9 @@ a device.
    Diagnose*, then choose the diagnose entry or a listening entry.
 
 HACS installs a release tag; the integration is available from the first
-release that contains it. Home Assistant 2025.1 or newer.
+release that contains it. Home Assistant 2025.2 or newer (the first on
+Python 3.13); the progress bar needs 2025.5, the live count of messages
+2025.11. Older versions show the progress text without them.
 
 Home Assistant OS opens no ports by itself: a device reaches the
 listener on the port you choose, as long as nothing else holds it. To
@@ -36,10 +38,11 @@ Add the integration once ("aio-syslog-netflow Diagnose"), then open
 | Check | What it runs | Takes |
 | --- | --- | --- |
 | Check this machine | every check of `asnf-validate` | seconds |
-| Measure throughput | `asnf-validate --throughput` (loopback only) | about a minute |
+| Measure throughput | `asnf-validate --throughput` (loopback only); Home Assistant's own loop receives, so it may respond slowly meanwhile | about a minute |
 | Check a syslog device | `asnf-verify-syslog`: address, port, UDP/TCP/TLS, minutes, time zone | 1 to 30 minutes |
 | Check a NetFlow device | `asnf-verify-netflow`: address, port, minutes | 1 to 30 minutes |
 
+Closing the dialog ends a check at once; it then writes no report.
 While a check runs, Home Assistant shows its progress (for a device: the
 messages or flows so far). The result page lists every check with its
 verdict and names the report file. Reports are written anonymised, as
@@ -64,7 +67,10 @@ NetFlow*. Such an entry receives from the device all the time and
   replaced; formats and severities of recent messages, never their text);
 - for Sophos Firewall lines, optionally fires the library's presets as
   `asnf_diagnose_event` on the event bus (`entry_id`, `rule`, `key`,
-  `count`, `host`, `message`), for automations.
+  `count`, `host`, `message`), for automations. The recorder stores
+  events in Home Assistant's database, firewall lines included; to keep
+  them out, add `asnf_diagnose_event` to the recorder's
+  `exclude: event_types:`.
 
 Several entries can share a port when their settings match; each gets
 only its own senders. A port another program holds is retried later.

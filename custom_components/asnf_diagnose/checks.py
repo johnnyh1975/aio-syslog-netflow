@@ -43,8 +43,10 @@ def folder(hass: HomeAssistant) -> Path:
 
 
 def stem(check: str) -> str:
-    """A file name stem that sorts by time: ``2026-12-12-180501-syslog``."""
-    return f"{dt_util.now():%Y-%m-%d-%H%M%S}-{check}"
+    """A file name stem that sorts by time: ``2026-12-12-180501-042-syslog``."""
+    now = dt_util.now()
+    # Milliseconds: two checks in the same second must not share a file.
+    return f"{now:%Y-%m-%d-%H%M%S}-{now.microsecond // 1000:03d}-{check}"
 
 
 async def run_check(

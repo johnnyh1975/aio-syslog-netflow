@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
+from typing import Any
 
 import pytest
 from aio_syslog_netflow_tools import _throughput as throughput
@@ -74,3 +76,26 @@ async def test_validate_runs_it_only_when_asked(monkeypatch: pytest.MonkeyPatch)
     await validate.validate(report, check_usual_ports=False, throughput=True)
     assert calls == [report]
     assert validate.build_parser().parse_args(["--throughput"]).throughput is True
+
+
+async def test_a_cancelled_climb_stops_its_sender(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Closing the dialog in Home Assistant cancels the check: the sending
+    process must end with it, not busy-loop on."""
+    started: list[asyncio.subprocess.Process] = []
+    running = asyncio.Event()
+    real = asyncio.create_subprocess_exec
+
+    async def spy(*args: Any, **kwargs: Any) -> asyncio.subprocess.Process:
+        process = await real(*args, **kwargs)
+        started.append(process)
+        running.set()
+        return process
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spy)
+    task = asyncio.create_task(throughput.climb("syslog", (200,), 30.0))
+    await asyncio.wait_for(running.wait(), 10)
+    await asyncio.sleep(0.1)  # into communicate()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert started[0].returncode is not None

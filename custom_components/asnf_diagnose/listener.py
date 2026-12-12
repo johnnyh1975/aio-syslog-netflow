@@ -115,10 +115,15 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
         handle = await asnf.get_hub().subscribe(spec_for(hass, data), subscription)
     except asnf.PortInUseError as err:
         raise ConfigEntryNotReady(str(err)) from err
-    except (asnf.BindError, asnf.ListenerConflictError, asnf.ConfigError) as err:
-        # Another listener on the port with other settings, a port below
-        # 1024 without the right, or settings the library refuses: a retry
-        # does not change that.
+    except asnf.ConfigError as err:
+        if err.field.startswith("tls"):
+            # A certificate written after Home Assistant started (an add-on
+            # for /ssl, a renewal in progress): try again later.
+            raise ConfigEntryNotReady(str(err)) from err
+        raise ConfigEntryError(str(err)) from err
+    except (asnf.BindError, asnf.ListenerConflictError) as err:
+        # Another listener on the port with other settings, or a port below
+        # 1024 without the right: a retry does not change that.
         raise ConfigEntryError(str(err)) from err
     listener = Listener(handle, data["payload"])
 

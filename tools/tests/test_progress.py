@@ -8,7 +8,8 @@ import io
 import socket
 import time
 
-from aio_syslog_netflow_tools import Progress, verify_netflow, verify_syslog
+import pytest
+from aio_syslog_netflow_tools import Progress, validate, verify_netflow, verify_syslog
 from aio_syslog_netflow_tools._cli import listen, listening_for
 from aio_syslog_netflow_tools._report import OK, Report
 
@@ -94,3 +95,39 @@ async def test_verify_netflow_reports_progress(udp_port: int) -> None:
     assert "Ctrl-C" not in out.getvalue()
     assert seen
     assert (seen[-1].unit, seen[-1].count) == ("flows", 0)
+
+
+async def test_with_a_callback_a_cancel_ends_the_check_without_a_report() -> None:
+    """Ctrl-C in a command still gets the report; a caller with its own
+    display (Home Assistant closing the dialog) gets a real cancel."""
+    report, _ = _report()
+    task = asyncio.create_task(
+        listen(30, lambda: 0, "flows", time.monotonic(), report, progress=lambda _: None)
+    )
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    console = asyncio.create_task(listen(30, lambda: 0, "flows", time.monotonic(), report))
+    await asyncio.sleep(0.05)
+    console.cancel()
+    await console  # swallowed: the command goes on to its report
+    assert not console.cancelled()
+
+
+async def test_a_port_held_in_this_program_is_not_a_failure(udp_port: int) -> None:
+    """Inside Home Assistant a listening entry may hold 5140: the machine
+    check says so instead of failing."""
+    spec = asnf.ListenerSpec(asnf.Transport.UDP, udp_port)  # all addresses
+    held = await asnf.get_hub().subscribe(
+        spec, asnf.Subscription("asnf_diagnose.entry1", ["192.0.2.1"], lambda batch: None)
+    )
+    try:
+        report, _ = _report()
+        await validate.check_ports(report, ((asnf.Transport.UDP, udp_port),))
+    finally:
+        await held.close()
+    assert report.results[-1].status == OK
+    assert "asnf_diagnose;" in report.results[-1].detail
+    assert "entry1" not in report.results[-1].detail

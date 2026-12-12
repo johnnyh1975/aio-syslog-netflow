@@ -158,6 +158,7 @@ async def _one_rate(kind: str, rate: int, seconds: float) -> Step:
 
     prober = loop.create_task(probe())
     payload = netflow_export() if netflow else SFOS_LINE
+    sender: asyncio.subprocess.Process | None = None
     try:
         sender = await asyncio.create_subprocess_exec(
             sys.executable,
@@ -178,6 +179,9 @@ async def _one_rate(kind: str, rate: int, seconds: float) -> Step:
         await settled(lambda: delivered, quiet=0.3, seconds=10.0)
     finally:
         prober.cancel()
+        if sender is not None and sender.returncode is None:  # cancelled while sending
+            sender.kill()
+            await asyncio.shield(sender.wait())
         await handle.close()
     unit = FLOWS_PER_EXPORT if netflow else 1
     sent = int(sent_text)

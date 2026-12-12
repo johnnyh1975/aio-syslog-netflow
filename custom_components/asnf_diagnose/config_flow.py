@@ -6,12 +6,18 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import ssl
 from pathlib import Path
 from typing import Any
 
 import voluptuous as vol
-from aio_syslog_netflow_tools import Progress, Report, verify_netflow, verify_syslog
-from aio_syslog_netflow_tools._throughput import check_throughput
+from aio_syslog_netflow_tools import (
+    Progress,
+    Report,
+    check_throughput,
+    verify_netflow,
+    verify_syslog,
+)
 from aio_syslog_netflow_tools.validate import validate
 from homeassistant.config_entries import (
     ConfigEntry,
@@ -132,7 +138,10 @@ class DiagnoseConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _create_listener(self, data: dict[str, Any]) -> ConfigFlowResult:
         sources = ",".join(sorted(data["sources"]))
-        await self.async_set_unique_id(f"{data['payload']}:{data['port']}:{sources}")
+        # TCP and TLS share a socket kind (and conflict on one port); UDP
+        # on the same port number is a different socket.
+        socket_kind = "udp" if data.get("transport", "udp") == "udp" else "tcp"
+        await self.async_set_unique_id(f"{data['payload']}:{socket_kind}:{data['port']}:{sources}")
         self._abort_if_unique_id_configured()
         kind = "Syslog" if data["payload"] == "syslog" else "NetFlow"
         transport = data.get("transport", "udp").upper()
@@ -253,6 +262,8 @@ def syslog_spec(hass: HomeAssistant, data: dict[str, Any]) -> tuple[asnf.Listene
         paths = {key: Path(hass.config.path(value)) for key, value in files.items() if value}
         if not all(path.is_file() for path in paths.values()):
             return None, "tls_file_missing"
+        if not _tls_loads(paths["tls_cert"], paths.get("tls_key"), paths.get("tls_client_ca")):
+            return None, "invalid_tls_files"
         tls = asnf.TlsSettings(paths["tls_cert"], paths.get("tls_key"), paths.get("tls_client_ca"))
     elif any(files.values()):
         return None, "tls_without_tls"
@@ -262,6 +273,19 @@ def syslog_spec(hass: HomeAssistant, data: dict[str, Any]) -> tuple[asnf.Listene
     except asnf.ConfigError:
         return None, "invalid_listener"
     return spec, ""
+
+
+def _tls_loads(cert: Path, key: Path | None, client_ca: Path | None) -> bool:
+    """Whether a server could start with these files: a certificate and its
+    key that match, and a readable CA. In a thread."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    try:
+        context.load_cert_chain(cert, key)
+        if client_ca is not None:
+            context.load_verify_locations(client_ca)
+    except (ssl.SSLError, OSError, ValueError):
+        return False
+    return True
 
 
 def _netflow_schema(defaults: dict[str, Any]) -> vol.Schema:
@@ -432,8 +456,12 @@ class DiagnoseOptionsFlow(OptionsFlow):
     def _start(
         self, check: str, title: str, body: Any, dump: Path | None = None, name: str | None = None
     ) -> None:
-        self._task = self.hass.async_create_task(
-            run_check(self.hass, check, title, body, name=name, dump=dump), f"{DOMAIN} {check}"
+        # A background task: Home Assistant cancels it early when it stops,
+        # and closing the dialog cancels it too; neither leaves files behind.
+        self._task = self.config_entry.async_create_background_task(
+            self.hass,
+            run_check(self.hass, check, title, body, name=name, dump=dump),
+            f"{DOMAIN} {check}",
         )
 
     def _wait(self, check: str) -> ConfigFlowResult:
@@ -454,11 +482,15 @@ class DiagnoseOptionsFlow(OptionsFlow):
     @callback
     def _on_progress(self, progress: Progress) -> None:
         self._progress = progress
-        if progress.fraction is not None:
-            self.async_update_progress(progress.fraction)
-        if progress.elapsed - self._last_refresh >= REFRESH_EVERY:
+        # The bar needs Home Assistant 2025.5 and the live count 2025.11;
+        # older versions show the progress text without them.
+        update = getattr(self, "async_update_progress", None)
+        if update is not None and progress.fraction is not None:
+            update(progress.fraction)
+        notify = getattr(self, "async_notify_flow_changed", None)
+        if notify is not None and progress.elapsed - self._last_refresh >= REFRESH_EVERY:
             self._last_refresh = progress.elapsed
-            self.async_notify_flow_changed()
+            notify()
 
     async def _dump(self, name: str) -> Path:
         return await self.hass.async_add_executor_job(prepare, self.hass, name)

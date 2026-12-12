@@ -295,3 +295,42 @@ async def test_the_netflow_flow_refuses_a_bad_source(hass: HomeAssistant, udp_po
     await hass.async_block_till_done()
     assert await hass.config_entries.async_unload(result["result"].entry_id)
     await hass.async_block_till_done()
+
+
+async def test_udp_and_tcp_on_one_port_are_two_entries(hass: HomeAssistant, udp_port: int) -> None:
+    values = {
+        "source": "127.0.0.1",
+        "port": udp_port,
+        "transport": "udp",
+        "time_zone": "",
+        "sfos": False,
+        "sfos_events": False,
+        "silent_minutes": 0,
+    }
+    created = []
+    for transport in ("udp", "tcp"):
+        flow_id = await _flow(hass, "listen_syslog")
+        result = await hass.config_entries.flow.async_configure(
+            flow_id, values | {"transport": transport}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY, transport
+        created.append(result["result"])
+    await hass.async_block_till_done()
+    for entry in created:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_a_tls_entry_whose_certificate_is_missing_retries(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    """A certificate add-on may write /ssl after Home Assistant started."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data=data(udp_port, ["127.0.0.1"], transport="tls", tls_cert="missing.pem")
+    )
+    entry.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()

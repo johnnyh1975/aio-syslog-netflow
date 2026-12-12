@@ -697,9 +697,9 @@ def _stream(port: int, seconds: float, done: list[float]) -> int:
     with socket.create_connection(("127.0.0.1", port)) as sock:
         end = time.monotonic() + seconds
         while time.monotonic() < end:
+            # No pause: the sender is held back by TCP alone.
             sock.sendall(b"".join(b"<14>line %d\n" % (sent + i) for i in range(50)))
             sent += 50
-            time.sleep(0.01)
         done.append(time.monotonic())
     return sent
 
@@ -712,7 +712,7 @@ async def test_batches_come_while_a_stream_still_runs(tcp_port: int) -> None:
         done: list[float] = []
         started = time.monotonic()
         sent = await asyncio.to_thread(_stream, tcp_port, 1.5, done)
-        await until(lambda: len(got.messages) == sent)
+        await until(lambda: len(got.messages) == sent, 20.0)
         during = [at for at in got.times if at < done[0]]
         assert len(during) >= 5
         assert during[0] - started < 0.5

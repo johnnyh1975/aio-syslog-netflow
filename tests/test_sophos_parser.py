@@ -17,6 +17,7 @@ from aio_syslog_netflow._syslog.message import decode_syslog
 from aio_syslog_netflow.errors import ParseError
 
 from .conftest import send_udp
+from .test_hub_tcp import connect
 from .test_hub_udp import Collector, flat, sub, udp, until
 
 CORPUS = Path(__file__).parent / "corpus" / "sophos"
@@ -153,6 +154,25 @@ def test_sfos_occurrence() -> None:
 # --- the message ------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("name", "hostname"),
+    [
+        ('"fw-1"', "fw-1"),
+        ('"two words"', None),
+        ('"bell\x07"', None),
+        ('""', None),
+        ('"' + "h" * 256 + '"', None),
+        ('"' + "h" * 255 + '"', "h" * 255),
+    ],
+)
+def test_device_name_becomes_the_host_name_only_if_it_can_be_one(
+    name: str, hostname: str | None
+) -> None:
+    message, *_ = _decode(f'device_name={name} log_type="Event"')
+    assert message.parser == "sophos_sfos"
+    assert message.hostname == hostname
+
+
 def test_a_message_carries_fields_parser_and_time() -> None:
     message, failed, duplicates, partial = _decode(FIREWALL["msg"])
     assert (failed, duplicates, partial) == (0, 0, 0)
@@ -254,6 +274,29 @@ async def test_partial_lines_are_counted_per_subscription(udp_port: int) -> None
         assert [m.fields_partial for m in got.messages] == [True, False]
         stats = flat(handle)
         assert (stats["parse_partial"], stats["parse_errors"]) == (1, 0)
+    finally:
+        await handle.close()
+
+
+async def test_a_line_the_listener_cut_has_partial_fields(tcp_port: int) -> None:
+    """Most SFOS values are bare: a cut inside one leaves no unclosed
+    quote, so only the framer knows the line lost its end."""
+    got = Collector()
+    spec = asnf.ListenerSpec(asnf.Transport.TCP, tcp_port, max_message=2048)
+    handle = await asnf.get_hub().subscribe(
+        spec, asnf.Subscription("t", ["127.0.0.1"], got, parser=parsers.SOPHOS_SFOS)
+    )
+    try:
+        long = b'device_name="d" log_type="Event" src_ip=' + b"1" * 3000
+        _, writer = await connect(tcp_port)
+        writer.write(long + b'\ndevice_name="d" log_type="Event"\n')
+        await writer.drain()
+        await until(lambda: len(got.messages) == 2)
+        assert [m.fields_partial for m in got.messages] == [True, False]
+        assert len(got.messages[0].fields["src_ip"]) < 3000
+        stats = flat(handle)
+        assert (stats["parse_partial"], stats["messages_cut"]) == (1, 1)
+        writer.close()
     finally:
         await handle.close()
 

@@ -312,8 +312,7 @@ class TemplateDecoder:
                 _take_int(flow, "sourceTransportPort"),
                 _take_int(flow, "destinationTransportPort"),
                 _take_int(flow, "protocolIdentifier"),
-                _take_count(flow, _PACKET_COUNTS),
-                _take_count(flow, _OCTET_COUNTS),
+                *_take_counts(flow),
                 _take_time(
                     flow,
                     _ABSOLUTE_STARTS,
@@ -455,28 +454,23 @@ def _take_int(flow: dict[str, object], name: str) -> int | None:
     return value
 
 
-#: Where a record's packets and bytes are read from, in order: the first
-#: element present is taken (and leaves ``extra``), the others stay.
-_PACKET_COUNTS: Final = (
-    "packetDeltaCount",
-    "packetTotalCount",
-    "postPacketDeltaCount",
-    "initiatorPackets",  # Cisco ASA (NSEL) and other firewalls
-)
-_OCTET_COUNTS: Final = (
-    "octetDeltaCount",
-    "octetTotalCount",
-    "postOctetDeltaCount",
-    "initiatorOctets",
+#: Where a record's packets and bytes are read from, in order: both come
+#: from the first pair that the record has either of (the others stay in
+#: ``extra``), so packets and bytes always count the same thing.
+_COUNTS: Final = (
+    ("packetDeltaCount", "octetDeltaCount"),
+    ("packetTotalCount", "octetTotalCount"),
+    ("postPacketDeltaCount", "postOctetDeltaCount"),
+    ("postPacketTotalCount", "postOctetTotalCount"),
+    ("initiatorPackets", "initiatorOctets"),  # Cisco ASA (NSEL) and other firewalls
 )
 
 
-def _take_count(flow: dict[str, object], names: tuple[str, ...]) -> int | None:
-    for name in names:
-        count = _take_int(flow, name)
-        if count is not None:
-            return count
-    return None
+def _take_counts(flow: dict[str, object]) -> tuple[int | None, int | None]:
+    for packets, octets in _COUNTS:
+        if type(flow.get(packets)) is int or type(flow.get(octets)) is int:
+            return _take_int(flow, packets), _take_int(flow, octets)
+    return None, None
 
 
 def _is_address(value: object) -> bool:
@@ -560,7 +554,9 @@ def _rate(record: dict[str, object]) -> int | None:
     population = _int(record.get("samplingPopulation"))
     if size and population:
         return max(1, population // size)
-    probability = record.get("samplingProbability")  # PSAMP (RFC 5477)
+    # PSAMP (RFC 5477). The rate is a whole number: 0.4 is read as one in
+    # 2 (rounded from 2.5), so scaled counts are an estimate.
+    probability = record.get("samplingProbability")
     if type(probability) is float and 1e-9 <= probability <= 1.0:
         return max(1, round(1 / probability))
     return None

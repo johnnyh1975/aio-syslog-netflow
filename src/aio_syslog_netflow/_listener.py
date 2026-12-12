@@ -39,6 +39,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import re
 import socket
 import ssl
 import time
@@ -61,7 +62,7 @@ from ._localtime import LOCAL_TIME
 from ._netflow.decoder import NetflowDecoder, Refusal
 from ._netflow.ipfix import TemplateDecoder
 from ._netflow.sequence import Numbering
-from ._syslog.framing import TcpFramer, strip_datagram
+from ._syslog.framing import CutMessage, TcpFramer, strip_datagram
 from ._syslog.message import Format, SyslogMessage, decode_syslog
 from ._tls import (
     HANDSHAKE_TIMEOUT,
@@ -282,6 +283,8 @@ class _Pending:
     transport: Transport
     received_at: float
     peer: TlsPeer | None = None
+    #: The framer cut the message to the limit.
+    cut: bool = False
 
 
 @dataclass(slots=True, eq=False)
@@ -590,7 +593,7 @@ class Listener:
         if not data and not self._netflow:  # an empty export is malformed
             self._counters["empty"] += 1
             return True
-        item = _Pending(data, address, transport, self._wall(), peer)
+        item = _Pending(data, address, transport, self._wall(), peer, type(data) is CutMessage)
         if not self._ring.push(item, len(data), address):
             return False
         self._schedule()
@@ -816,7 +819,7 @@ class Listener:
             parser_key = (*key, id(subscription.parser))
             entry = parsed.get(parser_key)
             if entry is None:
-                entry = _parse(message, subscription.parser, member.zone)
+                entry = _parse(message, subscription.parser, member.zone, cut=item.cut)
                 parsed[parser_key] = entry
             message, failed, duplicates, partial = entry
             _seen(member, message.source, now)
@@ -1290,10 +1293,14 @@ class Listener:
 _Decoded = tuple[SyslogMessage, int, int, int]
 
 
-def _parse(message: SyslogMessage, parser: parsers.Parser | None, zone: tzinfo) -> _Decoded:
+def _parse(
+    message: SyslogMessage, parser: parsers.Parser | None, zone: tzinfo, *, cut: bool = False
+) -> _Decoded:
     """``message`` with what ``parser`` reads from it. A line the parser
     cannot read, or one with a syslog header (device lines have none),
-    is delivered as it is and counted."""
+    is delivered as it is and counted. A message the framer ``cut`` to
+    the limit has its fields marked partial: its last value, or more,
+    is missing."""
     if parser is None:
         return message, 0, 0, 0
     if message.format is not Format.NONE:
@@ -1309,13 +1316,23 @@ def _parse(message: SyslogMessage, parser: parsers.Parser | None, zone: tzinfo) 
             parser=parser.name,
             timestamp=parsed.timestamp,
             # A device line has no syslog header; the device names itself.
-            hostname=message.hostname or parsed.fields.get("device_name") or None,
-            fields_partial=parsed.partial,
+            hostname=message.hostname or _device_name(parsed.fields),
+            fields_partial=parsed.partial or cut,
         ),
         0,
         parsed.duplicates,
-        int(parsed.partial),
+        int(parsed.partial or cut),
     )
+
+
+#: What a host name may be: printable ASCII without spaces, as in RFC 5424.
+_HOST_NAME = re.compile(r"[!-~]{1,255}", re.ASCII)
+
+
+def _device_name(fields: Mapping[str, str]) -> str | None:
+    """The line's ``device_name`` if it can be a host name."""
+    name = fields.get("device_name")
+    return name if name and _HOST_NAME.fullmatch(name) else None
 
 
 #: Bytes read beyond the largest datagram: room for a trailing CR LF (or

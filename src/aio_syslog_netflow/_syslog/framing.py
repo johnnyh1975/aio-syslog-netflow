@@ -49,6 +49,13 @@ _FRAME_START = re.compile(rb"(?<![0-9])[1-9][0-9]{0,4} <[0-9]{1,3}>")
 _PRI_START = 0x3C  # "<"
 
 
+class CutMessage(bytes):
+    """A message cut to the limit: the rest of its frame or line is gone,
+    so what a parser reads from it may be incomplete."""
+
+    __slots__ = ()
+
+
 def strip_datagram(data: bytes) -> bytes:
     """A UDP datagram's message without the line feed or NUL some senders append."""
     return data.rstrip(_SEPARATORS)
@@ -173,7 +180,7 @@ class TcpFramer:
             return None, True
         if len(line) > self.max_message:
             self.cut += 1
-            line = line[: self.max_message]
+            line = CutMessage(line[: self.max_message])
         return line, False
 
     def _skip_to_line_end(self) -> bool:
@@ -226,7 +233,7 @@ class TcpFramer:
             self._skip = length - self.max_message
             self.cut += 1
             self._octets = True
-            return message
+            return CutMessage(message)
         end = space + 1 + length
         if len(buffer) < end:
             return None
@@ -263,13 +270,13 @@ class TcpFramer:
             self.skipped += window - self.max_message
             self._skip_line = True
             self.cut += 1
-            return message.rstrip(_SEPARATORS)
+            return CutMessage(message.rstrip(_SEPARATORS))
         self._scanned = 0
         message = bytes(buffer[:newline]).rstrip(_SEPARATORS)
         del buffer[: newline + 1]
         if len(message) > self.max_message:
             self.cut += 1
-            message = message[: self.max_message]
+            message = CutMessage(message[: self.max_message])
         return message
 
 

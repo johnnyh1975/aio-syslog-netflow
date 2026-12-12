@@ -20,11 +20,18 @@ Variants taken as well, each seen from real devices and unambiguous
   (``123: *Jan  5 …``, ``.`` for a synchronised clock, ``*`` for not);
 - a fraction of a second (``10:00:00.123``, Aruba's ``10:00:00,123``);
 - a year, before the time (Cisco ASA ``Jan  5 2026 10:00:00``) or after it
-  (Linksys ``Jan  5 10:00:00 2026``), which is then taken as it is;
+  (Linksys ``Jan  5 10:00:00 2026``), which is then taken as it is; four
+  digits after the time more than a year from the arrival are a host
+  name instead;
 - a colon after the time (Cisco ``10:00:00: host``);
+- Cisco's ``show-timezone`` (``10:00:00.123 UTC: %SYS-…``): UTC and GMT
+  are read as UTC, another zone name is skipped and the time read in
+  the subscription's zone;
 - an RFC 3339 time instead (rsyslog's forwarding format
   ``2026-12-11T20:12:02.123+01:00``, also with a space for ``T`` and an
-  offset without colon); without an offset it is read in the zone.
+  offset without colon); without an offset it is read in the zone, and
+  with a space for ``T`` it needs an offset (application logs start
+  their text with ``2026-12-10 08:00:00``).
 
 The tag may hold any printable character but ``:``, ``[`` and space:
 ``%ASA-6-302013``, ``sshd(pam_unix)``, UniFi's ``U7PG2,a1b2c3,v6.6.55``.
@@ -59,12 +66,21 @@ _HEADER = re.compile(
     r"(?P<day>[ 0-3]\d|[1-9](?= ))(?: (?P<year>\d{4}))? "
     r"(?P<hour>\d{2}):(?P<minute>\d{2}):(?P<second>\d{2})(?:[.,](?P<fraction>\d{1,9}))?"
     r"(?: (?P<year_after>\d{4}))?:?"
-    r"|(?P<iso>\d{4}-\d{2}-\d{2})[T ](?P<clock>\d{2}:\d{2}:\d{2})"
+    r"|(?P<iso>\d{4}-\d{2}-\d{2})(?P<sep>[T ])(?P<clock>\d{2}:\d{2}:\d{2})"
     r"(?:[.,](?P<iso_fraction>\d{1,9}))?(?P<offset>Z|[+-]\d{2}:?\d{2})?"
     r") ",
     re.ASCII,
 )
 _HOSTNAME = re.compile(r"[!-~]{1,255}(?= )", re.ASCII)
+#: Cisco's ``show-timezone``: the clock's zone after the time, then a
+#: colon (``*Mar  1 00:01:02.345 UTC: %SYS-5-CONFIG_I``). UTC and GMT
+#: are taken as such; other abbreviations name no zone a program can
+#: look up (CST is three of them), so the time is read in the
+#: subscription's zone and the abbreviation is only skipped.
+_ZONE_NAME = re.compile(
+    r"(UTC|GMT|[ECMP][SD]T|CES?T|BST|IST|JST|AE[SD]T|MES?Z|MEZ|WES?T|EES?T): ", re.ASCII
+)
+_UTC_NAMES = frozenset({"UTC", "GMT"})
 # Tag: printable ASCII without ":", "[" and "]". Pid: printable ASCII
 # without "[", "\" and "]". Hex ranges, so no range reads as a typo.
 _TAG = re.compile(
@@ -190,6 +206,7 @@ def parse_rfc3164(text: str, *, received: datetime, zone: tzinfo) -> Envelope316
     classic = _CLASSIC.match(text)
     if classic is not None:
         month_name, day_text, hour, minute, second = classic.groups()
+        end, zone = _zone_named(text, classic.end(), zone)
         timestamp = _closest_year(
             _MONTH_NUMBER[month_name.lower()],
             int(day_text),
@@ -201,11 +218,16 @@ def parse_rfc3164(text: str, *, received: datetime, zone: tzinfo) -> Envelope316
         )
         if timestamp is None:
             return None
-        return _rest(text, classic.end(), timestamp)
+        return _rest(text, end, timestamp)
     header = _HEADER.match(text)
     if header is None:
         return None
+    end = header.end()
     if header["iso"] is not None:
+        # "2026-12-10 08:00:00 ..." without an offset is how application
+        # logs (Python logging, Log4j) start their text: not a header.
+        if header["sep"] == " " and header["offset"] is None:
+            return None
         timestamp = _iso(
             header["iso"], header["clock"], header["iso_fraction"], header["offset"], zone
         )
@@ -220,7 +242,15 @@ def parse_rfc3164(text: str, *, received: datetime, zone: tzinfo) -> Envelope316
             int(header["second"]),
             _microseconds(header["fraction"]),
         )
-        year = header["year"] or header["year_after"]
+        year = header["year"]
+        year_after = header["year_after"]
+        if year_after is not None:
+            if abs(int(year_after) - received.astimezone(zone).year) <= 1:
+                year = year_after
+            else:
+                # Four digits far from this year: a host name, not a year.
+                end = header.start("year_after")
+        end, zone = _zone_named(text, end, zone)
         if year is not None:
             timestamp = _stated_year(int(year), month, day, clock, zone)
         else:
@@ -229,7 +259,15 @@ def parse_rfc3164(text: str, *, received: datetime, zone: tzinfo) -> Envelope316
                 timestamp = timestamp.replace(microsecond=clock[3])
     if timestamp is None:
         return None
-    return _rest(text, header.end(), timestamp)
+    return _rest(text, end, timestamp)
+
+
+def _zone_named(text: str, pos: int, zone: tzinfo) -> tuple[int, tzinfo]:
+    """Past a Cisco zone name at ``pos``, and the zone the time is in."""
+    named = _ZONE_NAME.match(text, pos)
+    if named is None:
+        return pos, zone
+    return named.end(), UTC if named[1] in _UTC_NAMES else zone
 
 
 def _rest(text: str, pos: int, timestamp: datetime) -> Envelope3164:

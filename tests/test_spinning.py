@@ -69,6 +69,28 @@ def test_parsers_end_quickly(head: str, tail: str) -> None:
     assert decoded[0].msg
 
 
+#: SFOS lines built to keep the scanners for quoted and bare values busy:
+#: quotes and spaces with no key after them, keys without values, a quote
+#: that never closes, and the same behind the fast path's limits.
+SFOS_LINES = (
+    'device_name="' + '" ' * 32_000 + "x",
+    'device_name="' + DIGITS,
+    "device_name=" + "a " * 32_000 + "!",
+    "device_name=" + " " * 65_000 + "a",
+    'device_name=x a="' + '"  "' * 16_000,
+    "device_name=x " + "a=" * 32_000,
+    "device_name=x " + "k" * 65 + "=" + "1 " * 32_000,
+    'device_name=x a="' + "b= " * 21_000 + '"',
+)
+
+
+@pytest.mark.parametrize("line", SFOS_LINES, ids=range(len(SFOS_LINES)))
+def test_the_sfos_scanners_end_quickly(line: str) -> None:
+    tokens = _timed("sfos", tokenize, line)
+    assert not isinstance(tokens, ParseError)
+    assert tokens.fields["device_name"] is not None  # type: ignore[attr-defined]
+
+
 @pytest.mark.parametrize("tail", TAILS)
 @pytest.mark.parametrize("head", ["", "<14>"])
 def test_the_framer_ends_quickly_and_cuts_the_digits(head: str, tail: str) -> None:

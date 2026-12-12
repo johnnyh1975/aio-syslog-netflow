@@ -110,6 +110,10 @@ def tokenize(text: str) -> Tokens:
             value = value[:MAX_VALUE]
             partial = True
         if len(key) > MAX_KEY:
+            if not fields:
+                # The line does not start with a usable pair: no SFOS line,
+                # and a later key must not make it look like one.
+                raise ParseError(f"the first key is longer than {MAX_KEY} characters")
             partial = True  # left out: no consumer expects such a key
         elif key in fields:
             duplicates += 1
@@ -120,8 +124,6 @@ def tokenize(text: str) -> Tokens:
             fields[key] = value
         while at < end and text[at] == _SPACE:
             at += 1
-    if not fields:
-        raise ParseError("no key=value pairs of usable length")
     return Tokens(MappingProxyType(fields), duplicates, partial)
 
 

@@ -111,7 +111,10 @@ RULES: Final = (
         max_per_minute=10,
     ),
     # Anything the firewall rates Critical or worse (the severity field:
-    # SFOS lines carry their own). CHECKED for the field's spelling.
+    # SFOS lines carry their own). The field is real; no real line has
+    # yet had Critical or worse, so the value's spelling is unchecked
+    # (real lines say "Notice" where the documentation says
+    # "Notification").
     EventRule(
         "severe",
         match={"severity": _SEVERE},
@@ -122,4 +125,4 @@ RULES: Final = (
 )
 
 #: Rules matched against real SFOS lines.
-CHECKED: Final = frozenset({"denied_traffic", "severe"})
+CHECKED: Final = frozenset({"denied_traffic"})

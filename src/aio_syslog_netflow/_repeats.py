@@ -19,6 +19,8 @@ import time
 from collections import OrderedDict
 from collections.abc import Iterable
 from dataclasses import dataclass
+from hashlib import blake2b
+from math import isfinite
 from typing import Final
 
 from ._aggregate import MAX_ENTRIES, MIN_ENTRIES
@@ -36,6 +38,8 @@ MAX_IGNORED: Final = 32
 CLOCK_STEP: Final = 5.0
 
 _Key = tuple[object, ...]
+#: Texts longer than this are keyed by a digest.
+_LONG: Final = 256
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,7 +87,10 @@ class RepeatFilter:
     so the result does not depend on when the filter runs; a time more
     than 5 seconds before a run's start is taken as the wall clock
     stepping back, and ends the run instead of holding messages for the
-    size of the step. Not thread-safe.
+    size of the step. A message repeats another when sender, host
+    name, app name, process id, severity and text agree. Each run keeps
+    its first message: up to ``max_keys`` times ``max_message`` bytes.
+    Not thread-safe.
     """
 
     def __init__(
@@ -148,7 +155,21 @@ class RepeatFilter:
                 value = fields.get(name)
                 if value is not None:
                     text = _without(text, name, value)
-        return (message.source, message.severity, message.app_name, text)
+        # A digest stands for a long text: a run's key is not a second
+        # copy of a message as long as max_message.
+        said: str | bytes = (
+            text
+            if len(text) <= _LONG
+            else blake2b(text.encode("utf-8", "surrogatepass"), digest_size=16).digest()
+        )
+        return (
+            message.source,
+            message.hostname,
+            message.app_name,
+            message.procid,
+            message.severity,
+            said,
+        )
 
     def filter(
         self, messages: Batch | Iterable[SyslogMessage]
@@ -160,9 +181,13 @@ class RepeatFilter:
         passed: list[SyslogMessage] = []
         ended: list[Repeat] = []
         for message in messages:
+            now = message.received_at
+            if not isfinite(now):
+                # Not a time a run could end at (a hand-made message).
+                passed.append(message)
+                continue
             key = self._key(message)
             run = runs.get(key)
-            now = message.received_at
             if run is not None and run.start - CLOCK_STEP <= now < run.until:
                 run.count += 1
                 run.last = now

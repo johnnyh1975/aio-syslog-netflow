@@ -225,7 +225,8 @@ for repeat in repeats.flush():
     show_count(repeat.message, repeat.count, repeat.last)
 ```
 
-The same message means the same sender, severity, app name and text.
+The same message means the same sender, host name, app name, process
+id, severity and text (two hosts behind one relay stay apart).
 For lines a parser read into fields, the text counts less the
 `name=value` pairs named in `ignore_fields`: a Sophos line carries its
 own time and a repeat count (`timestamp`, `log_occurrence`), which
@@ -235,7 +236,12 @@ when the filter runs; a time more than 5 seconds before a run's start
 (the wall clock set back) ends the run. It costs about 3 µs per parsed
 Sophos line with the SFOS `repeat_ignore`, 0.4 µs without ignored
 fields. At most `max_keys` messages are watched (default 1,024); past
-that, the run watched longest ends early and `evicted` counts it. Feed
+that, the run watched longest ends early and `evicted` counts it. Each
+run keeps its first message, so memory is up to `max_keys` times the
+listener's `max_message`; a text over 256 characters is keyed by a
+16-byte digest, not a second copy. A sender who can forge a copy of a
+line makes the real line count as its repeat, reported only when the
+run ends. Feed
 the `SyslogAggregator` the whole batch, before the filter, if its counts
 should include the repeats.
 
@@ -268,8 +274,9 @@ def on_batch(batch: asnf.Batch) -> None:
 
 `match` names parsed fields, or `source`, `hostname`, `app_name`,
 `procid`, `msgid` and `msg`; a string must be equal, a compiled regular
-expression must be found (`search`). A message that lacks a value does
-not match. Each (rule, key) keeps the times of its last matches; each
+expression must be found (`search`). A message that lacks a value, or
+whose value is not text, does not match. A key is cut to 256
+characters. Each (rule, key) keeps the times of its last matches; each
 rule keeps at most `max_keys` groups (default 1,024), so a rule whose
 key a sender controls cannot push out another rule's groups. The group
 touched longest ago gives way (`evicted`; `evicted_cooling` counts
@@ -279,7 +286,11 @@ with nothing left to count. Matches during a cooldown are counted in
 `suppressed`. `max_per_minute` bounds a rule's events over all its keys:
 a key such as `src_ip` comes from whoever sends the traffic, and a
 thousand sources would otherwise be a thousand events (`limited` counts
-the ones held back). A rule with `count=1` and no cooldown keeps no
+the ones held back). An event held back leaves its group as it was, so
+the group fires once there is room again instead of going quiet for its
+cooldown. All rules together keep at most 131,072 groups (about 0.15 KB
+each, 0.9 KB while times are held); `prune()` walks them all on the
+loop, about 1 µs per group. A rule with `count=1` and no cooldown keeps no
 state at all. Times are the messages' `received_at`; a time more than 5
 seconds before what a group saw last is taken as the wall clock set
 back, and the group starts afresh instead of staying quiet. The regular

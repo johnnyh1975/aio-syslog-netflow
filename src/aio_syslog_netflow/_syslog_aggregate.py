@@ -238,6 +238,10 @@ class SyslogAggregator:
             for message in messages:
                 severity = message.severity
                 slot = _NO_SEVERITY if severity is None else int(severity)
+                if not 0 <= slot < _NO_SEVERITY:
+                    # Outside 0-7 (a hand-made message): no severity,
+                    # decided before anything is counted.
+                    slot = _NO_SEVERITY
                 entry = senders.get(message.source)
                 if entry is None:
                     if len(senders) >= max_senders:

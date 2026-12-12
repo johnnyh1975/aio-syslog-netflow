@@ -351,3 +351,13 @@ def test_a_window_shorter_than_a_second_has_a_rate() -> None:
     agg.add([msg()])
     clock.now += 0.5
     assert agg.rotate().per_second(1) == 2.0  # noqa: PLR2004
+
+
+@pytest.mark.parametrize("severity", [-1, 8, 9])
+def test_a_severity_outside_0_to_7_counts_as_none_and_sums_hold(severity: int) -> None:
+    agg = asnf.SyslogAggregator()
+    agg.add([msg(severity=severity), msg()])  # type: ignore[arg-type]
+    summary = agg.summary()
+    assert summary.messages == sum(s.messages for s in summary.senders) == 2  # noqa: PLR2004
+    assert sum(s.messages for s in summary.severities) == 2  # noqa: PLR2004
+    assert [s.severity for s in summary.severities] == [S.INFO, None]

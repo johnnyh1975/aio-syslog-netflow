@@ -91,7 +91,8 @@ A Sophos Firewall sends key=value pairs and no syslog header. With
 `parser=asnf.parsers.SOPHOS_SFOS` each of its messages carries `fields`
 (the pairs, values as text, in the line's order), `parser="sophos_sfos"`
 the line's own time in `timestamp`, and the firewall's `device_name` as
-`hostname`. A line cut short or over a limit gives the fields it holds,
+`hostname`. A line cut short, cut to `max_message` on TCP or TLS, or
+over a limit gives the fields it holds,
 with `fields_partial` set and counted in `parse_partial`. A line the
 parser cannot read is delivered unchanged and counted in the
 subscription's `parse_errors`.
@@ -289,7 +290,11 @@ when the port is full, templates that never decoded data go first, then
 the address holding the most gives one up. At most 2,048 records are read from one datagram (`records_capped`
 counts datagrams cut short). Options records describe the exporter and are
 not delivered (`option_records`); the sampling rate and the exporter's
-start time are taken from them.
+start time are taken from them. The rate is a whole number (one packet
+in N): a PSAMP `samplingProbability` of 0.4 becomes 2, so counts scaled
+by it are an estimate. Packets and bytes always come from the same pair
+of counters (delta, total, post-observation delta or total, initiator),
+the first the record has.
 
 So that flows can be read right after a restart, keep the templates:
 `handle.export_templates()` gives those of the exporters the subscription

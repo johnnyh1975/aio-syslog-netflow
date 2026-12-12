@@ -54,6 +54,21 @@ versions follow [Semantic Versioning](https://semver.org/).
   still gets the others.
 - `ListenerSpec(max_message=8192)` equals `ListenerSpec()`, so the two
   no longer conflict on one port.
+- A message cut to `max_message` on TCP or TLS has `fields_partial` set
+  (and counts in `parse_partial`): a cut inside a bare SFOS value left
+  no other trace.
+- Cisco's `show-timezone` (`*Mar  1 00:01:02.345 UTC: %SYS-…`): the zone
+  is no longer read as the tag; UTC and GMT times are read as UTC.
+- An RFC 3339 time with a space for `T` is a header only with an offset:
+  application log lines (`2026-12-10 08:00:00 INFO …`) stay text.
+- Four digits after the time more than a year from the arrival are the
+  host name, not a year.
+- An SFOS `device_name` becomes the host name only if it can be one
+  (printable ASCII without spaces, at most 255 characters).
+- An SFOS line whose first key is over 64 characters is no SFOS line
+  (`parse_errors`): a later `device_name=` no longer made it pass.
+- IPFIX: packets and bytes come from the same pair of counters;
+  `postPacketTotalCount`/`postOctetTotalCount` (171, 172) are read too.
 
 ### Added
 

@@ -109,7 +109,11 @@ def test_leading_spaces_and_trailing_line_ends_are_ignored() -> None:
         ("", "^no key=value pairs$"),
         ("   \n", "^no key=value pairs$"),
         ("just text", "expected key=value at offset 0"),
-        ("k" * (MAX_KEY + 1) + "=1", "^no key=value pairs of usable length$"),
+        ("k" * (MAX_KEY + 1) + "=1", f"^the first key is longer than {MAX_KEY} characters$"),
+        (
+            "k" * (MAX_KEY + 1) + '=1 device_name="d"',
+            f"^the first key is longer than {MAX_KEY} characters$",
+        ),
         ('=value a="1"', "expected key=value at offset 0"),
         ('a-b="1"', "expected key=value at offset 0"),
     ],

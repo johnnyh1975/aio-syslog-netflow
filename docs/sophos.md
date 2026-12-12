@@ -69,14 +69,17 @@ What the tokenizer accepts:
 A line that starts right but breaks a rule further on gives the fields
 it holds, as syslog-ng's key=value scanner does: a line cut short (an
 unterminated quote; the rest of the line is the value), a pair beyond
-256, a longer key (left out) or value (cut). The message then has
+256, a longer key (left out; a first key that long makes the line no
+SFOS line) or value (cut), or a message the listener
+cut to `max_message` on TCP or TLS. The message then has
 `fields_partial` set, and the subscription counts it in
 `parse_partial`. A line that starts with something other than
 `device_name=` or `device="SFW"`, or carries a syslog header, is
 delivered unchanged and counted in `parse_errors`.
 
 The firewall's `device_name` becomes the message's `hostname`, since the
-line has no syslog header to name it.
+line has no syslog header to name it, if it can be a host name
+(printable ASCII without spaces, at most 255 characters).
 Both counters count every message from the subscription's senders,
 also those its `max_severity` then filters out, and also lines from
 other programs on the same address.

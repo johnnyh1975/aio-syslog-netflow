@@ -68,8 +68,9 @@ class SyslogMessage:
     fields: Mapping[str, str] = _EMPTY
     parser: str | None = None
     raw: str | None = None
-    #: The parser read only part of the line (cut short, or over a
-    #: limit): ``fields`` holds what it could read.
+    #: The parser read only part of the line (cut short, cut to the
+    #: listener's ``max_message``, or over a limit): ``fields`` holds
+    #: what it could read.
     fields_partial: bool = False
     #: The sender's verified certificate, on a TLS port with ``client_ca``.
     tls_peer: TlsPeer | None = None

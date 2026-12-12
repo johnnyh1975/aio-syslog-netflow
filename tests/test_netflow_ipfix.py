@@ -201,6 +201,19 @@ def test_counts_after_the_observation_point_stand_in_next() -> None:
     assert (post.packets, post.bytes, dict(post.extra)) == (3, 300, {})
 
 
+def test_packets_and_bytes_come_from_the_same_pair() -> None:
+    # Delta packets and total bytes count different things: not mixed.
+    (flow,) = records([(2, 4), (85, 4), (8, 4)], u(2, 4) + u(900, 4) + v4("192.0.2.1")).records
+    assert (flow.packets, flow.bytes, dict(flow.extra)) == (2, None, {"octetTotalCount": 900})
+
+
+def test_post_total_counts_stand_in_before_the_initiator_counts() -> None:
+    fields: list[Field] = [(172, 4), (171, 4), (298, 4), (8, 4)]
+    payload = u(4, 4) + u(400, 4) + u(9, 4) + v4("192.0.2.1")
+    (flow,) = records(fields, payload).records
+    assert (flow.packets, flow.bytes, dict(flow.extra)) == (4, 400, {"initiatorPackets": 9})
+
+
 def test_an_ipfix_firewalls_initiator_counts_stand_in_last() -> None:
     # Cisco ASA (NSEL) sends initiator and responder counts only.
     fields: list[Field] = [(298, 4), (231, 4), (299, 4), (232, 4), (8, 4)]

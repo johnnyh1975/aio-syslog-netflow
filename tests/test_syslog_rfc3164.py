@@ -184,7 +184,15 @@ def test_an_ipv6_host_ending_in_two_colons_is_a_host() -> None:
             datetime(2026, 12, 10, 8, 0, 0, 123456, tzinfo=BERLIN),
         ),
         ("Mar  7 2008 19:06:53 host x: y", datetime(2008, 3, 7, 19, 6, 53, tzinfo=BERLIN)),
-        ("Mar  7 19:06:53 2008 host x: y", datetime(2008, 3, 7, 19, 6, 53, tzinfo=BERLIN)),
+        ("Mar  7 19:06:53 2026 host x: y", datetime(2026, 3, 7, 19, 6, 53, tzinfo=BERLIN)),
+        ("Mar  7 19:06:53 2025 host x: y", datetime(2025, 3, 7, 19, 6, 53, tzinfo=BERLIN)),
+        (
+            "*Dec  7 19:06:53.345 UTC: host x: y",
+            datetime(2026, 12, 7, 19, 6, 53, 345000, tzinfo=UTC),
+        ),
+        ("Dec  7 19:06:53 GMT: host x: y", datetime(2026, 12, 7, 19, 6, 53, tzinfo=UTC)),
+        ("123: Dec  7 19:06:53 CET: host x: y", datetime(2026, 12, 7, 19, 6, 53, tzinfo=BERLIN)),
+        ("Mar  7 2026 19:06:53 PST: host x: y", datetime(2026, 3, 7, 19, 6, 53, tzinfo=BERLIN)),
         (
             "2026-12-10T08:00:00.5+01:00 host x: y",
             datetime(2026, 12, 10, 7, 0, 0, 500000, tzinfo=UTC),
@@ -233,6 +241,31 @@ def test_tags_with_punctuation(text: str, tag: str, pid: str | None, msg: str) -
     env = parse("Dec 10 08:00:00 " + text)
     assert env is not None
     assert (env.hostname, env.app_name, env.procid, env.msg) == (None, tag, pid, msg)
+
+
+def test_four_digits_far_from_this_year_after_the_time_are_a_host() -> None:
+    env = parse("Dec  7 19:06:53 1234 sshd: y")
+    assert env is not None
+    assert env.timestamp == datetime(2026, 12, 7, 19, 6, 53, tzinfo=BERLIN)
+    assert (env.hostname, env.app_name, env.msg) == ("1234", "sshd", "y")
+
+
+def test_a_cisco_zone_name_is_not_a_tag() -> None:
+    env = parse("*Dec  1 00:01:02.345 UTC: %SYS-5-CONFIG_I: Configured")
+    assert env is not None
+    assert env.timestamp == datetime(2026, 12, 1, 0, 1, 2, 345000, tzinfo=UTC)
+    assert (env.hostname, env.app_name, env.msg) == (None, "%SYS-5-CONFIG_I", "Configured")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2026-12-10 08:00:00 INFO app started",
+        "2026-12-10 08:00:00,123 - root - WARNING - x",
+    ],
+)
+def test_an_application_log_time_is_no_header(text: str) -> None:
+    assert parse(text) is None
 
 
 def test_a_stated_year_is_taken_even_far_from_the_arrival() -> None:

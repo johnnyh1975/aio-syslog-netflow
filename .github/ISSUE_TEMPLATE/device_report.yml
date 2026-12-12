@@ -11,8 +11,9 @@ body:
         tested devices in the README, and its anonymised capture into the
         test corpus.
 
-        How to test in about ten minutes: see the pinned issue "Call for device
-        reports". The tools only receive; nothing is sent to your device.
+        How to test in about ten minutes: see the call for device reports,
+        https://github.com/johnnyh1975/aio-syslog-netflow/issues/85. The
+        tools only receive; nothing is sent to your device.
 
         **Before you paste anything, read it.** `--dump` and `--report`
         replace addresses, MAC addresses, host and user names, but check

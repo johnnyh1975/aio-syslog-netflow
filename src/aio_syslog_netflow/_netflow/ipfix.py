@@ -674,9 +674,28 @@ def _sampler(record: dict[str, object]) -> int | None:
     return _int(record.get("selectorId")) if sampler is None else sampler
 
 
+#: Every element _rate and _sampler read: a record with none of them
+#: (most) takes its exporting process's rate after one set operation.
+_SAMPLING_ELEMENTS: Final = frozenset(
+    (
+        "samplingInterval",
+        "samplerRandomInterval",
+        "samplingPacketInterval",
+        "samplingPacketSpace",
+        "samplingSize",
+        "samplingPopulation",
+        "samplingProbability",
+        "samplerId",
+        "selectorId",
+    )
+)
+
+
 def _sampling_rate(flow: dict[str, object], context: _Context) -> int | None:
     """A flow's sampling rate: its own, its sampler's, or its exporting
     process's last known one."""
+    if _SAMPLING_ELEMENTS.isdisjoint(flow):
+        return context.sampling_rate
     rate = _rate(flow)
     if rate is not None:
         return rate

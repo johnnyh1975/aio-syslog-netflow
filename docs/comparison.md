@@ -105,6 +105,17 @@ syslog with go-syslog; Akvorado decodes packet bytes with GoFlow2 too.
 | N11 | Biflows (RFC 5103) | reverse counters turned into traffic |
 | N12 | Exporter clock | a wrong exporter clock is noticed |
 
+**Statistics and events (E).** For projects that work on what they
+receive, not only pass it on. New with 0.6.0.
+
+| ID | Criterion | What counts |
+| --- | --- | --- |
+| E1 | Repeats folded | the same message from one sender becomes one with a count |
+| E2 | Counted events | "N matching messages within X seconds per key" raises one event |
+| E3 | Summaries per window | counts per sender, field value, host or protocol, closed per interval |
+| E4 | Distinct counts | how many different peers or ports, in bounded memory |
+| E5 | Rate limit | how many events or messages a rule or stream may pass |
+
 **Project (P).** For every project.
 
 | ID | Criterion | What counts |
@@ -151,6 +162,26 @@ syslog with go-syslog; Akvorado decodes packet bytes with GoFlow2 too.
 | **N10** Sampling rate | read per sampler and applied in the aggregator | read (`sampling_rate`) | raw fields | ✗ | read per flow | read and applied, with default and override rates | raw fields | read per flow |
 | **N11** Biflows | ✗ (reverse counters kept as fields) | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | **N12** Exporter clock | ✓ skew counted, flow times bounded | ✗ | ✗ | ✗ (export time used) | ✗ | ✗ | ✗ | ✗ |
+
+## Statistics and events
+
+Only the projects that do any of this are listed; the libraries,
+integrations and NetFlow collectors not shown have none of E1 to E5,
+except Akvorado (E3).
+
+| | asnf | rsyslog | syslog-ng | Vector | Fluent Bit | Telegraf | Akvorado |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **E1** Repeats folded | ✓ `RepeatFilter`: per sender, host, app, severity and text, fields that differ per repeat ignored, ends with a count | ✓ "message repeated n times" (off by default) | ✓ `suppress()` per destination | ~ `dedupe` drops copies, no count | not rated | ~ `dedup` drops unchanged metrics | — |
+| **E2** Counted events | ✓ `EventRule`: count within a window per key, cooldown, bounded groups | ✗ | ✓ `grouping-by` (correlation) | ~ `reduce` merges events by condition | ~ `log_to_metrics` counts | not rated | ✗ |
+| **E3** Summaries per window | ✓ in memory, bounded: syslog per severity, sender and field; flows per host, pair, protocol, port, network; history of the last windows | ~ `dyn_stats` counters per key | ✗ | ✓ `aggregate` (metrics) | ~ `log_to_metrics` | ✓ `basicstats`, `topk` | ✓ top-N plus "Other", in ClickHouse |
+| **E4** Distinct counts | ✓ peers and ports per local host, exact up to 16, then a keyed HyperLogLog | ✗ | ✗ | not rated | not rated | not rated | not rated |
+| **E5** Rate limit | events per rule and minute | input rate limits | `throttle()` per destination | `throttle` | `throttle` | not rated | — |
+
+Akvorado works on stored flows with SQL, so its numbers are exact but
+need ClickHouse. Vector, Fluent Bit and Telegraf offer more
+transforms, configured in their own files; this library offers a few
+fixed helpers, bounded and tested, that run in the consumer's event
+loop.
 
 ## Project
 
@@ -201,6 +232,10 @@ exists but is off or unlimited by default.
   decoder with its own collector, sequence and sampling handling. Code
   that only needs NetFlow, and owns its socket, does not need this
   library.
+- **More transforms.** Vector, Fluent Bit and Telegraf can aggregate,
+  deduplicate and throttle any field through configuration; Akvorado
+  answers any question about stored flows with SQL. The helpers here
+  are fixed in code.
 - **Rule languages.** rsyslog and syslog-ng route and rewrite messages
   with rules and offer many parsers. This library parses RFC 3164,
   RFC 5424 and Sophos SFOS, and hands everything else on as it came;
@@ -223,6 +258,9 @@ Read from the tables above:
 - For NetFlow it bounds the template store (N4), keeps templates across
   a restart (N6), decodes the rest of a datagram after a bad set (N8),
   counts lost flows (N9) and notices a wrong exporter clock (N12).
+- It computes summaries, distinct counts, folded repeats and counted
+  events in the consumer's own process with fixed memory bounds (E1 to
+  E5), without a database or a second program.
 - It has no runtime dependencies (P1), a
   [threat model](threat-model.md), and reproducible releases.
 
@@ -274,6 +312,14 @@ Where each rating of another project comes from, at the tag rated.
   `max_message_length`, `allowed_sources`, `max_connections`),
   `syslog.go` (`CurrentYear`, parse errors), `plugins/common/tls/server.go`
   (`tls_allowed_cacerts`, no CRL), `plugins/inputs/netflow`.
+- **Statistics and events (E):** rsyslog `runtime/syslogd-types.h`
+  (`sFEATURERepeatedMsgReduction`), `runtime/dynstats.c`; syslog-ng
+  `lib/logwriter.c` (`suppress`, `throttle`), `modules/correlation`
+  (`grouping-by`); Vector
+  `website/cue/reference/components/transforms/` (`dedupe`, `reduce`,
+  `aggregate`, `throttle`); Fluent Bit `plugins/filter_throttle`,
+  `plugins/filter_log_to_metrics`; Telegraf `plugins/processors/dedup`,
+  `plugins/processors/topk`, `plugins/aggregators/basicstats`.
 - **OTel:** `pkg/stanza/operator/input/tcp/config.go` (1 MiB,
   `max_connections`, `connection_idle_timeout`), `input.go` (scanner),
   `pkg/stanza/operator/helper/transformer.go` (`on_error: send`),

@@ -186,6 +186,38 @@ remain are exact. `missing` counts messages without the field.
 senders plus `other_senders`. `detach()` hands a closed window over to
 build its summary in an executor thread, as for flows. Not thread-safe.
 
+## Repeated messages: RepeatFilter
+
+A sender that logs the same line hundreds of times a second floods
+whoever reads the lines. `RepeatFilter` lets the first through and counts
+the rest, as rsyslog and syslog-ng do with "last message repeated N
+times":
+
+```python
+repeats = asnf.RepeatFilter(window=30, ignore_fields=("timestamp", "log_id"))
+
+def on_batch(batch: asnf.Batch) -> None:
+    passed, ended = repeats.filter(batch)
+    for message in passed:
+        show(message)
+    for repeat in ended:
+        show_count(repeat.message, repeat.count, repeat.last)
+
+# Once in a while, for runs that ended without the message coming again:
+for repeat in repeats.flush():
+    show_count(repeat.message, repeat.count, repeat.last)
+```
+
+The same message means the same sender, severity, app name and text.
+For lines a parser read into fields, the fields count instead of the
+text, less those named in `ignore_fields`: a Sophos line carries its own
+time and log ID, which differ on every repeat. Times are the messages'
+`received_at`, so the result does not depend on when the filter runs.
+At most `max_keys` messages are watched (default 1,024); past that, the
+run watched longest ends early and `evicted` counts it. Feed the
+`SyslogAggregator` the whole batch, before the filter, if its counts
+should include the repeats.
+
 ## Events: EventRule and EventDetector
 
 "Five failed logins from one address within a minute" or "every

@@ -1080,7 +1080,8 @@ class Listener:
             return False
         # Taken only once loaded, so a failed attempt is tried again at the
         # next maintenance, when the renewal may be complete.
-        new_trust = settings.client_ca is not None and stamps[-1] != self._tls_stamps[-1]
+        trust = len(settings.trust_files())
+        new_trust = trust > 0 and stamps[-trust:] != self._tls_stamps[-trust:]
         self._tls_stamps = stamps
         self.tls_context = context
         self._counters["tls_reloads"] += 1

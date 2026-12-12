@@ -63,6 +63,12 @@ class TlsSettings:
     ``openssl x509 -noout -fingerprint -sha256`` prints it). It needs
     ``client_ca``, and narrows "any certificate this CA issued" to these.
 
+    ``crl`` names a PEM file of certificate revocation lists from the
+    client CA: a sender whose certificate is listed is refused. It needs
+    ``client_ca``. OpenSSL refuses every sender once the list for the
+    sender's CA is missing from the file or past its next update, so keep
+    it current; a changed file is loaded like a renewed certificate.
+
     The files may be given as strings or path objects; they are kept as
     strings, so that settings compare equal and stay JSON-friendly.
     """
@@ -74,6 +80,7 @@ class TlsSettings:
     #: Lower-case hex without colons, sorted, so that settings that pin
     #: the same certificates compare equal.
     client_fingerprints: tuple[str, ...]
+    crl: str | None
 
     def __init__(
         self,
@@ -82,12 +89,14 @@ class TlsSettings:
         client_ca: StrPath | None = None,
         min_version: TlsVersion = TlsVersion.TLS_1_2,
         client_fingerprints: Iterable[str] = (),
+        crl: StrPath | None = None,
     ) -> None:
         object.__setattr__(self, "certfile", _as_str(certfile))
         object.__setattr__(self, "keyfile", _as_str(keyfile))
         object.__setattr__(self, "client_ca", _as_str(client_ca))
         object.__setattr__(self, "min_version", min_version)
         object.__setattr__(self, "client_fingerprints", _fingerprints(client_fingerprints))
+        object.__setattr__(self, "crl", _as_str(crl))
         # Config entries store strings: "1.3" is taken for TlsVersion.TLS_1_3.
         value: object = self.min_version
         if isinstance(value, str) and not isinstance(value, TlsVersion):
@@ -102,7 +111,7 @@ class TlsSettings:
         Checks the values only; whether the files exist and fit together
         is found out when the port is opened.
         """
-        for name in ("certfile", "keyfile", "client_ca"):
+        for name in ("certfile", "keyfile", "client_ca", "crl"):
             value = getattr(self, name)
             if value is None and name != "certfile":
                 continue
@@ -110,6 +119,8 @@ class TlsSettings:
                 raise ConfigError(f"tls.{name}", f"{value!r} is not a file path")
         if not isinstance(self.min_version, TlsVersion):
             raise ConfigError("tls.min_version", f"{self.min_version!r} is not one of 1.2, 1.3")
+        if self.crl is not None and self.client_ca is None:
+            raise ConfigError("tls.crl", "a revocation list needs tls.client_ca")
         pins = self.client_fingerprints
         if pins and self.client_ca is None:
             raise ConfigError(
@@ -126,8 +137,14 @@ class TlsSettings:
     def files(self) -> tuple[str, ...]:
         """The files the context is made from, for noticing a renewal."""
         return tuple(
-            path for path in (self.certfile, self.keyfile, self.client_ca) if path is not None
+            path
+            for path in (self.certfile, self.keyfile, self.client_ca, self.crl)
+            if path is not None
         )
+
+    def trust_files(self) -> tuple[str, ...]:
+        """The files that say which senders are trusted (client CA, CRL)."""
+        return tuple(path for path in (self.client_ca, self.crl) if path is not None)
 
 
 def _fingerprints(pins: Iterable[str]) -> tuple[str, ...]:
@@ -284,4 +301,28 @@ def load_context(settings: TlsSettings) -> ssl.SSLContext:
         except (ssl.SSLError, OSError) as error:
             raise ConfigError("tls.client_ca", f"CA file cannot be used: {error}") from None
         context.verify_mode = ssl.CERT_REQUIRED
+    if settings.crl is not None:
+        _load_crl(context, settings.crl)
     return context
+
+
+_CRL_BEGIN = b"-----BEGIN X509 CRL-----"
+
+
+def _load_crl(context: ssl.SSLContext, path: str) -> None:
+    """Add the revocation lists in ``path`` and check senders against them."""
+    _readable("tls.crl", path)
+    try:
+        with open(path, "rb") as file:
+            data = file.read()
+    except OSError as error:  # pragma: no cover - the file changed since _readable
+        raise ConfigError("tls.crl", f"cannot read {path}: {error}") from None
+    # load_verify_locations would take a file of only certificates without
+    # a word, and then refuse every sender for want of a list.
+    if _CRL_BEGIN not in data:
+        raise ConfigError("tls.crl", f"{path} holds no revocation list (PEM X509 CRL)")
+    try:
+        context.load_verify_locations(cafile=path)
+    except (ssl.SSLError, OSError) as error:
+        raise ConfigError("tls.crl", f"revocation list cannot be used: {error}") from None
+    context.verify_flags |= ssl.VERIFY_CRL_CHECK_LEAF

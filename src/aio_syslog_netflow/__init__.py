@@ -33,6 +33,8 @@ from ._aggregate import (
     NetworkPairTotals,
     NetworkTotals,
     PairTotals,
+    PortTotals,
+    ProtocolTotals,
 )
 from ._batch import Batch, FlowBatch
 from ._config import ListenerSpec, NetFlowFilter, Payload, Subscription
@@ -86,6 +88,8 @@ __all__ = [
     "Payload",
     "PermissionDeniedError",
     "PortInUseError",
+    "PortTotals",
+    "ProtocolTotals",
     "Severity",
     "Subscription",
     "SubscriptionHandle",

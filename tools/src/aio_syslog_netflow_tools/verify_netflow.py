@@ -50,7 +50,6 @@ MAX_DURATIONS = 100_000
 
 NOT_LEARNED = "not learned yet"
 
-PROTOCOLS = {1: "ICMP", 6: "TCP", 17: "UDP", 47: "GRE", 50: "ESP", 58: "ICMPv6"}
 VERSIONS = {5: "v5", 9: "v9", 10: "IPFIX"}
 #: The kind of value of each IPFIX element, by its name in ``extra``.
 KINDS = dict(ELEMENTS.values())
@@ -96,7 +95,7 @@ class Capture:
         if export not in self.exports:
             self.exporters[export[:2]] += 1
         self.exports[export] += 1
-        self.protocols[PROTOCOLS.get(flow.protocol or 0, str(flow.protocol))] += 1
+        self.protocols[asnf.protocol_name(flow.protocol) or str(flow.protocol)] += 1
         self.versions[VERSIONS.get(flow.version, str(flow.version))] += 1
         if flow.dst_port:
             self.ports[flow.dst_port] += 1
@@ -175,7 +174,7 @@ def _flow(anonymizer: Anonymizer, flow: asnf.FlowRecord) -> dict[str, Any]:
 def _protocol(number: int | None) -> str:
     if number is None:
         return "-"
-    return PROTOCOLS.get(number, str(number))
+    return asnf.protocol_name(number) or str(number)
 
 
 def _address(anonymizer: Anonymizer, text: str) -> str:

@@ -371,6 +371,22 @@ of `pairs`, `other_pairs` and `unaddressed` (flows without addresses).
 `by_port=True` adds the destination port to a pair. Sampled flows count
 with bytes and packets multiplied by their sampling rate.
 
+`summary.protocols` sums every flow per IP protocol (`entry.name` gives
+`"TCP"`); it adds up to `total` and folding never touches it. With
+`by_port=True`, `summary.ports` sums the addressed flows per (protocol,
+destination port), and `other_ports` what of them was folded away with
+their pairs. Both are built from the pairs when the summary is made, so
+they cost nothing per flow. `summary.bits_per_second(entry)` turns any
+of the totals into an average rate over the window (`total` without an
+argument; None for a window of no length):
+
+```python
+for entry in summary.protocols[:5]:
+    print(entry.name, round(summary.bits_per_second(entry) or 0), "bit/s")
+for entry in summary.ports[:10]:
+    print(asnf.protocol_name(entry.protocol), entry.port, entry.bytes)
+```
+
 With `local_networks=["192.0.2.0/24", "2001:db8::/32", ...]` (your own
 networks, any width), each
 host says whether it is `local`, and `summary.directions` splits the

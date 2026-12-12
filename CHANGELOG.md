@@ -7,6 +7,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `FlowSummary.protocols` (`ProtocolTotals`, with `.name`) sums every
+  flow per IP protocol; with `by_port=True`, `FlowSummary.ports`
+  (`PortTotals`) and `other_ports` sum them per (protocol, destination
+  port). Both come from the pairs when the summary is built, so adding
+  flows costs nothing more. `FlowSummary.bits_per_second(totals)` and
+  `.seconds` give rates over the window. `asnf-verify-netflow` names
+  protocols with IANA's keywords.
 - `handle.clock_offsets()`: per tracked syslog sender, how far its clock
   lags behind the receiver's (arrival minus message time, the least of a
   minute's messages, so delay and backlogs do not inflate it). Holds

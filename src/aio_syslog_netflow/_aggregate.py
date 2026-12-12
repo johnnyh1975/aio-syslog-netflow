@@ -27,11 +27,12 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, Final
+from typing import Any, Final, Protocol
 
 from ._allowlist import Allowlist, _normalise_network
 from ._batch import FlowBatch
 from ._frozen import reduce_frozen
+from ._names import protocol_name
 from ._netflow.record import FlowRecord
 from .errors import ConfigError
 
@@ -71,6 +72,36 @@ _Pair = tuple[str, str, int | None, int | None]
 class FlowTotals:
     """Bytes, packets and flows, summed."""
 
+    bytes: int
+    packets: int
+    flows: int
+
+    __reduce__ = reduce_frozen
+
+
+@dataclass(frozen=True, slots=True)
+class ProtocolTotals:
+    """The traffic over one IP ``protocol`` (None: the record had none) in a window."""
+
+    protocol: int | None
+    bytes: int
+    packets: int
+    flows: int
+
+    __reduce__ = reduce_frozen
+
+    @property
+    def name(self) -> str | None:
+        """IANA's keyword for the protocol, such as ``"TCP"``, or None."""
+        return protocol_name(self.protocol)
+
+
+@dataclass(frozen=True, slots=True)
+class PortTotals:
+    """The traffic to one destination ``port`` over ``protocol`` in a window."""
+
+    protocol: int | None
+    port: int
     bytes: int
     packets: int
     flows: int
@@ -191,6 +222,11 @@ class InterfaceTotals:
         return self.bytes_in + self.bytes_out
 
 
+class _HasBytes(Protocol):
+    @property
+    def bytes(self) -> int: ...
+
+
 @dataclass(frozen=True, slots=True)
 class FlowSummary:
     """The flows of one window, from ``start`` to ``end`` (seconds since
@@ -227,6 +263,16 @@ class FlowSummary:
     in the window reported (see there); ``incomplete`` says whether
     anything was lost, so a view can mark the window.
 
+    ``protocols`` sums every flow (addressed or not) per IP protocol, so
+    its sum equals ``total``; folding never touches it. With
+    ``by_port=True``, ``ports`` sums the addressed flows with a
+    destination port per (protocol, port), and ``other_ports`` what of
+    them was folded away with their pairs; without, both are empty. Both
+    tuples are sorted by bytes.
+
+    :meth:`bits_per_second` turns any of these totals into an average rate
+    over the window.
+
     ``totals_skipped`` counts flows left out because their exporter sent
     running totals (:attr:`FlowRecord.totals`): added up, every update of
     a long flow would count its bytes again.
@@ -251,6 +297,9 @@ class FlowSummary:
     recovered: Mapping[str, int] = _NOTHING
     recovered_exports: Mapping[str, int] = _NOTHING
     totals_skipped: int = 0
+    protocols: tuple[ProtocolTotals, ...] = ()
+    ports: tuple[PortTotals, ...] = ()
+    other_ports: FlowTotals = FlowTotals(0, 0, 0)
 
     # Comparable, but not hashable: the mappings inside are not.
     __hash__ = None  # type: ignore[assignment]
@@ -270,6 +319,20 @@ class FlowSummary:
             )
             for exporter, value in missing.items()
         )
+
+    @property
+    def seconds(self) -> float:
+        """How long the window ran."""
+        return self.end - self.start
+
+    def bits_per_second(self, totals: _HasBytes | None = None) -> float | None:
+        """The average rate of ``totals`` (any of this summary's totals,
+        ``total`` if None) over the window, in bits per second; None for a
+        window of no length."""
+        seconds = self.end - self.start
+        if seconds <= 0:
+            return None
+        return (self.total if totals is None else totals).bytes * 8 / seconds
 
     def top_pairs(self, count: int) -> tuple[PairTotals, ...]:
         """The ``count`` pairs with the most bytes."""
@@ -505,6 +568,11 @@ class FlowAggregator:
         # (exporter, index) -> [bytes_in, packets_in, flows_in, bytes_out, ...]
         self._interfaces: dict[tuple[str, int], list[int]] = {}
         self._other_interfaces = [0, 0, 0]
+        # Per protocol, what left the pairs (folded or unaddressed):
+        # [bytes, packets, flows]. The pairs hold the rest.
+        self._protocols_aside: dict[int | None, list[int]] = {}
+        # With by_port: folded pairs that had a destination port.
+        self._other_ports = [0, 0, 0]
         # losses, missing, missing_exports, recovered, recovered_exports
         self._reported: tuple[dict[str, int], ...] = ({}, {}, {}, {}, {})
 
@@ -563,6 +631,7 @@ class FlowAggregator:
                     unaddressed[0] += octets
                     unaddressed[1] += packets
                     unaddressed[2] += 1
+                    _add(self._protocols_aside, flow.protocol, octets, packets)
                 else:
                     if group is not None:
                         src = group(src)
@@ -575,7 +644,7 @@ class FlowAggregator:
                         entry[2] += 1
                     else:
                         if len(pairs) >= max_pairs:
-                            _fold(pairs, self._other_pairs)
+                            self._fold_pairs()
                         pairs[key] = [octets, packets, 1]
                     out = hosts.get(src)
                     if out is None:
@@ -635,6 +704,18 @@ class FlowAggregator:
             total[1] += added_packets
             total[2] += added_flows
 
+    def _fold_pairs(self) -> None:
+        """Fold the smallest pairs away, keeping their protocol (and, by
+        port, their port's share in ``other_ports``)."""
+        aside = self._protocols_aside
+        other_ports = self._other_ports if self.by_port else None
+        for (_src, _dst, protocol, port), values in _fold(self._pairs, self._other_pairs):
+            _add(aside, protocol, values[0], values[1], values[2])
+            if other_ports is not None and port is not None:
+                other_ports[0] += values[0]
+                other_ports[1] += values[1]
+                other_ports[2] += values[2]
+
     def _count_interfaces(
         self,
         interfaces: dict[tuple[str, int], list[int]],
@@ -669,6 +750,34 @@ class FlowAggregator:
         summary = self._summary(end)
         self._reset(end)
         return summary
+
+    def _by_protocol(self) -> tuple[ProtocolTotals, ...]:
+        sums: dict[int | None, list[int]] = {
+            protocol: list(values) for protocol, values in self._protocols_aside.items()
+        }
+        for (_src, _dst, protocol, _port), values in self._pairs.items():
+            _add(sums, protocol, values[0], values[1], values[2])
+        return _sorted_totals(
+            ProtocolTotals(protocol, *values) for protocol, values in sums.items()
+        )
+
+    def _by_port(self) -> tuple[PortTotals, ...]:
+        if not self.by_port:
+            return ()
+        sums: dict[tuple[int | None, int], list[int]] = {}
+        for (_src, _dst, protocol, port), values in self._pairs.items():
+            if port is None:
+                continue
+            entry = sums.get((protocol, port))
+            if entry is None:
+                sums[(protocol, port)] = list(values)
+            else:
+                entry[0] += values[0]
+                entry[1] += values[1]
+                entry[2] += values[2]
+        return _sorted_totals(
+            PortTotals(protocol, port, *values) for (protocol, port), values in sums.items()
+        )
 
     def _summary(self, end: float) -> FlowSummary:
         pairs = sorted(
@@ -738,20 +847,43 @@ class FlowAggregator:
             recovered=MappingProxyType(dict(self._reported[3])),
             recovered_exports=MappingProxyType(dict(self._reported[4])),
             totals_skipped=self._totals_skipped,
+            protocols=self._by_protocol(),
+            ports=self._by_port(),
+            other_ports=FlowTotals(*self._other_ports),
         )
 
 
-def _fold[K](table: dict[K, list[Any]], other: list[int], *, hosts: bool = False) -> None:
+def _add(
+    table: dict[int | None, list[int]], key: int | None, octets: int, packets: int, flows: int = 1
+) -> None:
+    entry = table.get(key)
+    if entry is None:
+        table[key] = [octets, packets, flows]
+    else:
+        entry[0] += octets
+        entry[1] += packets
+        entry[2] += flows
+
+
+def _sorted_totals[T: (ProtocolTotals, PortTotals)](entries: Iterable[T]) -> tuple[T, ...]:
+    return tuple(sorted(entries, key=lambda entry: (-entry.bytes, -entry.flows)))
+
+
+def _fold[K](
+    table: dict[K, list[Any]], other: list[int], *, hosts: bool = False
+) -> list[tuple[K, list[Any]]]:
     """Fold the smallest FOLD_SHARE of ``table`` (at least one entry) into
-    ``other``, by bytes. A host's traffic counts in both directions, as
-    it did for the host."""
+    ``other``, by bytes, and return what was folded. A host's traffic
+    counts in both directions, as it did for the host."""
     count = max(1, int(len(table) * FOLD_SHARE))
     if hosts:
         ranked = sorted(table, key=lambda key: table[key][0] + table[key][3])
     else:
         ranked = sorted(table, key=lambda key: table[key][0])
+    folded = []
     for key in ranked[:count]:
         values = table.pop(key)
+        folded.append((key, values))
         if hosts:
             other[0] += values[0] + values[3]
             other[1] += values[1] + values[4]
@@ -760,3 +892,4 @@ def _fold[K](table: dict[K, list[Any]], other: list[int], *, hosts: bool = False
             other[0] += values[0]
             other[1] += values[1]
             other[2] += values[2]
+    return folded

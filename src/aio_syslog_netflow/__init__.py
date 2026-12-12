@@ -34,6 +34,7 @@ from ._aggregate import (
     NetworkPairTotals,
     NetworkTotals,
     PairTotals,
+    PeerTotals,
     PortTotals,
     ProtocolTotals,
 )
@@ -103,6 +104,7 @@ __all__ = [
     "PairTotals",
     "ParseError",
     "Payload",
+    "PeerTotals",
     "PermissionDeniedError",
     "PortInUseError",
     "PortTotals",

@@ -7,6 +7,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `FlowAggregator(fan_out=True)` (with `local_networks`): per local host,
+  how many different addresses (`HostTotals.peers`) and destination
+  ports (`HostTotals.ports`) it sent to, exact up to 64 and estimated by
+  a 256-byte HyperLogLog sketch above (`fan_out_estimated`, within about
+  6.5 %); about 0.5 µs more per flow. `FlowSummary.top_peers(host,
+  count)` (`PeerTotals`) sums a host's pairs per peer. A workload
+  `flow_aggregate_fan_out` in `scripts/bench.py`.
 - `SyslogAggregator`: messages of a window per severity, per sender
   (with its severities) and per value of chosen fields (keys of
   `SyslogMessage.fields` or `hostname`, `app_name`, `procid`, `msgid`),

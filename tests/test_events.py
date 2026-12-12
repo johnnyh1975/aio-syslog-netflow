@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import pickle
 import re
 from dataclasses import replace
@@ -19,6 +20,7 @@ from aio_syslog_netflow._events import (
     MAX_COUNT,
     MAX_HELD_TIMES,
     MAX_NAME,
+    MAX_PER_MINUTE,
     MAX_RULES,
     MAX_SECONDS,
 )
@@ -168,6 +170,79 @@ def test_past_max_keys_the_group_touched_longest_ago_goes() -> None:
     assert det.evicted == 2
 
 
+def test_a_detector_is_picklable_and_keeps_counting() -> None:
+    det = asnf.EventDetector([LOGIN])
+    det.feed([failed(1000), failed(1001)])
+    for again in (pickle.loads(pickle.dumps(det)), copy.deepcopy(det)):  # noqa: S301 -- our own object
+        assert [e.count for e in again.feed([failed(1002)])] == [3]
+
+
+def test_one_rule_cannot_push_out_another_rules_groups() -> None:
+    noisy = asnf.EventRule("noisy", key="src_ip", count=2, within=100)
+    det = asnf.EventDetector([LOGIN, noisy], max_keys=MIN_ENTRIES)
+    det.feed([failed(1000), failed(1001)])
+    det.feed([msg(1002 + n, src_ip=f"198.51.100.{n}") for n in range(200)])
+    assert det.evicted == 200 - MIN_ENTRIES
+    assert [e.rule for e in det.feed([failed(1010)])] == ["failed_login"]
+
+
+def test_rotating_keys_past_a_cooldown_shows_in_evicted_cooling() -> None:
+    rule = asnf.EventRule("r", key="src_ip", cooldown=300)
+    det = asnf.EventDetector([rule], max_keys=MIN_ENTRIES)
+    events = det.feed([msg(1000 + n * 0.01, src_ip=str(n % (MIN_ENTRIES + 1))) for n in range(68)])
+    assert len(events) == 68  # every key was pushed out before it came back
+    assert det.evicted == det.evicted_cooling == 68 - MIN_ENTRIES
+
+
+def test_max_per_minute_bounds_a_rules_events_over_all_keys() -> None:
+    rule = asnf.EventRule("ips", key="src_ip", cooldown=300, max_per_minute=10)
+    det = asnf.EventDetector([rule])
+    events = det.feed([msg(1000 + n * 0.1, src_ip=str(n)) for n in range(50)])
+    assert (len(events), det.limited) == (10, 40)
+    # A minute later there is room again.
+    assert len(det.feed([msg(1061, src_ip="new")])) == 1
+    # A rule without a limit is not limited.
+    free = asnf.EventDetector([asnf.EventRule("all")])
+    assert len(free.feed([msg(1000 + n) for n in range(50)])) == 50
+
+
+def test_a_rule_without_count_or_cooldown_keeps_no_groups() -> None:
+    det = asnf.EventDetector([asnf.EventRule("r", key="msg")])
+    assert len(det.feed([msg(1000, str(n)) for n in range(100)])) == 100
+    assert len(det) == 0
+
+
+def test_a_clock_that_steps_back_does_not_silence_a_group() -> None:
+    rule = asnf.EventRule("r", cooldown=60)
+    det = asnf.EventDetector([rule])
+    assert len(det.feed([msg(5000)])) == 1
+    # NTP sets the clock back an hour: the cooldown does not last an hour.
+    assert len(det.feed([msg(1400)])) == 1
+    assert det.feed([msg(1410)]) == []  # the new cooldown holds
+    # A message a little out of order is no step.
+    assert det.feed([msg(1407)]) == []
+
+
+def test_a_clock_step_back_drops_times_from_the_future() -> None:
+    det = asnf.EventDetector([LOGIN])
+    det.feed([failed(5000), failed(5001)])
+    assert det.feed([failed(1000)]) == []  # starts afresh: one time, not three
+    assert [e.first for e in det.feed([failed(1001), failed(1002)])] == [1000]
+
+
+def test_slightly_out_of_order_times_give_the_earliest_as_first() -> None:
+    det = asnf.EventDetector([LOGIN])
+    events = det.feed([failed(1003), failed(1001), failed(1002)])
+    assert [(e.first, e.last) for e in events] == [(1001, 1002)]
+
+
+def test_the_rate_limit_forgets_times_from_the_future() -> None:
+    rule = asnf.EventRule("r", key="src_ip", max_per_minute=1)
+    det = asnf.EventDetector([rule])
+    assert len(det.feed([msg(5000, src_ip="a")])) == 1
+    assert len(det.feed([msg(1000, src_ip="b")])) == 1  # clock stepped back
+
+
 def test_prune_drops_groups_with_nothing_left() -> None:
     det = asnf.EventDetector([LOGIN])
     det.feed([failed(1000, "a"), failed(1001, "b"), failed(1002, "b"), failed(1003, "b")])
@@ -181,18 +256,24 @@ def test_prune_drops_groups_with_nothing_left() -> None:
 
 
 def test_prune_defaults_to_the_wall_clock(monkeypatch: pytest.MonkeyPatch) -> None:
-    det = asnf.EventDetector([asnf.EventRule("r")])
+    det = asnf.EventDetector([asnf.EventRule("r", cooldown=1)])
     det.feed([msg(1000)])
-    monkeypatch.setattr("aio_syslog_netflow._events.time.time", lambda: 999.0)
+    monkeypatch.setattr("aio_syslog_netflow._events.time.time", lambda: 1000.5)
     assert det.prune() == 0
-    monkeypatch.setattr("aio_syslog_netflow._events.time.time", lambda: 1000.0)
+    monkeypatch.setattr("aio_syslog_netflow._events.time.time", lambda: 1001.0)
     assert det.prune() == 1
 
 
 def test_an_event_and_a_rule_are_frozen_and_picklable() -> None:
     event = asnf.Event("r", A, 1, 1.0, 1.0, msg(1))
     assert pickle.loads(pickle.dumps(event)) == event  # noqa: S301 -- our own object
-    assert pickle.loads(pickle.dumps(LOGIN.count)) == 3  # noqa: S301 -- our own object
+    for again in (pickle.loads(pickle.dumps(LOGIN)), copy.deepcopy(LOGIN)):  # noqa: S301 -- our own object
+        assert again == LOGIN
+        assert again.match["status"] == re.compile(r"^Fail")
+        with pytest.raises(TypeError):
+            again.match["x"] = "y"  # type: ignore[index]
+    with pytest.raises(TypeError):
+        hash(LOGIN)
     with pytest.raises(AttributeError):
         event.count = 2  # type: ignore[misc]
     with pytest.raises(TypeError):
@@ -230,6 +311,10 @@ def test_match_is_copied() -> None:
         ({"cooldown": float("nan")}, "cooldown"),
         ({"max_severity": 8}, "max_severity"),
         ({"max_severity": "x"}, "max_severity"),
+        ({"max_per_minute": 0}, "max_per_minute"),
+        ({"max_per_minute": MAX_PER_MINUTE + 1}, "max_per_minute"),
+        ({"max_per_minute": True}, "max_per_minute"),
+        ({"max_per_minute": 1.0}, "max_per_minute"),
     ],
 )
 def test_a_bad_rule_is_refused(kwargs: dict[str, object], field: str) -> None:
@@ -246,6 +331,7 @@ def test_the_bounds_of_a_rule_are_accepted() -> None:
         count=MAX_COUNT,
         within=MAX_SECONDS,
         cooldown=MAX_SECONDS,
+        max_per_minute=MAX_PER_MINUTE,
     )
 
 
@@ -262,6 +348,7 @@ def test_the_bounds_of_a_rule_are_accepted() -> None:
         ([LOGIN], True, "max_keys"),
         ([LOGIN], 1024.0, "max_keys"),
         ([asnf.EventRule("r", count=MAX_COUNT, within=1)], MAX_ENTRIES, "max_keys"),
+        ([asnf.EventRule(str(n), count=5, within=1) for n in range(64)], MAX_ENTRIES, "max_keys"),
     ],
 )
 def test_a_bad_detector_is_refused(rules: object, max_keys: object, field: str) -> None:

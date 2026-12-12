@@ -95,11 +95,38 @@ def test_a_critical_line_is_severe() -> None:
 
 def test_repeats_of_a_line_differ_only_in_the_ignored_fields() -> None:
     first = line("firewall-invalid-traffic-denied", 1000.0)
-    again = line(
-        "firewall-invalid-traffic-denied",
-        1001.0,
-        timestamp="2026-12-11T20:13:00+0100",
-        log_occurrence="2",
-    )
+    stamp = first.fields["timestamp"]
+    # The same line a minute later, as SFOS would send it again.
+    text = first.msg.replace(stamp, "2026-12-11T20:13:00+0100")
+    again = _decode(text)[0]
+    again = replace(again, received_at=1001.0)
+    assert again.fields["timestamp"] != stamp
     passed, _ = asnf.RepeatFilter(ignore_fields=SFOS.repeat_ignore).filter([first, again])
     assert passed == [first]
+
+
+def test_the_shared_parser_is_read_only() -> None:
+    for name in ("rules", "fields", "repeat_ignore", "rules_checked", "name", "_parse"):
+        with pytest.raises(AttributeError, match="read-only"):
+            setattr(SFOS, name, ())
+        with pytest.raises(AttributeError, match="read-only"):
+            delattr(SFOS, name)
+    assert SFOS.name == "sophos_sfos"
+
+
+def test_every_preset_rule_is_bounded() -> None:
+    for rule in SFOS.rules:
+        assert rule.max_per_minute is not None, rule.name
+        assert rule.count > 1 or rule.cooldown > 0, rule.name
+
+
+def test_a_flapping_gateway_is_one_event_per_change() -> None:
+    base = "event-api-admin"
+    lines = [
+        line(base, 1000.0 + n, log_component="Gateway", message=f"Gateway WAN2 is {state}")
+        for n, state in enumerate(["Down"] * 10 + ["Up"] * 10)
+    ]
+    assert fired(*lines) == [
+        ("gateway_status", "Gateway WAN2 is Down"),
+        ("gateway_status", "Gateway WAN2 is Up"),
+    ]

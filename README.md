@@ -118,6 +118,9 @@ needs, in order:
 8. Put `stats()` and `health()` in diagnostics; redact `last_seen()` and
    the per-exporter `exporters()`.
 9. Keep NetFlow v9/IPFIX templates in a `Store` across restarts.
+10. Feed summaries, repeat filter and event rules in the callback; close
+    windows, flush and prune in the coordinator, and treat events as
+    claims, not facts.
 
 ## For testers
 
@@ -182,6 +185,11 @@ NetFlow v9 or IPFIX. [All device reports](https://github.com/johnnyh1975/aio-sys
   decoding is checked against recorded datagrams of real exporters
   (Cisco, nProbe and others, from Telegraf's test captures), with the
   same flows as Telegraf decodes from them.
+- Of the nine Sophos event presets, only `denied_traffic` has matched
+  real firewall lines; the others follow Sophos's documentation until a
+  capture with a failover, VPN reconnect or failed login confirms them.
+- No user has yet run the library for days in a real installation, and
+  no Home Assistant integration uses it so far.
 - No DTLS: Python's `ssl` module does not offer it.
 - The API may change until 1.0.
 

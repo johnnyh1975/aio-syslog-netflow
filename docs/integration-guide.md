@@ -166,6 +166,44 @@ summary = await hass.async_add_executor_job(window.summary)
 When the user changes the options, build a new aggregator; its settings
 are read-only.
 
+### Syslog views and events
+
+The syslog helpers follow the same pattern. They are plain objects, not
+thread-safe, fed in the callback:
+
+```python
+sfos = asnf.parsers.SOPHOS_SFOS
+self._summary = asnf.SyslogAggregator(fields=sfos.fields)
+self._repeats = asnf.RepeatFilter(ignore_fields=sfos.repeat_ignore)
+self._events = asnf.EventDetector(sfos.rules)
+
+def on_batch(self, batch: asnf.Batch) -> None:
+    self._summary.add(batch)  # with the batch's losses
+    passed, ended = self._repeats.filter(batch)
+    self.recent.extend(passed)
+    for event in self._events.feed(batch):
+        self.hass.bus.async_fire(
+            f"{DOMAIN}_event", {"rule": event.rule, "key": event.key, "count": event.count}
+        )
+```
+
+- Close a `SyslogAggregator` window in the coordinator update, with
+  `detach()` and an executor job when it counts many fields or values
+  (a summary of 16 full fields takes a few tenths of a second).
+- Call `self._repeats.flush()` and `self._events.prune()` from the
+  coordinator update too, not per batch: both walk all their state.
+- Fire an event on the bus or update an event entity for each `Event`;
+  `max_per_minute` already bounds how many a rule raises. An event is a
+  claim about lines a sender could forge (I7 in the threat model): let
+  the user decide what it triggers, and prefer rules that need several
+  lines before anything acts on its own.
+- For Sophos, `sfos.rules_checked` names the rules checked against real
+  firewall lines. Offer the others as opt-in until a device report
+  confirms them.
+- The counters `evicted`, `evicted_cooling`, `limited` and `suppressed`
+  belong in diagnostics: a rising `evicted_cooling` or `limited` means
+  someone sends more matching lines than the rule can follow.
+
 ## 8. Diagnostics
 
 `handle.stats()` and `handle.health()` carry no addresses and can go
@@ -205,6 +243,8 @@ From the [threat model](threat-model.md#advice-for-consumers):
   Confirm before acting on it, such as blocking a device.
 - Set `strip_control=True` for text shown to people, and escape it
   before it goes into HTML or templates.
+- Act on events with the same care as on single lines; build large
+  summaries with `detach()` off the loop.
 - Every limit and what happens when it is reached is in
   [limits.md](limits.md).
 

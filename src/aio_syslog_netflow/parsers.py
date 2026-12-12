@@ -20,6 +20,8 @@ from collections.abc import Callable, Mapping
 from datetime import tzinfo
 from typing import NamedTuple
 
+from ._events import EventRule
+from ._sophos import presets as _sfos_presets
 from ._sophos.parser import Parsed, parse_sfos, sfos_kind
 
 __all__ = [
@@ -36,15 +38,35 @@ class Parser:
     """A device parser: one of the objects this module provides.
 
     Not to be made elsewhere; a subscription refuses any other. Two
-    parsers are equal only if they are the same object."""
+    parsers are equal only if they are the same object.
 
-    __slots__ = ("_parse", "name")
+    Each carries ready-made settings for the device's lines: ``fields``
+    for :class:`SyslogAggregator`, ``repeat_ignore`` for
+    :class:`RepeatFilter` and ``rules`` for :class:`EventDetector`
+    (``rules_checked`` names those matched against real lines).
+    """
 
-    def __init__(self, name: str, parse: Callable[[str, tzinfo], Parsed], *, _key: object) -> None:
+    __slots__ = ("_parse", "fields", "name", "repeat_ignore", "rules", "rules_checked")
+
+    def __init__(  # noqa: PLR0913 -- one keyword per preset
+        self,
+        name: str,
+        parse: Callable[[str, tzinfo], Parsed],
+        *,
+        _key: object,
+        fields: tuple[str, ...] = (),
+        repeat_ignore: tuple[str, ...] = (),
+        rules: tuple[EventRule, ...] = (),
+        rules_checked: frozenset[str] = frozenset(),
+    ) -> None:
         if _key is not _BUILTIN:
             raise TypeError("use a parser from aio_syslog_netflow.parsers")
         self.name = name
         self._parse = parse
+        self.fields = fields
+        self.repeat_ignore = repeat_ignore
+        self.rules = rules
+        self.rules_checked = rules_checked
 
     def __repr__(self) -> str:
         return f"<Parser {self.name}>"
@@ -62,8 +84,19 @@ _BUILTIN = object()
 #: (``device="SFW"``). Field names stay as the firewall sends them.
 #: ``timestamp`` of the message is the line's own time when its header
 #: has none: the ``timestamp`` field (standard), or ``date`` and ``time``
-#: read in the subscription's time zone (legacy).
-SOPHOS_SFOS = Parser("sophos_sfos", parse_sfos, _key=_BUILTIN)
+#: read in the subscription's time zone (legacy). Its presets use the
+#: standard format's names; of its rules, ``denied_traffic`` and
+#: ``severe`` are checked against real lines, the others (failed
+#: logins, IPS/ATP, gateway, VPN, HA) follow Sophos's documentation.
+SOPHOS_SFOS = Parser(
+    "sophos_sfos",
+    parse_sfos,
+    _key=_BUILTIN,
+    fields=_sfos_presets.FIELDS,
+    repeat_ignore=_sfos_presets.REPEAT_IGNORE,
+    rules=_sfos_presets.RULES,
+    rules_checked=_sfos_presets.CHECKED,
+)
 
 #: Every parser, by name; also what pickling refers to.
 _NAMES = {"sophos_sfos": "SOPHOS_SFOS"}

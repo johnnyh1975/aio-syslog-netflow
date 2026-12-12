@@ -151,8 +151,11 @@ count. The problem names are stable: use them as translation keys.
 
 `handle.stats()` and `handle.health()` carry no addresses and can go
 into diagnostics as they are. `handle.last_seen()` maps sender addresses
-to times: redact it, or leave it out. Message text is the device's data
-and never belongs in diagnostics.
+to times, and `handle.exporters()` is keyed by exporter address: redact
+the addresses, or leave them out. For a NetFlow device, `exporters()`
+gives what a diagnostics page wants per device: versions, flows, losses,
+templates, sampling rate, delay and decode time. Message text is the
+device's data and never belongs in diagnostics.
 
 ## 9. NetFlow templates across restarts
 

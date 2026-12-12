@@ -56,6 +56,7 @@ from ._batch import Batch, FlowBatch
 from ._bind import bind_socket, receive_buffer
 from ._budget import ByteRing, WorkBudget
 from ._config import DEFAULT_CONNECTIONS, ListenerSpec, Payload, Subscription
+from ._exporters import ExporterStats, ExporterTable
 from ._health import HEALTH_WINDOW, Health, Sample, assess
 from ._kernel import counts_drops, read_drops, socket_inode
 from ._localtime import LOCAL_TIME
@@ -362,6 +363,7 @@ class Listener:
         self._unit = "export" if self._netflow else "message"
         self._loss_names = NETFLOW_LOSS_COUNTERS if self._netflow else LOSS_COUNTERS
         self._decoder = NetflowDecoder() if self._netflow else None
+        self._exporters = ExporterTable()
         self.max_datagram = MAX_NETFLOW_DATAGRAM if self._netflow else spec.message_limit
         self._loop = loop
         self._clock = clock
@@ -742,12 +744,15 @@ class Listener:
         # left after admission), so that its sequence number is not
         # later mistaken for lost flows.
         exporter = str(item.address)
+        began = time.perf_counter()
         export = cast(NetflowDecoder, self._decoder).decode(
             item.data, exporter=exporter, received_at=item.received_at
         )
         if isinstance(export, Refusal):
             self._counters[str(export)] += 1
+            self._exporters.refused(exporter, item.received_at)
             return 1
+        self._exporters.observe(exporter, export, item.received_at, time.perf_counter() - began)
         flows = export.records
         counters = self._counters
         counters["flows"] += len(flows)
@@ -1237,6 +1242,12 @@ class Listener:
 
     def export_templates(self, member: _Member) -> dict[str, Any]:
         return self._templates().export_state(_accepted_by(member), self._wall())
+
+    def exporters(self, member: _Member) -> dict[str, ExporterStats]:
+        templates: dict[str, int] = {}
+        for exporter, _domain, _tid in self._templates().store.templates:
+            templates[exporter] = templates.get(exporter, 0) + 1
+        return self._exporters.snapshot(_accepted_by(member), templates)
 
     def import_templates(self, member: _Member, state: object) -> int:
         templates = self._templates()

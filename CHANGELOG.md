@@ -7,6 +7,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `handle.exporters()` and `ExporterStats`: per exporter address on a
+  NetFlow port, versions, exports decoded and refused, flows, options,
+  losses and recoveries, sequence numbering, templates held, data before
+  its template, sampling rate, clock errors, delay from flow end to
+  arrival and decode time. Holds addresses, so it is not in `stats()`.
+  `asnf-verify-netflow` reports it as the fact `exporters`.
 - A corpus of real exporters' NetFlow v5, v9 and IPFIX datagrams
   (`tests/corpus/netflow/telegraf`, from Telegraf's test captures, MIT),
   anonymised by `scripts/import_telegraf_netflow.py`. Every case decodes

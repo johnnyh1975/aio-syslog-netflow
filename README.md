@@ -110,7 +110,8 @@ needs, in order:
 7. Raise repair issues from `handle.health()`, keyed by its stable
    problem names, once a problem persists; set `silent_after` to notice a
    device that stops sending.
-8. Put `stats()` and `health()` in diagnostics; redact `last_seen()`.
+8. Put `stats()` and `health()` in diagnostics; redact `last_seen()` and
+   the per-exporter `exporters()`.
 9. Keep NetFlow v9/IPFIX templates in a `Store` across restarts.
 
 ## For testers

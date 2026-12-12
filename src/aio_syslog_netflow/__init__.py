@@ -44,6 +44,7 @@ from ._health import Health, HealthProblem, HealthStatus
 from ._hub import Hub, SubscriptionHandle, get_hub
 from ._names import Facility, Severity, protocol_name
 from ._netflow.record import FlowRecord
+from ._repeats import Repeat, RepeatFilter
 from ._syslog.message import Format, SyslogMessage
 from ._tls import TlsPeer, TlsSettings, TlsVersion
 from ._transport import Transport
@@ -92,6 +93,8 @@ __all__ = [
     "PortInUseError",
     "PortTotals",
     "ProtocolTotals",
+    "Repeat",
+    "RepeatFilter",
     "Severity",
     "Subscription",
     "SubscriptionHandle",

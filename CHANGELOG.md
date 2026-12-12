@@ -26,6 +26,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   against the mean of the windows before) and `top(count, by="current"
   | "peak")` for totals, hosts, named networks and protocols. A host
   outside a window's largest counts as unknown, not zero.
+- `parsers.SOPHOS_SFOS` carries presets: `fields` for
+  `SyslogAggregator`, `repeat_ignore` for `RepeatFilter` and nine event
+  `rules` (denied traffic, failed admin and user logins, IPS, ATP,
+  gateway, VPN, HA, severe); `rules_checked` names the two matched
+  against real SFOS 22.0.3 lines, the others await a capture.
 - `SyslogAggregator`: messages of a window per severity, per sender
   (with its severities) and per value of chosen fields (keys of
   `SyslogMessage.fields` or `hostname`, `app_name`, `procid`, `msgid`),

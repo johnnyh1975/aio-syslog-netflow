@@ -1,0 +1,98 @@
+"""Ready-made settings for Sophos Firewall (SFOS) lines: fields worth
+summing per window, fields that differ on every repeat, and event rules.
+
+The field names are SFOS's standard format ("Standard syslog protocol").
+Rules marked CHECKED were matched against lines of a real SFOS 22.0.3
+(tests/corpus/sophos); the others follow Sophos's log documentation and
+the naming the real lines show, and are not yet checked on a device:
+they are a starting point an integration may adjust.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Final
+
+from .._events import EventRule
+
+#: For :class:`SyslogAggregator`: what a firewall's lines are about.
+FIELDS: Final = (
+    "log_type",
+    "log_component",
+    "log_subtype",
+    "severity",
+    "fw_rule_id",
+    "src_zone",
+    "dst_zone",
+)
+
+#: For :class:`RepeatFilter`: fields that differ between repeats of the
+#: same event (its own time, and SFOS's own repeat count).
+REPEAT_IGNORE: Final = ("timestamp", "log_occurrence")
+
+_SEVERE = re.compile(r"\A(?:Emergency|Alert|Critical)\Z")
+
+RULES: Final = (
+    # Traffic the firewall dropped, per source address: a scan, or a
+    # misconfigured device. CHECKED (Firewall Rule, Invalid Traffic and
+    # Appliance Access lines all carry log_subtype="Denied").
+    EventRule(
+        "denied_traffic",
+        match={"log_type": "Firewall", "log_subtype": "Denied"},
+        key="src_ip",
+        count=20,
+        within=60,
+        cooldown=600,
+    ),
+    # Failed logins to the admin console or API, per source address. The
+    # successful line is CHECKED (log_subtype="Admin",
+    # status="Successful"); the failed one is not yet.
+    EventRule(
+        "admin_login_failed",
+        match={"log_type": "Event", "log_subtype": "Admin", "status": "Failed"},
+        key="src_ip",
+        count=3,
+        within=300,
+        cooldown=900,
+    ),
+    # Failed user authentication (VPN, captive portal, client), per
+    # source address. Not checked on a device.
+    EventRule(
+        "user_login_failed",
+        match={"log_subtype": "Authentication", "status": "Failed"},
+        key="src_ip",
+        count=5,
+        within=300,
+        cooldown=900,
+    ),
+    # Intrusion prevention and advanced threat protection, per source.
+    # Not checked on a device.
+    EventRule("ips_alert", match={"log_type": "IDP"}, key="src_ip", cooldown=300),
+    EventRule("atp_alert", match={"log_type": "ATP"}, key="src_ip", cooldown=300),
+    # A gateway going down or coming back (WAN failover), per message so
+    # that down and up both arrive. Not checked on a device.
+    EventRule(
+        "gateway_status",
+        match={"log_type": "Event", "message": re.compile(r"(?i)\bgateway\b")},
+        key="message",
+    ),
+    # VPN tunnels coming up or going down, per message. Not checked.
+    EventRule(
+        "vpn_tunnel",
+        match={
+            "log_type": "Event",
+            "log_component": re.compile(r"(?i)\A(?:IPSec|SSL VPN|WireGuard)"),
+            "message": re.compile(r"(?i)\b(?:established|terminated|disconnected|down|up)\b"),
+        },
+        key="message",
+        cooldown=60,
+    ),
+    # High availability changes. Not checked on a device.
+    EventRule("ha_status", match={"log_type": "Event", "log_component": "HA"}, key="message"),
+    # Anything the firewall rates Critical or worse (the severity field:
+    # SFOS lines carry their own). CHECKED for the field's spelling.
+    EventRule("severe", match={"severity": _SEVERE}, key="log_component", cooldown=300),
+)
+
+#: Rules matched against real SFOS lines.
+CHECKED: Final = frozenset({"denied_traffic", "severe"})

@@ -133,6 +133,36 @@ SFOS sums up repeated events in one line. `log_occurrence="4"` stands
 for four events, and `parsers.sfos_occurrence(fields)` returns that
 count (1 when the field is absent).
 
+## Presets: summaries, repeats and events
+
+`parsers.SOPHOS_SFOS` carries settings for its lines, so an integration
+does not have to know SFOS's field names:
+
+```python
+sfos = asnf.parsers.SOPHOS_SFOS
+aggregator = asnf.SyslogAggregator(fields=sfos.fields)
+repeats = asnf.RepeatFilter(ignore_fields=sfos.repeat_ignore)
+detector = asnf.EventDetector(sfos.rules)
+```
+
+- `fields`: `log_type`, `log_component`, `log_subtype`, `severity`,
+  `fw_rule_id`, `src_zone`, `dst_zone`, what a window of lines was about.
+- `repeat_ignore`: `timestamp` and `log_occurrence`, which differ
+  between repeats of one event.
+- `rules`: `denied_traffic` (20 denied lines from one source within a
+  minute), `admin_login_failed` (3 within 5 minutes), `user_login_failed`
+  (5 within 5 minutes), `ips_alert`, `atp_alert`, `gateway_status`,
+  `vpn_tunnel`, `ha_status` and `severe` (Critical or worse, by the
+  line's own `severity` field: SFOS lines carry it there).
+
+`rules_checked` names the rules matched against real lines of SFOS
+22.0.3: `denied_traffic` and `severe`. The others follow Sophos's log
+documentation and the naming the real lines show; a capture with a
+gateway failover, a VPN reconnect, an HA switch and a failed login will
+check them (see "Seeing your own firewall's lines"). Rules are plain
+`EventRule` objects: replace or add to them as needed,
+`[*sfos.rules, my_rule]`.
+
 ## Seeing your own firewall's lines
 
 ```bash

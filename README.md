@@ -215,6 +215,15 @@ pytest
 pytest tools/tests
 ```
 
+The Home Assistant tests run on their own, with the harness's pinned
+pytest:
+
+```bash
+pip install -r tests_ha/requirements.txt -e .
+pip install -e ./tools --no-deps
+pytest -c tests_ha/pytest.ini tests_ha
+```
+
 Tests use real sockets on the loopback interface. Addresses in tests and
 documentation come from the documentation ranges (192.0.2.0/24,
 198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32).

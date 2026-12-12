@@ -93,6 +93,7 @@ select = ["F", "B", "C4", "UP", "S", "ASYNC", "PT", "E", "W", "I"]
 # assert is how pytest checks; binding 0.0.0.0/:: in tests is the point.
 "tests/**" = ["S101", "S104"]
 "tools/tests/**" = ["S101", "S104"]
+"tests_ha/test_*.py" = ["S101"]
 "scripts/**" = ["S603", "S607"]
 
 [tool.mypy]

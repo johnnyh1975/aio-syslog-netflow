@@ -7,6 +7,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Home Assistant tests (tests_ha, own CI job): a small integration
+  built as the integration guide says, run with
+  pytest-homeassistant-custom-component against Home Assistant 2026.2:
+  setup and unload free the port, reload binds again, two entries share
+  a port and each gets only its sender, events reach the bus, a port
+  taken by another program retries, and stopping Home Assistant closes
+  without an unload. Every `asnf-validate` check, `--throughput` at low
+  rates included, also runs in Home Assistant's own event loop. The
+  harness fails on any task or timer left behind.
+- Integration guide: close the handle on `EVENT_HOMEASSISTANT_STOP` too,
+  since Home Assistant does not unload entries when it stops.
 - Tools: `asnf-validate --throughput` measures how many Sophos syslog
   lines and NetFlow v5 flows a second this machine takes without loss,
   sending only to itself on 127.0.0.1 at rising rates (about a minute).

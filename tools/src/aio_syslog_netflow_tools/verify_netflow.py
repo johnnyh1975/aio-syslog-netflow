@@ -167,6 +167,7 @@ def _flow(anonymizer: Anonymizer, flow: asnf.FlowRecord) -> dict[str, Any]:
         "tcp_flags": flow.tcp_flags,
         "tos": flow.tos,
         "sampling_rate": flow.sampling_rate,
+        "totals": flow.totals,
         "extra": extra,
     }
 

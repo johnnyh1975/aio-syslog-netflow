@@ -226,6 +226,10 @@ class FlowSummary:
     ``recovered_exports`` sum what the :class:`FlowBatch` objects added
     in the window reported (see there); ``incomplete`` says whether
     anything was lost, so a view can mark the window.
+
+    ``totals_skipped`` counts flows left out because their exporter sent
+    running totals (:attr:`FlowRecord.totals`): added up, every update of
+    a long flow would count its bytes again.
     """
 
     start: float
@@ -246,6 +250,7 @@ class FlowSummary:
     missing_exports: Mapping[str, int] = _NOTHING
     recovered: Mapping[str, int] = _NOTHING
     recovered_exports: Mapping[str, int] = _NOTHING
+    totals_skipped: int = 0
 
     # Comparable, but not hashable: the mappings inside are not.
     __hash__ = None  # type: ignore[assignment]
@@ -490,6 +495,7 @@ class FlowAggregator:
         self._other_pairs = [0, 0, 0]
         self._other_hosts = [0, 0, 0]
         self._unaddressed = [0, 0, 0]
+        self._totals_skipped = 0
         # outbound, inbound, internal, external: [bytes, packets, flows]
         self._directions = [[0, 0, 0] for _ in range(4)]
         # name -> [bytes_out, packets_out, flows_out, bytes_in, packets_in, flows_in]
@@ -537,6 +543,9 @@ class FlowAggregator:
         added_bytes = added_packets = added_flows = 0
         try:
             for flow in records:
+                if flow.totals:
+                    self._totals_skipped += 1
+                    continue
                 octets = flow.bytes or 0
                 packets = flow.packets or 0
                 rate = flow.sampling_rate
@@ -728,6 +737,7 @@ class FlowAggregator:
             missing_exports=MappingProxyType(dict(self._reported[2])),
             recovered=MappingProxyType(dict(self._reported[3])),
             recovered_exports=MappingProxyType(dict(self._reported[4])),
+            totals_skipped=self._totals_skipped,
         )
 
 

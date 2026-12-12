@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import pickle
 from typing import Any
 
@@ -845,3 +846,14 @@ def test_summaries_with_losses_pickle_and_are_not_hashable() -> None:
             again.missing["x"] = 1  # type: ignore[index]
     with pytest.raises(TypeError):
         hash(summary)
+
+
+def test_running_totals_are_left_out_and_counted() -> None:
+    aggregator = asnf.FlowAggregator(max_pairs=16, max_hosts=16, clock=Clock())
+    delta = flow(nbytes=100)
+    total = dataclasses.replace(flow(nbytes=5000), totals=True)
+    aggregator.add([delta, total, total])
+    summary = aggregator.rotate()
+    assert (summary.total.bytes, summary.total.flows) == (100, 1)
+    assert summary.totals_skipped == 2
+    assert aggregator.rotate().totals_skipped == 0  # a new window starts at zero

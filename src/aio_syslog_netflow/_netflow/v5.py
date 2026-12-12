@@ -148,6 +148,7 @@ def parse_v5(
                 tcp_flags,
                 tos,
                 sampling_rate,
+                False,  # v5 counts are always deltas
                 {
                     "ipNextHopIPv4Address": hop_text,
                     "bgpSourceAsNumber": src_as,

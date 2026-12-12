@@ -312,7 +312,8 @@ class TemplateDecoder:
                 _take_int(flow, "sourceTransportPort"),
                 _take_int(flow, "destinationTransportPort"),
                 _take_int(flow, "protocolIdentifier"),
-                *_take_counts(flow),
+                counts[0],
+                counts[1],
                 _take_time(
                     flow,
                     _ABSOLUTE_STARTS,
@@ -338,9 +339,11 @@ class TemplateDecoder:
                 _take_int(flow, "tcpControlBits"),
                 _take_int(flow, "ipClassOfService"),
                 _sampling_rate(flow, context),
+                counts[2],
                 flow,
             )
             for flow in flows
+            for counts in (_take_counts(flow),)
         ]
         return TemplateExport(
             header,
@@ -458,19 +461,22 @@ def _take_int(flow: dict[str, object], name: str) -> int | None:
 #: from the first pair that the record has either of (the others stay in
 #: ``extra``), so packets and bytes always count the same thing.
 _COUNTS: Final = (
-    ("packetDeltaCount", "octetDeltaCount"),
-    ("packetTotalCount", "octetTotalCount"),
-    ("postPacketDeltaCount", "postOctetDeltaCount"),
-    ("postPacketTotalCount", "postOctetTotalCount"),
-    ("initiatorPackets", "initiatorOctets"),  # Cisco ASA (NSEL) and other firewalls
+    ("packetDeltaCount", "octetDeltaCount", False),
+    ("packetTotalCount", "octetTotalCount", True),
+    ("postPacketDeltaCount", "postOctetDeltaCount", False),
+    ("postPacketTotalCount", "postOctetTotalCount", True),
+    # Cisco ASA (NSEL) and other firewalls: what the initiator sent, as
+    # deltas in the flow-update and teardown records.
+    ("initiatorPackets", "initiatorOctets", False),
 )
 
 
-def _take_counts(flow: dict[str, object]) -> tuple[int | None, int | None]:
-    for packets, octets in _COUNTS:
+def _take_counts(flow: dict[str, object]) -> tuple[int | None, int | None, bool]:
+    """Packets, bytes, and whether they are running totals."""
+    for packets, octets, totals in _COUNTS:
         if type(flow.get(packets)) is int or type(flow.get(octets)) is int:
-            return _take_int(flow, packets), _take_int(flow, octets)
-    return None, None
+            return _take_int(flow, packets), _take_int(flow, octets), totals
+    return None, None, False
 
 
 def _is_address(value: object) -> bool:

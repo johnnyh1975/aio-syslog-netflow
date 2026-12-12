@@ -360,6 +360,15 @@ counts every IPv6 address as its /64 (`2001:db8:1:2::/64`), in pairs,
 hosts and lookups, so a device that changes its temporary addresses
 stays one host. IPv4 addresses stay as they are.
 
+`interfaces=True` sums the flows per exporter interface, by SNMP index:
+`summary.interfaces` says, for example, how much entered the firewall on
+its WAN port (`bytes_in`) and left on it (`bytes_out`). Divided by
+`summary.end - summary.start`, that is the line's load. Every summary
+also carries what the batches of the window reported lost (`missing`,
+`missing_exports`, `losses`, and the `recovered` counts);
+`summary.incomplete` is true when anything was lost, so a view can mark
+that window instead of showing a dip in traffic.
+
 ## Test it on your machine and with your device
 
 The commands live in a separate distribution,

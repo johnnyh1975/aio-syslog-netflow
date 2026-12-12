@@ -646,6 +646,35 @@ def test_ipv6_prefix_is_checked(value: Any) -> None:
     assert str(raised.value) == f"ipv6_prefix: {value!r} is not between 16 and 127"
 
 
+@pytest.mark.parametrize(
+    ("options", "field"),
+    [
+        ({"networks": {"2001:db8:0:1::/64": "IoT"}}, "networks"),
+        ({"local_networks": ["2001:db8::/56", "2001:db8::5"]}, "local_networks"),
+        ({"local_networks": iter(["2001:db8:0:1:2::/80"])}, "local_networks"),
+    ],
+)
+def test_an_ipv6_network_narrower_than_the_prefix_is_refused(
+    options: dict[str, Any], field: str
+) -> None:
+    with pytest.raises(asnf.ConfigError) as raised:
+        asnf.FlowAggregator(ipv6_prefix=56, **options)
+    assert raised.value.field == field
+    assert "narrower than ipv6_prefix /56" in str(raised.value)
+
+
+def test_networks_at_or_wider_than_the_prefix_and_ipv4_are_taken() -> None:
+    agg = asnf.FlowAggregator(
+        ipv6_prefix=56,
+        networks={"2001:db8::/56": "Home", "192.0.2.0/30": "Lab", "::ffff:198.51.100.0/120": "M"},
+        local_networks=iter(["2001:db8::/48", "192.0.2.1", "::ffff:198.51.100.7"]),
+    )
+    agg.add([flow("2001:db8:0:0:1::1", "192.0.2.1")])
+    summary = agg.summary()
+    assert summary.directions is not None
+    assert summary.directions.internal.flows == 1
+
+
 def test_ipv6_prefix_bounds() -> None:
     for prefix, expected in ((16, "2001::/16"), (127, "2001:db8::2/127")):
         agg = asnf.FlowAggregator(ipv6_prefix=prefix)
@@ -787,6 +816,14 @@ def test_reported_losses_are_summed_per_window() -> None:
         ({"recovered": {"192.0.2.254": 1}}, False),
         ({"recovered_exports": {"192.0.2.254": 1}}, False),
         ({"missing": {"192.0.2.254": 0}}, False),
+        # What was missing and came after all is no loss.
+        ({"missing": {"192.0.2.254": 3}, "recovered": {"192.0.2.254": 3}}, False),
+        ({"missing": {"192.0.2.254": 3}, "recovered": {"192.0.2.254": 2}}, True),
+        ({"missing": {"192.0.2.254": 3}, "recovered": {"198.51.100.1": 3}}, True),
+        (
+            {"missing_exports": {"192.0.2.254": 1}, "recovered_exports": {"192.0.2.254": 1}},
+            False,
+        ),
     ],
 )
 def test_a_window_is_incomplete_only_with_losses(

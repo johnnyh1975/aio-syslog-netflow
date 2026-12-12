@@ -69,6 +69,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   (`parse_errors`): a later `device_name=` no longer made it pass.
 - IPFIX: packets and bytes come from the same pair of counters;
   `postPacketTotalCount`/`postOctetTotalCount` (171, 172) are read too.
+- `FlowAggregator(ipv6_prefix=…)` refuses an IPv6 network in `networks`
+  or `local_networks` narrower than the prefix: its flows were silently
+  counted in the surrounding network.
+- `FlowSummary.incomplete` subtracts what was recovered: a window whose
+  missing flows all came late is complete.
 
 ### Added
 

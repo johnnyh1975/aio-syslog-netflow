@@ -52,8 +52,9 @@ MAX_IPV6_PREFIX = 127
 #: Most interfaces (exporter, index) summed per window.
 MAX_INTERFACES = 1024
 _NOTHING: Final[Mapping[str, int]] = MappingProxyType({})
-#: Addresses remembered per window with their IPv6 prefix, before the
-#: memo starts again (it only saves work).
+#: Addresses remembered with their IPv6 prefix, for the aggregator's
+#: whole life (not per window), before the memo starts again (it only
+#: saves work).
 _GROUP_MEMO = 65_536
 
 #: (source local, destination local) -> outbound, inbound, internal, external.
@@ -252,11 +253,17 @@ class FlowSummary:
 
     @property
     def incomplete(self) -> bool:
-        """Whether the batches of the window reported anything lost."""
+        """Whether the batches of the window reported anything lost that
+        did not come after all (``missing`` less ``recovered``)."""
+        if any(value > 0 for value in self.losses.values()):
+            return True
         return any(
-            value > 0
-            for counts in (self.losses, self.missing, self.missing_exports)
-            for value in counts.values()
+            value > recovered.get(exporter, 0)
+            for missing, recovered in (
+                (self.missing, self.recovered),
+                (self.missing_exports, self.recovered_exports),
+            )
+            for exporter, value in missing.items()
         )
 
     def top_pairs(self, count: int) -> tuple[PairTotals, ...]:
@@ -310,6 +317,18 @@ class _LocalNetworks:
         value = int.from_bytes(packed)
         table = self._v4 if len(packed) == 4 else self._v6  # noqa: PLR2004 -- IPv4 width
         return any(value & mask == network for network, mask in table)
+
+
+def _refuse_narrower(field: str, entries: Iterable[str] | None, prefix: int) -> None:
+    """Raise ConfigError for an IPv6 network in ``entries`` narrower than ``prefix``."""
+    for entry in entries or ():
+        network = _normalise_network(entry, field, limit_width=False)
+        if network.version == 6 and network.prefixlen > prefix:  # noqa: PLR2004 -- the version
+            raise ConfigError(
+                field,
+                f"{entry!r} is narrower than ipv6_prefix /{prefix}: its addresses are "
+                "counted as their prefix, which it cannot match",
+            )
 
 
 class _NamedNetworks:
@@ -440,7 +459,15 @@ class FlowAggregator:
                 f"{ipv6_prefix!r} is not between {MIN_IPV6_PREFIX} and {MAX_IPV6_PREFIX}",
             )
         self.ipv6_prefix = ipv6_prefix
+        if local_networks is not None and not isinstance(local_networks, str | bytes):
+            local_networks = tuple(local_networks)  # read twice below
         self._names = None if networks is None else _NamedNetworks(networks)
+        if ipv6_prefix is not None:
+            # Lookups see an IPv6 address as its prefix: a network inside
+            # one prefix could never match, and its flows would vanish
+            # into the surrounding network silently.
+            for field, entries in (("networks", networks), ("local_networks", local_networks)):
+                _refuse_narrower(field, entries, ipv6_prefix)
         self._group = None if ipv6_prefix is None else _Ipv6Prefix(ipv6_prefix)
         self.max_pairs = max_pairs
         self.max_hosts = max_hosts

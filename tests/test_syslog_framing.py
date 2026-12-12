@@ -270,3 +270,67 @@ def test_the_end_of_a_stream_while_skipping_gives_nothing() -> None:
     framer = TcpFramer()
     assert framer.feed(b"012 x") == []
     assert framer.finish() == (None, False)
+
+
+# --- Octet-counted streams recover at the next frame -------------------------
+
+
+def _octet_stream(count: int) -> tuple[list[bytes], bytes]:
+    messages = [b"<14>message %d" % n for n in range(count)]
+    return messages, b"".join(b"%d %s" % (len(m), m) for m in messages)
+
+
+def _feed_in_pieces(framer: TcpFramer, data: bytes, step: int) -> list[bytes]:
+    out: list[bytes] = []
+    for at in range(0, len(data), step):
+        out += framer.feed(data[at : at + step])
+    return out
+
+
+@pytest.mark.parametrize("step", [1, 2, 3, 7, 10, 64, 4096, 1 << 20])
+def test_a_bad_length_on_an_octet_stream_skips_to_the_next_frame(step: int) -> None:
+    messages, stream = _octet_stream(500)
+    framer = TcpFramer()
+    head, tail = stream[:200], stream[200:]
+    # A frame with a bad length prefix right after a good frame boundary.
+    cut = tail.index(b"<14>") - len(b"13 ")
+    data = head + tail[:cut] + b"0x9 junk!" + tail[cut:]
+    out = _feed_in_pieces(framer, data, step)
+    assert framer.resyncs == 1
+    assert framer.skipped == len(b"0x9 junk!")
+    assert len(out) == len(messages)
+
+
+@pytest.mark.parametrize("step", [1, 2, 5, 11, 4096, 1 << 20])
+def test_a_miscounted_length_on_an_octet_stream_loses_one_message(step: int) -> None:
+    messages, stream = _octet_stream(2000)
+    bad = b"<14>this one was counted short"
+    data = b"%d %s" % (len(bad) - 10, bad) + stream
+    out = _feed_in_pieces(framer := TcpFramer(), data, step)
+    assert out[0] == bad[:-10]
+    assert out[1:] == messages
+    assert framer.resyncs == 1
+    assert framer.cut == 0
+    assert framer.skipped == 10
+
+
+def test_a_line_after_octet_frames_stays_a_line() -> None:
+    framer = TcpFramer()
+    assert framer.feed(b"5 <14>a") == [b"<14>a"]
+    assert framer.feed(b"plain text 12 <13> inside\n") == [b"plain text 12 <13> inside"]
+    assert framer.resyncs == 0
+
+
+def test_a_frame_start_cut_by_the_read_is_kept_while_skipping() -> None:
+    framer = TcpFramer()
+    assert framer.feed(b"5 <14>a0x junk 1") == [b"<14>a"]
+    assert framer.feed(b"1 <14>") == []
+    assert framer.feed(b"after12") == [b"<14>after12"]
+    assert framer.skipped == len(b"0x junk ")
+
+
+def test_skipped_counts_the_rest_of_a_cut_line() -> None:
+    framer = TcpFramer(max_message=10)
+    assert framer.feed(b"<14>" + b"x" * 20 + b"\n") == [b"<14>xxxxxx"]
+    assert framer.cut == 1
+    assert framer.skipped == 15  # the rest and its line feed

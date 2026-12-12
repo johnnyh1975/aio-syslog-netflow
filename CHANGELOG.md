@@ -42,6 +42,18 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `TlsSettings(client_fingerprints=None)` means no pins; other values
   that are no fingerprints are named by `validate()` instead of raising
   `TypeError`.
+- An octet-counted stream (RFC 5425, no line feeds) recovers from a bad
+  or miscounted frame at the next frame start; before, every later
+  message on the connection was lost. Skipped bytes are counted in the
+  new `bytes_skipped`.
+- A refused connection no longer pushes another sender's unused
+  connection out.
+- A TLS ClientHello whose first byte arrives alone is still recognised
+  on a plain TCP port.
+- Each keepalive option is set on its own: a system that refuses one
+  still gets the others.
+- `ListenerSpec(max_message=8192)` equals `ListenerSpec()`, so the two
+  no longer conflict on one port.
 
 ### Added
 

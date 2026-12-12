@@ -16,10 +16,22 @@ do not connect again once a collector closed on them. As syslog-ng does,
 a message longer than the limit is cut to it and the rest of its frame
 or line is skipped; a length prefix that is no number skips to the next
 line feed or NUL. Both are counted (:attr:`TcpFramer.cut`,
-:attr:`TcpFramer.resyncs`).
+:attr:`TcpFramer.resyncs`, and the bytes skipped in
+:attr:`TcpFramer.skipped`).
+
+Octet-counted senders (RFC 5425 over TLS) put no line feed between
+frames, so a skip that waited for one would never end. Once a connection
+has sent an octet-counted frame, a skip also ends at the next frame
+start (``MSG-LEN SP <PRI>``). Text there that starts with neither a
+digit nor ``<`` and has no line end within the limit (the rest of a
+frame whose length was miscounted) is skipped the same way instead of
+being cut and read as a line; text with a line end stays a line, so
+senders that mix both framings keep working.
 """
 
 from __future__ import annotations
+
+import re
 
 from ..errors import FramingError
 
@@ -31,6 +43,10 @@ MAX_MESSAGE = 8192
 _MAX_LENGTH_DIGITS = 5
 
 _SEPARATORS = b"\r\n\x00"
+#: Where an octet-counted frame could start: a length, a space, a PRI.
+#: Not after a digit, so that "123456 <14>" is not read as "23456 <14>".
+_FRAME_START = re.compile(rb"(?<![0-9])[1-9][0-9]{0,4} <[0-9]{1,3}>")
+_PRI_START = 0x3C  # "<"
 
 
 def strip_datagram(data: bytes) -> bytes:
@@ -50,12 +66,14 @@ class TcpFramer:
     __slots__ = (
         "_buffer",
         "_more",
+        "_octets",
         "_scanned",
         "_skip",
         "_skip_line",
         "cut",
         "max_message",
         "resyncs",
+        "skipped",
     )
 
     def __init__(self, max_message: int = MAX_MESSAGE) -> None:
@@ -73,8 +91,12 @@ class TcpFramer:
         self._skip_line = False
         #: Messages cut to ``max_message`` so far.
         self.cut = 0
-        #: Bad length prefixes skipped so far.
+        #: Bad frames skipped so far.
         self.resyncs = 0
+        #: Bytes skipped so far: the rest of cut messages and bad frames.
+        self.skipped = 0
+        # The sender has used octet counting on this connection.
+        self._octets = False
 
     @property
     def more(self) -> bool:
@@ -102,6 +124,7 @@ class TcpFramer:
                 skipped = min(self._skip, len(buffer))
                 del buffer[:skipped]
                 self._skip -= skipped
+                self.skipped += skipped
                 continue
             if self._skip_line:
                 if not self._skip_to_line_end():
@@ -142,7 +165,7 @@ class TcpFramer:
         skipping = self._skip_line or self._skip
         self._buffer.clear()
         self._scanned = self._skip = 0
-        self._skip_line = self._more = False
+        self._skip_line = self._more = self._octets = False
         if skipping or not buffered:
             return None, False
         line = buffered.rstrip(_SEPARATORS)
@@ -154,15 +177,29 @@ class TcpFramer:
         return line, False
 
     def _skip_to_line_end(self) -> bool:
-        """Drop bytes up to and with the next line feed or NUL; ``True``
-        once found, ``False`` (buffer emptied) while it has not come yet."""
+        """Drop bytes up to and with the next line feed or NUL, or up to
+        the next frame start on an octet-counted connection; ``True`` once
+        found, ``False`` while it has not come yet (the buffer is emptied,
+        but for what could be the beginning of a frame start)."""
         buffer = self._buffer
         newline = buffer.find(b"\n")
         nul = buffer.find(b"\x00", 0, len(buffer) if newline == -1 else newline)
         end = nul if nul != -1 else newline
+        if self._octets:
+            # A bad frame never matches where it starts: it would be a good one.
+            start = _FRAME_START.search(buffer, 0, len(buffer) if end == -1 else end)
+            if start is not None:
+                self.skipped += start.start()
+                del buffer[: start.start()]
+                self._skip_line = False
+                return True
         if end == -1:
-            buffer.clear()
+            # A frame start cut by the read: its first bytes are kept.
+            keep = _partial_frame_start(buffer) if self._octets else 0
+            self.skipped += len(buffer) - keep
+            del buffer[: len(buffer) - keep]
             return False
+        self.skipped += end + 1
         del buffer[: end + 1]
         self._skip_line = False
         return True
@@ -188,6 +225,7 @@ class TcpFramer:
             del buffer[:end]
             self._skip = length - self.max_message
             self.cut += 1
+            self._octets = True
             return message
         end = space + 1 + length
         if len(buffer) < end:
@@ -195,6 +233,7 @@ class TcpFramer:
         # Some senders count their trailing line feed in MSG-LEN.
         message = bytes(buffer[space + 1 : end]).rstrip(_SEPARATORS)
         del buffer[:end]
+        self._octets = True
         return message
 
     def _line(self) -> bytes | None:
@@ -211,10 +250,17 @@ class TcpFramer:
             if len(buffer) < window:
                 self._scanned = len(buffer)
                 return None
+            self._scanned = 0
+            if self._octets and buffer[0] != _PRI_START:
+                # No line on an octet-counted connection: the rest of a
+                # frame whose length was miscounted. Skip to the next frame.
+                self.resyncs += 1
+                self._skip_line = True
+                return b""
             # No end within the limit: cut, and skip the rest of the line.
             message = bytes(buffer[: self.max_message])
             del buffer[:window]
-            self._scanned = 0
+            self.skipped += window - self.max_message
             self._skip_line = True
             self.cut += 1
             return message.rstrip(_SEPARATORS)
@@ -225,3 +271,28 @@ class TcpFramer:
             self.cut += 1
             message = message[: self.max_message]
         return message
+
+
+#: The longest beginning of a frame start: five digits, a space, "<", three digits.
+_FRAME_START_HEAD = 10
+
+
+def _partial_frame_start(buffer: bytearray) -> int:
+    """How many bytes at the end of ``buffer`` could begin a frame start
+    that the next read completes (0 if none)."""
+    tail = bytes(buffer[-_FRAME_START_HEAD:])
+    for at in range(len(tail)):
+        if _could_begin(tail[at:]):
+            return len(tail) - at
+    return 0
+
+
+def _could_begin(text: bytes) -> bool:
+    """Whether ``text`` is a beginning of ``MSG-LEN SP <PRI>``."""
+    digits = len(text) - len(text.lstrip(b"0123456789"))
+    if digits == 0 or text[0] == 0x30 or digits > 5:  # noqa: PLR2004 -- MSG-LEN digits
+        return False
+    rest = text[digits:]
+    return rest in {b"", b" ", b" <"} or (
+        rest.startswith(b" <") and rest[2:].isdigit() and len(rest) <= 5  # noqa: PLR2004 -- " <" + 3
+    )

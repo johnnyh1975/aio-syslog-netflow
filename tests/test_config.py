@@ -63,6 +63,20 @@ def test_message_limit_defaults_to_8_kib_and_takes_the_bounds() -> None:
     )
 
 
+def test_the_default_limit_written_out_is_the_default() -> None:
+    plain = asnf.ListenerSpec(asnf.Transport.TCP, 5140)
+    written = asnf.ListenerSpec(asnf.Transport.TCP, 5140, max_message=8192)
+    assert written == plain
+    assert written.max_message is None
+    assert hash(written) == hash(plain)
+    # From a config entry, with the payload as a string, too.
+    assert asnf.ListenerSpec("tcp", 5140, "syslog", max_message=8192) == plain  # type: ignore[arg-type]
+    # NetFlow keeps it, so validate() still refuses it.
+    netflow = asnf.ListenerSpec(asnf.Transport.UDP, 2055, asnf.Payload.NETFLOW, max_message=8192)
+    with pytest.raises(asnf.ConfigError):
+        netflow.validate()
+
+
 def test_valid_spec_and_privileged_ports() -> None:
     asnf.ListenerSpec(asnf.Transport.TCP, 514, bind="::1").validate()
     assert asnf.ListenerSpec(asnf.Transport.UDP, 514).privileged

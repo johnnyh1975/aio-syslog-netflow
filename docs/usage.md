@@ -44,7 +44,9 @@ process raises `PortInUseError`.
 zero (`<013>`), which RFC 5424 forbids but some senders write, is read
 and counted in `pri_leading_zero`. A message without PRI that starts
 with a valid RFC 5424 header and a timestamp (some relays strip the PRI)
-is read as RFC 5424, still counted in `no_pri`. Both are ints, so
+is read as RFC 5424, still counted in `no_pri`. SD-IDs and
+PARAM-NAMEs over RFC 5424's 32 characters are read up to 255, as
+syslog-ng does, and counted in `rfc5424_long_name`. Both are ints, so
 `message.severity <= 4` and `max_severity=4` keep working, and
 `message.severity.name` gives `"WARNING"` for a label.
 

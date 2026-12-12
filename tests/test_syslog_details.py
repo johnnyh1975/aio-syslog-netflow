@@ -157,3 +157,17 @@ async def test_pri_leading_zero_is_counted(udp_port: int) -> None:
         assert got.messages[0].severity is asnf.Severity.NOTICE
     finally:
         await listener.close()
+
+
+async def test_rfc5424_long_name_is_counted(udp_port: int) -> None:
+    got = Collector()
+    listener, _ = await started(spec(UDP, udp_port), subscription(got))
+    try:
+        name = "event.data.new_state.attributes.friendly_name"
+        line = f'<134>1 2026-12-12T08:00:00Z - homeassistant - - [opentelemetry {name}="K"] -'
+        listener.enqueue(line.encode(), sender(listener), UDP)
+        listener.flush()
+        assert listener.stats()["rfc5424_long_name"] == 1
+        assert got.messages[0].structured_data["opentelemetry"][name] == ("K",)
+    finally:
+        await listener.close()

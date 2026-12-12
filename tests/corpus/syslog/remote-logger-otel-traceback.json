@@ -1,0 +1,40 @@
+{
+  "source": "Modelled on rhizomatics/remote_logger 2.14.0, custom_components/remote_logger/syslog/exporter.py (ERROR with a stack trace in structured data, time zone offset, continuation line starting with '<' indented by the sender); values invented",
+  "received": "2026-12-12T08:00:01+00:00",
+  "zone": "Europe/Berlin",
+  "input": "<131>1 2026-12-12T09:00:00.500000+01:00 - homeassistant - - [opentelemetry code.file.path=\"custom_components/demo/sensor.py\" code.line.number=\"42\" code.function.name=\"custom_components.demo.sensor\" exception.count=\"3\" exception.first_occurred=\"2026-12-12T08:55:00.000001+01:00\" exception.stacktrace=\"Traceback (most recent call last):\n  File \\\"/config/custom_components/demo/sensor.py\\\", line 42, in update\n    value = data[\\\"temp\\\"]\nKeyError: 'temp'\"] Error fetching demo data\n <html> returned instead of JSON",
+  "expected": {
+    "facility": 16,
+    "severity": 3,
+    "format": "rfc5424",
+    "timestamp": "2026-12-12T09:00:00.500000+01:00",
+    "hostname": null,
+    "app_name": "homeassistant",
+    "procid": null,
+    "msgid": null,
+    "structured_data": {
+      "opentelemetry": {
+        "code.file.path": [
+          "custom_components/demo/sensor.py"
+        ],
+        "code.line.number": [
+          "42"
+        ],
+        "code.function.name": [
+          "custom_components.demo.sensor"
+        ],
+        "exception.count": [
+          "3"
+        ],
+        "exception.first_occurred": [
+          "2026-12-12T08:55:00.000001+01:00"
+        ],
+        "exception.stacktrace": [
+          "Traceback (most recent call last):\n  File \"/config/custom_components/demo/sensor.py\", line 42, in update\n    value = data[\"temp\"]\nKeyError: 'temp'"
+        ]
+      }
+    },
+    "msg": "Error fetching demo data\n <html> returned instead of JSON"
+  },
+  "problems": []
+}

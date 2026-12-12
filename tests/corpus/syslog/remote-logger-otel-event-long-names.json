@@ -1,0 +1,36 @@
+{
+  "source": "Modelled on rhizomatics/remote_logger 2.14.0, custom_components/remote_logger/syslog/exporter.py (default mode, a forwarded event: OpenTelemetry PARAM-NAMEs longer than RFC 5424's 32 characters, read as syslog-ng does); values invented",
+  "received": "2026-12-12T08:00:01+00:00",
+  "zone": "UTC",
+  "input": "<134>1 2026-12-12T08:00:00.250000Z - homeassistant - state_changed [opentelemetry eventName=\"state_changed\" event.data.entity_id=\"light.kitchen\" event.data.new_state.state=\"on\" event.data.new_state.attributes.friendly_name=\"Kitchen\"] state_changed : light.kitchen",
+  "expected": {
+    "facility": 16,
+    "severity": 6,
+    "format": "rfc5424",
+    "timestamp": "2026-12-12T08:00:00.250000+00:00",
+    "hostname": null,
+    "app_name": "homeassistant",
+    "procid": null,
+    "msgid": "state_changed",
+    "structured_data": {
+      "opentelemetry": {
+        "eventName": [
+          "state_changed"
+        ],
+        "event.data.entity_id": [
+          "light.kitchen"
+        ],
+        "event.data.new_state.state": [
+          "on"
+        ],
+        "event.data.new_state.attributes.friendly_name": [
+          "Kitchen"
+        ]
+      }
+    },
+    "msg": "state_changed : light.kitchen"
+  },
+  "problems": [
+    "rfc5424_long_name"
+  ]
+}

@@ -43,6 +43,9 @@ class Problem(StrEnum):
     #: A PRI such as ``<013>``, read as 13 although RFC 5424 forbids the zero.
     PRI_LEADING_ZERO = "pri_leading_zero"
     RFC5424_INVALID = "rfc5424_invalid"
+    #: An RFC 5424 SD-ID or PARAM-NAME over 32 characters, read up to 255
+    #: as syslog-ng does.
+    RFC5424_LONG_NAME = "rfc5424_long_name"
     NOT_UTF8 = "not_utf8"
 
 
@@ -157,6 +160,8 @@ def decode_syslog(
                 problems.append(Problem.RFC5424_INVALID)
             modern = None
         if modern is not None and (pri is not None or modern.timestamp is not None):
+            if modern.long_names:
+                problems.append(Problem.RFC5424_LONG_NAME)
             # Without a PRI (some relays strip it), a valid header with a
             # timestamp is read as RFC 5424 all the same: facility and
             # severity None, counted in no_pri. All-nil text such as

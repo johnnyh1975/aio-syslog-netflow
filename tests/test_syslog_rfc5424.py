@@ -85,7 +85,7 @@ def test_result_is_read_only() -> None:
         ("1 - - - - - [ ]", "SD-ID"),
         ('1 - - - - - [a@1 ="1"]', "PARAM-NAME"),
         ("1 - - - - - [a@1][a@1]", "twice"),
-        ("1 - - - - - [" + "a" * 40 + "]", "too long"),
+        ("1 - - - - - [" + "a" * 256 + "]", "too long"),
         ("1 - - - - " + "m" * 40 + " -", "MSGID"),
     ],
 )
@@ -153,7 +153,7 @@ def test_error_reasons_say_what_is_wrong() -> None:
         "1 - - - - - [=x]": "^invalid SD-ID$",
         '1 - - - - - [id ="x"]': "^invalid PARAM-NAME$",
         "1 - - - - - x": "^structured data is neither '-' nor '\\['$",
-        "1 - - - - - [" + "n" * 33 + "]": "^structured data name too long$",
+        "1 - - - - - [" + "n" * 256 + "]": "^structured data name too long$",
     }
     for text, reason in cases.items():
         with pytest.raises(ParseError, match=reason):
@@ -240,3 +240,42 @@ def test_fractions_of_up_to_nine_digits_are_cut_to_microseconds(
     assert env.timestamp is not None
     assert env.timestamp.microsecond == microsecond
     assert env.timestamp.utcoffset() == timedelta(hours=1)
+
+
+def test_names_up_to_255_characters_are_read_and_marked() -> None:
+    # Remote Logger's default OpenTelemetry names run past the RFC's 32;
+    # syslog-ng reads names up to 255 for the same reason.
+    long_id = "i" * 255
+    long_param = "event.data.new_state.attributes.friendly_name"
+    env = parse_rfc5424(f'1 - - - - - [{long_id} {long_param}="Kitchen"] hi')
+    assert env.structured_data == {long_id: {long_param: ("Kitchen",)}}
+    assert env.long_names is True
+    assert env.msg == "hi"
+
+
+@pytest.mark.parametrize(
+    "structured",
+    [
+        '[a b="1"]',
+        "[" + "a" * 32 + "]",
+        "[a " + "p" * 32 + '="1"]',
+    ],
+)
+def test_names_within_the_rfc_limit_are_not_marked(structured: str) -> None:
+    assert parse_rfc5424(f"1 - - - - - {structured}").long_names is False
+
+
+@pytest.mark.parametrize(
+    "structured",
+    [
+        "[" + "a" * 33 + "]",
+        "[a " + "p" * 33 + '="1"]',
+    ],
+)
+def test_one_name_over_the_rfc_limit_marks_the_message(structured: str) -> None:
+    assert parse_rfc5424(f"1 - - - - - {structured}").long_names is True
+
+
+def test_param_name_over_255_characters_is_rejected() -> None:
+    with pytest.raises(ParseError, match="too long"):
+        parse_rfc5424("1 - - - - - [a " + "p" * 256 + '="1"]')

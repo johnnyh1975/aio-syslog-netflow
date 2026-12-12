@@ -207,6 +207,7 @@ _COUNTERS = (
     "no_pri",
     "pri_leading_zero",
     "rfc5424_invalid",
+    "rfc5424_long_name",
     "not_utf8",
     "unrouted",
     "portions",

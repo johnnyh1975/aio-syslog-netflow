@@ -29,6 +29,12 @@ MAX_APP_NAME = 48
 MAX_PROCID = 128
 MAX_MSGID = 32
 MAX_SD_NAME = 32
+#: Longer SD-IDs and PARAM-NAMEs are read all the same, as syslog-ng does
+#: (it relaxed the limit to 255 for compatibility): Remote Logger, the
+#: usual way to send Home Assistant's own log, writes OpenTelemetry names
+#: such as ``event.data.new_state.attributes.friendly_name``. The message
+#: says so in :attr:`Envelope5424.long_names`.
+MAX_SD_NAME_READ = 255
 #: Not in the RFC: bounds on what one message may make us build.
 MAX_SD_ELEMENTS = 32
 MAX_SD_PARAMS = 128
@@ -44,8 +50,9 @@ _TIMESTAMP = re.compile(
 
 
 # SD-NAME (RFC 5424 section 6.3): 1 to 32 of PRINTUSASCII except
-# '=', SP, ']' and '"'. A longer name fails at its 33rd character.
-_SD_NAME = rf"[!#-<>-\\^-~]{{1,{MAX_SD_NAME}}}"
+# '=', SP, ']' and '"', read up to MAX_SD_NAME_READ. A longer name fails
+# at the character after that.
+_SD_NAME = rf"[!#-<>-\\^-~]{{1,{MAX_SD_NAME_READ}}}"
 _SD_NAME_RUN = re.compile(_SD_NAME)
 _SD_ID = re.compile(r"\[(" + _SD_NAME + r")(?=[ \]])")
 _PARAM_START = re.compile(" (" + _SD_NAME + ')="')
@@ -65,6 +72,8 @@ class Envelope5424:
     msgid: str | None
     structured_data: StructuredData
     msg: str
+    #: An SD-ID or PARAM-NAME is longer than the RFC's 32 characters.
+    long_names: bool = False
 
 
 class _Scanner:
@@ -151,6 +160,7 @@ def _escaped_value(text: str, start: int, quote: int) -> tuple[str, int]:
 
 
 def _structured_data(scanner: _Scanner) -> dict[str, dict[str, list[str]]]:
+    """The elements; a name over the RFC's limit is checked when the message is built."""
     text = scanner.text
     pos = scanner.pos
     if text.startswith(NILVALUE, pos):
@@ -191,7 +201,7 @@ def _name_run(text: str, start: int, stops: str) -> str:
     end = start
     while end < len(text) and text[end] not in stops:
         end += 1
-        if end - start > MAX_SD_NAME:
+        if end - start > MAX_SD_NAME_READ:
             raise ParseError("structured data name too long")
     return text[start:end]
 
@@ -242,6 +252,10 @@ def parse_rfc5424(text: str) -> Envelope5424:
     else:
         scanner.expect(" ")
         msg = text[scanner.pos :].removeprefix(_BOM)
+    long_names = any(
+        len(sd_id) > MAX_SD_NAME or any(len(name) > MAX_SD_NAME for name in params)
+        for sd_id, params in structured.items()
+    )
     return Envelope5424(
         timestamp=timestamp,
         hostname=hostname,
@@ -255,4 +269,5 @@ def parse_rfc5424(text: str) -> Envelope5424:
             }
         ),
         msg=msg,
+        long_names=long_names,
     )

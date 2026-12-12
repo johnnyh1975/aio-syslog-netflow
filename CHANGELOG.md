@@ -5,6 +5,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Diagnose integration: a listening entry's diagnostics say when it
+  started listening (`started`), when they were downloaded, how long it
+  ran and the messages or flows per second since then, so two downloads
+  of a long test give rates.
+
 ### Documentation
 
 - docs/sophos-log-settings.md: which logs to tick in the Sophos

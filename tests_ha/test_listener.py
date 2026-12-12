@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import socket
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 from homeassistant import config_entries
@@ -224,6 +225,10 @@ async def test_diagnostics_hide_the_sources(hass: HomeAssistant, udp_port: int) 
     assert found["entry"]["sources"] == "**REDACTED**"
     assert found["listener"]["received"] == 1
     assert found["listener"]["health"]["status"] == "ok"
+    started = datetime.fromisoformat(found["listener"]["started"])
+    downloaded = datetime.fromisoformat(found["listener"]["downloaded"])
+    assert started <= downloaded
+    assert found["listener"]["running_seconds"] == round((downloaded - started).total_seconds())
     assert found["listener"]["recent"] == [{"format": "rfc5424", "severity": 6}]
     assert "127.0.0.1" not in str(found)
     assert await hass.config_entries.async_unload(entry.entry_id)

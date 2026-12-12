@@ -5,6 +5,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `SyslogAggregator`: messages of a window per severity, per sender
+  (with its severities) and per value of chosen fields (keys of
+  `SyslogMessage.fields` or `hostname`, `app_name`, `procid`, `msgid`),
+  within fixed bounds, folding the least frequent tenth into `other`
+  when a table is full. `rotate()`, `detach()` and `SyslogSummary`
+  (`per_second()`, `top_senders()`, `field()`) as for flows. A workload
+  `syslog_aggregate` in `scripts/bench.py`.
+
 ## [0.5.0] - 2026-12-12
 
 ### Added

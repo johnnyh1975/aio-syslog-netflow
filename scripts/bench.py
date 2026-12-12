@@ -56,6 +56,7 @@ WORKLOADS = (
     "sfos_tokenize",
     "flow_aggregate",
     "flow_aggregate_churn",
+    "syslog_aggregate",
 )
 
 _RECEIVED = 1_796_889_601.5
@@ -187,6 +188,25 @@ def _workloads() -> dict[str, tuple[int, Callable[[], object]]]:
         aggregator.add(churn)
         return aggregator
 
+    # 200 RFC 5424 messages of 20 senders, decoded once, with two fields.
+    messages = [
+        decode_syslog(
+            _RFC5424,
+            source=f"192.0.2.{i % 20}",
+            transport=Transport.UDP,
+            received_at=_RECEIVED,
+            zone=zone,
+        )[0]
+        for i in range(200)
+    ]
+
+    def syslog_aggregate() -> object:
+        from aio_syslog_netflow import SyslogAggregator
+
+        aggregator = SyslogAggregator(fields=("app_name", "hostname"))
+        aggregator.add(messages)
+        return aggregator
+
     return {
         "netflow_v5": (30, netflow_v5),
         "syslog_rfc5424": (1, syslog(_RFC5424)),
@@ -195,6 +215,7 @@ def _workloads() -> dict[str, tuple[int, Callable[[], object]]]:
         "sfos_tokenize": (1, sfos_tokenize),
         "flow_aggregate": (len(flows), flow_aggregate),
         "flow_aggregate_churn": (len(churn), flow_aggregate_churn),
+        "syslog_aggregate": (len(messages), syslog_aggregate),
     }
 
 

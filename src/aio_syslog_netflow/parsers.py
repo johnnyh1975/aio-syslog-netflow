@@ -48,6 +48,13 @@ class Parser:
 
     __slots__ = ("_parse", "fields", "name", "repeat_ignore", "rules", "rules_checked")
 
+    name: str
+    _parse: Callable[[str, tzinfo], Parsed]
+    fields: tuple[str, ...]
+    repeat_ignore: tuple[str, ...]
+    rules: tuple[EventRule, ...]
+    rules_checked: frozenset[str]
+
     def __init__(  # noqa: PLR0913 -- one keyword per preset
         self,
         name: str,
@@ -61,12 +68,22 @@ class Parser:
     ) -> None:
         if _key is not _BUILTIN:
             raise TypeError("use a parser from aio_syslog_netflow.parsers")
-        self.name = name
-        self._parse = parse
-        self.fields = fields
-        self.repeat_ignore = repeat_ignore
-        self.rules = rules
-        self.rules_checked = rules_checked
+        # Set once: the parsers are shared by every integration in the process.
+        for slot, value in (
+            ("name", name),
+            ("_parse", parse),
+            ("fields", fields),
+            ("repeat_ignore", repeat_ignore),
+            ("rules", rules),
+            ("rules_checked", rules_checked),
+        ):
+            object.__setattr__(self, slot, value)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError(f"{self!r} is shared and read-only")
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError(f"{self!r} is shared and read-only")
 
     def __repr__(self) -> str:
         return f"<Parser {self.name}>"

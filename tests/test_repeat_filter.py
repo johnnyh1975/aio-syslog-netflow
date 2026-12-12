@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import pickle
 from dataclasses import replace
 from datetime import UTC
@@ -43,6 +44,13 @@ def msg(
     app: str | None = "app",
     **fields: str,
 ) -> asnf.SyslogMessage:
+    """A message; with fields, a parsed line: its text holds them as
+    ``name="value"`` pairs (the odd ones unquoted, as SFOS writes some)."""
+    if fields:
+        text = " ".join(
+            f"{name}={value}" if n % 2 else f'{name}="{value}"'
+            for n, (name, value) in enumerate(fields.items())
+        )
     return replace(
         BASE,
         received_at=at,
@@ -111,12 +119,59 @@ def test_parsed_fields_count_instead_of_the_text_less_the_ignored_ones() -> None
     assert rf.ignore_fields == frozenset({"timestamp", "log_id"})
 
 
-def test_field_order_does_not_matter() -> None:
-    rf = asnf.RepeatFilter()
-    one = replace(msg(1000), fields=MappingProxyType({"a": "1", "b": "2"}))
-    two = replace(msg(1001), fields=MappingProxyType({"b": "2", "a": "1"}))
-    passed, _ = rf.filter([one, two])
-    assert passed == [one]
+def test_only_the_ignored_pairs_leave_the_text() -> None:
+    rf = asnf.RepeatFilter(ignore_fields=["t", "absent"])
+    # "t" also stands inside another value: only the pair itself goes.
+    one = msg(1000, t="5", note="t=5 and t", rule="1")
+    same = msg(1001, t="6", note="t=5 and t", rule="1")
+    other = msg(1002, t="6", note="t=6 and t", rule="1")
+    passed, _ = rf.filter([one, same, other])
+    assert passed == [one, other]
+
+
+def test_a_pair_inside_another_value_stays() -> None:
+    rf = asnf.RepeatFilter(ignore_fields=["t"])
+    base = replace(msg(1000), fields=MappingProxyType({"t": "5"}))
+    # The pair is only inside another value, or runs on into more text.
+    for text in ('x="a t=5" y', "t=55 x", 'xt="5" t=55'):
+        assert rf._key(replace(base, msg=text))[3] == text
+    assert rf._key(replace(base, msg='x t="5"'))[3] == "x t"
+
+
+def test_a_text_without_fields_compares_whole() -> None:
+    rf = asnf.RepeatFilter(ignore_fields=["t"])
+    passed, _ = rf.filter([msg(1000, "t=1 x"), msg(1001, "t=2 x")])
+    assert len(passed) == 2  # noqa: PLR2004
+
+
+def test_a_clock_that_steps_back_ends_the_run() -> None:
+    rf = asnf.RepeatFilter(window=30)
+    first = msg(5000)
+    rf.filter([first, msg(5001)])
+    # NTP sets the clock back an hour: the line passes again.
+    back = msg(1400)
+    passed, ended = rf.filter([back])
+    assert passed == [back]
+    assert ended == [asnf.Repeat(first, 1, 5001)]
+    # A little out of order is no step.
+    assert rf.filter([msg(1396)])[0] == []
+
+
+def test_flush_ends_runs_from_before_a_step_back() -> None:
+    rf = asnf.RepeatFilter(window=30)
+    first = msg(5000)
+    rf.filter([first, msg(5001)])
+    assert rf.flush(4996) == []
+    assert rf.flush(1400) == [asnf.Repeat(first, 1, 5001)]
+
+
+def test_a_filter_is_picklable_and_keeps_its_runs() -> None:
+    rf = asnf.RepeatFilter(ignore_fields=["t"])
+    first = msg(1000, t="1")
+    rf.filter([first])
+    for again in (pickle.loads(pickle.dumps(rf)), copy.deepcopy(rf)):  # noqa: S301 -- our own object
+        assert again.filter([msg(1001, t="2")])[0] == []
+        assert again.flush(float("inf")) == [asnf.Repeat(first, 1, 1001)]
 
 
 def test_without_ignored_fields_every_field_counts() -> None:

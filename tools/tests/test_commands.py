@@ -11,6 +11,7 @@ import socket
 import ssl
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -797,3 +798,31 @@ async def test_verify_syslog_names_mutual_tls_in_its_report(
     )
     assert "mutual TLS (client CA)" in report.results[0].detail
     assert "no connection reached this port" in report.results[-1].detail
+
+
+def test_the_report_hides_home_folders_with_spaces_and_given_paths() -> None:
+    out = io.StringIO()
+    report = Report("t", out=out)
+    report.known_paths("relative/jdoe/server.pem", None)
+    report.add("a", "OK", "C:\\Users\\John Doe\\certs\\server.pem")
+    report.add("b", "OK", "/home/john doe/x/y.pem and relative/jdoe/server.pem")
+    text = out.getvalue()
+    for name in ("John", "john", "jdoe"):
+        assert name not in text
+    assert "…/server.pem" in text
+    assert "y.pem" in text
+
+
+def test_verify_syslog_over_udp_gives_a_udp_hint() -> None:
+    out = io.StringIO()
+    report = Report("t", out=out)
+    stats = {"listener": {"connections_accepted": 0, "rejected_acl": 0}}
+    verify_syslog.assess(report, verify_syslog.Capture(samples=0), stats, seconds=10, udp=True)
+    assert "no datagram arrived" in out.getvalue()
+    assert "TCP/TLS" not in out.getvalue()
+
+
+@pytest.mark.parametrize("command", [verify_syslog.main, verify_netflow.main])
+def test_a_duration_that_is_not_a_number_is_refused(command: Callable[[list[str]], int]) -> None:
+    with pytest.raises(SystemExit):
+        command(["--duration", "nan", "--source", "192.0.2.1"])

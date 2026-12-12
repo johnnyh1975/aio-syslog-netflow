@@ -82,10 +82,84 @@ def _pair_pattern(bare: str) -> re.Pattern[str]:
     )
 
 
-_PAIR = _pair_pattern(r"[^\s\"']+")
+#: A bare value may hold balanced brackets (``f(x)``, ``a[1]``), but ends
+#: before a closing one it did not open: ``jdoe(uid=1000)`` keeps its ")".
+_PAIR = _pair_pattern(r"(?:[^\s\"'()\[\]]|\([^\s\"'()]*\)|\[[^\s\"'\[\]]*\])+")
 #: CEF extension values may hold spaces: a value runs to the next
 #: ``key=`` (and ``\=`` is an escaped equals sign).
 _CEF_PAIR = _pair_pattern(rf"(?:[^\s=\\\"]|\\.)+(?:\s+(?!{_KEY}=)(?:[^\s=\\]|\\.)+)*")
+#: "key": number in JSON payloads (``"latitude": 52.52``).
+_JSON_NUMBER = re.compile(
+    r'"(?P<key>[A-Za-z_][\w.-]*)"\s*:\s*(?P<number>-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)'
+)
+#: Tokens that are secrets wherever they stand: JSON web tokens, bearer
+#: tokens and the prefixed keys of common services.
+_TOKEN = re.compile(
+    r"\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]+"
+    r"|(?i:\bbearer)\s+[\w.~+/-]{8,}=*"
+    r"|\b(?:sk|pk|rk)_(?:live|test)_\w{8,}"
+    r"|\b(?:ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abprs])[-_]\w{8,}"
+)
+#: Decimal degrees as a pair (``52.520008, 13.404954``): a position.
+_COORDINATES = re.compile(r"(?<![\w.])-?\d{1,3}\.\d{4,},\s*-?\d{1,3}\.\d{4,}(?![\w.])")
+#: A mobile or device number named in free text (``IMEI 356938035643809``).
+_DEVICE_NUMBER = re.compile(
+    r"(?i)(?P<lead>\b(?:imei|imsi|iccid|msisdn|meid)\b[\s:=#]*)(?P<number>\+?\d{10,22})\b"
+)
+#: A host name of two or more labels in free text, as resolvers log them
+#: (``query[A] nas.home.example from ...``). The last label is letters
+#: only, and names of files are left alone.
+_FQDN = re.compile(
+    r"(?<![\w.@/\\-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
+    r"(?P<tld>[A-Za-z]{2,24})(?![\w@-]|\.[\w-]|\()"
+)
+_FILE_ENDINGS = frozenset(
+    {
+        "bin",
+        "cfg",
+        "conf",
+        "crt",
+        "csr",
+        "csv",
+        "db",
+        "der",
+        "exe",
+        "gz",
+        "html",
+        "ini",
+        "jpg",
+        "js",
+        "json",
+        "key",
+        "ko",
+        "lock",
+        "log",
+        "md",
+        "mount",
+        "path",
+        "pem",
+        "pid",
+        "png",
+        "py",
+        "service",
+        "sh",
+        "slice",
+        "so",
+        "sock",
+        "socket",
+        "target",
+        "tar",
+        "timer",
+        "toml",
+        "txt",
+        "xml",
+        "yaml",
+        "yml",
+        "zip",
+    }
+)
+#: Domains that are stand-ins or examples already.
+_EXAMPLE_DOMAINS = ("example", "example.com", "example.net", "example.org", "invalid", "test")
 #: "key": "value" in JSON payloads; a value cut off at the end runs to it.
 _JSON_PAIR = re.compile(
     r'"(?P<key>[A-Za-z_][\w.-]*)"\s*:\s*"(?P<quoted>(?:[^"\\]|\\.)*)(?P<end>"|\\?$)'
@@ -112,6 +186,11 @@ GENERIC_ACCOUNTS = frozenset(
 #: lines use ``user=`` for CPU time and ``users=`` for a count of users.
 #: Longer digit runs (phone numbers, IMEIs, ids) are still replaced.
 _NUMBER = re.compile(r"\d{1,6}(?:\.\d+)?%?")
+#: Kinds whose values are replaced even when they are short numbers: a
+#: serial number, a phone number or a position says who or where.
+_ALWAYS_REPLACED = frozenset({"device", "phone", "place"})
+#: What a secret is replaced with: equal secrets need not look equal.
+SECRET = "[secret]"  # noqa: S105 - the stand-in, not a password
 #: A key followed by a quoted or bare value, to find the values of
 #: SAFE_KEYS that scrub() must leave alone.
 _SAFE_PAIR = re.compile(r'(?<![\w.-])(?P<key>[A-Za-z_][\w.-]*)=(?:"[^"]*"|\S*)')
@@ -174,6 +253,11 @@ SENSITIVE_STEMS = (
     "tunnel",
     "mobile",
     "group",
+    "coord",
+    "position",
+    "iccid",
+    "msisdn",
+    "meid",
 )
 #: Short words that count only as a whole part (``to``, not ``total``):
 #: LDAP's dn/cn/ou, serial numbers, CEF's custom strings and NT domains.
@@ -201,8 +285,31 @@ SENSITIVE_WORDS = frozenset(
         "cs4",
         "cs5",
         "cs6",
+        "lat",
+        "lon",
+        "lng",
+        "gps",
+        "geo",
+        "esn",
+        "apn",
     }
 )
+#: Parts of a key whose value is a secret: replaced as ``[secret]``
+#: whatever it looks like, numbers too. A part counts if it is one of
+#: SECRET_WORDS or starts or ends with one of SECRET_STEMS.
+SECRET_STEMS = (
+    "password",
+    "passwd",
+    "passphrase",
+    "secret",
+    "token",
+    "apikey",
+    "credential",
+    "community",
+    "privkey",
+    "bearer",
+)
+SECRET_WORDS = frozenset({"pass", "pwd", "pw", "psk", "key", "pin", "otp"})
 #: Whole keys that name someone or something, though no part says so.
 SENSITIVE_KEYS = frozenset(
     {"remote_id", "ike_id", "nas_id", "red_id", "memberof", "flexstring1", "flexstring2"}
@@ -263,7 +370,18 @@ def _parts(key: str) -> list[str]:
     return [part for part in re.split(r"[_.-]", spaced.lower()) if part]
 
 
+def is_secret_key(key: str) -> bool:
+    if key.lower() in SAFE_KEYS:
+        return False
+    return any(
+        part in SECRET_WORDS or part.startswith(SECRET_STEMS) or part.endswith(SECRET_STEMS)
+        for part in _parts(key)
+    )
+
+
 def is_sensitive_key(key: str) -> bool:
+    if is_secret_key(key):
+        return True
     if key.lower() in SAFE_KEYS:
         return False
     if key.lower() in SENSITIVE_KEYS:
@@ -354,7 +472,7 @@ class Anonymizer:
             return text
         if text in PRODUCT_VALUES or text.lower() in GENERIC_ACCOUNTS:
             return text
-        if _NUMBER.fullmatch(text):
+        if kind not in _ALWAYS_REPLACED and _NUMBER.fullmatch(text):
             return text
         key = (kind, text)
         if key not in self._values:
@@ -427,8 +545,44 @@ class Anonymizer:
         )
         line = _JSON_PAIR.sub(self._json_pair, line)
         line = (_CEF_PAIR if "CEF:" in line else _PAIR).sub(self._pair, line)
+        line = _JSON_NUMBER.sub(self._json_number, line)
         line = _URL.sub(lambda m: self.value("url", m.group(0)), line)
+        line = _TOKEN.sub(SECRET, line)
+        line = _DEVICE_NUMBER.sub(
+            lambda m: m.group("lead") + self.value("device", m.group("number")), line
+        )
+        line = _COORDINATES.sub(lambda m: self.value("place", m.group(0)), line)
+        line = self._hosts_in(line)
         return self.addresses(line)
+
+    def _hosts_in(self, line: str) -> str:
+        """``line`` with host names in free text replaced, but not in the
+        values of SAFE_KEYS (``app_name="Microsoft.Teams"``)."""
+        kept = [
+            pair.span()
+            for pair in _SAFE_PAIR.finditer(line)
+            if pair.group("key").lower() in SAFE_KEYS
+        ]
+
+        def replace(match: re.Match[str]) -> str:
+            name = match.group(0)
+            if match.group("tld").lower() in _FILE_ENDINGS or name in self._value_out:
+                return name
+            lowered = name.lower()
+            if any(lowered == d or lowered.endswith("." + d) for d in _EXAMPLE_DOMAINS):
+                return name
+            if any(start <= match.start() < end for start, end in kept):
+                return name
+            return self._sensitive("host", name)
+
+        return _FQDN.sub(replace, line)
+
+    def _json_number(self, match: re.Match[str]) -> str:
+        key, number = match.group("key"), match.group("number")
+        replaced = self._key_value(key, number)
+        if replaced == number:
+            return match.group(0)
+        return match.group(0)[: match.start("number") - match.start()] + f'"{replaced}"'
 
     def addresses(self, line: str) -> str:
         """``line`` with addresses (e-mail, MAC, IPv4, IPv6) replaced."""
@@ -501,7 +655,10 @@ class Anonymizer:
 
     def _sensitive(self, key: str, value: str) -> str:
         """An address keeps looking like an address; anything else becomes
-        a name derived from the key, such as ``user1`` or ``host3``."""
+        a name derived from the key, such as ``user1`` or ``host3``. A
+        secret becomes ``[secret]``, whatever it is."""
+        if is_secret_key(key):
+            return SECRET if value and value not in ("-", "N/A", "n/a") else value
         if _EMAIL.fullmatch(value):
             return self.email(value)
         if _MAC.fullmatch(value):
@@ -566,10 +723,15 @@ def _kind(key: str) -> str:
         ("user", ("user", "usr", "login", "account", "author", "owner")),
         ("host", ("host", "fqdn", "domain", "computer", "client", "sni")),
         ("url", ("url", "uri", "refer", "request")),
-        ("device", ("dev", "serial", "imei", "imsi", "uuid", "guid")),
+        ("device", ("dev", "serial", "imei", "imsi", "uuid", "guid", "iccid", "msisdn", "meid")),
+        ("phone", ("phone", "mobile")),
         ("file", ("file", "path")),
-        ("place", ("location", "city", "latitude", "longitude")),
+        ("place", ("location", "city", "latitude", "longitude", "coord", "position")),
     ):
         if any(part.startswith(stems) or part.endswith(stems) for part in parts):
             return kind
+    if any(part in ("lat", "lon", "lng", "gps", "geo") for part in parts):
+        return "place"
+    if any(part in ("esn", "apn") for part in parts):
+        return "device"
     return "value"

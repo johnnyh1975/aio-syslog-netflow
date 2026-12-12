@@ -87,6 +87,17 @@ versions follow [Semantic Versioning](https://semver.org/).
   `update()` or `close()` of a subscription is closed at once
   (`connections_closed_acl`), not at its next message, and no longer
   counts in `rejected_acl`.
+- The tools' `--dump` and `--report` replace more (review 3): values of
+  keys that hold a secret (`password`, `psk`, `wpa_passphrase`, `api_key`,
+  `token`, `community`, `pin`, ...) and bearer tokens, JSON web tokens and
+  service keys in free text become `[secret]`; positions (`lat`/`lon`,
+  JSON numbers, decimal degree pairs), ICCID/MSISDN/ESN/APN, phone numbers
+  and short serial numbers are replaced even when they are numbers; host
+  names in free text (resolver logs, certificate names) are replaced, file
+  names are not; a bare value keeps a bracket it did not open. Report
+  paths from the command line show only their last part, home folders with
+  spaces included. `asnf-verify-syslog` over UDP gives a UDP hint, and
+  `--duration nan` is refused.
 
 ## [0.4.0] - 2026-12-12
 

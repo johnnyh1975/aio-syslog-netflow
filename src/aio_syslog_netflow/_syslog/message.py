@@ -11,6 +11,7 @@ from types import MappingProxyType
 from typing import Final
 
 from .._frozen import reduce_frozen
+from .._names import Facility, Severity
 from .._tls import TlsPeer
 from .._transport import Transport
 from ..errors import ParseError
@@ -55,8 +56,8 @@ class SyslogMessage:
     received_at: float
     source: str
     transport: Transport
-    facility: int | None
-    severity: int | None
+    facility: Facility | None
+    severity: Severity | None
     format: Format
     timestamp: datetime | None
     hostname: str | None

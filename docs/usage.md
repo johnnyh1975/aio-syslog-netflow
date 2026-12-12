@@ -27,7 +27,7 @@ def on_batch(batch: asnf.Batch) -> None:
 hub = asnf.get_hub()
 handle = await hub.subscribe(
     asnf.ListenerSpec(asnf.Transport.UDP, 5140),
-    asnf.Subscription("my_integration", ["192.0.2.1"], on_batch, max_severity=4),
+    asnf.Subscription("my_integration", ["192.0.2.1"], on_batch, max_severity=asnf.Severity.WARNING),
 )
 ...
 print(handle.stats())  # {"listener": {...}, "subscription": {...}}, no addresses
@@ -38,6 +38,11 @@ A second consumer that subscribes to the same `ListenerSpec` shares the
 port and receives only its own senders. Different settings for a port
 already in use raise `ListenerConflictError`; a port held by another
 process raises `PortInUseError`.
+
+`message.facility` and `message.severity` are `asnf.Facility` and
+`asnf.Severity` members (or None without PRI). Both are ints, so
+`message.severity <= 4` and `max_severity=4` keep working, and
+`message.severity.name` gives `"WARNING"` for a label.
 
 A syslog message may be up to 8 KiB by default;
 `ListenerSpec(..., max_message=...)` sets 2 to 64 KiB for that port.
@@ -335,7 +340,7 @@ def on_flows(batch: asnf.FlowBatch) -> None:
 # every minute, say in a coordinator update:
 summary = aggregator.rotate()
 for pair in summary.top_pairs(10):
-    print(pair.src, "->", pair.dst, pair.protocol, pair.bytes)
+    print(pair.src, "->", pair.dst, asnf.protocol_name(pair.protocol), pair.bytes)
 for host in summary.top_hosts(10):
     print(host.address, host.bytes_out, host.bytes_in)
 ```

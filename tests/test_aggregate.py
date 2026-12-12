@@ -203,6 +203,12 @@ def test_sums_are_kept_whatever_is_folded(
     assert [p.bytes for p in summary.pairs] == sorted(
         (p.bytes for p in summary.pairs), reverse=True
     )
+    for field in ("bytes", "packets", "flows"):
+        assert getattr(summary.total, field) == sum(getattr(p, field) for p in summary.protocols)
+        if by_port:  # every flow here has a port
+            ports = sum(getattr(p, field) for p in summary.ports)
+            addressed = getattr(summary.total, field) - getattr(summary.unaddressed, field)
+            assert ports + getattr(summary.other_ports, field) == addressed
     assert summary.directions is not None
     for field in ("bytes", "packets", "flows"):
         d = summary.directions
@@ -857,3 +863,70 @@ def test_running_totals_are_left_out_and_counted() -> None:
     assert (summary.total.bytes, summary.total.flows) == (100, 1)
     assert summary.totals_skipped == 2
     assert aggregator.rotate().totals_skipped == 0  # a new window starts at zero
+
+
+def test_protocols_and_ports_are_summed() -> None:
+    clock = Clock()
+    agg = asnf.FlowAggregator(clock=clock, by_port=True)
+    agg.add(
+        [
+            flow(nbytes=1000, dst_port=443),
+            flow(nbytes=500, dst_port=443, sampling_rate=2),
+            flow(nbytes=300, protocol=17, dst_port=53),
+            flow(nbytes=40, protocol=1, dst_port=None),
+            flow(None, nbytes=7, protocol=None, dst_port=None),  # unaddressed counts too
+        ]
+    )
+    clock.now += 10
+    summary = agg.rotate()
+    assert [(p.protocol, p.name, p.bytes, p.flows) for p in summary.protocols] == [
+        (6, "TCP", 2000, 2),
+        (17, "UDP", 300, 1),
+        (1, "ICMP", 40, 1),
+        (None, None, 7, 1),
+    ]
+    assert summary.ports == (
+        asnf.PortTotals(6, 443, 2000, 6, 2),
+        asnf.PortTotals(17, 53, 300, 2, 1),
+    )
+    assert summary.other_ports == asnf.FlowTotals(0, 0, 0)
+    assert summary.seconds == 10
+    assert summary.bits_per_second() == 2347 * 8 / 10
+    assert summary.bits_per_second(summary.protocols[1]) == 240.0
+    assert summary.bits_per_second(summary.hosts[0]) == summary.hosts[0].bytes * 0.8
+    assert agg.rotate().protocols == ()  # a new window starts empty
+
+
+def test_bits_per_second_of_a_window_of_no_length() -> None:
+    agg = asnf.FlowAggregator(clock=Clock())
+    agg.add([flow()])
+    assert agg.summary().bits_per_second() is None
+
+
+def test_ports_need_by_port() -> None:
+    agg = asnf.FlowAggregator()
+    agg.add([flow()])
+    summary = agg.rotate()
+    assert (summary.ports, summary.other_ports) == ((), asnf.FlowTotals(0, 0, 0))
+    assert summary.protocols == (asnf.ProtocolTotals(6, 100, 2, 1),)
+
+
+def test_folded_pairs_keep_protocol_and_port_sums() -> None:
+    agg = asnf.FlowAggregator(max_pairs=MIN_ENTRIES, by_port=True)
+    agg.add(
+        [
+            flow(f"192.0.2.{n}", nbytes=1000 + n, protocol=6 if n % 2 else 17, dst_port=n % 5)
+            for n in range(40)
+        ]
+        + [flow(f"192.0.2.{n}", nbytes=1, protocol=1, dst_port=None) for n in range(40, 45)]
+    )
+    summary = agg.rotate()
+    assert summary.other_pairs.flows > 0
+    assert sum(p.flows for p in summary.protocols) == summary.total.flows == 45
+    assert sum(p.bytes for p in summary.protocols) == summary.total.bytes
+    with_port = [p for p in summary.pairs if p.dst_port is not None]
+    assert sum(p.flows for p in summary.ports) == sum(p.flows for p in with_port)
+    assert sum(p.flows for p in summary.ports) + summary.other_ports.flows == 40
+    assert {(p.protocol, p.port) for p in summary.ports} <= {
+        (6 if n % 2 else 17, n % 5) for n in range(40)
+    }

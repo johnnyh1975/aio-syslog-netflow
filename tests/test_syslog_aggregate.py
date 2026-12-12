@@ -58,8 +58,9 @@ def test_an_empty_window() -> None:
     summary = agg.rotate()
     assert (summary.start, summary.end, summary.seconds) == (1000.0, 1060.0, 60.0)
     assert (summary.messages, summary.severities, summary.senders) == (0, (), ())
-    assert (summary.other_senders, summary.fields, summary.losses) == (0, (), ())
+    assert (summary.other_senders, summary.fields, summary.losses) == (0, (), {})
     assert summary.per_second(30) == 0.5
+    assert not summary.incomplete
 
 
 def test_severities_and_senders_are_counted() -> None:
@@ -175,7 +176,46 @@ def test_batches_bring_their_losses() -> None:
     agg = asnf.SyslogAggregator()
     agg.add(asnf.Batch((msg(),), MappingProxyType({"oversize": 2, "ring_full": 1})))
     agg.add(asnf.Batch((), MappingProxyType({"oversize": 3})))
-    assert agg.summary().losses == (("oversize", 5), ("ring_full", 1))
+    summary = agg.summary()
+    assert summary.losses == {"oversize": 5, "ring_full": 1}
+    assert summary.incomplete
+    with pytest.raises(TypeError):
+        summary.losses["x"] = 1  # type: ignore[index]
+    for again in (pickle.loads(pickle.dumps(summary)), copy.deepcopy(summary)):  # noqa: S301 -- our own object
+        assert again == summary
+    with pytest.raises(TypeError):
+        hash(summary)
+
+
+def test_a_window_of_no_length_has_no_rate() -> None:
+    clock = Clock()
+    agg = asnf.SyslogAggregator(clock=clock)
+    assert agg.summary().per_second(5) is None
+
+
+def test_source_and_msg_are_the_messages_own() -> None:
+    agg = asnf.SyslogAggregator(fields=("source", "msg"))
+    agg.add([msg(A), msg(B), replace(msg(A), msg="x" * 300)])
+    summary = agg.summary()
+    source = summary.field("source")
+    text = summary.field("msg")
+    assert source is not None
+    assert text is not None
+    assert [(v.value, v.messages) for v in source.top(5)] == [(A, 2), (B, 1)]
+    assert {len(v.value) for v in text.top(5)} == {2, 256}
+    assert (source.missing, text.missing) == (0, 0)
+
+
+def test_a_value_that_is_not_text_counts_as_missing_and_sums_hold() -> None:
+    agg = asnf.SyslogAggregator(fields=("k",))
+    odd: dict[str, object] = {"k": 5}  # an integration's own message, say
+    agg.add([msg(k="a"), replace(msg(), fields=MappingProxyType(odd))])  # type: ignore[arg-type]
+    summary = agg.summary()
+    assert summary.messages == 2
+    assert sum(s.messages for s in summary.severities) == 2
+    values = summary.field("k")
+    assert values is not None
+    assert (values.missing, [v.value for v in values.top(5)]) == (1, ["a"])
 
 
 def test_rotate_starts_a_new_window_and_detach_builds_later() -> None:

@@ -43,7 +43,7 @@ from ._config import ListenerSpec, NetFlowFilter, Payload, Subscription
 from ._events import Event, EventDetector, EventRule
 from ._exporters import ExporterStats
 from ._health import Health, HealthProblem, HealthStatus
-from ._history import FlowChange, FlowHistory, HistoryPoint
+from ._history import FlowChange, FlowHistory, HistoryPoint, HistoryRank
 from ._hub import Hub, SubscriptionHandle, get_hub
 from ._names import Facility, Severity, protocol_name
 from ._netflow.record import FlowRecord
@@ -97,6 +97,7 @@ __all__ = [
     "HealthProblem",
     "HealthStatus",
     "HistoryPoint",
+    "HistoryRank",
     "HostTotals",
     "Hub",
     "InterfaceTotals",

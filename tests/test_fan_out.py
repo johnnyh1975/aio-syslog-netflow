@@ -36,12 +36,12 @@ def test_a_local_host_counts_its_peers_and_ports() -> None:
     )
     summary = agg.summary()
     host = _host(summary, HOST)
-    assert (host.peers, host.ports, host.fan_out_estimated) == (4, 3, False)
+    assert (host.peer_count, host.port_count, host.fan_out_estimated) == (4, 3, False)
     # A local host that only received: zero, not None.
-    assert (_host(summary, OTHER).peers, _host(summary, OTHER).ports) == (0, 0)
+    assert (_host(summary, OTHER).peer_count, _host(summary, OTHER).port_count) == (0, 0)
     # Remote hosts are not counted.
     remote = _host(summary, "198.51.100.1")
-    assert (remote.peers, remote.ports, remote.fan_out_estimated) == (None, None, False)
+    assert (remote.peer_count, remote.port_count, remote.fan_out_estimated) == (None, None, False)
     assert agg.fan_out is True
 
 
@@ -49,7 +49,7 @@ def test_without_fan_out_nothing_is_counted() -> None:
     agg = asnf.FlowAggregator(local_networks=LOCAL)
     agg.add([flow(HOST, "198.51.100.1")])
     host = _host(agg.summary(), HOST)
-    assert (host.peers, host.ports) == (None, None)
+    assert (host.peer_count, host.port_count) == (None, None)
     assert agg.fan_out is False
 
 
@@ -60,14 +60,14 @@ def test_a_scan_is_estimated_within_bounds() -> None:
     )
     host = _host(agg.rotate(), HOST)
     assert host.fan_out_estimated
-    assert host.peers is not None
-    assert host.ports is not None
-    assert 15_000 < host.peers < 25_000
-    assert 3_750 < host.ports < 6_250
+    assert host.peer_count is not None
+    assert host.port_count is not None
+    assert 15_000 < host.peer_count < 25_000
+    assert 3_750 < host.port_count < 6_250
     # The next window starts afresh.
     agg.add([flow(HOST, "198.51.100.1")])
     host = _host(agg.summary(), HOST)
-    assert (host.peers, host.ports, host.fan_out_estimated) == (1, 1, False)
+    assert (host.peer_count, host.port_count, host.fan_out_estimated) == (1, 1, False)
 
 
 MAX_PAIRS = 1024
@@ -83,7 +83,7 @@ def test_ipv6_prefix_counts_peers_by_their_prefix() -> None:
         ]
     )
     host = _host(agg.summary(), "2001:db8:0:1::/64")
-    assert host.peers == 2  # noqa: PLR2004
+    assert host.peer_count == 2  # noqa: PLR2004
 
 
 def test_fan_out_survives_pickle_and_copy() -> None:
@@ -162,3 +162,19 @@ def test_the_sketch_is_close(count: int) -> None:
     for n in range(count):
         counter.add(f"198.51.100.{n}")
     assert abs(counter.count() / count - 1) < 0.25  # noqa: PLR2004 -- ~4 standard errors
+
+
+def test_top_peers_builds_its_index_once_and_it_survives_pickle() -> None:
+    agg = asnf.FlowAggregator()
+    agg.add([flow(HOST, "198.51.100.1"), flow(OTHER, "198.51.100.2")])
+    summary = agg.summary()
+    built: object = summary._peers_by_source  # noqa: SLF001
+    assert built is None
+    first = summary.top_peers(HOST, 3)
+    index = summary._peers_by_source  # noqa: SLF001
+    assert index is not None
+    assert summary.top_peers(OTHER, 3)[0].address == "198.51.100.2"
+    assert summary._peers_by_source is index  # noqa: SLF001
+    again = pickle.loads(pickle.dumps(summary))  # noqa: S301 -- our own bytes
+    assert again == summary
+    assert again.top_peers(HOST, 3) == first

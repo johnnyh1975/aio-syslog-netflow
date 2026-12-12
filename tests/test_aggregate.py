@@ -658,12 +658,14 @@ def test_ipv6_prefix_is_checked(value: Any) -> None:
     [
         ({"networks": {"2001:db8:0:1::/64": "IoT"}}, "networks"),
         ({"local_networks": ["2001:db8::/56", "2001:db8::5"]}, "local_networks"),
-        ({"local_networks": iter(["2001:db8:0:1:2::/80"])}, "local_networks"),
+        # An iterator, made afresh for each run: a parameter is built once.
+        ({"local_networks": lambda: iter(["2001:db8:0:1:2::/80"])}, "local_networks"),
     ],
 )
 def test_an_ipv6_network_narrower_than_the_prefix_is_refused(
     options: dict[str, Any], field: str
 ) -> None:
+    options = {key: value() if callable(value) else value for key, value in options.items()}
     with pytest.raises(asnf.ConfigError) as raised:
         asnf.FlowAggregator(ipv6_prefix=56, **options)
     assert raised.value.field == field

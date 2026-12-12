@@ -74,6 +74,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Release and CI (review 3): the release builds in its own job that
+  installs only the hash-pinned build tools; tests run before it in
+  another job, and every later job checks the files against the SHA-256
+  the build recorded. An upload that broke off half way is completed
+  (`check_published.py`: files already there with the same digest are
+  skipped), instead of needing a new version. sdists get fixed file
+  modes, so the umask of the build no longer changes them. CI runs
+  zizmor and actionlint (job "Workflows"). `check_version_pin.py` also
+  checks the version pins shown in README.md and docs/. NetFlow
+  datagrams in the test corpus are checked for private data.
+  CONTRIBUTING.md says how to rebuild and compare a release.
 - GitHub releases follow the Roomba+ and Denon AVR Plus standard:
   `scripts/build_release_body.py` wraps the hand-written notes in the
   channel, the files changed per area since the previous release and a
@@ -104,6 +115,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   if no message follows it; at most 10 new connections per second and
   sender (`connections_rate_limited`); a TLS connection in its handshake
   when the client CA or CRL changes is checked at the next maintenance.
+- Review 3, FlowAggregator: `max_pairs` and `max_hosts` are at most
+  16,384 (were 100,000: a fold took 157 ms and a summary 677 ms there).
+  `detach()` closes a window at no cost and returns a `FlowWindow` whose
+  `summary()` may run in an executor thread. The settings are read-only
+  properties. The window's length is measured on the monotonic clock.
+  `local_networks` as one string is refused with a clear message, and
+  `top_pairs()`/`top_hosts()` take whole numbers only.
 - Review 3, NetFlow v9 and IPFIX: relative flow times (`flowStart/End
   DeltaMicroseconds`) are held to the same 366-day bound as absolute ones
   and counted in `flow_times_out_of_range`; one datagram decodes at most

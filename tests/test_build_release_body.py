@@ -138,6 +138,10 @@ def test_body_without_status_or_changes() -> None:
     assert "> **Changed since v0.3.0:** no files" in body
 
 
+@pytest.mark.skipif(
+    not (SCRIPT.parent.parent / ".git").exists(),
+    reason="needs the git history (git tag --list); an sdist has none",
+)
 def test_main_builds_the_real_notes(capsys: pytest.CaptureFixture[str]) -> None:
     assert BODY.main(["v0.1.0", "--date", "2026-12-10"]) == 0
     out = capsys.readouterr().out

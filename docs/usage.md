@@ -357,7 +357,15 @@ no socket of its own: feed it in the callback, which stays cheap (about
 0.4 to 0.8 µs per flow while the talkers repeat; 4 to 10 µs per flow
 when nearly every flow brings new addresses, as in a scan), and close a
 window on your own schedule. `summary()` and `rotate()` build objects for
-every entry, a few µs each: keep `max_pairs` modest (at most 100,000).
+every entry, a few µs each, and a full table is sorted when it folds
+(`max_pairs` and `max_hosts` are at most 16,384: about 6 ms per fold and
+55 ms per summary there on a desktop core, four times that on a
+Raspberry Pi 4). For large tables, `detach()` closes the window at no
+cost and returns a `FlowWindow` whose `summary()` may run in an executor
+thread, since the aggregator never touches a detached window again. The
+settings (`max_pairs`, `by_port`, ...) are read-only: for other ones,
+build a new aggregator. The window's length is measured on the monotonic
+clock, so a step of the wall clock does not make it nil or hours long.
 
 ```python
 aggregator = asnf.FlowAggregator(max_pairs=4096, max_hosts=1024)

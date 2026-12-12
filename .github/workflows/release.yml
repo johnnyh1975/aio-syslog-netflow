@@ -13,8 +13,13 @@ name: Release
 # published first, since the tools depend on it.
 #
 # The work is split into jobs so that each holds only the rights it
-# needs: `build` tests and builds with read access and no OIDC token,
-# `publish` gets the environment (approval), the OIDC token and the
+# needs, and so that no test tool runs where the files are built:
+# `verify` tests with read access (pytest and friends are pinned by
+# version only), `build` installs nothing but the hash-pinned build
+# tools and records the SHA-256 of every file it builds, `check` looks
+# at the built files, and every later job compares them with those
+# digests before using them. Up to there no job has more than read
+# access or an OIDC token; `publish` gets the environment (approval), the OIDC token and the
 # attestation right but no write access to the repository, and only
 # after a successful upload does `tag` push the tag and `github-release`
 # create the release. A failed upload therefore leaves no tag and no
@@ -50,8 +55,8 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: Test, verify and build
+  verify:
+    name: Test and verify
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -152,8 +157,7 @@ jobs:
 
       - name: Install package + test dependencies
         run: |
-          pip install -e ".[test]" "ruff==0.17.3" "mypy==2.4.1" "twine==7.0.0"
-          pip install --require-hashes -r build-requirements.txt
+          pip install -e ".[test]" "ruff==0.17.3" "mypy==2.4.1"
           pip install -e ./tools --no-deps
 
       - name: Never release on red
@@ -170,26 +174,105 @@ jobs:
           python scripts/check_coverage_per_module.py coverage.xml
           pytest tools/tests -v
 
-      # Built from a fresh checkout of the commit, not the tree the tests
-      # ran in; every file dated at the commit, so that two runs of one
-      # commit give the same bytes.
+  build:
+    name: Build (hash-pinned build tools only)
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      digests: ${{ steps.build.outputs.digests }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      # The commit `verify` tested and found on main; the checkout above
+      # is the ref the run was started on, which may have moved since.
+      - name: Go to the tested commit
+        env:
+          SHA: ${{ needs.verify.outputs.sha }}
+        run: |
+          if [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Not a commit id: $SHA"
+            exit 1
+          fi
+          git checkout --quiet --detach "$SHA"
+
+      - name: Install the build tools, pinned by hash
+        run: pip install --require-hashes -r build-requirements.txt
+
+      # Built from a fresh checkout of the commit; every file dated at the
+      # commit and given the usual modes (umask 022), so that two runs of
+      # one commit give the same bytes. The digests leave this job as an
+      # output, apart from the files, and every later job checks the files
+      # against them.
       - name: Build sdist + wheel (library and tools), reproducibly
+        id: build
         env:
           PIP_CONSTRAINT: ${{ github.workspace }}/build-requirements.txt
           PIP_REQUIRE_HASHES: "1"
         run: |
+          umask 022
           git clone --quiet --no-local . /tmp/release-src
-          git -C /tmp/release-src checkout --quiet --detach "$(git rev-parse HEAD)"
-          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
           cd /tmp/release-src
           git ls-files -z | xargs -0 touch -h -d "@$SOURCE_DATE_EPOCH"
           python -m build --outdir "$GITHUB_WORKSPACE/dist"
           python -m build ./tools --outdir "$GITHUB_WORKSPACE/dist-tools"
           cd "$GITHUB_WORKSPACE"
           python scripts/normalize_sdist.py dist/*.tar.gz dist-tools/*.tar.gz
-          twine check --strict dist/* dist-tools/*
-          sha256sum dist/* dist-tools/*
           cp scripts/check_published.py dist-check.py
+          sha256sum dist/* dist-tools/* dist-check.py | tee SHA256SUMS
+          {
+            echo "digests<<SHA256SUMS_END"
+            cat SHA256SUMS
+            echo "SHA256SUMS_END"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Keep the built files for the next jobs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: distributions
+          path: |
+            dist/
+            dist-tools/
+            dist-check.py
+          if-no-files-found: error
+          retention-days: 7
+
+  check:
+    name: Check the built files
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: distributions
+
+      - name: The files are the ones built
+        env:
+          DIGESTS: ${{ needs.build.outputs.digests }}
+        run: printf '%s\n' "$DIGESTS" | sed '/^$/d' | sha256sum --strict -c
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Check the distribution metadata
+        run: |
+          pip install "twine==7.0.0"
+          twine check --strict dist/* dist-tools/*
 
       - name: Verify the wheel installs cleanly and has no runtime dependencies
         run: |
@@ -211,24 +294,13 @@ jobs:
           /tmp/install-check/bin/asnf-validate --help > /dev/null
           /tmp/install-check/bin/asnf-verify-syslog --help > /dev/null
 
-      - name: Keep the built files for the next jobs
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: distributions
-          path: |
-            dist/
-            dist-tools/
-            dist-check.py
-          if-no-files-found: error
-          retention-days: 7
-
   publish:
     name: Attest and publish
-    needs: build
+    needs: [verify, build, check]
     runs-on: ubuntu-latest
     # Each index has its own environment, so each can require an approval
     # and PyPI's trusted publisher can name it.
-    environment: ${{ needs.build.outputs.index }}
+    environment: ${{ needs.verify.outputs.index }}
     permissions:
       id-token: write
       attestations: write
@@ -237,8 +309,13 @@ jobs:
         with:
           name: distributions
 
+      - name: The files are the ones built
+        env:
+          DIGESTS: ${{ needs.build.outputs.digests }}
+        run: printf '%s\n' "$DIGESTS" | sed '/^$/d' | sha256sum --strict -c
+
       - name: Attest build provenance
-        if: needs.build.outputs.index == 'pypi'
+        if: needs.verify.outputs.index == 'pypi'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
@@ -251,58 +328,67 @@ jobs:
       - name: Compare with what the index has
         id: published
         env:
-          INDEX: ${{ needs.build.outputs.index }}
+          INDEX: ${{ needs.verify.outputs.index }}
         run: |
           python3 dist-check.py "$INDEX" dist library
           python3 dist-check.py "$INDEX" dist-tools tools
 
       # ORDER MATTERS: the tools depend on the library, so the library
       # has to be on the index before the tools arrive.
+      #
+      # skip-existing completes an upload that broke off half way: the
+      # comparison above has just shown that every file already on the
+      # index is the one built here, and stopped the run otherwise.
       - name: Publish the library to TestPyPI
-        if: needs.build.outputs.index == 'testpypi' && steps.published.outputs.library == 'upload'
+        if: needs.verify.outputs.index == 'testpypi' && steps.published.outputs.library == 'upload'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
+          skip-existing: true
           repository-url: https://test.pypi.org/legacy/
 
       - name: Publish the tools to TestPyPI
-        if: needs.build.outputs.index == 'testpypi' && steps.published.outputs.tools == 'upload'
+        if: needs.verify.outputs.index == 'testpypi' && steps.published.outputs.tools == 'upload'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
+          skip-existing: true
           repository-url: https://test.pypi.org/legacy/
           packages-dir: dist-tools/
 
       # Attestations (PEP 740) are produced by this action automatically.
       - name: Publish the library to PyPI
-        if: needs.build.outputs.index == 'pypi' && steps.published.outputs.library == 'upload'
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
-
-      - name: Publish the tools to PyPI
-        if: needs.build.outputs.index == 'pypi' && steps.published.outputs.tools == 'upload'
+        if: needs.verify.outputs.index == 'pypi' && steps.published.outputs.library == 'upload'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
+          skip-existing: true
+
+      - name: Publish the tools to PyPI
+        if: needs.verify.outputs.index == 'pypi' && steps.published.outputs.tools == 'upload'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          skip-existing: true
           packages-dir: dist-tools/
 
   tag:
     name: Push the tag
-    needs: [build, publish]
+    needs: [verify, publish]
     # Only a PyPI release started by hand creates its tag; a run started
     # by pushing a tag, or one for an existing tag, has nothing to push.
     if: >-
       github.event_name == 'workflow_dispatch'
-      && needs.build.outputs.index == 'pypi'
-      && needs.build.outputs.tag_exists != 'true'
+      && needs.verify.outputs.index == 'pypi'
+      && needs.verify.outputs.tag_exists != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked] -- pushes the tag
         with:
-          ref: ${{ needs.build.outputs.sha }}
+          ref: ${{ needs.verify.outputs.sha }}
 
       - name: Create and push the tag at the built commit
         env:
-          TAG: ${{ needs.build.outputs.tag }}
-          SHA: ${{ needs.build.outputs.sha }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          SHA: ${{ needs.verify.outputs.sha }}
         run: |
           if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null 2>&1; then
             echo "::error::Tag $TAG appeared while this run was going; not moving it."
@@ -315,11 +401,11 @@ jobs:
 
   github-release:
     name: Create the GitHub release
-    needs: [build, publish, tag]
+    needs: [verify, build, publish, tag]
     # Runs when the tag was pushed by `tag` or existed before.
     if: >-
       always()
-      && needs.build.outputs.index == 'pypi'
+      && needs.verify.outputs.index == 'pypi'
       && needs.publish.result == 'success'
       && (needs.tag.result == 'success' || needs.tag.result == 'skipped')
     runs-on: ubuntu-latest
@@ -328,7 +414,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.build.outputs.sha }}
+          ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
           # Every tag, for the comparison with the previous release in the
           # release body (scripts/build_release_body.py).
@@ -338,20 +424,25 @@ jobs:
         with:
           name: distributions
 
+      - name: The files are the ones built
+        env:
+          DIGESTS: ${{ needs.build.outputs.digests }}
+        run: printf '%s\n' "$DIGESTS" | sed '/^$/d' | sha256sum --strict -c
+
       # The hand-written notes, wrapped in the channel, what changed since
       # the previous release and the release details, as in Roomba+ and
       # Denon AVR Plus. The tag arrives through env:, not spliced in.
       - name: Build the release text
         env:
-          TAG: ${{ needs.build.outputs.tag }}
-          SHA: ${{ needs.build.outputs.sha }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          SHA: ${{ needs.verify.outputs.sha }}
         run: python3 scripts/build_release_body.py "$TAG" --ref "$SHA" > "$RUNNER_TEMP/release-body.md"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
-          tag_name: ${{ needs.build.outputs.tag }}
-          prerelease: ${{ needs.build.outputs.prerelease }}
+          tag_name: ${{ needs.verify.outputs.tag }}
+          prerelease: ${{ needs.verify.outputs.prerelease }}
           body_path: ${{ runner.temp }}/release-body.md
           files: |
             dist/*.whl

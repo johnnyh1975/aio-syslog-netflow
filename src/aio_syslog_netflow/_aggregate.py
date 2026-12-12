@@ -22,6 +22,7 @@ summary carries what the window's batches reported lost.
 
 from __future__ import annotations
 
+import operator
 import socket
 import time
 from collections.abc import Callable, Iterable, Mapping
@@ -38,7 +39,11 @@ from .errors import ConfigError
 
 #: Bounds of ``max_pairs`` and ``max_hosts``.
 MIN_ENTRIES = 16
-MAX_ENTRIES = 100_000
+#: A full table is sorted to fold its smallest entries, and a summary
+#: builds an object per entry: at 16,384 pairs and hosts, about 6 ms and
+#: 55 ms on a desktop core (four times that on a Raspberry Pi 4); use
+#: :meth:`FlowAggregator.detach` to build large summaries off the loop.
+MAX_ENTRIES = 16_384
 #: Share of the entries folded into ``other`` when a table is full.
 FOLD_SHARE = 0.1
 #: First 12 bytes of an IPv4-mapped IPv6 address (::ffff:a.b.c.d).
@@ -340,11 +345,11 @@ class FlowSummary:
 
     def top_pairs(self, count: int) -> tuple[PairTotals, ...]:
         """The ``count`` pairs with the most bytes."""
-        return self.pairs[: max(count, 0)]
+        return self.pairs[: max(operator.index(count), 0)]
 
     def top_hosts(self, count: int) -> tuple[HostTotals, ...]:
         """The ``count`` addresses with the most bytes, in and out."""
-        return self.hosts[: max(count, 0)]
+        return self.hosts[: max(operator.index(count), 0)]
 
 
 def _packed(address: str) -> bytes | None:
@@ -520,7 +525,7 @@ class FlowAggregator:
             raise ConfigError("by_port", f"{by_port!r} is not True or False")
         if not isinstance(interfaces, bool):
             raise ConfigError("interfaces", f"{interfaces!r} is not True or False")
-        self.interfaces = interfaces
+        self._with_interfaces = interfaces
         if ipv6_prefix is not None and (
             isinstance(ipv6_prefix, bool)
             or not isinstance(ipv6_prefix, int)
@@ -530,8 +535,11 @@ class FlowAggregator:
                 "ipv6_prefix",
                 f"{ipv6_prefix!r} is not between {MIN_IPV6_PREFIX} and {MAX_IPV6_PREFIX}",
             )
-        self.ipv6_prefix = ipv6_prefix
-        if local_networks is not None and not isinstance(local_networks, str | bytes):
+        self._ipv6_prefix = ipv6_prefix
+        if isinstance(local_networks, str | bytes):
+            # Allowlist's message, before _refuse_narrower reads it letter by letter.
+            raise ConfigError("local_networks", "is a single string, not a list of networks")
+        if local_networks is not None:
             local_networks = tuple(local_networks)  # read twice below
         self._names = None if networks is None else _NamedNetworks(networks)
         if ipv6_prefix is not None:
@@ -541,9 +549,9 @@ class FlowAggregator:
             for field, entries in (("networks", networks), ("local_networks", local_networks)):
                 _refuse_narrower(field, entries, ipv6_prefix)
         self._group = None if ipv6_prefix is None else _Ipv6Prefix(ipv6_prefix)
-        self.max_pairs = max_pairs
-        self.max_hosts = max_hosts
-        self.by_port = by_port
+        self._max_pairs = max_pairs
+        self._max_hosts = max_hosts
+        self._port_keys = by_port
         self._local = (
             None
             if local_networks is None
@@ -552,10 +560,38 @@ class FlowAggregator:
             )
         )
         self._clock = clock
+        # The window's length is measured on a clock that NTP does not set:
+        # a step of the wall clock would make it nil or hours long. A clock
+        # given for tests measures both.
+        self._elapsed = time.monotonic if clock is time.time else clock
         self._reset(clock())
+
+    # The settings are read-only: changing one mid-window would mix keys
+    # of two kinds, or lift a bound. Build a new aggregator instead.
+
+    @property
+    def max_pairs(self) -> int:
+        return self._max_pairs
+
+    @property
+    def max_hosts(self) -> int:
+        return self._max_hosts
+
+    @property
+    def by_port(self) -> bool:
+        return self._port_keys
+
+    @property
+    def ipv6_prefix(self) -> int | None:
+        return self._ipv6_prefix
+
+    @property
+    def interfaces(self) -> bool:
+        return self._with_interfaces
 
     def _reset(self, start: float) -> None:
         self._start = start
+        self._started = self._elapsed()
         self._pairs: dict[_Pair, list[int]] = {}
         self._hosts: dict[str, list[Any]] = {}
         self._total = [0, 0, 0]
@@ -602,16 +638,16 @@ class FlowAggregator:
         pairs = self._pairs
         hosts = self._hosts
         total = self._total
-        by_port = self.by_port
-        max_pairs = self.max_pairs
-        max_hosts = self.max_hosts
+        by_port = self._port_keys
+        max_pairs = self._max_pairs
+        max_hosts = self._max_hosts
         local = self._local
         directions = self._directions
         names = self._names
         group = self._group
         networks = self._networks
         network_pairs = self._network_pairs
-        interfaces = self._interfaces if self.interfaces else None
+        interfaces = self._interfaces if self._with_interfaces else None
         added_bytes = added_packets = added_flows = 0
         try:
             for flow in records:
@@ -712,7 +748,7 @@ class FlowAggregator:
         """Fold the smallest pairs away, keeping their protocol (and, by
         port, their port's share in ``other_ports``)."""
         aside = self._protocols_aside
-        other_ports = self._other_ports if self.by_port else None
+        other_ports = self._other_ports if self._port_keys else None
         for (_src, _dst, protocol, port), values in _fold(self._pairs, self._other_pairs):
             _add(aside, protocol, values[0], values[1], values[2])
             if other_ports is not None and port is not None and protocol not in _NO_PORTS:
@@ -744,16 +780,28 @@ class FlowAggregator:
             entry[side + 1] += packets
             entry[side + 2] += 1
 
+    def _end(self) -> float:
+        return self._start + max(0.0, self._elapsed() - self._started)
+
     def summary(self) -> FlowSummary:
         """The window so far, without closing it."""
-        return self._summary(max(self._clock(), self._start))
+        return self._summary(self._end())
 
     def rotate(self) -> FlowSummary:
         """Close the window: its summary, and a new empty window begins."""
-        end = max(self._clock(), self._start)
-        summary = self._summary(end)
+        return self.detach().summary()
+
+    def detach(self) -> FlowWindow:
+        """Close the window and hand it over unbuilt; a new empty window
+        begins. Detaching costs nothing however full the tables are, and
+        nothing here touches the detached window again, so its
+        :meth:`FlowWindow.summary` may run in an executor thread
+        (``await hass.async_add_executor_job(window.summary)``)."""
+        end = self._end()
+        window = object.__new__(FlowAggregator)
+        window.__dict__.update(self.__dict__)
         self._reset(end)
-        return summary
+        return FlowWindow(window, end)
 
     def _by_protocol(self) -> tuple[ProtocolTotals, ...]:
         sums: dict[int | None, list[int]] = {
@@ -766,7 +814,7 @@ class FlowAggregator:
         )
 
     def _by_port(self) -> tuple[PortTotals, ...]:
-        if not self.by_port:
+        if not self._port_keys:
             return ()
         sums: dict[tuple[int | None, int], list[int]] = {}
         for (_src, _dst, protocol, port), values in self._pairs.items():
@@ -855,6 +903,23 @@ class FlowAggregator:
             ports=self._by_port(),
             other_ports=FlowTotals(*self._other_ports),
         )
+
+
+class FlowWindow:
+    """A closed window from :meth:`FlowAggregator.detach`."""
+
+    __slots__ = ("_aggregator", "_end", "_summary")
+
+    def __init__(self, aggregator: FlowAggregator, end: float) -> None:
+        self._aggregator = aggregator
+        self._end = end
+        self._summary: FlowSummary | None = None
+
+    def summary(self) -> FlowSummary:
+        """The window's summary, built once."""
+        if self._summary is None:
+            self._summary = self._aggregator._summary(self._end)  # noqa: SLF001
+        return self._summary
 
 
 def _add(

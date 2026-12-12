@@ -131,10 +131,36 @@ def test_timestamp_more_than_a_year_away_is_not_believed() -> None:
     """29 February received in December 2025: the nearest one, 2024, is 21 months off."""
     received = datetime(2025, 12, 10, tzinfo=UTC)
     assert parse_rfc3164("Feb 29 07:58:01 host01 app: x", received=received, zone=UTC) is None
-    in_reach = datetime(2027, 12, 10, tzinfo=UTC)
+    in_reach = datetime(2028, 3, 10, tzinfo=UTC)
     parsed = parse_rfc3164("Feb 29 07:58:01 host01 app: x", received=in_reach, zone=UTC)
     assert parsed is not None
     assert parsed.timestamp.year == 2028
+    # 81 days ahead is not believed either, and 2024 is too far back.
+    ahead = datetime(2027, 12, 10, tzinfo=UTC)
+    assert parse_rfc3164("Feb 29 07:58:01 host01 app: x", received=ahead, zone=UTC) is None
+
+
+@pytest.mark.parametrize(
+    ("received", "line", "year"),
+    [
+        # New Year's Eve both ways.
+        (datetime(2027, 1, 1, 0, 0, 5, tzinfo=UTC), "Dec 31 23:59:58", 2026),
+        (datetime(2026, 12, 31, 23, 59, 58, tzinfo=UTC), "Jan  1 00:00:05", 2027),
+        # A clock up to 31 days ahead stays in this year.
+        (datetime(2026, 3, 1, tzinfo=UTC), "Mar 31 12:00:00", 2026),
+        (datetime(2026, 3, 1, tzinfo=UTC), "Apr  1 00:00:01", 2025),
+        # A backlog of eleven months keeps its year.
+        (datetime(2026, 12, 10, tzinfo=UTC), "Feb  5 17:32:18", 2026),
+        (datetime(2026, 1, 10, tzinfo=UTC), "Feb 11 00:00:00", 2025),
+        (datetime(2026, 1, 10, tzinfo=UTC), "Feb  9 00:00:00", 2026),
+    ],
+)
+def test_the_year_is_the_latest_at_most_31_days_ahead(
+    received: datetime, line: str, year: int
+) -> None:
+    parsed = parse_rfc3164(f"{line} host01 app: x", received=received, zone=UTC)
+    assert parsed is not None
+    assert parsed.timestamp.year == year
 
 
 @pytest.mark.parametrize(

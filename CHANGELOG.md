@@ -7,6 +7,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- go-syslog's RFC 5424 test vectors (164, MIT, imported by
+  `scripts/import_go_syslog_vectors.py` into tests/corpus/go-syslog):
+  our verdict matches theirs everywhere but in four deliberate
+  leniencies (non-UTF-8 after a BOM, SD names over 32 characters, an
+  unescaped `]` inside a quoted value, a backslash before another
+  character); versions other than 1 stay refused.
 - `FlowAggregator(fan_out=True)` (with `local_networks`): per local host,
   how many different addresses (`HostTotals.peers`) and destination
   ports (`HostTotals.ports`) it sent to, exact up to 64 and estimated by
@@ -50,12 +56,25 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- RFC 3164 year: the latest year that puts the timestamp at most 31
+  days after the arrival, instead of the closest year. A backlog of up to
+  eleven months keeps its year instead of landing in the next one; a
+  sender clock up to a month ahead and New Year's Eve both ways behave as
+  before. A timestamp further back than 366 days is still not believed.
 - NetFlow v9 and IPFIX: a template of fixed-length fields is worked out
   once (offsets and conversions per field), so a record costs about a
   third less (9.5 to 6.3 µs per flow for a 13-field record); records
   without a sampling element skip the sampling lookups. Same results,
   checked by a differential test over the corpus and random templates
   (netflume patch 0009).
+
+### Fixed
+
+- A TCP or TLS connection this side closed (giving way to a new sender,
+  a revoked certificate, the listener's own limits) in the middle of a
+  line no longer delivers the cut-off rest as a message: it counts as
+  `truncated`. A sender that ends its stream after a last line without
+  a line feed still has it delivered.
 
 ## [0.5.0] - 2026-12-12
 

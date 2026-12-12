@@ -1,0 +1,828 @@
+{
+ "source": "influxdata/go-syslog rfc5424/machine_test.go, MIT, Copyright (c) 2018 InfluxData Inc.",
+ "commit": "66067a10754ae90b9540d5312989ae685413c4fe",
+ "encoding": "each input's bytes as Latin-1 text",
+ "skipped": 14,
+ "cases": [
+  {
+   "input": "",
+   "valid": false,
+   "comment": "Invalid, empty input"
+  },
+  {
+   "input": "<1>1 - - - - - -\n\t\t<2>1 - - - - - -",
+   "valid": false,
+   "comment": "Invalid, multiple syslog messages on multiple lines"
+  },
+  {
+   "input": "<1>1 - \nhostname - - - -",
+   "valid": false,
+   "comment": "Invalid, new lines allowed only within message part"
+  },
+  {
+   "input": "<1>1 - host\nname - - - -",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - \nan - - -",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - a\nn - - -",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - - \npid - -",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - - p\nid - -",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - - - \nmid -",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - - - m\nid -",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "(190>122 2018-11-22",
+   "valid": false,
+   "comment": "Invalid, malformed pri"
+  },
+  {
+   "input": "<87]123 -",
+   "valid": false,
+   "comment": "Malformed pri outputs wrong error"
+  },
+  {
+   "input": "122 - - - - - -",
+   "valid": false,
+   "comment": "Invalid, missing pri"
+  },
+  {
+   "input": "<>122 2018-11-22",
+   "valid": false,
+   "comment": "Invalid, missing prival"
+  },
+  {
+   "input": "<19000021>122 2018-11-22",
+   "valid": false,
+   "comment": "Invalid, prival with too much digits"
+  },
+  {
+   "input": "<192>122 2018-11-22",
+   "valid": false,
+   "comment": "Invalid, prival too high"
+  },
+  {
+   "input": "<002>122 2018-11-22",
+   "valid": false,
+   "comment": "Invalid, 0 starting prival"
+  },
+  {
+   "input": "<aaa>122 2018-11-22",
+   "valid": false,
+   "comment": "Invalid, non numeric prival"
+  },
+  {
+   "input": "<100> 2018-11-22",
+   "valid": false,
+   "comment": "Invalid, missing version"
+  },
+  {
+   "input": "<103>0 2018-11-22",
+   "valid": false,
+   "comment": "Invalid, 0 version"
+  },
+  {
+   "input": "<101>1000 2018-11-22",
+   "valid": false,
+   "comment": "Invalid, out of range version"
+  },
+  {
+   "input": "<1>2 ",
+   "valid": false,
+   "comment": "Invalid, truncated after version whitespace"
+  },
+  {
+   "input": "<1>1",
+   "valid": false,
+   "comment": "Invalid, truncated after version"
+  },
+  {
+   "input": "<1>3a",
+   "valid": false,
+   "comment": "fixme(leodido) > when space after multi-digit version is missing, the version error handler launches (should not) { []byte(\"<3>22\"), false, nil, fmt.Sprintf(ErrParse+ColumnPositionTemplate, 6), (&SyslogMessage{}).SetVersion(22).SetPriority(3), }, Invalid, non numeric (also partially) version"
+  },
+  {
+   "input": "<1>4a ",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<102>abc 2018-11-22",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>5 A",
+   "valid": false,
+   "comment": "Invalid, letter rather than timestamp"
+  },
+  {
+   "input": "<29>1 2006-01-02t15:04:05Z - - - - -",
+   "valid": false,
+   "comment": "Invalid, timestamp T and Z must be uppercase"
+  },
+  {
+   "input": "<29>2 2006-01-02T15:04:05z - - - - -",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<101>123 2",
+   "valid": false,
+   "comment": "Invalid, wrong year"
+  },
+  {
+   "input": "<101>124 20",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<101>125 201",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<101>125 2013",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<101>126 2013-",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<101>122 201-11-22",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<101>189 0-11-22",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<101>121 2018-112-22",
+   "valid": false,
+   "comment": "Invalid, wrong month"
+  },
+  {
+   "input": "<101>123 2018-02-32",
+   "valid": false,
+   "comment": "Invalid, wrong day"
+  },
+  {
+   "input": "<101>124 2018-02-01:25:15Z",
+   "valid": false,
+   "comment": "Invalid, wrong hour"
+  },
+  {
+   "input": "<101>125 2003-09-29T22:99:16Z",
+   "valid": false,
+   "comment": "Invalid, wrong minutes"
+  },
+  {
+   "input": "<101>126 2003-09-29T22:09:99Z",
+   "valid": false,
+   "comment": "Invalid, wrong seconds"
+  },
+  {
+   "input": "<101>127 2003-09-29T22:09:01.000000000009Z",
+   "valid": false,
+   "comment": "Invalid, wrong sec fraction"
+  },
+  {
+   "input": "<101>128 2003-09-29T22:09:01.Z",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<101>28 2003-09-29T22:09:01.",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<101>129 2003-09-29T22:09:01A",
+   "valid": false,
+   "comment": "Invalid, wrong time offset"
+  },
+  {
+   "input": "<101>130 2003-08-24T05:14:15.000003-24:00",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<101>131 2003-08-24T05:14:15.000003-60:00",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<101>132 2003-08-24T05:14:15.000003-07:61",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<29>1 2006-01-02T15:04:05Z+07:00 - - - - -",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<101>11 2003-09-31T22:14:15.003Z",
+   "valid": false,
+   "comment": "Invalid, non existing dates"
+  },
+  {
+   "input": "<101>12 2003-09-31T22:14:16Z",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<101>12 2018-02-29T22:14:16+01:00",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - abcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcX - - - -",
+   "valid": false,
+   "comment": "Invalid, hostname too long"
+  },
+  {
+   "input": "<1>1 2003-09-29T22:14:16Z abcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcX - - - -",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - abcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefX - - -",
+   "valid": false,
+   "comment": "Invalid, appname too long"
+  },
+  {
+   "input": "<1>1 2003-09-29T22:14:16Z - abcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefX - - -",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - host abcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefX - - -",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 2004-09-29T22:14:16Z host abcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefX - - -",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - - abcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabX - -",
+   "valid": false,
+   "comment": "Invalid, procid too long"
+  },
+  {
+   "input": "<1>1 - - - - abcdefghilmnopqrstuvzabcdefghilmX -",
+   "valid": false,
+   "comment": "Invalid, msgid too long"
+  },
+  {
+   "input": "<1>1 -   - - - -",
+   "valid": false,
+   "comment": "Not print US-ASCII chars for hostname, appname, procid, and msgid"
+  },
+  {
+   "input": "<1>1 - -   - - -",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - -   - -",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - - -   -",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - - - - X",
+   "valid": false,
+   "comment": "Invalid, with malformed structured data"
+  },
+  {
+   "input": "<1>1 - - - - - []",
+   "valid": false,
+   "comment": "Invalid, with empty structured data"
+  },
+  {
+   "input": "<1>1 - - - - - [ ]",
+   "valid": false,
+   "comment": "Invalid, with structured data id containing space"
+  },
+  {
+   "input": "<1>1 - - - - - [=]",
+   "valid": false,
+   "comment": "Invalid, with structured data id containing ="
+  },
+  {
+   "input": "<1>1 - - - - - []]",
+   "valid": false,
+   "comment": "Invalid, with structured data id containing ]"
+  },
+  {
+   "input": "<6>1 - - - - - [\"]",
+   "valid": false,
+   "comment": "Invalid, with structured data id containing \""
+  },
+  {
+   "input": "<1>1 - - - - - [abcdefghilmnopqrstuvzabcdefghilmX]",
+   "valid": false,
+   "comment": "Invalid, too long structured data id"
+  },
+  {
+   "input": "<1>1 - - - - - [id abcdefghilmnopqrstuvzabcdefghilmX=\"val\"]",
+   "valid": false,
+   "comment": "Invalid, too long structured data param key"
+  },
+  {
+   "input": "<10>1 - - - - - -",
+   "valid": true,
+   "comment": "Valid, minimal"
+  },
+  {
+   "input": "<0>1 - - - - - -",
+   "valid": true,
+   "comment": ""
+  },
+  {
+   "input": "<29>1 2016-02-21T04:32:57+00:00 web1 someservice - - [origin x-service=\"someservice\"][meta sequenceId=\"14125553\"] 127.0.0.1 - - 1456029177 \"GET /v1/ok HTTP/1.1\" 200 145 \"-\" \"hacheck 0.9.0\" 24306 127.0.0.1:40124 575",
+   "valid": true,
+   "comment": "Valid, average message"
+  },
+  {
+   "input": "<1>100 - host-name - - - -",
+   "valid": true,
+   "comment": "Valid, hostname, appname, procid, msgid can contain dashes"
+  },
+  {
+   "input": "<1>101 - host-name app-name - - -",
+   "valid": true,
+   "comment": ""
+  },
+  {
+   "input": "<1>102 - host-name app-name proc-id - -",
+   "valid": true,
+   "comment": ""
+  },
+  {
+   "input": "<1>103 - host-name app-name proc-id msg-id -",
+   "valid": true,
+   "comment": ""
+  },
+  {
+   "input": "<191>999 2018-12-31T23:59:59.999999-23:59 abcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabc abcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdef abcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzab abcdefghilmnopqrstuvzabcdefghilm -",
+   "valid": true,
+   "comment": "Valid, w/0 structured data and w/o message, with other fields all max length"
+  },
+  {
+   "input": "<191>999 2018-12-31T23:59:59.999999-23:59 abcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabc abcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdef abcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzabcdefghilmnopqrstuvzab abcdefghilmnopqrstuvzabcdefghilm [an@id key1=\"val1\" key2=\"val2\"][another@id key1=\"val1\"] Some message \"GET\"",
+   "valid": true,
+   "comment": "Valid, all fields max length, with structured data and message"
+  },
+  {
+   "input": "<34>1 2003-10-11T22:14:15.003Z mymachine.example.com su - ID47 - BOM'su root' failed for lonvick on /dev/pts/8",
+   "valid": true,
+   "comment": "Valid, w/o structure data, w/0 procid"
+  },
+  {
+   "input": "<187>222 - mymachine.example.com su - ID47 - 'su root' failed for lonvick on /dev/pts/8",
+   "valid": true,
+   "comment": "Valid, w/o structure data, w/o timestamp"
+  },
+  {
+   "input": "<165>1 2003-08-24T05:14:15.000003-07:00 192.0.2.1 myproc 8710 - - %% Time to make the do-nuts.",
+   "valid": true,
+   "comment": "Valid, w/o structure data, w/o msgid"
+  },
+  {
+   "input": "<165>2 2003-08-24T05:14:15.000003-07:00 - - - - -",
+   "valid": true,
+   "comment": "Valid, w/o structure data, w/o hostname, w/o appname, w/o procid, w/o msgid, w/o msg"
+  },
+  {
+   "input": "<165>222 2003-08-24T05:14:15.000002-01:00 - - - - - ",
+   "valid": true,
+   "comment": "Valid, w/o structure data, w/o hostname, w/o appname, w/o procid, w/o msgid, empty msg"
+  },
+  {
+   "input": "<78>5 2016-01-15T00:04:01+00:00 host1 CROND 10391 - [sdid] some_message",
+   "valid": true,
+   "comment": "Valid, with structured data is, w/o structured data params"
+  },
+  {
+   "input": "<78>1 2016-01-15T00:04:01+00:00 host1 CROND 10391 - [sdid x=\"\u00e2\u008c\u0098\"] some_message",
+   "valid": true,
+   "comment": "Valid, with structured data id, with structured data params"
+  },
+  {
+   "input": "<78>2 2016-01-15T00:04:01+00:00 host1 CROND 10391 - [sdid x=\"hey \\\\u2318 hey\"] some_message",
+   "valid": true,
+   "comment": "Valid, with structured data is, with structured data params"
+  },
+  {
+   "input": "<29>50 2016-01-15T01:00:43Z hn S - - [meta es=\"\\\\valid\"] 127.0.0.1 - - 1452819643 \"GET\"",
+   "valid": true,
+   "comment": "Valid, with (escaped) backslash within structured data param value"
+  },
+  {
+   "input": "<29>52 2016-01-15T01:00:43Z hn S - - [meta one=\"\\\\one\" two=\"\\\\two\"] 127.0.0.1 - - 1452819643 \"GET\"",
+   "valid": true,
+   "comment": ""
+  },
+  {
+   "input": "<29>53 2016-01-15T01:00:43Z hn S - - [meta one=\"\\\\one\"][other two=\"\\\\two\" double=\"\\\\a\\\\b\"] 127.0.0.1 - - 1452819643 \"GET\"",
+   "valid": true,
+   "comment": ""
+  },
+  {
+   "input": "<29>51 2016-01-15T01:00:43Z hn S - - [meta es=\"\\\\double\\\\slash\"] 127.0.0.1 - - 1452819643 \"GET\"",
+   "valid": true,
+   "comment": ""
+  },
+  {
+   "input": "<29>54 2016-01-15T01:00:43Z hn S - - [meta es=\"in \\\\middle of the string\"] 127.0.0.1 - - 1452819643 \"GET\"",
+   "valid": true,
+   "comment": ""
+  },
+  {
+   "input": "<29>55 2016-01-15T01:00:43Z hn S - - [meta es=\"at the \\\\end\"] 127.0.0.1 - - 1452819643 \"GET\"",
+   "valid": true,
+   "comment": ""
+  },
+  {
+   "input": "<29>50 2016-01-15T01:00:43Z hn S - - [meta es=\"\t5\u00e1\u00bd\u008ag\u00cc\u00809!\u00e2\u0084\u0083\u00e1\u00be\u00adGa b\"] 127.0.0.1 - - 1452819643 \"GET\"",
+   "valid": true,
+   "comment": "Valid, with control characters within structured data param value"
+  },
+  {
+   "input": "<29>50 2016-01-15T01:00:43Z hn S - - [meta gr=\"\u00ce\u00ba\u00e1\u00bd\u00b9\u00cf\u0083\u00ce\u00bc\u00ce\u00b5\" es=\"\u00c3\u00b1\"][beta pr=\"\u00e2\u0082\u00a1\"] \u00f0\u0090\u008c\u00bc \"GET\"",
+   "valid": true,
+   "comment": "Valid, with utf8 within structured data param value"
+  },
+  {
+   "input": "<165>3 2003-10-11T22:14:15.003Z example.com evnts - ID27 [exampleSDID@32473 iut=\"3\" eventSource=\"Application\" eventID=\"1011\"][examplePriority@32473 class=\"high\"]",
+   "valid": true,
+   "comment": "Valid, with structured data, w/o msg"
+  },
+  {
+   "input": "<165>3 2003-10-11T22:14:15.003Z example.com evnts - ID27 [id1][id1]",
+   "valid": false,
+   "comment": "Invalid, with duplicated structured data id"
+  },
+  {
+   "input": "<165>3 2003-10-12T22:14:15.003Z example.com evnts - ID27 [dupe e=\"1\"][id1][dupe class=\"l\"]",
+   "valid": false,
+   "comment": "Invalid, with duplicated structured data id"
+  },
+  {
+   "input": "<165>4 2003-10-11T22:14:15.003Z mymachine.it e - 1 [ex@32473 iut=\"3\" eventSource=\"A\"] An application event log entry...",
+   "valid": true,
+   "comment": "Valid, with structured data w/o msg"
+  },
+  {
+   "input": "<29>1 2016-01-15T01:00:43Z some-host-name SEKRETPROGRAM prg - [origin x-service=\"svcname\"][meta sequenceId=\"1\"] 127.0.0.1 - - 1452819643 \"GET\"",
+   "valid": true,
+   "comment": "Valid, with double quotes in the message"
+  },
+  {
+   "input": "<1>1 - - - - - [id pk=\"\"]",
+   "valid": true,
+   "comment": "Valid, with empty structured data param value"
+  },
+  {
+   "input": "<29>2 2016-01-15T01:00:44Z some-host-name SEKRETPROGRAM prg - [meta escape=\"\\]\"] some \"mex\"",
+   "valid": true,
+   "comment": "Valid, with escaped character within param value"
+  },
+  {
+   "input": "<29>2 2016-01-15T01:00:43Z some-host-name SEKRETPROGRAM prg - [meta escape=\"\\\\\"]",
+   "valid": true,
+   "comment": ""
+  },
+  {
+   "input": "<29>2 2016-01-15T01:00:43Z some-host-name SEKRETPROGRAM prg - [meta escape=\"\\\"\"]",
+   "valid": true,
+   "comment": ""
+  },
+  {
+   "input": "<29>2 2016-01-15T01:00:43Z some-host-name SEKRETPROGRAM prg - [meta escape=\"\\]\\\"\\\\\\\\\\]\\\"\"]",
+   "valid": true,
+   "comment": ""
+  },
+  {
+   "input": "<29>3 2016-01-15T01:00:43Z hn S - - [meta escape=\"]\"] 127.0.0.1 - - 1452819643 \"GET\"",
+   "valid": false,
+   "comment": "Invalid, param value can not contain closing square bracket - ie., ]"
+  },
+  {
+   "input": "<29>5 2016-01-15T01:00:43Z hn S - - [meta escape=\"]q\"] 127.0.0.1 - - 1452819643 \"GET\"",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<29>4 2016-01-15T01:00:43Z hn S - - [meta escape=\"p]\"] 127.0.0.1 - - 1452819643 \"GET\"",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<29>4 2017-01-15T01:00:43Z hn S - - [meta escape=\"\"\"] 127.0.0.1 - - 1452819643 \"GET\"",
+   "valid": false,
+   "comment": "Invalid, param value can not contain doublequote char - ie., \"\""
+  },
+  {
+   "input": "<29>6 2016-01-15T01:00:43Z hn S - - [meta escape=\"a\"\"] 127.0.0.1 - - 1452819643 \"GET\"",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<29>4 2018-01-15T01:00:43Z hn S - - [meta escape=\"\"b\"] 127.0.0.1 - - 1452819643 \"GET\"",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<29>5 2019-01-15T01:00:43Z hn S - - [meta escape=\"\\\"] 127.0.0.1 - - 1452819643 \"GET\"",
+   "valid": false,
+   "comment": "Invalid, param value can not contain backslash - ie., \\"
+  },
+  {
+   "input": "<29>7 2019-01-15T01:00:43Z hn S - - [meta escape=\"a\\\"] 127.0.0.1 - - 1452819643 \"GET\"",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<29>8 2016-01-15T01:00:43Z hn S - - [meta escape=\"\\n\"] 127.0.0.1 - - 1452819643 \"GET\"",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>8 - - - - - - \u00ef\u00bb\u00bf",
+   "valid": true,
+   "comment": "Valid, message starting with byte order mark (BOM, \\uFEFF)"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00ce\u00ba\u00e1\u00bd\u00b9\u00cf\u0083\u00ce\u00bc\u00ce\u00b5",
+   "valid": true,
+   "comment": "Valid, greek"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00c2\u0080",
+   "valid": true,
+   "comment": "Valid, 2 octet sequence"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00c3\u00b1",
+   "valid": true,
+   "comment": "Valid, spanish (2 octet sequence)"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00e2\u0082\u00a1",
+   "valid": true,
+   "comment": "Valid, colon currency sign (3 octet sequence)"
+  },
+  {
+   "input": "<3>1 - - - - - - \u00ef\u00bb\u00bf \u00f0\u0090\u008c\u00bc",
+   "valid": true,
+   "comment": "Valid, gothic letter (4 octet sequence)"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00c8\u0080000",
+   "valid": true,
+   "comment": "Valid, 5 octet sequence"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00e4\u0080\u0080000",
+   "valid": true,
+   "comment": "Valid, 6 octet sequence"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00c4\u0090000",
+   "valid": true,
+   "comment": "Valid, UTF-8 boundary conditions"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\r7FF",
+   "valid": true,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00e0\u00ae\u00af\u00e0\u00ae\u00be\u00e0\u00ae\u00ae\u00e0\u00ae\u00b1\u00e0\u00ae\u00bf\u00e0\u00ae\u00a8\u00e0\u00af\u008d\u00e0\u00ae\u00a4 \u00e0\u00ae\u00ae\u00e0\u00af\u008a\u00e0\u00ae\u00b4\u00e0\u00ae\u00bf\u00e0\u00ae\u0095\u00e0\u00ae\u00b3\u00e0\u00ae\u00bf\u00e0\u00ae\u00b2\u00e0\u00af\u0087 \u00e0\u00ae\u00a4\u00e0\u00ae\u00ae\u00e0\u00ae\u00bf\u00e0\u00ae\u00b4\u00e0\u00af\u008d\u00e0\u00ae\u00ae\u00e0\u00af\u008a\u00e0\u00ae\u00b4\u00e0\u00ae\u00bf \u00e0\u00ae\u00aa\u00e0\u00af\u008b\u00e0\u00ae\u00b2\u00e0\u00af\u008d \u00e0\u00ae\u0087\u00e0\u00ae\u00a9\u00e0\u00ae\u00bf\u00e0\u00ae\u00a4\u00e0\u00ae\u00be\u00e0\u00ae\u00b5\u00e0\u00ae\u00a4\u00e0\u00af\u0081 \u00e0\u00ae\u008e\u00e0\u00ae\u0099\u00e0\u00af\u008d\u00e0\u00ae\u0095\u00e0\u00af\u0081\u00e0\u00ae\u00ae\u00e0\u00af\u008d \u00e0\u00ae\u0095\u00e0\u00ae\u00be\u00e0\u00ae\u00a3\u00e0\u00af\u008b\u00e0\u00ae\u00ae\u00e0\u00af\u008d, \u00e0\u00ae\u00aa\u00e0\u00ae\u00be\u00e0\u00ae\u00ae\u00e0\u00ae\u00b0\u00e0\u00ae\u00b0\u00e0\u00ae\u00be\u00e0\u00ae\u00af\u00e0\u00af\u008d \u00e0\u00ae\u00b5\u00e0\u00ae\u00bf\u00e0\u00ae\u00b2\u00e0\u00ae\u0099\u00e0\u00af\u008d\u00e0\u00ae\u0095\u00e0\u00af\u0081\u00e0\u00ae\u0095\u00e0\u00ae\u00b3\u00e0\u00ae\u00be\u00e0\u00ae\u00af\u00e0\u00af\u008d, \u00e0\u00ae\u0089\u00e0\u00ae\u00b2\u00e0\u00ae\u0095\u00e0\u00ae\u00a9\u00e0\u00af\u0088\u00e0\u00ae\u00a4\u00e0\u00af\u008d\u00e0\u00ae\u00a4\u00e0\u00af\u0081\u00e0\u00ae\u00ae\u00e0\u00af\u008d \u00e0\u00ae\u0087\u00e0\u00ae\u0095\u00e0\u00ae\u00b4\u00e0\u00af\u008d\u00e0\u00ae\u009a\u00e0\u00af\u008d\u00e0\u00ae\u009a\u00e0\u00ae\u00bf\u00e0\u00ae\u009a\u00e0\u00af\u008a\u00e0\u00ae\u00b2\u00e0\u00ae\u00aa\u00e0\u00af\u008d \u00e0\u00ae\u00aa\u00e0\u00ae\u00be\u00e0\u00ae\u00a9\u00e0\u00af\u008d\u00e0\u00ae\u00ae\u00e0\u00af\u0088 \u00e0\u00ae\u0095\u00e0\u00af\u0086\u00e0\u00ae\u009f\u00e0\u00af\u008d\u00e0\u00ae\u009f\u00e0\u00af\u0081, \u00e0\u00ae\u00a8\u00e0\u00ae\u00be\u00e0\u00ae\u00ae\u00e0\u00ae\u00ae\u00e0\u00ae\u00a4\u00e0\u00af\u0081 \u00e0\u00ae\u00a4\u00e0\u00ae\u00ae\u00e0\u00ae\u00bf\u00e0\u00ae\u00b4\u00e0\u00ae\u00b0\u00e0\u00af\u0086\u00e0\u00ae\u00a9\u00e0\u00ae\u0095\u00e0\u00af\u008d \u00e0\u00ae\u0095\u00e0\u00af\u008a\u00e0\u00ae\u00a3\u00e0\u00af\u008d\u00e0\u00ae\u009f\u00e0\u00af\u0081 \u00e0\u00ae\u0087\u00e0\u00ae\u0099\u00e0\u00af\u008d\u00e0\u00ae\u0095\u00e0\u00af\u0081 \u00e0\u00ae\u00b5\u00e0\u00ae\u00be\u00e0\u00ae\u00b4\u00e0\u00af\u008d\u00e0\u00ae\u00a8\u00e0\u00af\u008d\u00e0\u00ae\u00a4\u00e0\u00ae\u00bf\u00e0\u00ae\u009f\u00e0\u00af\u0081\u00e0\u00ae\u00a4\u00e0\u00ae\u00b2\u00e0\u00af\u008d \u00e0\u00ae\u00a8\u00e0\u00ae\u00a9\u00e0\u00af\u008d\u00e0\u00ae\u00b1\u00e0\u00af\u008b? \u00e0\u00ae\u009a\u00e0\u00af\u008a\u00e0\u00ae\u00b2\u00e0\u00af\u008d\u00e0\u00ae\u00b2\u00e0\u00af\u0080\u00e0\u00ae\u00b0\u00e0\u00af\u008d! \u00e0\u00ae\u00a4\u00e0\u00af\u0087\u00e0\u00ae\u00ae\u00e0\u00ae\u00a4\u00e0\u00af\u0081\u00e0\u00ae\u00b0\u00e0\u00ae\u00a4\u00e0\u00af\u008d \u00e0\u00ae\u00a4\u00e0\u00ae\u00ae\u00e0\u00ae\u00bf\u00e0\u00ae\u00b4\u00e0\u00af\u008b\u00e0\u00ae\u009a\u00e0\u00af\u0088 \u00e0\u00ae\u0089\u00e0\u00ae\u00b2\u00e0\u00ae\u0095\u00e0\u00ae\u00ae\u00e0\u00af\u0086\u00e0\u00ae\u00b2\u00e0\u00ae\u00be\u00e0\u00ae\u00ae\u00e0\u00af\u008d \u00e0\u00ae\u00aa\u00e0\u00ae\u00b0\u00e0\u00ae\u00b5\u00e0\u00af\u0081\u00e0\u00ae\u00ae\u00e0\u00af\u008d\u00e0\u00ae\u00b5\u00e0\u00ae\u0095\u00e0\u00af\u0088 \u00e0\u00ae\u009a\u00e0\u00af\u0086\u00e0\u00ae\u00af\u00e0\u00af\u008d\u00e0\u00ae\u00a4\u00e0\u00ae\u00b2\u00e0\u00af\u008d \u00e0\u00ae\u00b5\u00e0\u00af\u0087\u00e0\u00ae\u00a3\u00e0\u00af\u008d\u00e0\u00ae\u009f\u00e0\u00af\u0081\u00e0\u00ae\u00ae\u00e0\u00af\u008d.",
+   "valid": true,
+   "comment": "Valid, Tamil poetry of Subramaniya Bharathiyar"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bfS\u00c3\u00b4n b\u00c3\u00b4n de magn\u00c3\u00a0 el v\u00c3\u00a9der, el me fa minga mal.",
+   "valid": true,
+   "comment": "Valid, I Can Eat Glass (Milanese)"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bfMe posso magna' er vetro, e nun me fa male.",
+   "valid": true,
+   "comment": "Valid, I Can Eat Glass (Romano)"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00e2\u00a0\u008a\u00e2\u00a0\u0080\u00e2\u00a0\u0089\u00e2\u00a0\u0081\u00e2\u00a0\u009d\u00e2\u00a0\u0080\u00e2\u00a0\u0091\u00e2\u00a0\u0081\u00e2\u00a0\u009e\u00e2\u00a0\u0080\u00e2\u00a0\u009b\u00e2\u00a0\u0087\u00e2\u00a0\u0081\u00e2\u00a0\u008e\u00e2\u00a0\u008e\u00e2\u00a0\u0080\u00e2\u00a0\u0081\u00e2\u00a0\u009d\u00e2\u00a0\u0099\u00e2\u00a0\u0080\u00e2\u00a0\u008a\u00e2\u00a0\u009e\u00e2\u00a0\u0080\u00e2\u00a0\u0099\u00e2\u00a0\u0095\u00e2\u00a0\u0091\u00e2\u00a0\u008e\u00e2\u00a0\u009d\u00e2\u00a0\u009e\u00e2\u00a0\u0080\u00e2\u00a0\u0093\u00e2\u00a0\u00a5\u00e2\u00a0\u0097\u00e2\u00a0\u009e\u00e2\u00a0\u0080\u00e2\u00a0\u008d\u00e2\u00a0\u0091",
+   "valid": true,
+   "comment": "Valid, I Can Eat Glass (Braille)"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00e0\u00a4\u0095\u00e0\u00a4\u00be\u00e0\u00a4\u009a\u00e0\u00a4\u0082 \u00e0\u00a4\u00b6\u00e0\u00a4\u0095\u00e0\u00a5\u008d\u00e0\u00a4\u00a8\u00e0\u00a5\u008b\u00e0\u00a4\u00ae\u00e0\u00a5\u008d\u00e0\u00a4\u00af\u00e0\u00a4\u00a4\u00e0\u00a5\u008d\u00e0\u00a4\u00a4\u00e0\u00a5\u0081\u00e0\u00a4\u00ae\u00e0\u00a5\u008d \u00e0\u00a5\u00a4 \u00e0\u00a4\u00a8\u00e0\u00a5\u008b\u00e0\u00a4\u00aa\u00e0\u00a4\u00b9\u00e0\u00a4\u00bf\u00e0\u00a4\u00a8\u00e0\u00a4\u00b8\u00e0\u00a5\u008d\u00e0\u00a4\u00a4\u00e0\u00a4\u00bf \u00e0\u00a4\u00ae\u00e0\u00a4\u00be\u00e0\u00a4\u00ae\u00e0\u00a5\u008d \u00e0\u00a5\u00a5",
+   "valid": true,
+   "comment": "Valid, I Can Eat Glass (Sanskrit)"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00d9\u0085\u00db\u008c\u00da\u00ba \u00da\u00a9\u00d8\u00a7\u00d9\u0086\u00da\u0086 \u00da\u00a9\u00da\u00be\u00d8\u00a7 \u00d8\u00b3\u00da\u00a9\u00d8\u00aa\u00d8\u00a7 \u00db\u0081\u00d9\u0088\u00da\u00ba \u00d8\u00a7\u00d9\u0088\u00d8\u00b1 \u00d9\u0085\u00d8\u00ac\u00da\u00be\u00db\u0092 \u00d8\u00aa\u00da\u00a9\u00d9\u0084\u00db\u008c\u00d9\u0081 \u00d9\u0086\u00db\u0081\u00db\u008c\u00da\u00ba \u00db\u0081\u00d9\u0088\u00d8\u00aa\u00db\u008c \u00db\u0094",
+   "valid": true,
+   "comment": "Valid, I Can Eat Glass (Urdu)"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00d7\u0090\u00d7\u0099\u00d7\u009a \u00d7\u00a7\u00d7\u00a2\u00d7\u009f \u00d7\u00a2\u00d7\u00a1\u00d7\u009f \u00d7\u0092\u00d7\u009c\u00d7\u0090\u00d6\u00b8\u00d7\u0096 \u00d7\u0090\u00d7\u0095\u00d7\u009f \u00d7\u00a2\u00d7\u00a1 \u00d7\u0098\u00d7\u0095\u00d7\u0098 \u00d7\u009e\u00d7\u0099\u00d7\u00a8 \u00d7\u00a0\u00d7\u0099\u00d7\u00a9\u00d7\u0098 \u00d7\u00b0\u00d7\u00b2.",
+   "valid": true,
+   "comment": "Valid, I Can Eat Glass (Yiddish)"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bfMog\u00c4\u0099 je\u00c5\u009b\u00c4\u0087 szk\u00c5\u0082o, i mi nie szkodzi.",
+   "valid": true,
+   "comment": "Valid, I Can Eat Glass (Polish)"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00e7\u00a7\u0081\u00e3\u0081\u00af\u00e3\u0082\u00ac\u00e3\u0083\u00a9\u00e3\u0082\u00b9\u00e3\u0082\u0092\u00e9\u00a3\u009f\u00e3\u0081\u00b9\u00e3\u0082\u0089\u00e3\u0082\u008c\u00e3\u0081\u00be\u00e3\u0081\u0099\u00e3\u0080\u0082\u00e3\u0081\u009d\u00e3\u0082\u008c\u00e3\u0081\u00af\u00e7\u00a7\u0081\u00e3\u0082\u0092\u00e5\u0082\u00b7\u00e3\u0081\u00a4\u00e3\u0081\u0091\u00e3\u0081\u00be\u00e3\u0081\u009b\u00e3\u0082\u0093\u00e3\u0080\u0082",
+   "valid": true,
+   "comment": "Valid, I Can Eat Glass (Japanese)"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00d8\u00a3\u00d9\u0086\u00d8\u00a7 \u00d9\u0082\u00d8\u00a7\u00d8\u00af\u00d8\u00b1 \u00d8\u00b9\u00d9\u0084\u00d9\u0089 \u00d8\u00a3\u00d9\u0083\u00d9\u0084 \u00d8\u00a7\u00d9\u0084\u00d8\u00b2\u00d8\u00ac\u00d8\u00a7\u00d8\u00ac \u00d9\u0088 \u00d9\u0087\u00d8\u00b0\u00d8\u00a7 \u00d9\u0084\u00d8\u00a7 \u00d9\u008a\u00d8\u00a4\u00d9\u0084\u00d9\u0085\u00d9\u0086\u00d9\u008a.",
+   "valid": true,
+   "comment": "Valid, I Can Eat Glass (Arabic)"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00d0\u00b0\u00d0\u00b1\u00d0\u00b2\u00d0\u00b3\u00d0\u00b4\u00d0\u00b5\u00d1\u0091\u00d0\u00b6\u00d0\u00b7\u00d0\u00b8\u00d0\u00b9\u00d0\u00ba\u00d0\u00bb\u00d0\u00bc\u00d0\u00bd\u00d0\u00be\u00d0\u00bf\u00d1\u0080\u00d1\u0081\u00d1\u0082\u00d1\u0083\u00d1\u0084\u00d1\u0085\u00d1\u0086\u00d1\u0087\u00d1\u0088\u00d1\u0089\u00d1\u008a\u00d1\u008b\u00d1\u008c\u00d1\u008d\u00d1\u008e\u00d1\u008f",
+   "valid": true,
+   "comment": "Valid, russian alphabet"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00d4\u00b0\u00d4\u00b1\u00d4\u00b2\u00d4\u00b3\u00d4\u00b4\u00d4\u00b5\u00d4\u00b6\u00d4\u00b7\u00d4\u00b8\u00d4\u00b9\u00d4\u00ba\u00d4\u00bb\u00d4\u00bc\u00d4\u00bd\u00d4\u00be\u00d4\u00bf\u00d5\u0080\u00d5\u0081\u00d5\u0082\u00d5\u0083\u00d5\u0084\u00d5\u0085\u00d5\u0086\u00d5\u0087\u00d5\u0088\u00d5\u0089\u00d5\u008a\u00d5\u008b\u00d5\u008c\u00d5\u008d\u00d5\u008e\u00d5\u008f\u00d5\u0090\u00d5\u0091\u00d5\u0092\u00d5\u0093\u00d5\u0094\u00d5\u0095\u00d5\u0096\u00d5\u0097\u00d5\u0098\u00d5\u0099\u00d5\u009a\u00d5\u009b\u00d5\u009c\u00d5\u009d\u00d5\u009e\u00d5\u009f\u00d5\u00a1\u00d5\u00a2\u00d5\u00a3\u00d5\u00a4\u00d5\u00a5\u00d5\u00a6\u00d5\u00a7\u00d5\u00a8\u00d5\u00a9\u00d5\u00ab\u00d5\u00ac\u00d5\u00ad\u00d5\u00ae\u00d5\u00af\u00d5\u00b0\u00d5\u00b1\u00d5\u00b2\u00d5\u00b3\u00d5\u00b4\u00d5\u00b5\u00d5\u00b6\u00d5\u00b7\u00d5\u00b8\u00d5\u00b9\u00d5\u00ba\u00d5\u00bb\u00d5\u00bc\u00d5\u00bd\u00d5\u00be\u00d5\u00bf\u00d6\u0080\u00d6\u0081\u00d6\u0082\u00d6\u0083\u00d6\u0084\u00d6\u0085\u00d6\u0086\u00d6\u0087\u00d6\u0088\u00d6\u0089\u00d6\u008a\u00d6\u008b\u00d6\u008c\u00d6\u008d\u00d6\u008e\u00d6\u008f",
+   "valid": true,
+   "comment": "Valid, armenian letters"
+  },
+  {
+   "input": "<1>1 - - - - - - x\ny",
+   "valid": true,
+   "comment": "Valid, new line within message"
+  },
+  {
+   "input": "<1>3 - - - - - - x\ny",
+   "valid": true,
+   "comment": ""
+  },
+  {
+   "input": "<1>10 -- - - - -",
+   "valid": false,
+   "comment": "Invalid, missing whitespace after nil timestamp"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00c1",
+   "valid": false,
+   "comment": "Invalid, out of range code within message"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00fe\u00fe\u00ff\u00ff",
+   "valid": false,
+   "comment": "Invalid, impossible bytes"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00fe",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00ff",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00fc\u0080\u0080\u0080\u0080\u00af",
+   "valid": false,
+   "comment": "Invalid, overlong sequences"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00f8\u0080\u0080\u0080\u00af",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>3 - - - - - - \u00ef\u00bb\u00bf\u00f0\u0080\u0080\u00af",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>3 - - - - - - \u00ef\u00bb\u00bf\u00e0\u0080\u00af",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00c0\u00af",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00fc\u0083\u00bf\u00bf\u00bf\u00bf",
+   "valid": false,
+   "comment": "Invalid, maximum overlong sequences"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00f8\u0087\u00bf\u00bf\u00bf",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00f0\u008f\u00bf\u00bf",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00e0\u009f\u00bf",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00c1\u00bf",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00ed\u00a0\u0080",
+   "valid": false,
+   "comment": "Invalid, illegal code positions, single utf-16 surrogates"
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00ed\u00a0\u0080",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00ed\u00ad\u00bf",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00ed\u00ae\u0080",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<22>23 - - - - - - \u00ef\u00bb\u00bf\u00ed\u00af\u00bf",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00ed\u00b0\u0080",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00ed\u00be\u0080",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00ed\u00bf\u00bf",
+   "valid": false,
+   "comment": ""
+  },
+  {
+   "input": "<1>1 - - - - - - \u00ef\u00bb\u00bf\u00ed\u00a0\u0080\u00ed\u00b0\u0080",
+   "valid": false,
+   "comment": "Invalid, illegal code positions, paired utf-16 surrogates"
+  }
+ ]
+}

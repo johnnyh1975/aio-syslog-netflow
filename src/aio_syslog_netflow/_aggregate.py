@@ -11,17 +11,22 @@ summary still equals what went in, the largest talkers stay exact, and
 the cost stays amortised constant per flow. A pair that comes back after
 it was folded starts again from zero; its earlier traffic stays in
 ``other``.
+
+Named networks (``networks={"192.0.2.0/25": "IoT", ...}``) are summed per
+name and per pair of names as the flows come in, so folding never
+touches them. ``ipv6_prefix`` counts IPv6 addresses by their prefix, so a
+device that changes its temporary addresses stays one host.
 """
 
 from __future__ import annotations
 
 import socket
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from ._allowlist import Allowlist
+from ._allowlist import Allowlist, _normalise_network
 from ._batch import FlowBatch
 from ._frozen import reduce_frozen
 from ._netflow.record import FlowRecord
@@ -34,13 +39,24 @@ MAX_ENTRIES = 100_000
 FOLD_SHARE = 0.1
 #: First 12 bytes of an IPv4-mapped IPv6 address (::ffff:a.b.c.d).
 _MAPPED = bytes(10) + b"\xff\xff"
+#: Most prefixes in ``networks``, most distinct names, longest name.
+MAX_NETWORKS = 1024
+MAX_NAMES = 64
+MAX_NAME = 64
+#: Bounds of ``ipv6_prefix``.
+MIN_IPV6_PREFIX = 16
+MAX_IPV6_PREFIX = 127
+#: Addresses remembered per window with their IPv6 prefix, before the
+#: memo starts again (it only saves work).
+_GROUP_MEMO = 65_536
 
 #: (source local, destination local) -> outbound, inbound, internal, external.
 _WAY = {(True, False): 0, (False, True): 1, (True, True): 2, (False, False): 3}
 
 # Per entry: [bytes, packets, flows], or for hosts
-# [bytes_out, packets_out, flows_out, bytes_in, packets_in, flows_in, local]
-# with local True, False or (without local networks) None.
+# [bytes_out, packets_out, flows_out, bytes_in, packets_in, flows_in, local, name]
+# with local True, False or (without local networks) None, and name the
+# host's named network or None.
 _Pair = tuple[str, str, int | None, int | None]
 
 
@@ -85,6 +101,9 @@ class HostTotals:
     flows_in: int
     #: Whether the address is in ``local_networks``; ``None`` without them.
     local: bool | None = None
+    #: The name of the most specific of ``networks`` the address is in;
+    #: ``None`` in none of them, or without ``networks``.
+    network: str | None = None
 
     __reduce__ = reduce_frozen
 
@@ -92,6 +111,42 @@ class HostTotals:
     def bytes(self) -> int:
         """Bytes in both directions."""
         return self.bytes_out + self.bytes_in
+
+
+@dataclass(frozen=True, slots=True)
+class NetworkTotals:
+    """One named network's traffic in a window: ``out`` from its
+    addresses, ``in`` to them. ``name`` is ``None`` for addresses in none
+    of the named networks."""
+
+    name: str | None
+    bytes_out: int
+    packets_out: int
+    flows_out: int
+    bytes_in: int
+    packets_in: int
+    flows_in: int
+
+    __reduce__ = reduce_frozen
+
+    @property
+    def bytes(self) -> int:
+        """Bytes in both directions."""
+        return self.bytes_out + self.bytes_in
+
+
+@dataclass(frozen=True, slots=True)
+class NetworkPairTotals:
+    """The traffic from named network ``src`` to ``dst`` in a window
+    (``None``: in none of them)."""
+
+    src: str | None
+    dst: str | None
+    bytes: int
+    packets: int
+    flows: int
+
+    __reduce__ = reduce_frozen
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +179,12 @@ class FlowSummary:
     where they run: ``outbound`` (local to elsewhere), ``inbound``,
     ``internal`` (local to local) and ``external`` (neither end local,
     such as traffic routed through). ``None`` without ``local_networks``.
+
+    With ``networks``, ``networks`` sums the addressed flows per named
+    network and ``network_pairs`` per pair of names, both sorted by
+    bytes and never folded: the ``out`` sides of ``networks`` and the
+    sum of ``network_pairs`` each equal ``total`` less ``unaddressed``.
+    Both are empty without ``networks``.
     """
 
     start: float
@@ -135,6 +196,8 @@ class FlowSummary:
     other_hosts: FlowTotals
     unaddressed: FlowTotals
     directions: Directions | None = None
+    networks: tuple[NetworkTotals, ...] = ()
+    network_pairs: tuple[NetworkPairTotals, ...] = ()
 
     __reduce__ = reduce_frozen
 
@@ -145,6 +208,26 @@ class FlowSummary:
     def top_hosts(self, count: int) -> tuple[HostTotals, ...]:
         """The ``count`` addresses with the most bytes, in and out."""
         return self.hosts[: max(count, 0)]
+
+
+def _packed(address: str) -> bytes | None:
+    """An address as text, packed: 4 bytes for IPv4 (also IPv4-mapped
+    IPv6), 16 for IPv6, without a scope (``fe80::1%eth0``) or a prefix
+    length (``2001:db8::/64``, from ``ipv6_prefix``); ``None`` for
+    anything else."""
+    try:
+        return socket.inet_pton(socket.AF_INET, address)
+    except OSError:
+        pass
+    try:
+        packed = socket.inet_pton(socket.AF_INET6, address.partition("%")[0].partition("/")[0])
+    except OSError:
+        return None
+    return packed[12:] if packed[:12] == _MAPPED else packed
+
+
+def _mask(bits: int, prefixlen: int) -> int:
+    return ((1 << bits) - 1) ^ ((1 << (bits - prefixlen)) - 1)
 
 
 class _LocalNetworks:
@@ -159,24 +242,91 @@ class _LocalNetworks:
         self._v6: list[tuple[int, int]] = []
         for network in allowlist.networks():
             bits = 32 if network.version == 4 else 128  # noqa: PLR2004 -- the version
-            mask = ((1 << bits) - 1) ^ ((1 << (bits - network.prefixlen)) - 1)
             table = self._v4 if bits == 32 else self._v6  # noqa: PLR2004 -- IPv4 width
-            table.append((int(network.network_address), mask))
+            table.append((int(network.network_address), _mask(bits, network.prefixlen)))
 
     def __call__(self, address: str) -> bool:
-        try:
-            packed = socket.inet_pton(socket.AF_INET, address)
-        except OSError:
-            # IPv6, or text with a scope (fe80::1%eth0): without the scope.
-            try:
-                packed = socket.inet_pton(socket.AF_INET6, address.partition("%")[0])
-            except OSError:
-                return False
-            if packed[:12] == _MAPPED:
-                packed = packed[12:]
+        packed = _packed(address)
+        if packed is None:
+            return False
         value = int.from_bytes(packed)
         table = self._v4 if len(packed) == 4 else self._v6  # noqa: PLR2004 -- IPv4 width
         return any(value & mask == network for network, mask in table)
+
+
+class _NamedNetworks:
+    """The name of the most specific named network an address is in:
+    the prefixes are kept longest first, so the first match wins."""
+
+    __slots__ = ("_v4", "_v6")
+
+    def __init__(self, networks: Mapping[str, str]) -> None:
+        if not isinstance(networks, Mapping):
+            raise ConfigError("networks", "expected a mapping of network to name")
+        if not 0 < len(networks) <= MAX_NETWORKS:
+            raise ConfigError("networks", f"name 1 to {MAX_NETWORKS} networks")
+        named: dict[Any, str] = {}
+        for entry, name in networks.items():
+            network = _normalise_network(entry, "networks", limit_width=False)
+            if not isinstance(name, str) or not 0 < len(name.strip()) <= MAX_NAME:
+                raise ConfigError(
+                    "networks", f"the name of {entry!r} must be 1 to {MAX_NAME} characters"
+                )
+            name = name.strip()
+            if named.setdefault(network, name) != name:
+                raise ConfigError("networks", f"{entry!r} has two names")
+        if len(set(named.values())) > MAX_NAMES:
+            raise ConfigError("networks", f"use at most {MAX_NAMES} different names")
+        self._v4: list[tuple[int, int, str]] = []
+        self._v6: list[tuple[int, int, str]] = []
+        for network, name in sorted(named.items(), key=lambda item: -item[0].prefixlen):
+            bits = 32 if network.version == 4 else 128  # noqa: PLR2004 -- the version
+            table = self._v4 if bits == 32 else self._v6  # noqa: PLR2004 -- IPv4 width
+            table.append((int(network.network_address), _mask(bits, network.prefixlen), name))
+
+    def __call__(self, address: str) -> str | None:
+        packed = _packed(address)
+        if packed is None:
+            return None
+        value = int.from_bytes(packed)
+        table = self._v4 if len(packed) == 4 else self._v6  # noqa: PLR2004 -- IPv4 width
+        for network, mask, name in table:
+            if value & mask == network:
+                return name
+        return None
+
+
+class _Ipv6Prefix:
+    """An IPv6 address as its prefix (``2001:db8:1:2::/64``); any other
+    text unchanged. Remembered per address, since a host repeats."""
+
+    __slots__ = ("_memo", "_mask", "_suffix")
+
+    def __init__(self, prefixlen: int) -> None:
+        self._mask = _mask(128, prefixlen)
+        self._suffix = f"/{prefixlen}"
+        self._memo: dict[str, str] = {}
+
+    def __call__(self, address: str) -> str:
+        if ":" not in address:
+            return address
+        grouped = self._memo.get(address)
+        if grouped is not None:
+            return grouped
+        try:
+            packed = socket.inet_pton(socket.AF_INET6, address.partition("%")[0])
+        except OSError:
+            grouped = address
+        else:
+            if packed[:12] == _MAPPED:
+                grouped = address
+            else:
+                value = int.from_bytes(packed) & self._mask
+                grouped = socket.inet_ntop(socket.AF_INET6, value.to_bytes(16)) + self._suffix
+        if len(self._memo) >= _GROUP_MEMO:
+            self._memo.clear()
+        self._memo[address] = grouped
+        return grouped
 
 
 class FlowAggregator:
@@ -188,6 +338,13 @@ class FlowAggregator:
     with their bytes and packets multiplied by the rate, as estimates of
     the traffic they stand for.
 
+    ``networks`` names networks (``{"192.0.2.0/25": "IoT"}``, up to
+    1,024 prefixes and 64 names; the most specific prefix wins) for the
+    per-network sums of the summary. ``ipv6_prefix`` (16 to 127, 64 for
+    a home network) counts every IPv6 address as its prefix, in pairs,
+    hosts and all lookups; IPv4 and IPv4-mapped addresses stay as they
+    are.
+
     Not thread-safe; use it in the event loop, where callbacks run.
     """
 
@@ -198,6 +355,8 @@ class FlowAggregator:
         max_hosts: int = 1024,
         by_port: bool = False,
         local_networks: Iterable[str] | None = None,
+        networks: Mapping[str, str] | None = None,
+        ipv6_prefix: int | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         for name, value in (("max_pairs", max_pairs), ("max_hosts", max_hosts)):
@@ -209,6 +368,18 @@ class FlowAggregator:
                 raise ConfigError(name, f"{value!r} is not between {MIN_ENTRIES} and {MAX_ENTRIES}")
         if not isinstance(by_port, bool):
             raise ConfigError("by_port", f"{by_port!r} is not True or False")
+        if ipv6_prefix is not None and (
+            isinstance(ipv6_prefix, bool)
+            or not isinstance(ipv6_prefix, int)
+            or not MIN_IPV6_PREFIX <= ipv6_prefix <= MAX_IPV6_PREFIX
+        ):
+            raise ConfigError(
+                "ipv6_prefix",
+                f"{ipv6_prefix!r} is not between {MIN_IPV6_PREFIX} and {MAX_IPV6_PREFIX}",
+            )
+        self.ipv6_prefix = ipv6_prefix
+        self._names = None if networks is None else _NamedNetworks(networks)
+        self._group = None if ipv6_prefix is None else _Ipv6Prefix(ipv6_prefix)
         self.max_pairs = max_pairs
         self.max_hosts = max_hosts
         self.by_port = by_port
@@ -232,6 +403,10 @@ class FlowAggregator:
         self._unaddressed = [0, 0, 0]
         # outbound, inbound, internal, external: [bytes, packets, flows]
         self._directions = [[0, 0, 0] for _ in range(4)]
+        # name -> [bytes_out, packets_out, flows_out, bytes_in, packets_in, flows_in]
+        self._networks: dict[str | None, list[int]] = {}
+        # (source name, destination name) -> [bytes, packets, flows]
+        self._network_pairs: dict[tuple[str | None, str | None], list[int]] = {}
 
     def add(self, flows: FlowBatch | Iterable[FlowRecord]) -> None:
         """Add the flows of a batch (or any flow records)."""
@@ -244,6 +419,10 @@ class FlowAggregator:
         max_hosts = self.max_hosts
         local = self._local
         directions = self._directions
+        names = self._names
+        group = self._group
+        networks = self._networks
+        network_pairs = self._network_pairs
         added_bytes = added_packets = added_flows = 0
         try:
             for flow in records:
@@ -263,6 +442,9 @@ class FlowAggregator:
                     unaddressed[1] += packets
                     unaddressed[2] += 1
                 else:
+                    if group is not None:
+                        src = group(src)
+                        dst = group(dst)
                     key = (src, dst, flow.protocol, flow.dst_port if by_port else None)
                     entry = pairs.get(key)
                     if entry is not None:
@@ -277,7 +459,11 @@ class FlowAggregator:
                     if out is None:
                         if len(hosts) >= max_hosts:
                             _fold(hosts, self._other_hosts, hosts=True)
-                        out = hosts[src] = [0, 0, 0, 0, 0, 0, local and local(src)]
+                        out = hosts[src] = [
+                            0, 0, 0, 0, 0, 0,
+                            local and local(src),
+                            names and names(src),
+                        ]  # fmt: skip
                     out[0] += octets
                     out[1] += packets
                     out[2] += 1
@@ -285,7 +471,11 @@ class FlowAggregator:
                     if into is None:
                         if len(hosts) >= max_hosts:
                             _fold(hosts, self._other_hosts, hosts=True)
-                        into = hosts[dst] = [0, 0, 0, 0, 0, 0, local and local(dst)]
+                        into = hosts[dst] = [
+                            0, 0, 0, 0, 0, 0,
+                            local and local(dst),
+                            names and names(dst),
+                        ]  # fmt: skip
                     into[3] += octets
                     into[4] += packets
                     into[5] += 1
@@ -294,6 +484,27 @@ class FlowAggregator:
                         way[0] += octets
                         way[1] += packets
                         way[2] += 1
+                    if names is not None:
+                        # Inline: a method call per flow would cost more than the sums.
+                        net_out = networks.get(out[7])
+                        if net_out is None:
+                            net_out = networks[out[7]] = [0, 0, 0, 0, 0, 0]
+                        net_out[0] += octets
+                        net_out[1] += packets
+                        net_out[2] += 1
+                        net_in = networks.get(into[7])
+                        if net_in is None:
+                            net_in = networks[into[7]] = [0, 0, 0, 0, 0, 0]
+                        net_in[3] += octets
+                        net_in[4] += packets
+                        net_in[5] += 1
+                        names_key = (out[7], into[7])
+                        net_pair = network_pairs.get(names_key)
+                        if net_pair is None:
+                            net_pair = network_pairs[names_key] = [0, 0, 0]
+                        net_pair[0] += octets
+                        net_pair[1] += packets
+                        net_pair[2] += 1
                 added_bytes += octets
                 added_packets += packets
                 added_flows += 1
@@ -332,6 +543,7 @@ class FlowAggregator:
                     values[4],
                     values[5],
                     values[6],
+                    values[7],
                 )
                 for address, values in self._hosts.items()
             ),
@@ -349,6 +561,21 @@ class FlowAggregator:
             directions=None
             if self._local is None
             else Directions(*(FlowTotals(*values) for values in self._directions)),
+            networks=tuple(
+                sorted(
+                    (NetworkTotals(name, *values) for name, values in self._networks.items()),
+                    key=lambda network: (-network.bytes, -(network.flows_out + network.flows_in)),
+                )
+            ),
+            network_pairs=tuple(
+                sorted(
+                    (
+                        NetworkPairTotals(src, dst, *values)
+                        for (src, dst), values in self._network_pairs.items()
+                    ),
+                    key=lambda pair: (-pair.bytes, -pair.flows),
+                )
+            ),
         )
 
 

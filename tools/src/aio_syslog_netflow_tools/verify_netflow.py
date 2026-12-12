@@ -35,7 +35,7 @@ import aio_syslog_netflow as asnf
 from aio_syslog_netflow._netflow.elements import ELEMENTS
 
 from ._anonymize import Anonymizer
-from ._cli import check_writable, explain_bind_error, listen, run
+from ._cli import ProgressCallback, check_writable, explain_bind_error, listen, listening_for, run
 from ._report import FAILED, OK, SKIPPED, WARN, Report
 
 OWNER = "asnf-verify-netflow"
@@ -458,6 +458,7 @@ async def receive(
     duration: float,
     exports: int,
     dump: Path | None,
+    progress: ProgressCallback | None = None,
 ) -> None:
     capture = Capture(exports if dump else 0)
     # Every version the library decodes: the device's choice is not known.
@@ -475,12 +476,11 @@ async def receive(
     report.add(
         "Listening",
         OK,
-        f"UDP port {spec.port}, accepting {', '.join(sources)}"
-        + (f" for {duration:.0f} s; Ctrl-C ends early" if duration else "; Ctrl-C ends"),
+        f"UDP port {spec.port}, accepting {', '.join(sources)}" + listening_for(duration, progress),
     )
     started = time.monotonic()
     try:
-        await listen(duration, lambda: capture.flows, "flows", started, report)
+        await listen(duration, lambda: capture.flows, "flows", started, report, progress=progress)
         numbering = learned_numbering(handle, capture)
         exporters = handle.exporters()
     finally:

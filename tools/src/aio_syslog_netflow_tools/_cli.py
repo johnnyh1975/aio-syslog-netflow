@@ -10,6 +10,7 @@ import socket
 import sys
 import time
 from collections.abc import Callable, Coroutine
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,33 @@ from ._report import Report
 
 #: Seconds between progress lines while a command listens.
 PROGRESS_EVERY = 10.0
+#: Seconds between calls of a progress callback (a caller's own display).
+CALLBACK_EVERY = 1.0
+
+
+@dataclass(frozen=True, slots=True)
+class Progress:
+    """How far a listening check is, for a caller that shows it itself (a
+    Home Assistant config flow, say) instead of the console lines.
+
+    ``duration`` is 0 when the check listens until it is cancelled."""
+
+    elapsed: float
+    duration: float
+    count: int
+    unit: str
+    extra: str | None = None
+
+    @property
+    def fraction(self) -> float | None:
+        """Share of the listening time gone, 0 to 1; None without an end."""
+        if not self.duration:
+            return None
+        return min(self.elapsed / self.duration, 1.0)
+
+
+#: Receives a :class:`Progress` about once a second while a check listens.
+ProgressCallback = Callable[[Progress], None]
 
 
 def check_writable(parser: argparse.ArgumentParser, *paths: Path | None) -> None:
@@ -99,22 +127,40 @@ async def listen(
     started: float,
     report: Report,
     extra: Callable[[], str] | None = None,
+    progress: ProgressCallback | None = None,
 ) -> None:
     """Wait ``duration`` seconds (0: until Ctrl-C), showing how many
     ``unit`` arrived, and ``extra()`` after them if given. Ctrl-C ends the
-    wait, not the command, so the report still comes."""
+    wait, not the command, so the report still comes.
+
+    With ``progress``, the counts go to that callback about once a second
+    and no progress line is written to the report."""
+    every = PROGRESS_EVERY if progress is None else CALLBACK_EVERY
     try:
         while not duration or time.monotonic() - started < duration:
-            left = duration - (time.monotonic() - started) if duration else PROGRESS_EVERY
-            await asyncio.sleep(min(PROGRESS_EVERY, max(left, 0)))
+            left = duration - (time.monotonic() - started) if duration else every
+            await asyncio.sleep(min(every, max(left, 0)))
             elapsed = time.monotonic() - started
-            more = f"; {extra()}" if extra is not None else ""
-            report.out.write(f"      ... {count()} {unit} after {elapsed:.0f} s{more}\n")
+            more = extra() if extra is not None else None
+            if progress is not None:
+                progress(Progress(elapsed, duration, count(), unit, more))
+                continue
+            tail = f"; {more}" if more is not None else ""
+            report.out.write(f"      ... {count()} {unit} after {elapsed:.0f} s{tail}\n")
             report.out.flush()
     except asyncio.CancelledError:
         task = asyncio.current_task()
         if task is None or task.uncancel() > 0:  # cancelled by something else
             raise
+
+
+def listening_for(duration: float, progress: ProgressCallback | None) -> str:
+    """How long a check listens, as the tail of its "Listening" line. The
+    Ctrl-C hint is for the console only: a caller with its own progress
+    display ends the check its own way."""
+    if progress is not None:
+        return f" for {duration:.0f} s" if duration else ""
+    return f" for {duration:.0f} s; Ctrl-C ends early" if duration else "; Ctrl-C ends"
 
 
 def run(main: Callable[[], Coroutine[Any, Any, int]]) -> int:

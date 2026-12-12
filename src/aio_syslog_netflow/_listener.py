@@ -1093,6 +1093,10 @@ class Listener:
             # connect again. The others reconnect under the new trust.
             anchors = {bytes(der) for der in context.get_ca_certs(binary_form=True)}
             for connection in [c for c in self._connections if c.context is not context]:
+                if connection.handshaking:
+                    # Let in by the old trust a moment ago, like those just
+                    # before it; its chain cannot be read until it is done.
+                    continue
                 if connection.chain() & anchors:
                     connection.context = context
                     self._counters["tls_kept_for_new_client_ca"] += 1
@@ -1499,18 +1503,23 @@ class _TcpConnection(asyncio.Protocol):
             return
         held, self._held = self._held, None
         for data in held or ():
-            self.data_received(data)
+            if upgraded.is_closing():  # the sender is no longer wanted
+                break
+            self._receive(data)
         if not self._reading:
             # The listener paused reading while the handshake ran.
             upgraded.pause_reading()
 
     def data_received(self, data: bytes) -> None:
+        self._listener.count("rx_bytes", len(data))
         if self._held is not None:
             self._held.append(data)
             return
+        self._receive(data)
+
+    def _receive(self, data: bytes) -> None:
         listener = self._listener
         self.last_activity = listener._clock()
-        listener.count("rx_bytes", len(data))
         if self.source is None or listener.admit(str(self.source)) is None:
             # The subscriptions that accepted this sender are gone.
             listener.count("rejected_acl")
@@ -1658,6 +1667,12 @@ class _TcpConnection(asyncio.Protocol):
     def close(self) -> None:
         if self._transport is not None:
             self._transport.close()
+
+    @property
+    def handshaking(self) -> bool:
+        """Whether the TLS handshake, or the reading of the sender's
+        certificate after it, is still under way."""
+        return self._handshaking or self._held is not None
 
     def chain(self) -> set[bytes]:
         """The DER certificates of the sender's verified chain (empty without one)."""

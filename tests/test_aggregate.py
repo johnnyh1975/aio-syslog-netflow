@@ -1034,3 +1034,92 @@ def test_network_ties_count_flows_in_both_directions() -> None:
     agg.add([flow("198.51.100.1", "192.0.2.200", nbytes=50)] * 2)  # B: two flows in
     names = [n.name for n in agg.rotate().networks]
     assert names.index("B") < names.index("A")
+
+
+# --- review 3 -----------------------------------------------------------------
+
+
+def test_a_detached_window_builds_its_summary_elsewhere() -> None:
+    import threading  # noqa: PLC0415
+
+    now = [1000.0]
+    agg = asnf.FlowAggregator(clock=lambda: now[0])
+    agg.add([flow(), flow(dst="198.51.100.2")])
+    now[0] = 1060.0
+    window = agg.detach()
+    # The aggregator goes on at once; the window is not touched again.
+    agg.add([flow(src="192.0.2.9")])
+    built: list[asnf.FlowSummary] = []
+    thread = threading.Thread(target=lambda: built.append(window.summary()))
+    thread.start()
+    thread.join()
+    (summary,) = built
+    assert (summary.start, summary.end, summary.total.flows) == (1000.0, 1060.0, 2)
+    assert window.summary() is summary
+    assert agg.summary().total.flows == 1
+    assert agg.summary().start == 1060.0
+
+
+def test_settings_are_read_only() -> None:
+    agg = asnf.FlowAggregator()
+    for name, value in (
+        ("max_pairs", 10**9),
+        ("max_hosts", 0),
+        ("by_port", True),
+        ("ipv6_prefix", None),
+        ("interfaces", True),
+    ):
+        with pytest.raises(AttributeError):
+            setattr(agg, name, value)
+
+
+def test_the_window_is_measured_on_a_clock_that_does_not_step(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time  # noqa: PLC0415
+
+    wall = [1_000_000.0]
+    mono = [50.0]
+    monkeypatch.setattr(time, "time", lambda: wall[0])
+    monkeypatch.setattr(time, "monotonic", lambda: mono[0])
+    agg = asnf.FlowAggregator(clock=time.time)
+    agg.add([flow()])
+    wall[0] -= 3600  # NTP stepped the wall clock back an hour
+    mono[0] += 60
+    summary = agg.rotate()
+    assert summary.seconds == 60
+    assert summary.bits_per_second() == 100 * 8 / 60
+
+
+def test_local_networks_as_one_string_is_refused_clearly() -> None:
+    with pytest.raises(asnf.ConfigError, match="single string"):
+        asnf.FlowAggregator(local_networks="192.0.2.0/24", ipv6_prefix=64)
+
+
+def test_top_counts_must_be_whole_numbers() -> None:
+    summary = asnf.FlowAggregator().rotate()
+    with pytest.raises(TypeError):
+        summary.top_pairs(2.0)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        summary.top_hosts("3")  # type: ignore[arg-type]
+
+
+def test_a_full_table_at_the_largest_bound_stays_quick() -> None:
+    import time  # noqa: PLC0415
+
+    agg = asnf.FlowAggregator(max_pairs=MAX_ENTRIES, max_hosts=MAX_ENTRIES)
+    flows = [
+        flow(f"2001:db8::{n:x}", "198.51.100.1", nbytes=n + 1)
+        for n in range(MAX_ENTRIES + 10)
+    ]
+    agg.add(flows[:MAX_ENTRIES])
+    began = time.perf_counter()
+    agg.add(flows[MAX_ENTRIES:])  # folds both tables
+    folded = time.perf_counter() - began
+    began = time.perf_counter()
+    window = agg.detach()
+    detached = time.perf_counter() - began
+    assert window.summary().total.flows == MAX_ENTRIES + 10
+    # Generous for CI runners with coverage; was 157 ms at 100,000.
+    assert folded < 0.1, folded
+    assert detached < 0.001, detached

@@ -147,12 +147,28 @@ count. The problem names are stable: use them as translation keys.
   restarted ([sophos-tls.md](sophos-tls.md)). `silent` is the
   signal to tell the user to save the syslog server on the firewall again.
 
+### Flow views
+
+Use `FlowAggregator` in the event loop (it is not thread-safe): `add()`
+in the callback, and close a window in the coordinator update. With
+the default table sizes `rotate()` is quick; with large ones, call
+`detach()` in the loop and build the summary off it:
+
+```python
+window = self._aggregator.detach()
+summary = await hass.async_add_executor_job(window.summary)
+```
+
+When the user changes the options, build a new aggregator; its settings
+are read-only.
+
 ## 8. Diagnostics
 
 `handle.stats()` and `handle.health()` carry no addresses and can go
 into diagnostics as they are. `handle.last_seen()` maps sender addresses
 to times, and `handle.exporters()` is keyed by exporter address: redact
-the addresses, or leave them out. For a NetFlow device, `exporters()`
+the addresses, or leave them out. A `FlowSummary` holds addresses too
+(pairs, hosts): redact them as well. For a NetFlow device, `exporters()`
 gives what a diagnostics page wants per device: versions, flows, losses,
 templates, sampling rate, delay and decode time. Message text is the
 device's data and never belongs in diagnostics.

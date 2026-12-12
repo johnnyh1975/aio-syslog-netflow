@@ -362,3 +362,11 @@ def test_saved_templates_at_the_upper_edges_load_and_empty_ones_do_not() -> None
     edges = state(entry(template_id=0xFFFF, domain=(1 << 32) - 1))
     assert TemplateDecoder().import_state(edges, everyone, NOW) == 1
     assert TemplateDecoder().import_state(state(entry(fields=[])), everyone, NOW) == 0
+
+
+def test_a_record_with_a_sampling_element_but_no_rate_takes_its_process_rate() -> None:
+    decoder = NetflowDecoder()
+    decode(decoder, sampling_options())
+    data = ipfix([template(257, [(8, 4), (34, 4)]), a_set(257, bytes([192, 0, 2, 3]) + u(0, 4))])
+    (record,) = decode(decoder, data).records
+    assert record.sampling_rate == 10

@@ -46,6 +46,15 @@ from ._names import Facility, Severity, protocol_name
 from ._netflow.record import FlowRecord
 from ._repeats import Repeat, RepeatFilter
 from ._syslog.message import Format, SyslogMessage
+from ._syslog_aggregate import (
+    FieldValues,
+    SenderTotals,
+    SeverityCount,
+    SyslogAggregator,
+    SyslogSummary,
+    SyslogWindow,
+    ValueCount,
+)
 from ._tls import TlsPeer, TlsSettings, TlsVersion
 from ._transport import Transport
 from .errors import (
@@ -68,6 +77,7 @@ __all__ = [
     "ExporterStats",
     "Facility",
     "Directions",
+    "FieldValues",
     "FlowAggregator",
     "FlowBatch",
     "FlowRecord",
@@ -95,14 +105,20 @@ __all__ = [
     "ProtocolTotals",
     "Repeat",
     "RepeatFilter",
+    "SenderTotals",
     "Severity",
+    "SeverityCount",
     "Subscription",
     "SubscriptionHandle",
+    "SyslogAggregator",
     "SyslogMessage",
+    "SyslogSummary",
+    "SyslogWindow",
     "TlsPeer",
     "TlsSettings",
     "TlsVersion",
     "Transport",
+    "ValueCount",
     "__version__",
     "get_hub",
     "parsers",

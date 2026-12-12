@@ -7,6 +7,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `SyslogAggregator`: messages of a window per severity, per sender
+  (with its severities) and per value of chosen fields (keys of
+  `SyslogMessage.fields` or `hostname`, `app_name`, `procid`, `msgid`),
+  within fixed bounds, folding the least frequent tenth into `other`
+  when a table is full. `rotate()`, `detach()` and `SyslogSummary`
+  (`per_second()`, `top_senders()`, `field()`) as for flows. A workload
+  `syslog_aggregate` in `scripts/bench.py`.
 - `RepeatFilter` folds repeats of a syslog message into a count, as
   rsyslog and syslog-ng do ("last message repeated N times"): the first
   passes, the same message from the same sender within `window` seconds
@@ -14,6 +21,15 @@ versions follow [Semantic Versioning](https://semver.org/).
   arrival). Lines a parser read into fields compare by their fields,
   less `ignore_fields` (a Sophos line's own time). Bounded by `max_keys`,
   timed by `received_at`, nothing lost from the totals.
+
+### Changed
+
+- NetFlow v9 and IPFIX: a template of fixed-length fields is worked out
+  once (offsets and conversions per field), so a record costs about a
+  third less (9.5 to 6.3 µs per flow for a 13-field record); records
+  without a sampling element skip the sampling lookups. Same results,
+  checked by a differential test over the corpus and random templates
+  (netflume patch 0009).
 
 ## [0.5.0] - 2026-12-12
 

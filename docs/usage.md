@@ -153,6 +153,39 @@ one. It holds addresses too.
 `discarded_on_close` instead. Close every handle before the event loop
 ends: an open one keeps its port bound until the process exits.
 
+## Messages per window: SyslogAggregator
+
+`SyslogAggregator` sums the messages of a window per severity, per
+sender (with that sender's severities) and, for the fields you name,
+per value: the counts behind "messages per minute", "which device
+logs errors" and "top blocked sources" views. Like `FlowAggregator` it
+has no socket: feed it in the callback (about 0.4 µs per message, 0.2 µs
+more per field) and close a window on your own schedule.
+
+```python
+aggregator = asnf.SyslogAggregator(fields=("log_type", "src_ip"))
+
+def on_batch(batch: asnf.Batch) -> None:
+    aggregator.add(batch)          # losses come along
+
+summary = aggregator.rotate()      # once a minute, say
+summary.messages, summary.per_second(summary.messages)
+summary.severities                 # (SeverityCount(Severity.ERROR, 3), ...)
+summary.top_senders(5)             # SenderTotals: source, messages, severities, worst
+summary.field("src_ip").top(10)    # ValueCount("192.0.2.10", 42), ...
+```
+
+`fields` names keys of `SyslogMessage.fields` (what a parser such as
+`parsers.SOPHOS_SFOS` read) or one of `hostname`, `app_name`, `procid`
+and `msgid`; at most 16. Values are cut to 256 characters. The tables
+hold `max_senders` senders and `max_values` values per field (16 to
+16,384, default 1,024); when one is full, its least frequent tenth is
+folded into `other_senders` or the field's `other`, so the counts that
+remain are exact. `missing` counts messages without the field.
+`summary.messages` always equals the sum of the severities, and of the
+senders plus `other_senders`. `detach()` hands a closed window over to
+build its summary in an executor thread, as for flows. Not thread-safe.
+
 ## Repeated messages: RepeatFilter
 
 A sender that logs the same line hundreds of times a second floods

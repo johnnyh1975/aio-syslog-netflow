@@ -114,6 +114,10 @@ Loopback, 4 cores, 2 s per rate, RFC 5424 messages of 240 bytes:
 | 40,000 | 40,000 | 40,000 | 0 | 15 to 18 ms |
 | 80,000 | 71,000 | 65,000 | 0 | 24 to 25 ms |
 
+These top rates were not reached again on the same kind of machine in
+December 2026 (about 50,000 to 55,000 for both, for 0.4.0 as well):
+see [Re-measured after review 3](#re-measured-after-review-3).
+
 TLS costs about a tenth of the top rate. The worst lateness comes from
 the garbage collector, not the stream path: messages wait in a batch for
 up to 100 ms and so survive young collections, and the one full
@@ -144,5 +148,48 @@ is left for when a measurement asks for it.
 End to end (`scripts/bench_listener.py --payload ipfix`, eighteen fields,
 the template in every message, 30 flows each): 3,000 messages a second
 (90,000 flows) arrive without loss on the development machine, 4,000 lose
-about 1 % in the ring. Version 5 takes 10,000 a second (300,000 flows)
+about 1 % in the ring. Re-measured later, the ceiling lay between 2,000
+and 3,000 messages a second, for 0.4.0 as well. Version 5 takes 10,000 a second (300,000 flows)
 without loss.
+
+## Re-measured after review 3
+
+12 December 2026, main against the 0.4.0 tag, alternating on the same
+machine (cloud container, 4 cores, Python 3.13, 2 s per rate). Absolute
+numbers on this shared machine move by several thousand per second
+between runs; only the comparison within a row counts.
+
+Decoding alone (`scripts/bench.py ab --base <0.4.0>/src`, time per
+message or flow):
+
+| workload | 0.4.0 | main | main/0.4.0 |
+| --- | ---: | ---: | ---: |
+| NetFlow v5 | 1,795 ns | 1,789 ns | 1.00 |
+| RFC 5424 | 12,275 ns | 10,832 ns | 0.88 |
+| RFC 3164 | 8,972 ns | 5,656 ns | 0.63 |
+| TCP framing | 567 ns | 550 ns | 0.97 |
+| SFOS tokenizer | 16,769 ns | 16,081 ns | 0.96 |
+| FlowAggregator add | 492 ns | 497 ns | 1.01 |
+| IPFIX (13 fields, own script) | 8.4 to 8.7 µs | 8.7 to 9.3 µs | about 1.05 |
+
+The IPFIX record costs a little more for the new bounds per message
+(fields, sets, template records) and the relative-time checks; that is
+within the noise of two runs.
+
+End to end (`scripts/bench_listener.py`, lost share, two runs each):
+
+| payload, rate/s | 0.4.0 | main |
+| --- | ---: | ---: |
+| RFC 5424 UDP, 30,000 | 0 % | 0 % |
+| NetFlow v5, 7,500 exports | 0 % | 0 % |
+| NetFlow v5, 10,000 exports | 0 to 0.2 % | 0 to 1.9 % |
+| IPFIX, 2,000 messages | 0 % | 0 % |
+| IPFIX, 3,000 messages | 0 to 9.6 % | 11 to 14 % |
+| TCP, 80,000 asked | 50,700 sent, 0 lost | 54,400 sent, 0 lost |
+| TLS, 80,000 asked | 44,700 sent, 0 lost | 53,400 sent, 0 lost |
+
+Nothing got slower in a way the runs can tell apart, except perhaps
+IPFIX at its ceiling. The syslog decoders got faster. Streams lose
+nothing and the sender is slowed instead. The worst loop lateness stayed
+between 15 and 35 ms at the top rates for both, set by the garbage
+collector as described above.

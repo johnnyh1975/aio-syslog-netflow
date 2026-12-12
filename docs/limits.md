@@ -104,3 +104,22 @@ from many addresses, or forging them.
 | Constant | Default | What it bounds | When it is reached |
 | --- | --- | --- | --- |
 | `_allowlist.MIN_PREFIX` | /8 (IPv4), /16 (IPv6) | how wide a network a subscription may accept | `ConfigError` |
+
+## Aggregators, history and detectors
+
+These run where the consumer calls them, usually in the callback on the
+event loop. Their tables are bounded; the time of a single call at the
+largest settings is what to plan for (measured on a cloud x86 machine;
+slower hardware takes longer). `detach()` hands a
+closed window over unbuilt, so its summary can be built in an executor
+thread.
+
+| Setting or constant | Default | What it bounds | When it is reached, and what it costs |
+| --- | --- | --- | --- |
+| `SyslogAggregator(max_senders=, max_values=)` | 1,024 / 1,024 (16 to 16,384) | senders, and values per field, summed per window | the smallest tenth is folded into `other_senders` / the field's `other`. A fold sorts the table: about 1.5 ms at 16,384 entries, so one `add()` that folds all 16 fields takes about 25 ms. A summary of 16 full fields takes about 0.3 s |
+| `_syslog_aggregate.MAX_FIELDS`, `MAX_VALUE` | 16 fields, 256 characters | fields counted, length of a counted value | refused (`ConfigError`); a longer value is cut |
+| `RepeatFilter(window=, max_keys=)` | 30 s (1 to 3,600 s), 1,024 (16 to 16,384) | runs of the same message held back | the run started longest ago ends early, `evicted`. A text longer than 256 characters is keyed by a 16-byte digest; `flush()` walks all runs |
+| `EventDetector(max_keys=)`, `_events.MAX_GROUPS` | 1,024 per rule (16 to 16,384), 131,072 in all | groups (rule, key) and their held times (`MAX_HELD_TIMES` 4,194,304) | the group touched longest ago gives way, `evicted`; a detector over `MAX_GROUPS` or `MAX_HELD_TIMES` is refused. A group takes about 0.15 KB, 0.9 KB while times are held; `prune()` walks all groups, about 0.1 s for 131,072 kept, 0.8 s when it drops them all |
+| `_events.MAX_KEY`, `MAX_PER_MINUTE` | 256 characters, 1,000 events per rule and minute | a group's key, and the events of a rule | a longer key is cut; further events are held back, `limited` |
+| `FlowAggregator(fan_out=True)` | 2 counters per local host | different peers and destination ports per local host | exact up to the counter's limit, then a 256-byte sketch; a host's counters stay under 1 KB |
+| `FlowHistory(windows=, max_hosts=)` | 12 (2 to 288), 64 (1 to 1,024) | summaries kept, hosts per kept summary | the oldest window goes; hosts beyond the largest are unknown there. `top(by="peak")` over 288 windows of 1,024 hosts takes about 20 ms |

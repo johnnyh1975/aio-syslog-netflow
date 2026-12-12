@@ -129,10 +129,10 @@ syslog with go-syslog; Akvorado decodes packet bytes with GoFlow2 too.
 | **S9** Unparsed line | delivered, marked with the problem | delivered | stored as message; non-UTF-8 dropped | dropped | dropped | delivered | delivered, tagged | dropped, error reported | delivered (`on_error: send`), error logged |
 | **S10** RFC 3164 year | closest year within half a year, in a set time zone | — | this year, or last year if that would be in the future; host time zone | inferred one way, by UTC month; host time zone | not settled | year of receipt | December/January rule | year of receipt | year of receipt |
 | **S11** Senders allowed | by network, UDP and TCP, before decoding | exact addresses | ✗ | TCP only (`permit_origin`) | ✗ | ✓ (`AllowedSender`, by network) | ✗ (filters after receipt) | exact addresses, UDP only | ✗ |
-| **S12** Connection limits | 64 in all, 4 per sender (set) | ✗ | — | ✗ (`connection_limit`) | 64 in all | 200 in all (set) | 10 in all (set) | ✗ (`max_connections`) | ✗ (`max_connections`) |
+| **S12** Connection limits | 32 in all (set), 4 per sender | ✗ | — | ✗ (`connection_limit`) | 64 in all | 200 in all (set) | 10 in all (set) | ✗ (`max_connections`) | ✗ (`max_connections`) |
 | **S13** Quiet connections | kept; keepalive finds dead peers | kept | — | kept | kept; under load the longest idle goes | kept | kept | kept (`read_timeout`) | kept (`connection_idle_timeout`) |
 | **S14** Losses counted | ✓ by cause and sender: kernel, ring, oversize, framing, limits | ✗ | ✗ | ~ | ~ | ✓ (queue statistics) | ✓ (statistics) | ~ | ~ |
-| **S15** Memory | byte budget per listener, ring with fair share per sender | asyncio stream buffers | ✗ unbounded queue | buffers, optional disk buffer | chunk buffers, optional filesystem | queues, optional disk | queues, optional disk | buffered channel | queue (`max_queue_length`, UDP) |
+| **S15** Memory | byte budget per listener, ring with fair share per sender | asyncio stream buffers | ✗ unbounded queue | buffers, optional disk buffer | chunk buffers, optional filesystem | queues, optional disk | queues, optional disk | not settled | queue (`max_queue_length`, UDP) |
 | **S16** Shared port | ✓ one listener per loop and port, many subscriptions | ✗ (`SO_REUSEPORT`: packets split between instances) | ✗ | — | — | — | — | — | — |
 
 ## NetFlow and IPFIX

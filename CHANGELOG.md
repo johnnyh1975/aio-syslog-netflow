@@ -42,6 +42,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Documentation
 
+- docs/sophos-log-settings.md: which logs to tick in the Sophos
+  Firewall's log settings, what each gives the presets, what it costs
+  (with the log mix of a real SFOS 22.0.3 firewall), and the "Log
+  firewall traffic" switch that firewall rule lines and NetFlow need.
 - docs/performance.md: first measurement on a real Home Assistant
   (Proxmox VM) through the Diagnose integration.
 

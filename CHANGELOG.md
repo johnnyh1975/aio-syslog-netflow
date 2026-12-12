@@ -33,6 +33,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `FlowAggregator(networks={"192.0.2.0/25": "IoT", ...})` names
+  networks (up to 1,024 prefixes and 64 names; the most specific prefix
+  wins): each host says its `network`, and `summary.networks` and
+  `summary.network_pairs` sum the traffic per name and per pair of
+  names, for views such as "IoT -> Internet". They are summed as flows
+  come in, so folding never touches them.
+- `FlowAggregator(ipv6_prefix=64)` counts IPv6 addresses by their prefix
+  (16 to 127), so a device with temporary addresses stays one host.
 - NetFlow v9 and IPFIX: a record without delta or total counts takes
   `postOctetDeltaCount`/`postPacketDeltaCount`, then a firewall's
   `initiatorOctets`/`initiatorPackets` (Cisco ASA NSEL) as `bytes` and

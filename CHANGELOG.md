@@ -28,6 +28,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   elapsed, duration, count, unit, fraction), called about once a second
   instead of writing progress lines. For a caller with its own display,
   such as a Home Assistant config flow. The commands are unchanged.
+- Home Assistant diagnose integration `asnf_diagnose` (first step):
+  `custom_components/asnf_diagnose` with its config flow, translations
+  (en, de), `hacs.json`, docs/diagnose-integration.md, and CI jobs for
+  hassfest and the HACS validation. Its manifest names the release
+  version and requires the tools at exactly that version;
+  `scripts/check_version_pin.py` checks it.
 
 ## [0.6.0] - 2026-12-12
 

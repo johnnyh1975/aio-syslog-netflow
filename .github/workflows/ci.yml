@@ -94,11 +94,36 @@ jobs:
           pip install -e .
           pip install -e ./tools --no-deps
 
-      - name: mypy --strict on the probe integration and its tests
-        run: mypy --config-file tests_ha/mypy.ini tests_ha
+      - name: mypy --strict on the integrations and their tests
+        run: mypy --config-file tests_ha/mypy.ini tests_ha custom_components
 
       - name: Run the Home Assistant tests
         run: pytest -c tests_ha/pytest.ini tests_ha -v
+
+  hassfest:
+    # Home Assistant's own manifest and translation checks for the diagnose
+    # integration in custom_components/.
+    name: Home Assistant hassfest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: home-assistant/actions/hassfest@9e9565e68f5a70d874202871f4c4064d23814235 # master
+
+  hacs:
+    # What HACS checks before it installs the repository as an integration.
+    # "brands": the integration is not in home-assistant/brands (custom
+    # repository only).
+    name: HACS validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main
+        with:
+          category: integration
+          ignore: brands
+          comment: "false"
 
   lint:
     name: Lint (ruff)
@@ -119,10 +144,10 @@ jobs:
         run: pip install "ruff==0.17.3"
 
       - name: Ruff check
-        run: ruff check src tests tests_ha scripts tools --output-format=github
+        run: ruff check src tests tests_ha scripts tools custom_components --output-format=github
 
       - name: Ruff format check
-        run: ruff format --check src tests tests_ha scripts tools
+        run: ruff format --check src tests tests_ha scripts tools custom_components
 
   typing:
     name: Typing (mypy --strict)

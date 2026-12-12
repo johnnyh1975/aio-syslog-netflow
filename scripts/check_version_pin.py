@@ -14,13 +14,17 @@ THE RULE. With V the library's version in pyproject.toml:
   - the tools depend on ``aio-syslog-netflow==V``,
   - the library's ``tools`` extra asks for ``aio-syslog-netflow-tools==V``,
   - every ``aio-syslog-netflow==…`` (or ``-tools``) pin shown in README.md,
-    tools/README.md and docs/ names V, so a reader copies the current one.
+    tools/README.md and docs/ names V, so a reader copies the current one,
+  - the Home Assistant diagnose integration's manifest has version V and
+    requires ``aio-syslog-netflow-tools==V``: HACS installs the release
+    tag, and Home Assistant installs what the manifest requires.
 
 Exit 0: in step. Exit 1: what differs.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 import tomllib
@@ -30,6 +34,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 CORE = ROOT / "pyproject.toml"
 TOOLS = ROOT / "tools" / "pyproject.toml"
+MANIFEST = ROOT / "custom_components" / "asnf_diagnose" / "manifest.json"
 CORE_NAME = "aio-syslog-netflow"
 TOOLS_NAME = "aio-syslog-netflow-tools"
 DOCS = ("README.md", "tools/README.md", "docs/*.md")
@@ -76,6 +81,21 @@ def problems(core: dict[str, Any], tools: dict[str, Any]) -> list[str]:
     return found
 
 
+def manifest_problems(version: str, manifest: dict[str, Any]) -> list[str]:
+    """What keeps the diagnose integration's manifest from naming ``version``."""
+    found = []
+    if manifest.get("version") != version:
+        found.append(
+            f"the diagnose manifest is {manifest.get('version')}, the library is {version}"
+        )
+    if manifest.get("requirements") != [f"{TOOLS_NAME}=={version}"]:
+        found.append(
+            f"the diagnose manifest must require exactly {TOOLS_NAME}=={version}, "
+            f"found {manifest.get('requirements')}"
+        )
+    return found
+
+
 def doc_problems(version: str, texts: dict[str, str]) -> list[str]:
     """Pins in the documentation that name another version than ``version``."""
     found: list[str] = []
@@ -100,6 +120,9 @@ def _doc_texts() -> dict[str, str]:
 def main() -> int:
     core = _load(CORE)
     found = problems(core, _load(TOOLS)) + doc_problems(core["version"], _doc_texts())
+    if MANIFEST.exists():  # not in an sdist of the library
+        manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        found += manifest_problems(core["version"], manifest)
     for problem in found:
         print(f"::error::{problem}")
     if found:

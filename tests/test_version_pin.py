@@ -51,6 +51,17 @@ def test_every_mismatch_is_named() -> None:
     assert "aio-syslog-netflow-tools is 1.1.0, the library is 1.2.0" in problems[0]
 
 
+def test_the_diagnose_manifest_must_name_the_version_and_pin_the_tools() -> None:
+    check = _script().manifest_problems
+    good = {"version": "1.2.0", "requirements": ["aio-syslog-netflow-tools==1.2.0"]}
+    assert check("1.2.0", good) == []
+    stale = {"version": "1.1.0", "requirements": ["aio-syslog-netflow-tools>=1.1.0"]}
+    problems = check("1.2.0", stale)
+    assert len(problems) == 2
+    assert "manifest is 1.1.0" in problems[0]
+    assert "aio-syslog-netflow-tools==1.2.0" in problems[1]
+
+
 def test_a_range_or_a_missing_pin_is_not_a_pin() -> None:
     core, tools = _pair()
     tools["dependencies"] = ["aio-syslog-netflow>=1.2.0"]

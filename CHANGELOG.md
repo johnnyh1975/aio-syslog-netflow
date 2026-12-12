@@ -7,9 +7,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- docs/comparison.md: how the library compares with 15 other syslog and
-  NetFlow libraries, Home Assistant integrations and collectors, with
-  the versions compared and where the others are better.
+- docs/comparison.md: a systematic comparison with 13 syslog and
+  NetFlow libraries, Home Assistant integrations and collectors, on one
+  catalogue of 32 criteria, at their releases of 12 December 2026, with
+  the evidence and where the others are better.
 - `FlowSummary.protocols` (`ProtocolTotals`, with `.name`) sums every
   flow per IP protocol; with `by_port=True`, `FlowSummary.ports`
   (`PortTotals`) and `other_ports` sum them per (protocol, destination

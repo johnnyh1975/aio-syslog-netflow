@@ -410,6 +410,23 @@ asnf-verify-netflow --source 192.0.2.1 # what your device exports
 All of them only receive. `--dump` writes an anonymised capture, which is what
 the device parsers and NetFlow decoding are tested against.
 
+### Tested devices
+
+Checked with the device itself, not only against its documentation:
+
+| Device | Firmware | Syslog | NetFlow | Notes |
+|---|---|---|---|---|
+| Sophos Firewall (SFOS) | 22.0.3 | UDP, TLS, TLS with client certificates; "Standard syslog protocol" format, read by `parsers.SOPHOS_SFOS` | v5 | Over TLS, SFOS connects only when its syslog server setting is saved and does not reconnect after the collector restarts ([docs/sophos-tls.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-tls.md)) |
+
+**Your device is missing?** Run the two `asnf-verify-*` commands above
+against it for a few minutes and
+[file a device report](https://github.com/johnnyh1975/aio-syslog-netflow/issues/new?template=device_report.yml),
+whether it worked or not. Every report adds a row here, and its
+anonymised capture becomes a test. What is wanted most: firewalls and
+routers (OPNsense, pfSense, MikroTik, UniFi, Cisco, Juniper), Linux
+hosts forwarding with rsyslog or syslog-ng, and anything that exports
+NetFlow v9 or IPFIX. [All device reports](https://github.com/johnnyh1975/aio-syslog-netflow/issues?q=label%3A%22device+report%22).
+
 ## Development
 
 ```bash

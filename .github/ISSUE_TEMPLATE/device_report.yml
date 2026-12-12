@@ -1,0 +1,89 @@
+name: Device report
+description: You tried the library or its tools with a device. Tell us what it sends, whether it worked or not.
+title: "Device report: <vendor> <model>, <firmware>"
+labels: ["device report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing. A report from a device we have never seen is
+        worth as much as one that found a bug: it goes into the table of
+        tested devices in the README, and its anonymised capture into the
+        test corpus.
+
+        How to test in about ten minutes: see the pinned issue "Call for device
+        reports". The tools only receive; nothing is sent to your device.
+
+        **Before you paste anything, read it.** `--dump` and `--report`
+        replace addresses, MAC addresses, host and user names, but check
+        for anything that still identifies you (a domain, a serial number,
+        a site name) and replace it with a placeholder (192.0.2.x,
+        host.example).
+  - type: input
+    id: device
+    attributes:
+      label: Device (vendor and model)
+      placeholder: "Sophos XGS 2100"
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware version
+      placeholder: "SFOS 22.0.3"
+    validations:
+      required: true
+  - type: checkboxes
+    id: transports
+    attributes:
+      label: What you tested
+      options:
+        - label: Syslog over UDP
+        - label: Syslog over TCP
+        - label: Syslog over TLS
+        - label: Syslog over TLS with client certificates (mutual TLS)
+        - label: NetFlow v5
+        - label: NetFlow v9
+        - label: IPFIX
+  - type: input
+    id: format
+    attributes:
+      label: Syslog format setting on the device (if it has one)
+      placeholder: "Standard syslog protocol / RFC 5424 / BSD (RFC 3164) / vendor format"
+  - type: dropdown
+    id: result
+    attributes:
+      label: Did it work?
+      options:
+        - Yes, everything was received and read
+        - Partly (see below)
+        - No (see below)
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: aio-syslog-netflow-tools version and Python version
+      placeholder: "0.3.0, Python 3.13"
+    validations:
+      required: true
+  - type: textarea
+    id: syslog_report
+    attributes:
+      label: Report of asnf-verify-syslog (the file from --report)
+      description: Paste the JSON, or attach the file.
+      render: json
+  - type: textarea
+    id: netflow_report
+    attributes:
+      label: Report of asnf-verify-netflow (the file from --report)
+      description: Paste the JSON, or attach the file.
+      render: json
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything odd
+      description: >
+        Messages that looked wrong, settings you had to change on the
+        device, reconnects, warnings. A `--dump` file helps most when
+        something did not work; attach it after reading it.

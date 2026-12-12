@@ -92,6 +92,11 @@ READ_BURST = 64
 #: otherwise) and per sender.
 MAX_CONNECTIONS = DEFAULT_CONNECTIONS
 MAX_CONNECTIONS_PER_SOURCE = 4
+#: New connections per sender and second, and how many may come at once:
+#: a sender that connects again at once, over and over, would otherwise
+#: have the loop compute a TLS handshake for each.
+CONNECT_RATE = 10.0
+CONNECT_BURST = 20
 #: When every slot is taken and no connection is unused, the one silent
 #: longest gives its slot up to a new one, if it has been silent this
 #: long: an allowlisted host cannot hold slots forever with connections
@@ -155,8 +160,9 @@ EXTRA_FIELD_BYTES = 40
 #: memory is emptied when full, so spoofed sources cannot grow it.
 ADMISSION_CACHE = 4096
 
-#: Messages lost before routing, reported to every subscription on the
-#: port in :attr:`Batch.losses`.
+#: Messages lost before routing, reported in :attr:`Batch.losses`: those
+#: in SENDER_LOSSES to the subscriptions that accept their sender, the
+#: others to every subscription on the port.
 LOSS_COUNTERS = (
     "oversize",
     "framing_errors",
@@ -166,6 +172,9 @@ LOSS_COUNTERS = (
     "kernel_drops",
     "internal_errors",
 )
+#: Losses whose sender is known (it was admitted): another integration's
+#: faulty device on a shared port must not look like a loss of this one.
+SENDER_LOSSES = frozenset({"oversize", "framing_errors", "truncated", "tls_on_plain_port"})
 #: Messages lost that no current subscription was waiting for: their
 #: subscription had left, or the listener closed. Listener statistics only.
 UNATTRIBUTED_LOSSES = ("unrouted", "discarded_on_close")
@@ -198,6 +207,7 @@ _COUNTERS = (
     "connections_open",
     "connections_accepted",
     "connections_rejected",
+    "connections_rate_limited",
     "connections_evicted",
     "connections_gave_way",
     "connections_broken",
@@ -365,6 +375,8 @@ class _Member:
     #: whose template had not come yet.
     gap_total: int = 0
     missing_template_total: int = 0
+    #: SENDER_LOSSES of the senders this subscription accepts.
+    sender_losses: dict[str, int] = field(default_factory=dict)
     delivered: int = 0
     filtered: int = 0
     # Syslog with a parser: lines it could not read, repeated keys left out.
@@ -438,6 +450,8 @@ class Listener:
         self._udp_protocol: _UdpProtocol
         self._server: asyncio.Server | None = None
         self._connections: set[_TcpConnection] = set()
+        # Per sender: tokens left and when they were counted (CONNECT_RATE).
+        self._connect_tokens: dict[IPAddress, tuple[float, float]] = {}
         # Connections holding framed messages the ring had no room for,
         # in arrival order; drained before reading resumes.
         self._backlogged: list[_TcpConnection] = []
@@ -452,6 +466,10 @@ class Listener:
         # looked like when it was made.
         self.tls_context: ssl.SSLContext | None = None
         self._tls_stamps: tuple[FileStamp | None, ...] = ()
+        # Connections in their handshake when the client CA or the CRL
+        # changed: checked at the next maintenance, once their chain is read.
+        self._trust_pending: set[_TcpConnection] = set()
+        self._trust: tuple[frozenset[bytes], Revoked] = (frozenset(), frozenset())
         self._tls_task: asyncio.Task[bool] | None = None
         self._handshakes: set[asyncio.Task[None]] = set()
         self._high_water = ring_bytes // 2
@@ -571,7 +589,9 @@ class Listener:
             allowlist=allowlist,
             zone=subscription.timezone or LOCAL_TIME,
             versions=subscription.versions,
-            losses_seen={name: self._loss(name) for name in self._loss_names},
+            losses_seen={
+                name: 0 if name in SENDER_LOSSES else self._loss(name) for name in self._loss_names
+            },
             joined_at=self._clock(),
         )
         member.samples.append(self._sample(member))
@@ -657,6 +677,16 @@ class Listener:
     def count(self, name: str, amount: int = 1) -> None:
         self._counters[name] += amount
 
+    def count_loss(self, name: str, source: IPAddress | None, amount: int = 1) -> None:
+        """A loss of ``source``'s: counted for the port and for the
+        subscriptions that accept ``source``, and delivered soon even if
+        no message follows it."""
+        self._counters[name] += amount
+        if source is not None:
+            for member in self._accepting(source):
+                member.sender_losses[name] = member.sender_losses.get(name, 0) + amount
+        self._schedule()
+
     def offer(
         self,
         data: bytes,
@@ -717,6 +747,8 @@ class Listener:
                 self._counters["portions_budget_exhausted"] += 1
                 self._schedule()
             self._drain_backlogs()
+            if self._backlogged:
+                self._schedule()  # framing goes on, a portion per turn
             if self._paused and not self._backlogged and self._ring.used_bytes <= self._low_water:
                 self._resume_tcp()
 
@@ -728,7 +760,7 @@ class Listener:
         """
         while not self._closed:
             self._drain_backlogs()
-            if not self._ring:
+            if not self._ring and not self._backlogged:
                 break
             while self._ring:
                 self._route_safely(self._ring.pop())
@@ -766,6 +798,9 @@ class Listener:
         if connection not in self._backlogged:
             self._backlogged.append(connection)
         self._pause_tcp()
+        # A portion may have framed nothing (only empty or bad frames):
+        # the next portion is framed in the next turn all the same.
+        self._schedule()
 
     def _drain_backlogs(self) -> None:
         for connection in list(self._backlogged):
@@ -789,13 +824,17 @@ class Listener:
                 )
         return 1
 
-    def _targets(self, item: _Pending) -> list[_Member]:
-        targets = self._routes.get(item.address)
+    def _accepting(self, address: IPAddress) -> list[_Member]:
+        targets = self._routes.get(address)
         if targets is None:
-            targets = [m for m in self._members if item.address in m.allowlist]
+            targets = [m for m in self._members if address in m.allowlist]
             if len(self._routes) >= ADMISSION_CACHE:
                 self._routes.clear()
-            self._routes[item.address] = targets
+            self._routes[address] = targets
+        return targets
+
+    def _targets(self, item: _Pending) -> list[_Member]:
+        targets = self._accepting(item.address)
         if not targets:
             # The subscription that accepted it left, or changed its sources.
             self._counters["unrouted"] += 1
@@ -1030,14 +1069,21 @@ class Listener:
     def _loss(self, name: str) -> int:
         return self._counters[name]
 
+    def _member_loss(self, member: _Member, name: str) -> int:
+        if name in SENDER_LOSSES:
+            return member.sender_losses.get(name, 0)
+        return self._counters[name]
+
     def _new_losses(self, member: _Member) -> bool:
         seen = member.losses_seen
-        return any(self._loss(name) != seen.get(name, 0) for name in self._loss_names)
+        return any(
+            self._member_loss(member, name) != seen.get(name, 0) for name in self._loss_names
+        )
 
     def _losses_since(self, member: _Member) -> Mapping[str, int]:
         losses: dict[str, int] = {}
         for name in self._loss_names:
-            now = self._loss(name)
+            now = self._member_loss(member, name)
             if now != member.losses_seen.get(name, 0):
                 losses[name] = now - member.losses_seen.get(name, 0)
                 member.losses_seen[name] = now
@@ -1082,6 +1128,17 @@ class Listener:
         EVICT_AFTER); one that has delivered is never pushed out by a stranger.
         """
         now = self._clock()
+        if not self._connect_allowed(source, now):
+            self._counters["connections_rate_limited"] += 1
+            if self._throttle.allow("connections_rate_limited"):
+                _LOGGER.warning(
+                    "Syslog %s port %s refused connections from %s: more than %s per second",
+                    self.spec.transport.upper(),
+                    self.spec.port,
+                    source,
+                    CONNECT_RATE,
+                )
+            return False
         limit = self.max_connections
         per_source = min(MAX_CONNECTIONS_PER_SOURCE, limit)
         # Who would make room is decided first, and only pushed out if the
@@ -1126,6 +1183,17 @@ class Listener:
             connection.pause()
         return True
 
+    def _connect_allowed(self, source: IPAddress, now: float) -> bool:
+        tokens, then = self._connect_tokens.get(source, (float(CONNECT_BURST), now))
+        tokens = min(float(CONNECT_BURST), tokens + (now - then) * CONNECT_RATE)
+        if tokens < 1.0:
+            self._connect_tokens[source] = (tokens, now)
+            return False
+        if len(self._connect_tokens) >= ADMISSION_CACHE and source not in self._connect_tokens:
+            self._connect_tokens.clear()  # bounded; admitted senders only
+        self._connect_tokens[source] = (tokens - 1.0, now)
+        return True
+
     def _evict(self, connection: _TcpConnection) -> None:
         self._connections.discard(connection)
         connection.abort()
@@ -1152,6 +1220,8 @@ class Listener:
                 self._maintenance_task is None or self._maintenance_task.done()
             ):
                 self._maintenance_task = self._loop.create_task(self.update_kernel_drops())
+            if self._trust_pending:
+                self._check_pending_trust()
             if self.spec.tls is not None and (self._tls_task is None or self._tls_task.done()):
                 self._tls_task = self._loop.create_task(self.reload_tls())
             if self._decoder is not None:
@@ -1212,31 +1282,48 @@ class Listener:
             # verified chain holds a certificate the new CA file still has
             # stay: closing them could silence a sender that does not
             # connect again. The others reconnect under the new trust.
-            anchors = {bytes(der) for der in context.get_ca_certs(binary_form=True)}
+            anchors = frozenset(bytes(der) for der in context.get_ca_certs(binary_form=True))
+            self._trust = (anchors, revoked)
+            self._trust_pending.clear()
             for connection in [c for c in self._connections if c.context is not context]:
                 if connection.handshaking:
-                    # Let in by the old trust a moment ago, like those just
-                    # before it; its chain cannot be read until it is done.
+                    # Let in by the old trust a moment ago; its chain cannot
+                    # be read until it is done: checked at the next maintenance.
+                    self._trust_pending.add(connection)
                     continue
-                if not connection.chain() & anchors:
-                    connection.close()
-                    self._counters["tls_closed_for_new_client_ca"] += 1
-                elif revoked and connection.certificate_id() in revoked:
-                    # ssl checks the list only in the handshake: without
-                    # this, a revoked sender would keep sending.
-                    connection.close()
-                    self._counters["tls_closed_revoked"] += 1
-                    if self._throttle.allow("tls_closed_revoked"):
-                        _LOGGER.warning(
-                            "Syslog on TLS port %s closed the connection of %s: its "
-                            "certificate is revoked",
-                            self.spec.port,
-                            connection.source,
-                        )
-                else:
-                    connection.context = context
-                    self._counters["tls_kept_for_new_client_ca"] += 1
+                self._check_trust(connection)
         return True
+
+    def _check_trust(self, connection: _TcpConnection) -> None:
+        """Keep ``connection`` only if the current client CA still holds a
+        certificate of its chain and the current CRL does not revoke it."""
+        anchors, revoked = self._trust
+        context = self.tls_context
+        if not connection.chain() & anchors:
+            connection.close()
+            self._counters["tls_closed_for_new_client_ca"] += 1
+        elif revoked and connection.certificate_id() in revoked:
+            # ssl checks the list only in the handshake: without
+            # this, a revoked sender would keep sending.
+            connection.close()
+            self._counters["tls_closed_revoked"] += 1
+            if self._throttle.allow("tls_closed_revoked"):
+                _LOGGER.warning(
+                    "Syslog on TLS port %s closed the connection of %s: its certificate is revoked",
+                    self.spec.port,
+                    connection.source,
+                )
+        else:
+            connection.context = context
+            self._counters["tls_kept_for_new_client_ca"] += 1
+
+    def _check_pending_trust(self) -> None:
+        for connection in list(self._trust_pending):
+            if connection not in self._connections:
+                self._trust_pending.discard(connection)  # closed meanwhile
+            elif not connection.handshaking:
+                self._trust_pending.discard(connection)
+                self._check_trust(connection)
 
     def handshake_started(self, task: asyncio.Task[None]) -> None:
         self._handshakes.add(task)
@@ -1246,7 +1333,7 @@ class Listener:
         """A sender speaks TLS to a plain TCP port: nothing it sends can be
         read, so the connection is closed (it would only bring binary
         "messages")."""
-        self._counters["tls_on_plain_port"] += 1
+        self.count_loss("tls_on_plain_port", source)
         if self._throttle.allow("tls_on_plain_port"):
             _LOGGER.warning(
                 "%s speaks TLS to plain TCP port %s: turn TLS off on the sender, or "
@@ -1288,7 +1375,10 @@ class Listener:
         """Read the kernel's drop count for the UDP socket (Linux)."""
         drops = await self._read_kernel_drops()
         if drops is not None and not self._closed:
+            before = self._counters["kernel_drops"]
             self._counters["kernel_drops"] = max(0, drops - self._kernel_base)
+            if self._counters["kernel_drops"] != before:
+                self._schedule()  # delivered even if no message follows
 
     # --- statistics ----------------------------------------------------------
 
@@ -1349,7 +1439,7 @@ class Listener:
         missing = member.gap_total if self._netflow else 0
         return Sample(
             at=self._clock(),
-            losses=sum(self._loss(name) for name in self._loss_names),
+            losses=sum(self._member_loss(member, name) for name in self._loss_names),
             delivered=member.delivered,
             filtered=member.filtered,
             batches=member.batches,
@@ -1522,7 +1612,7 @@ class _UdpProtocol(asyncio.DatagramProtocol):
         prepared = listener.prepare(data)
         limit = listener.max_datagram
         if len(data) >= limit + _READ_SLACK or len(prepared) > limit:
-            listener.count("oversize")
+            listener.count_loss("oversize", source)
             return
         listener.enqueue(prepared, source, Transport.UDP)
 
@@ -1756,7 +1846,7 @@ class _TcpConnection(asyncio.Protocol):
                     framer.max_message,
                 )
         if framer.resyncs != self._resyncs:
-            listener.count("framing_errors", framer.resyncs - self._resyncs)
+            listener.count_loss("framing_errors", self.source, framer.resyncs - self._resyncs)
             self._resyncs = framer.resyncs
             if listener._throttle.allow("framing_errors"):
                 _LOGGER.warning(
@@ -1831,7 +1921,7 @@ class _TcpConnection(asyncio.Protocol):
         partial, truncated = self._framer.finish()
         self._count_framing()
         if truncated:
-            self._listener.count("truncated")
+            self._listener.count_loss("truncated", self.source)
         if partial and self._listener.closed:
             self._listener.count("discarded_on_close")
         elif partial:

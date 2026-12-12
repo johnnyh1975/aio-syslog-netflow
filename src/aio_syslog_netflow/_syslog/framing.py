@@ -47,6 +47,17 @@ _SEPARATORS = b"\r\n\x00"
 #: Not after a digit, so that "123456 <14>" is not read as "23456 <14>".
 _FRAME_START = re.compile(rb"(?<![0-9])[1-9][0-9]{0,4} <[0-9]{1,3}>")
 _PRI_START = 0x3C  # "<"
+#: The first line feed or NUL: a skip ends there, and is searched no further.
+_LINE_END = re.compile(rb"[\n\x00]")
+#: On an octet-counted connection a skip also ends at a frame start:
+#: whichever comes first, found in one search.
+_SKIP_END_OCTETS = re.compile(rb"(?P<end>[\n\x00])|" + _FRAME_START.pattern)
+#: The first byte that is not a separator: a run of them is dropped at once.
+_NOT_SEPARATOR = re.compile(rb"[^\r\n\x00]")
+#: Steps (messages, separator runs, bad frames, skips) per message of the
+#: limit that one :meth:`TcpFramer.feed` may take: empty frames and bad
+#: frames produce no message, but take time all the same.
+STEPS_PER_MESSAGE = 4
 
 
 class CutMessage(bytes):
@@ -118,15 +129,24 @@ class TcpFramer:
     def feed(self, data: bytes, limit: int = 0) -> list[bytes]:
         """Messages completed by ``data``, in order. Empty messages are dropped.
 
-        With ``limit``, at most that many; the rest stays buffered and
-        :attr:`more` says so. Never raises for bad input and never stops:
-        a bad frame is cut or skipped and counted, and framing goes on.
+        With ``limit``, at most that many, and at most
+        ``STEPS_PER_MESSAGE * limit`` steps of any kind (an empty frame or a
+        bad one is a step too, so a stream of them is also framed a portion
+        at a time); the rest stays buffered and :attr:`more` says so. Never
+        raises for bad input and never stops: a bad frame is cut or skipped
+        and counted, and framing goes on.
         """
         self._more = False
         buffer = self._buffer
         buffer += data
         messages: list[bytes] = []
+        steps = 0
+        max_steps = STEPS_PER_MESSAGE * limit
         while buffer:
+            if limit and (len(messages) >= limit or steps >= max_steps):
+                self._more = True
+                break
+            steps += 1
             if self._skip:
                 skipped = min(self._skip, len(buffer))
                 del buffer[:skipped]
@@ -137,12 +157,10 @@ class TcpFramer:
                 if not self._skip_to_line_end():
                     break
                 continue  # the line end may have been the last byte
-            if limit and len(messages) >= limit:
-                self._more = True
-                break
             first = buffer[0]
             if first in _SEPARATORS:
-                del buffer[0]
+                found = _NOT_SEPARATOR.search(buffer)
+                del buffer[: len(buffer) if found is None else found.start()]
                 continue
             if 0x30 <= first <= 0x39:
                 try:
@@ -189,17 +207,20 @@ class TcpFramer:
         found, ``False`` while it has not come yet (the buffer is emptied,
         but for what could be the beginning of a frame start)."""
         buffer = self._buffer
-        newline = buffer.find(b"\n")
-        nul = buffer.find(b"\x00", 0, len(buffer) if newline == -1 else newline)
-        end = nul if nul != -1 else newline
+        # One search that stops at the first line end (or frame start): a
+        # NUL early and a line feed far away must not cost a scan of the
+        # whole buffer per skip.
         if self._octets:
+            found = _SKIP_END_OCTETS.search(buffer)
             # A bad frame never matches where it starts: it would be a good one.
-            start = _FRAME_START.search(buffer, 0, len(buffer) if end == -1 else end)
-            if start is not None:
-                self.skipped += start.start()
-                del buffer[: start.start()]
+            if found is not None and found.group("end") is None:
+                self.skipped += found.start()
+                del buffer[: found.start()]
                 self._skip_line = False
                 return True
+        else:
+            found = _LINE_END.search(buffer)
+        end = -1 if found is None else found.start()
         if end == -1:
             # A frame start cut by the read: its first bytes are kept.
             keep = _partial_frame_start(buffer) if self._octets else 0

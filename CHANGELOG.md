@@ -87,6 +87,15 @@ versions follow [Semantic Versioning](https://semver.org/).
   `update()` or `close()` of a subscription is closed at once
   (`connections_closed_acl`), not at its next message, and no longer
   counts in `rejected_acl`.
+- Review 3, syslog path: a skip after a bad TCP frame searches only up
+  to the next line end, and one framing portion takes at most 2,000
+  steps, empty and bad frames included (a read of `1\x00` frames held the
+  loop for up to 0.8 s); losses whose sender is known (`oversize`,
+  `framing_errors`, `truncated`, `tls_on_plain_port`) reach only the
+  subscriptions that accept that sender, and every loss is delivered even
+  if no message follows it; at most 10 new connections per second and
+  sender (`connections_rate_limited`); a TLS connection in its handshake
+  when the client CA or CRL changes is checked at the next maintenance.
 - Review 3, NetFlow v9 and IPFIX: relative flow times (`flowStart/End
   DeltaMicroseconds`) are held to the same 366-day bound as absolute ones
   and counted in `flow_times_out_of_range`; one datagram decodes at most

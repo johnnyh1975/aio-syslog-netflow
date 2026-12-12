@@ -21,6 +21,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   arrival). Lines a parser read into fields compare by their fields,
   less `ignore_fields` (a Sophos line's own time). Bounded by `max_keys`,
   timed by `received_at`, nothing lost from the totals.
+- `EventRule` and `EventDetector`: events from syslog messages, as
+  syslog-ng's grouping-by does. A rule matches fields or message
+  attributes (exact strings or regular expressions) and a highest
+  severity, groups by a key (default the sender), and fires an `Event`
+  when `count` matches arrive within `within` seconds, then stays quiet
+  for `cooldown` seconds. Up to 64 rules, state bounded by `max_keys`
+  (`evicted`, `suppressed`, `prune()`); about 0.5 µs per message for
+  three rules.
 
 ### Changed
 

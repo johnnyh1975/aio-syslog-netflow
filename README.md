@@ -181,14 +181,9 @@ Finished handshakes are counted as `tls_handshakes`, failed ones as
 for TCP: octet counting or a line feed, and a NUL ends a message too,
 for Sophos firmware that sent one instead of a line feed.
 
-<<<<<<< HEAD
 A message longer than the limit is cut to it and delivered
 (`messages_cut`); a bad frame costs that frame only. The listener does
 not close a TCP or TLS connection because it is quiet: Sophos SFOS does not connect again over TLS once a collector
-=======
-The listener does not close a TCP or TLS connection because it is
-quiet: Sophos SFOS does not connect again over TLS once a collector
->>>>>>> origin/main
 closed on it. TCP keepalive finds a peer that is gone within about two
 minutes (`connections_broken`). A connection gives its slot up only
 when a new one needs it (`connections_evicted`, see

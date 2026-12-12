@@ -22,7 +22,6 @@ versions follow [Semantic Versioning](https://semver.org/).
 - A changed client CA file keeps the TLS connections whose verified
   chain it still contains (`tls_kept_for_new_client_ca`) and closes only
   the others (`tls_closed_for_new_client_ca`).
-<<<<<<< HEAD
 - A bad TCP or TLS frame no longer closes the connection. A message over
   `MAX_MESSAGE` is cut to it and delivered, and the rest of its frame or
   line is skipped (`messages_cut`, as syslog-ng does); a length prefix
@@ -31,8 +30,6 @@ versions follow [Semantic Versioning](https://semver.org/).
 - A TLS ClientHello on a plain TCP port is recognised: counted as
   `tls_on_plain_port` (a loss in `batch.losses`), logged with a hint, and
   that connection closed, instead of delivering binary "messages".
-=======
->>>>>>> origin/main
 
 ### Added
 

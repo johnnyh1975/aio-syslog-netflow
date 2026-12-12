@@ -8,8 +8,11 @@ otherwise :func:`parse_rfc3164` returns ``None`` and the text stays as it
 is.
 
 The timestamp has neither year nor time zone. The zone is the consumer's
-setting; the year is the one that puts the timestamp closest to the time
-the message arrived, which handles New Year's Eve in both directions.
+setting; the year is the latest that puts the timestamp at most 31 days
+after the arrival. A line from a sender whose clock runs a little ahead
+stays in this year, a line sent on New Year's Eve that arrives just
+after midnight goes to the year before, and a backlog of up to eleven
+months keeps its year instead of landing in the future.
 
 Variants taken as well, each seen from real devices and unambiguous
 (syslog-ng and rsyslog read them too):
@@ -100,12 +103,17 @@ class Envelope3164:
     msg: str
 
 
-#: A timestamp further from the arrival than this is not believed: it can
-#: only come from a 29 February two years off, or from a broken clock.
+#: A timestamp further back than this is not believed: it can only come
+#: from a 29 February two years off, or from a broken clock.
 _MAX_DISTANCE = timedelta(days=366)
-#: Closer than this to the arrival, this year's date is the closest: the
-#: others are at least 365 days minus this away.
-_HALF_YEAR = timedelta(days=182)
+#: How far after the arrival a timestamp may lie: a sender's clock that
+#: runs ahead, or a time zone ahead of the subscription's. Further ahead,
+#: the date is taken as the year before (rsyslog does the same at any
+#: distance, syslog-ng at about a month).
+_MAX_AHEAD = timedelta(days=31)
+#: This year's date is the answer when it lies between this far back and
+#: _MAX_AHEAD ahead: next year's would be more than _MAX_AHEAD ahead.
+_THIS_YEAR_BACK = timedelta(days=365) - _MAX_AHEAD
 
 
 def _pinned(stamp: datetime) -> datetime | None:
@@ -175,31 +183,28 @@ def _iso(
 def _closest_year(
     month: int, day: int, hour: int, minute: int, second: int, received: datetime, zone: tzinfo
 ) -> datetime | None:
-    best: tuple[timedelta, datetime] | None = None
+    """The latest year that puts the date at most _MAX_AHEAD after the
+    arrival, if that is at most _MAX_DISTANCE before it."""
     try:
         local = received.astimezone(zone)
-        # Most lines are of this year, and a time within half a year of
-        # the arrival is closer than any a year off: the others are not
-        # built (two datetimes in a zone, a third of the header's cost).
+        # Most lines are of this year: one datetime instead of three.
         try:
             candidate = datetime(local.year, month, day, hour, minute, second, tzinfo=zone)
-            if abs(candidate - local) < _HALF_YEAR:
+            if -_THIS_YEAR_BACK < candidate - local <= _MAX_AHEAD:
                 return _pinned(candidate)
         except (ValueError, OverflowError):
             pass
-        for year in (local.year - 1, local.year, local.year + 1):
+        for year in (local.year + 1, local.year, local.year - 1):
             try:
                 candidate = datetime(year, month, day, hour, minute, second, tzinfo=zone)
-                distance = abs(candidate - local)
+                ahead = candidate - local
             except (ValueError, OverflowError):  # 29 February, 31 April, year 0 or 10000
                 continue
-            if distance <= _MAX_DISTANCE and (best is None or distance < best[0]):
-                best = (distance, candidate)
+            if ahead <= _MAX_AHEAD:
+                return _pinned(candidate) if -ahead <= _MAX_DISTANCE else None
     except (OverflowError, ValueError):  # the ends of the datetime or time_t range
         return None
-    if best is None:
-        return None
-    return _pinned(best[1])
+    return None
 
 
 def _is_ipv6(text: str) -> bool:

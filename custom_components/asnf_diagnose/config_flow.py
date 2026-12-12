@@ -31,7 +31,7 @@ from homeassistant.util import dt as dt_util
 
 import aio_syslog_netflow as asnf
 
-from .checks import Outcome, as_dict, prepare, relative, run_check, stem, summary
+from .checks import Outcome, prepare, relative, run_check, stem, summary
 from .const import DOMAIN, KIND_DIAGNOSE, KIND_LISTENER
 
 CHECKS = ("machine", "throughput", "syslog", "netflow")
@@ -322,7 +322,10 @@ class DiagnoseOptionsFlow(OptionsFlow):
         self._last_refresh = 0.0
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="init", menu_options=list(CHECKS))
+        options = list(CHECKS)
+        if self.hass.data.get(DOMAIN, {}).get("latest") is not None:
+            options.append("latest")
+        return self.async_show_menu(step_id="init", menu_options=options)
 
     # --- the checks -------------------------------------------------------
 
@@ -435,14 +438,20 @@ class DiagnoseOptionsFlow(OptionsFlow):
 
     async def async_step_result(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         assert self._task is not None  # noqa: S101 - only reached after a check
-        outcome = self._task.result()
+        return self._show(self._task.result(), "result", user_input)
+
+    async def async_step_latest(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """The last finished check again, also one whose dialog was gone."""
+        outcome: Outcome = self.hass.data[DOMAIN]["latest"]
+        return self._show(outcome, "latest", user_input)
+
+    def _show(
+        self, outcome: Outcome, step_id: str, user_input: dict[str, Any] | None
+    ) -> ConfigFlowResult:
         if user_input is not None:
             return self.async_create_entry(data=dict(self.config_entry.options))
-        self.hass.data.setdefault(DOMAIN, {}).setdefault("last", {})[outcome.check] = as_dict(
-            outcome
-        )
         return self.async_show_form(
-            step_id="result",
+            step_id=step_id,
             data_schema=vol.Schema({}),
             description_placeholders={
                 "summary": summary(outcome),

@@ -50,6 +50,11 @@ the tools write them, to `asnf_diagnose/` in the configuration folder;
 with "save anonymised sample lines" a capture file is written next to
 the report. Review a capture before sharing it.
 
+If the app loses its connection while a check runs (a phone that locks
+during a five-minute NetFlow check), the progress bar stops, but the
+check finishes and writes its report. "Show the last result" in the menu
+then opens the result page of the last finished check.
+
 For TLS, give the certificate files as paths in the configuration folder,
 for example `ssl/syslog.pem`. A check shares its port with an integration
 that already listens there with the same settings, through the library's

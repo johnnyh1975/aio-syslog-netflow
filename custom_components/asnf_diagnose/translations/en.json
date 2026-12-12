@@ -67,7 +67,8 @@
           "machine": "Check this machine",
           "throughput": "Measure throughput (about a minute; Home Assistant may respond slowly meanwhile)",
           "syslog": "Check a syslog device",
-          "netflow": "Check a NetFlow device"
+          "netflow": "Check a NetFlow device",
+          "latest": "Show the last result"
         }
       },
       "syslog": {
@@ -101,6 +102,10 @@
       },
       "result": {
         "title": "Result",
+        "description": "{summary}\n\nReport: `{report}`\nSample file: `{capture}`"
+      },
+      "latest": {
+        "title": "Last result",
         "description": "{summary}\n\nReport: `{report}`\nSample file: `{capture}`"
       }
     },

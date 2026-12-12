@@ -40,6 +40,12 @@ MAX_SECONDS: Final = 86_400.0
 #: Times held for all groups together, at most: a rule needing ``count``
 #: messages keeps up to ``count`` times for each of its ``max_keys`` keys.
 MAX_HELD_TIMES: Final = 4_194_304
+#: Groups of all rules together, at most (``max_keys`` for each rule that
+#: keeps groups): about 0.15 KB each, 0.9 KB with times held.
+MAX_GROUPS: Final = 131_072
+#: Characters of a key kept; a longer value is cut, so a sender cannot
+#: make a group's key as large as a message.
+MAX_KEY: Final = 256
 #: Most events a rule may give per minute (``max_per_minute``).
 MAX_PER_MINUTE: Final = 1000
 #: How far a message's time may lie before what a group saw last without
@@ -174,21 +180,25 @@ class EventRule:
 
     def key_of(self, message: SyslogMessage) -> str | None:
         """The group ``message`` counts in."""
-        return None if self.key is None else _value(message, self.key)
+        if self.key is None:
+            return None
+        value = _value(message, self.key)
+        return value if value is None or len(value) <= MAX_KEY else value[:MAX_KEY]
 
 
 def _value(message: SyslogMessage, name: str) -> str | None:
-    if name in ATTRIBUTES:
-        value: str | None = getattr(message, name)
-        return value
-    return message.fields.get(name)
+    """The text ``name`` names; None if absent or not text (an
+    integration's own message), as :class:`SyslogAggregator` reads it."""
+    value = getattr(message, name) if name in ATTRIBUTES else message.fields.get(name)
+    return value if value.__class__ is str else None
 
 
 class _Group:
     __slots__ = ("fired", "quiet_until", "times")
 
     def __init__(self, count: int) -> None:
-        self.times: deque[float] = deque(maxlen=count)
+        # A rule of one message needs no times: only its cooldown.
+        self.times: deque[float] | None = deque(maxlen=count) if count > 1 else None
         self.quiet_until = float("-inf")
         #: When the group's last event was.
         self.fired = float("-inf")
@@ -216,7 +226,14 @@ class EventDetector:
     and counted in :attr:`evicted` (and in :attr:`evicted_cooling` if it
     was still in its cooldown: a sender rotating keys to get past a
     cooldown shows there). A rule with ``count=1`` and no cooldown keeps
-    no groups at all. Times are the messages' ``received_at``; a time
+    no groups at all; all rules together keep at most 131,072 groups
+    (about 0.15 KB each, 0.9 KB with times held), and a key is cut to
+    256 characters. A value that is not text never matches. An event
+    held back by ``max_per_minute`` leaves its group ready to fire
+    again. ``prune()`` walks every group on the loop: about 1 us per
+    group kept and 6 us per group dropped (0.1 to 0.8 s at 131,072),
+    so keep ``max_keys`` low or prune rarely. Times are the messages'
+    ``received_at``; a time
     more than 5 seconds before what a group saw last is taken as the
     wall clock stepping back, and the group starts afresh instead of
     staying quiet for the size of the step. Not thread-safe.
@@ -238,12 +255,19 @@ class EventDetector:
             raise ConfigError(
                 "max_keys", f"{max_keys!r} is not between {MIN_ENTRIES} and {MAX_ENTRIES}"
             )
-        held = sum(rule.count for rule in rules) * max_keys
+        held = sum(rule.count for rule in rules if rule.count > 1) * max_keys
         if held > MAX_HELD_TIMES:
             raise ConfigError(
                 "max_keys",
                 f"{max_keys} groups per rule hold up to {held:,} times, "
                 f"more than {MAX_HELD_TIMES:,}",
+            )
+        groups = sum(1 for rule in rules if rule.count > 1 or rule.cooldown) * max_keys
+        if groups > MAX_GROUPS:
+            raise ConfigError(
+                "max_keys",
+                f"{max_keys} groups per rule make up to {groups:,} groups, "
+                f"more than {MAX_GROUPS:,}",
             )
         self._rules = rules
         self._max_keys = max_keys
@@ -300,30 +324,43 @@ class EventDetector:
             group = groups[key] = _Group(rule.count)
         else:
             groups.move_to_end(key)
-            last = max(group.fired, group.times[-1] if group.times else group.fired)
+            times = group.times
+            last = max(group.fired, times[-1] if times else group.fired)
             if now < last - CLOCK_STEP:
                 # The wall clock stepped back: what the group holds is
                 # from a time that has not come yet.
-                group.times.clear()
+                if times is not None:
+                    times.clear()
                 group.quiet_until = group.fired = float("-inf")
         if now < group.quiet_until:
             self.suppressed += 1
             return None
         times = group.times
-        times.append(now)
-        if rule.count > 1:
+        if times is None:
+            event = Event(rule.name, key, 1, now, now, message)
+        else:
+            times.append(now)
             oldest = now - rule.within
             while times[0] < oldest:
                 times.popleft()
-        if len(times) < rule.count:
+            if len(times) < rule.count:
+                return None
+            event = Event(rule.name, key, len(times), min(times), now, message)
+        # The limit first: an event it holds back leaves the group as it
+        # is, ready to fire once there is room, instead of starting a
+        # cooldown no one was told of (lines forged to fill the limit
+        # would otherwise hide a real sender for the whole cooldown).
+        if self._limit(state, event) is None:
             return None
-        event = Event(rule.name, key, len(times), min(times), now, message)
-        times.clear()
+        if times is not None:
+            times.clear()
         group.quiet_until = now + rule.cooldown
         group.fired = now
-        return self._limit(state, event)
+        return event
 
     def _limit(self, state: _RuleState, event: Event) -> Event | None:
+        """``event``, or None (counted in ``limited``) if its rule gave
+        ``max_per_minute`` events in the last minute."""
         recent = state.events
         if recent is None:
             return event

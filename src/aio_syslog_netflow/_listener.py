@@ -119,6 +119,9 @@ KEEPALIVE_INTERVAL = 10
 KEEPALIVE_COUNT = 6
 #: How often idle connections and kernel drops are checked.
 MAINTENANCE_INTERVAL = 30.0
+#: A change of the wall clock against the monotonic clock beyond this
+#: between maintenance turns is a step, not drift.
+CLOCK_STEP = 5.0
 #: Snapshots kept for a subscription's health: HEALTH_WINDOW and the one
 #: it is measured from.
 _SAMPLES = int(HEALTH_WINDOW // MAINTENANCE_INTERVAL) + 1
@@ -296,21 +299,26 @@ def _seen(member: _Member, source: str, at: float) -> None:
 CLOCK_WINDOW = 60.0
 
 
-def _clock_sample(member: _Member, message: SyslogMessage, now: float) -> None:
-    """Note how far ``message``'s own time lies behind its arrival.
+def _offset_of(message: SyslogMessage) -> float | None:
+    """Arrival minus the time ``message`` carries, in seconds."""
+    stamp = message.timestamp
+    if stamp is None:
+        return None
+    try:
+        return message.received_at - stamp.timestamp()
+    except (OverflowError, ValueError, OSError):  # pragma: no cover - parsers bound years
+        return None
+
+
+def _clock_sample(member: _Member, source: str, sample: float | None, now: float) -> None:
+    """Note one clock sample of ``source`` (see :func:`_offset_of`).
 
     Delay in the network or a backlog sent after a reconnect only adds to
     it, so the least sample of a window is the best estimate of the clock
     offset; the last whole window's least is reported. Only tracked
     senders (see :func:`_seen`) are kept.
     """
-    stamp = message.timestamp
-    source = message.source
-    if stamp is None or source not in member.last_seen:
-        return
-    try:
-        sample = message.received_at - stamp.timestamp()
-    except (OverflowError, ValueError, OSError):  # pragma: no cover - parsers bound years
+    if sample is None or source not in member.last_seen:
         return
     window = member.clock.get(source)
     if window is None:
@@ -399,6 +407,9 @@ class Listener:
         self._unit = "export" if self._netflow else "message"
         self._loss_names = NETFLOW_LOSS_COUNTERS if self._netflow else LOSS_COUNTERS
         self._decoder = NetflowDecoder() if self._netflow else None
+        # Wall clock minus listener clock at the last maintenance turn,
+        # to notice the wall clock being set (template ages are wall time).
+        self._wall_offset: float | None = None
         self._exporters = ExporterTable()
         self.max_datagram = MAX_NETFLOW_DATAGRAM if self._netflow else spec.message_limit
         self._loop = loop
@@ -608,6 +619,14 @@ class Listener:
         )
         self._admitted.clear()
         self._routes.clear()
+        if self._allowlist is not None:
+            # Connections of senders no subscription wants any more are
+            # closed now, not at their next message: a quiet one would
+            # hold its slot. (Without subscriptions the listener closes.)
+            for connection in list(self._connections):
+                if connection.source is not None and self.admit(str(connection.source)) is None:
+                    self._counters["connections_closed_acl"] += 1
+                    connection.close()
 
     # --- admission -----------------------------------------------------------
 
@@ -842,6 +861,8 @@ class Listener:
         # parser once on top of that.
         decoded: dict[tuple[object, ...], SyslogMessage] = {}
         parsed: dict[tuple[object, ...], _Decoded] = {}
+        # Clock samples by message, worked out once for all subscriptions.
+        samples: dict[int, float | None] = {}
         counted = False
         now = self._clock()
         for member in targets:
@@ -877,7 +898,10 @@ class Listener:
                 parsed[parser_key] = entry
             message, failed, duplicates, partial = entry
             _seen(member, message.source, now)
-            _clock_sample(member, message, now)
+            if message.timestamp is not None:
+                if id(message) not in samples:
+                    samples[id(message)] = _offset_of(message)
+                _clock_sample(member, message.source, samples[id(message)], now)
             member.parse_errors += failed
             member.duplicate_keys += duplicates
             member.parse_partial += partial
@@ -1123,6 +1147,12 @@ class Listener:
             if self.spec.tls is not None and (self._tls_task is None or self._tls_task.done()):
                 self._tls_task = self._loop.create_task(self.reload_tls())
             if self._decoder is not None:
+                offset = self._wall() - self._clock()
+                if self._wall_offset is not None and abs(offset - self._wall_offset) > CLOCK_STEP:
+                    # The wall clock was set (NTP's first sync on a board
+                    # without a real-time clock): templates did not age.
+                    self._decoder.templates.shift(offset - self._wall_offset)
+                self._wall_offset = offset
                 self._decoder.templates.expire(self._wall())
         except Exception:
             self._counters["internal_errors"] += 1
@@ -1286,6 +1316,8 @@ class Listener:
         return self._templates().export_state(_accepted_by(member), self._wall())
 
     def exporters(self, member: _Member) -> dict[str, ExporterStats]:
+        if not self._netflow:
+            raise ConfigError("payload", "exporters exist on NetFlow ports only")
         templates: dict[str, int] = {}
         for exporter, _domain, _tid in self._templates().store.templates:
             templates[exporter] = templates.get(exporter, 0) + 1
@@ -1668,7 +1700,6 @@ class _TcpConnection(asyncio.Protocol):
         self.last_activity = listener._clock()
         if self.source is None or listener.admit(str(self.source)) is None:
             # The subscriptions that accepted this sender are gone.
-            listener.count("rejected_acl")
             listener.count("connections_closed_acl")
             self.close()
             return
@@ -1757,12 +1788,16 @@ class _TcpConnection(asyncio.Protocol):
         return None  # close the connection
 
     def connection_lost(self, exc: Exception | None) -> None:
-        if exc is not None and self.source is not None:
-            # Reset by the peer, or keepalive found it gone.
-            self._listener.count("connections_broken")
-        elif not self._closed_here and self.source is not None and not self._listener.closed:
-            # The sender closed it, as a sender that is done does.
-            self._listener.count("connections_ended")
+        # A connection this side closed was counted where it was closed;
+        # on TLS its shutdown may still end in an error (a sender that
+        # never answers close_notify), which is not a second reason.
+        if self.source is not None and not self._closed_here:
+            if exc is not None:
+                # Reset by the peer, or keepalive found it gone.
+                self._listener.count("connections_broken")
+            elif not self._listener.closed:
+                # The sender closed it, as a sender that is done does.
+                self._listener.count("connections_ended")
         self._take_partial()
         if self._listener.closed:
             # Aborted after the listener cleared its queues.

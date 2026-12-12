@@ -709,16 +709,19 @@ async def test_a_last_line_that_fits_does_not_pause_reading(tcp_port: int) -> No
         await listener.close()
 
 
-async def test_a_sender_dropped_mid_connection_counts_as_rejected(tcp_port: int) -> None:
+async def test_a_sender_dropped_mid_connection_is_closed_at_once(tcp_port: int) -> None:
     got = Collector()
     handle = await asnf.get_hub().subscribe(spec(asnf.Transport.TCP, tcp_port), subscription(got))
     reader, writer = await connect(tcp_port)
     try:
         await until(lambda: handle.stats()["listener"]["connections_open"] == 1)
         handle.update(subscription(got, sources=("127.0.0.2",)))
-        writer.write(b"<14>after removal\n")
-        await writer.drain()
-        await until(lambda: handle.stats()["listener"]["rejected_acl"] == 1)
+        # Closed without waiting for the sender's next message.
+        assert await asyncio.wait_for(reader.read(), 5) == b""
+        stats = handle.stats()["listener"]
+        assert (stats["connections_closed_acl"], stats["rejected_acl"]) == (1, 0)
+        await until(lambda: handle.stats()["listener"]["connections_open"] == 0)
+        assert handle.stats()["listener"]["connections_ended"] == 0
         assert got.messages == []
     finally:
         writer.close()

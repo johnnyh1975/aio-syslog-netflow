@@ -136,7 +136,9 @@ the message, the least of a minute's messages, since network delay and a
 backlog sent after a reconnect only add to it. Negative means the sender
 is ahead. RFC 3164 times carry no zone and are read in the subscription's
 `timezone`, so a sender set to another zone shows up as whole hours; a
-Sophos line counts with its `timestamp` field. It holds addresses too.
+Sophos line counts with its `timestamp` field. A value is as of the
+sender's last message: compare with `last_seen()` before trusting an old
+one. It holds addresses too.
 
 `handle.close()` delivers what was queued when it was called;
 `close(flush=False)`, or a close that is cancelled, counts it as
@@ -211,7 +213,8 @@ latter also `connections_gave_way`; see
 [limits.md](limits.md)). Other ends are counted by reason too:
 `connections_ended` (the sender closed it), `connections_broken` (reset,
 or keepalive found it gone), `connections_closed_acl` (no subscription
-wants the sender any more), `tls_on_plain_port`, `tls_handshake_failures`,
+wants the sender any more, closed as soon as `update()` or `close()`
+changed that), `tls_on_plain_port`, `tls_handshake_failures`,
 `tls_fingerprint_rejected`, `tls_closed_for_new_client_ca` and
 `tls_closed_revoked`.
 
@@ -375,7 +378,8 @@ with bytes and packets multiplied by their sampling rate.
 `"TCP"`); it adds up to `total` and folding never touches it. With
 `by_port=True`, `summary.ports` sums the addressed flows per (protocol,
 destination port), and `other_ports` what of them was folded away with
-their pairs. Both are built from the pairs when the summary is made, so
+their pairs; ICMP and ICMPv6 are left out, as exporters put type and
+code in the port field. Both are built from the pairs when the summary is made, so
 they cost nothing per flow. `summary.bits_per_second(entry)` turns any
 of the totals into an average rate over the window (`total` without an
 argument; None for a window of no length):

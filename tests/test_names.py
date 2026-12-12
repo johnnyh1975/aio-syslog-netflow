@@ -62,5 +62,7 @@ def test_protocol_name() -> None:
     assert asnf.protocol_name(61) is None  # any host internal protocol: no keyword
     assert asnf.protocol_name(253) is None
     assert asnf.protocol_name(None) is None
-    assert len(PROTOCOL_NAMES) == 140
+    assert len(PROTOCOL_NAMES) == 141
+    assert asnf.protocol_name(135) == "Mobility Header"
+    assert asnf.protocol_name(145) == "NSH"
     assert all(0 <= n <= 255 and name for n, name in PROTOCOL_NAMES.items())

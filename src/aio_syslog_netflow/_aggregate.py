@@ -53,6 +53,8 @@ MAX_IPV6_PREFIX = 127
 #: Most interfaces (exporter, index) summed per window.
 MAX_INTERFACES = 1024
 _NOTHING: Final[Mapping[str, int]] = MappingProxyType({})
+#: ICMP and ICMPv6: exporters put type and code where the port goes.
+_NO_PORTS: Final = frozenset({1, 58})
 #: Addresses remembered with their IPv6 prefix, for the aggregator's
 #: whole life (not per window), before the memo starts again (it only
 #: saves work).
@@ -267,7 +269,9 @@ class FlowSummary:
     its sum equals ``total``; folding never touches it. With
     ``by_port=True``, ``ports`` sums the addressed flows with a
     destination port per (protocol, port), and ``other_ports`` what of
-    them was folded away with their pairs; without, both are empty. Both
+    them was folded away with their pairs; without, both are empty. ICMP
+    and ICMPv6 are left out of both: exporters put type and code in the
+    port field. Both
     tuples are sorted by bytes.
 
     :meth:`bits_per_second` turns any of these totals into an average rate
@@ -711,7 +715,7 @@ class FlowAggregator:
         other_ports = self._other_ports if self.by_port else None
         for (_src, _dst, protocol, port), values in _fold(self._pairs, self._other_pairs):
             _add(aside, protocol, values[0], values[1], values[2])
-            if other_ports is not None and port is not None:
+            if other_ports is not None and port is not None and protocol not in _NO_PORTS:
                 other_ports[0] += values[0]
                 other_ports[1] += values[1]
                 other_ports[2] += values[2]
@@ -766,7 +770,7 @@ class FlowAggregator:
             return ()
         sums: dict[tuple[int | None, int], list[int]] = {}
         for (_src, _dst, protocol, port), values in self._pairs.items():
-            if port is None:
+            if port is None or protocol in _NO_PORTS:
                 continue
             entry = sums.get((protocol, port))
             if entry is None:

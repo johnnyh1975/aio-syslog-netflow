@@ -76,7 +76,16 @@ class HistoryRank:
 
 
 class _Window:
-    __slots__ = ("end", "hosts", "hosts_complete", "networks", "protocols", "start", "total")
+    __slots__ = (
+        "end",
+        "hosts",
+        "hosts_complete",
+        "networks",
+        "networks_known",
+        "protocols",
+        "start",
+        "total",
+    )
 
     def __init__(self, summary: FlowSummary, max_hosts: int) -> None:
         self.start = summary.start
@@ -93,6 +102,11 @@ class _Window:
             network.name: (network.bytes, network.flows_out + network.flows_in)
             for network in summary.networks
         }
+        # An aggregator without ``networks`` sums none: a network is
+        # unknown then, not idle. Without addressed flows it is idle.
+        self.networks_known = bool(summary.networks) or (
+            summary.total.flows == summary.unaddressed.flows
+        )
         self.protocols: dict[object, tuple[int, int]] = {
             protocol.protocol: (protocol.bytes, protocol.flows) for protocol in summary.protocols
         }
@@ -103,7 +117,8 @@ class FlowHistory:
 
     Keys are a kind and a name: ``("total", None)``, ``("host",
     address)``, ``("network", name)`` (a name of the aggregator's
-    ``networks``, ``None`` for addresses in none) and ``("protocol",
+    ``networks``, ``None`` for addresses in none; unknown in a window
+    whose aggregator had no ``networks``) and ``("protocol",
     number)``. Each window keeps its ``max_hosts`` (1 to 1,024, default
     64) largest hosts. Not thread-safe.
     """
@@ -212,5 +227,7 @@ def _lookup(window: _Window, kind: str, name: object) -> tuple[int | None, int |
         return found
     if kind == "host" and not window.hosts_complete:
         # Only the largest hosts were kept: one not among them is unknown.
+        return None, None
+    if kind == "network" and not window.networks_known:
         return None, None
     return 0, 0

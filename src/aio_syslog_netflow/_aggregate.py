@@ -156,8 +156,9 @@ class HostTotals:
     network: str | None = None
     #: With ``fan_out=True``, for a local address: how many different
     #: addresses it sent flows to, and how many different (protocol,
-    #: destination port); ``None`` otherwise. Exact up to 64, estimated
-    #: above (within about 6.5 %), as ``fan_out_estimated`` says. With
+    #: destination port); ``None`` otherwise. Exact up to 16, estimated
+    #: above (about 6.5 % off typically, up to 13 % in 95 % of cases), as
+    #: ``fan_out_estimated`` says; of sampled flows, only those sampled. With
     #: ``ipv6_prefix``, IPv6 peers count by their prefix; a host folded
     #: into ``other_hosts`` starts counting again if it comes back.
     peer_count: int | None = None

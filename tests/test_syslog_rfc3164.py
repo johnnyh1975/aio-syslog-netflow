@@ -179,6 +179,25 @@ def test_ends_of_the_datetime_range_do_not_raise(received: datetime, zone: ZoneI
         assert parsed is None or parsed.hostname == "h"
 
 
+@pytest.mark.parametrize(
+    ("received", "zone", "text"),
+    [
+        (datetime(1, 1, 1, tzinfo=UTC), timezone(timedelta(hours=9)), "Jan  1 05:00:00 h a: x"),
+        (
+            datetime(9999, 12, 31, 23, 0, tzinfo=UTC),
+            timezone(timedelta(hours=-9)),
+            "Dec 31 20:00:00 h a: x",
+        ),
+    ],
+)
+def test_an_inferred_year_at_the_range_ends_stays_convertible(
+    received: datetime, zone: tzinfo, text: str
+) -> None:
+    # A time a consumer could not convert to UTC is no time: the line is
+    # refused, as with a stated year.
+    assert parse_rfc3164(text, received=received, zone=zone) is None
+
+
 def test_an_ipv6_host_ending_in_two_colons_is_a_host() -> None:
     envelope = parse("Dec 10 07:29:00 2001:db8:: sshd[42]: hello")
     assert envelope is not None

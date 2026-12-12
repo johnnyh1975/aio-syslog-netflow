@@ -9,6 +9,7 @@ import pickle
 import pytest
 
 import aio_syslog_netflow as asnf
+from aio_syslog_netflow import _distinct as distinct_module
 from aio_syslog_netflow._distinct import EXACT, Distinct
 
 from .test_aggregate import flow
@@ -183,10 +184,11 @@ def test_top_peers_builds_its_index_once_and_it_survives_pickle() -> None:
 @pytest.mark.parametrize(
     ("values", "expected"),
     [
-        # Small ints hash to themselves, so these estimates are fixed: a
-        # change to the hash, the registers or the estimate shows.
-        (range(65), 68),
-        (range(130, 195), EXACT + 1),  # the sketch says 61: never below the set
+        # Small ints hash to themselves and the key is 0 here, so these
+        # estimates are fixed: a change to the hash, the registers or the
+        # estimate shows.
+        (range(17), 18),
+        (range(204, 221), EXACT + 1),  # the sketch says 13: never below the set
         (range(100), 103),
         (range(300), 301),
         (range(600), 567),  # linear counting, below 2.5 x 256
@@ -197,7 +199,10 @@ def test_top_peers_builds_its_index_once_and_it_survives_pickle() -> None:
         (range(2**40, 2**40 + 1000), 1087),  # high bits count too
     ],
 )
-def test_distinct_estimates_are_those_of_the_sketch(values: range, expected: int) -> None:
+def test_distinct_estimates_are_those_of_the_sketch(
+    values: range, expected: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(distinct_module, "_KEY", 0)
     distinct = Distinct()
     for value in values:
         distinct.add(value)
@@ -239,3 +244,27 @@ def test_top_peers_break_a_tie_in_bytes_by_flows_not_packets() -> None:
     )
     peers = agg.summary().top_peers(HOST, 2)
     assert [peer.address for peer in peers] == ["198.51.100.2", "198.51.100.1"]
+
+
+def test_the_key_decides_where_values_land(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Ports hash the same in every process: without a key, someone could
+    # pick ports that land in chosen registers.
+    def estimate() -> int:
+        counter = Distinct()
+        for port in range(1000):
+            counter.add((6, port))
+        return counter.count()
+
+    monkeypatch.setattr(distinct_module, "_KEY", 0)
+    plain = estimate()
+    monkeypatch.setattr(distinct_module, "_KEY", 0x5DEECE66D)
+    assert estimate() != plain
+
+
+def test_the_running_sum_matches_the_registers() -> None:
+    counter = Distinct()
+    for n in range(50_000):
+        counter.add(n)
+    registers = counter._registers
+    assert counter._harmonic == pytest.approx(sum(2.0**-rank for rank in registers))
+    assert counter._empty == registers.count(0)

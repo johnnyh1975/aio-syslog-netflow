@@ -44,7 +44,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta, timezone, tzinfo
+from datetime import MAXYEAR, MINYEAR, UTC, datetime, timedelta, timezone, tzinfo
 from ipaddress import IPv6Address
 from zoneinfo import ZoneInfo
 
@@ -142,6 +142,14 @@ def _convertible(stamp: datetime | None) -> datetime | None:
     return stamp
 
 
+def _at_edge(stamp: datetime | None) -> datetime | None:
+    """:func:`_convertible`, checked only in the first and last year, the
+    only ones an offset can push out of range: cheap for every other line."""
+    if stamp is None or MINYEAR < stamp.year < MAXYEAR:
+        return stamp
+    return _convertible(stamp)
+
+
 def _microseconds(fraction: str | None) -> int:
     """A fraction of a second as microseconds; digits beyond six are dropped."""
     return 0 if fraction is None else int(fraction[:6].ljust(6, "0"))
@@ -191,7 +199,7 @@ def _closest_year(
         try:
             candidate = datetime(local.year, month, day, hour, minute, second, tzinfo=zone)
             if -_THIS_YEAR_BACK < candidate - local <= _MAX_AHEAD:
-                return _pinned(candidate)
+                return _at_edge(_pinned(candidate))
         except (ValueError, OverflowError):
             pass
         for year in (local.year + 1, local.year, local.year - 1):
@@ -201,7 +209,7 @@ def _closest_year(
             except (ValueError, OverflowError):  # 29 February, 31 April, year 0 or 10000
                 continue
             if ahead <= _MAX_AHEAD:
-                return _pinned(candidate) if -ahead <= _MAX_DISTANCE else None
+                return _at_edge(_pinned(candidate)) if -ahead <= _MAX_DISTANCE else None
     except (OverflowError, ValueError):  # the ends of the datetime or time_t range
         return None
     return None

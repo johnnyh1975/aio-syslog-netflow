@@ -150,6 +150,16 @@ Sophos line counts with its `timestamp` field. A value is as of the
 sender's last message: compare with `last_seen()` before trusting an old
 one. It holds addresses too.
 
+An RFC 3164 time has no year either. The library takes the latest year
+that puts the time at most 31 days after its arrival, counted on the
+calendar and clock of the subscription's `timezone`. A line whose time
+would then lie more than 366 days back is delivered without a header
+(`Format.NONE`, the whole line as `msg`). So a sender whose
+clock runs more than 31 days ahead is read as almost a year behind, and
+`clock_offsets()` shows it as about 11 months late, not 1 month early.
+So is a line whose time a consumer could not convert to UTC (the first
+and last hours of year 1 and 9999).
+
 `handle.close()` delivers what was queued when it was called;
 `close(flush=False)`, or a close that is cancelled, counts it as
 `discarded_on_close` instead. Close every handle before the event loop
@@ -597,10 +607,15 @@ that window instead of showing a dip in traffic.
 how many different addresses it sent flows to (`host.peer_count`) and how
 many different destination ports (`host.port_count`, per protocol, without
 ICMP). A camera that suddenly talks to 3,000 addresses, or a host that
-tries 500 ports, stands out without keeping every pair: up to 64 values
+tries 500 ports, stands out without keeping every pair: up to 16 values
 are counted exactly, above that a 256-byte HyperLogLog sketch estimates
-them within about 6.5 % (`host.fan_out_estimated`). It costs about
-0.5 µs per flow from a local host. `summary.top_peers(host, 5)` lists the
+them, off by about 6.5 % typically and up to about 13 % in 95 % of
+cases (`host.fan_out_estimated`). The hashes are keyed per process, so
+no one can choose ports or addresses that steer the estimate. With
+sampled flows only the flows the exporter sampled count: a scan under
+1:N sampling shows far fewer peers and ports. It costs about 1.3 µs
+more per flow from a local host, about 2 µs once the host's counters are
+sketches, and about 0.8 to 0.9 KB of memory per local host. `summary.top_peers(host, 5)` lists the
 addresses a host sent the most bytes to, from the pairs the summary
 kept:
 
@@ -644,6 +659,7 @@ async def every_five_minutes() -> None:
 Keys are a kind and a name: `("total", None)`, `("host", address)`,
 `("network", name)` and `("protocol", number)`. A host outside a
 window's largest is unknown there (`None`), not zero, unless the window
-had no more hosts than that. `change()` compares the current window's
+had no more hosts than that. A network is unknown in a window whose aggregator
+had no `networks` (a window without addressed flows reads zero). `change()` compares the current window's
 rate with the mean of the windows before it that know the key. Baselines
 over days and anomaly scores stay with the integration.

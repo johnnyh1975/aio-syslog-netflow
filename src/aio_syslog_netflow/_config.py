@@ -26,6 +26,7 @@ from . import parsers
 from ._allowlist import Allowlist
 from ._batch import Batch, FlowBatch
 from ._netflow.decoder import SUPPORTED_VERSIONS
+from ._syslog.framing import MAX_MESSAGE
 from ._tls import TlsSettings
 from ._transport import Transport
 from .errors import ConfigError
@@ -37,6 +38,9 @@ type OnBatch = Callable[[Batch], object] | Callable[[FlowBatch], object]
 
 #: Ports below this need privileges on most systems.
 _PRIVILEGED_BELOW = 1024
+#: Bounds of ListenerSpec.max_message: RFC 5424's least, and 64 KiB.
+MIN_MESSAGE_LIMIT = 2048
+MAX_MESSAGE_LIMIT = 65536
 #: Bounds of ``Subscription.silent_after``, in seconds: below a minute the
 #: maintenance turn (30 s) is too coarse, above a day it says little.
 MIN_SILENT_AFTER = 60.0
@@ -59,6 +63,11 @@ class ListenerSpec:
     family only: ``"::"`` accepts IPv6 senders alone, ``"0.0.0.0"`` IPv4
     senders alone. ``tls`` is required for
     :attr:`Transport.TLS` and refused for the others.
+
+    ``max_message`` is the largest syslog message in bytes, 2,048 (the
+    least RFC 5424 asks receivers to take) to 65,536; longer ones are cut
+    to it on TCP and TLS and dropped on UDP (``oversize``). None means
+    the default, 8,192. NetFlow has its own limit and refuses it.
     """
 
     transport: Transport
@@ -66,6 +75,7 @@ class ListenerSpec:
     payload: Payload = Payload.SYSLOG
     bind: str | None = None
     tls: TlsSettings | None = None
+    max_message: int | None = None
 
     def __post_init__(self) -> None:
         # Config entries store strings: "udp" is taken for Transport.UDP.
@@ -108,6 +118,22 @@ class ListenerSpec:
                 ip_address(self.bind)
             except ValueError:
                 raise ConfigError("bind", f"{self.bind!r} is not an IP address") from None
+        if self.max_message is not None:
+            if self.payload is Payload.NETFLOW:
+                raise ConfigError("max_message", "is for syslog; NetFlow has its own limit")
+            if isinstance(self.max_message, bool) or not isinstance(self.max_message, int):
+                raise ConfigError("max_message", f"{self.max_message!r} is not a number of bytes")
+            if not MIN_MESSAGE_LIMIT <= self.max_message <= MAX_MESSAGE_LIMIT:
+                raise ConfigError(
+                    "max_message",
+                    f"{self.max_message} is not between {MIN_MESSAGE_LIMIT} and "
+                    f"{MAX_MESSAGE_LIMIT} bytes",
+                )
+
+    @property
+    def message_limit(self) -> int:
+        """The largest syslog message taken, in bytes."""
+        return MAX_MESSAGE if self.max_message is None else self.max_message
 
     @property
     def privileged(self) -> bool:

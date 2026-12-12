@@ -398,3 +398,16 @@ async def test_losses_reach_a_subscription_that_gets_no_messages(udp_port: int) 
         assert len(got.batches) == 1  # nothing new to report
     finally:
         await handle.close()
+
+
+async def test_a_smaller_message_limit_applies_to_datagrams(udp_port: int) -> None:
+    got = Collector()
+    spec = asnf.ListenerSpec(asnf.Transport.UDP, udp_port, max_message=2048)
+    handle = await asnf.get_hub().subscribe(spec, sub(got))
+    try:
+        send_udp(udp_port, b"<14>" + b"x" * 2045, b"<14>" + b"y" * 2044)
+        await until(lambda: len(got.messages) == 1)
+        assert len(got.messages[0].msg) == 2044
+        assert flat(handle)["oversize"] == 1
+    finally:
+        await handle.close()

@@ -31,6 +31,15 @@ def _noop(batch: asnf.Batch) -> None:
         ({"port": "514"}, "port", "not a port number"),
         ({"port": 70000}, "port", "not between 1 and 65535"),
         ({"bind": "localhost"}, "bind", "not an IP address"),
+        ({"max_message": 2047}, "max_message", "not between 2048 and 65536 bytes"),
+        ({"max_message": 65537}, "max_message", "not between 2048 and 65536 bytes"),
+        ({"max_message": True}, "max_message", "not a number of bytes"),
+        ({"max_message": "8k"}, "max_message", "not a number of bytes"),
+        (
+            {"payload": asnf.Payload.NETFLOW, "max_message": 4096},
+            "max_message",
+            "NetFlow has its own limit",
+        ),
     ],
 )
 def test_invalid_listener_specs_name_the_field(
@@ -41,6 +50,17 @@ def test_invalid_listener_specs_name_the_field(
     with pytest.raises(asnf.ConfigError, match=reason) as caught:
         asnf.ListenerSpec(**values).validate()
     assert caught.value.field == field
+
+
+def test_message_limit_defaults_to_8_kib_and_takes_the_bounds() -> None:
+    assert asnf.ListenerSpec(asnf.Transport.TCP, 5140).message_limit == 8192
+    for limit in (2048, 65536):
+        spec = asnf.ListenerSpec(asnf.Transport.TCP, 5140, max_message=limit)
+        spec.validate()
+        assert spec.message_limit == limit
+    assert asnf.ListenerSpec(asnf.Transport.TCP, 5140) != asnf.ListenerSpec(
+        asnf.Transport.TCP, 5140, max_message=4096
+    )
 
 
 def test_valid_spec_and_privileged_ports() -> None:

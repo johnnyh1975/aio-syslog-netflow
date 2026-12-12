@@ -61,7 +61,7 @@ from ._localtime import LOCAL_TIME
 from ._netflow.decoder import NetflowDecoder, Refusal
 from ._netflow.ipfix import TemplateDecoder
 from ._netflow.sequence import Numbering
-from ._syslog.framing import MAX_MESSAGE, TcpFramer, strip_datagram
+from ._syslog.framing import TcpFramer, strip_datagram
 from ._syslog.message import Format, SyslogMessage, decode_syslog
 from ._tls import HANDSHAKE_TIMEOUT, file_stamps, load_context
 from ._transport import Transport
@@ -337,7 +337,7 @@ class Listener:
         self._unit = "export" if self._netflow else "message"
         self._loss_names = NETFLOW_LOSS_COUNTERS if self._netflow else LOSS_COUNTERS
         self._decoder = NetflowDecoder() if self._netflow else None
-        self.max_datagram = MAX_NETFLOW_DATAGRAM if self._netflow else MAX_MESSAGE
+        self.max_datagram = MAX_NETFLOW_DATAGRAM if self._netflow else spec.message_limit
         self._loop = loop
         self._clock = clock
         self._wall = wall_clock
@@ -1359,7 +1359,7 @@ class _TcpConnection(asyncio.Protocol):
         # any other, and a pause asked for meanwhile is applied once the
         # task has the upgraded transport.
         self._handshaking = False
-        self._framer = TcpFramer()
+        self._framer = TcpFramer(listener.spec.message_limit)
         self._backlog: deque[bytes] = deque()
         self.source: IPAddress | None = None
         self.last_activity = 0.0

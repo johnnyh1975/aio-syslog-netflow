@@ -73,7 +73,8 @@ jobs:
   home-assistant:
     # The library inside a real Home Assistant core, as an integration
     # uses it: setup, unload, reload, a shared port, events on the bus,
-    # stop. The harness fails a test that leaves tasks or timers behind.
+    # stop; and every asnf-validate check in Home Assistant's own loop.
+    # The harness fails a test that leaves tasks or timers behind.
     # Own job: pytest-homeassistant-custom-component pins its own pytest.
     name: Home Assistant (setup, unload, shared port)
     runs-on: ubuntu-latest
@@ -91,6 +92,7 @@ jobs:
         run: |
           pip install -r tests_ha/requirements.txt "mypy==2.4.1"
           pip install -e .
+          pip install -e ./tools --no-deps
 
       - name: mypy --strict on the probe integration and its tests
         run: mypy --config-file tests_ha/mypy.ini tests_ha

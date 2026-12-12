@@ -13,7 +13,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   setup and unload free the port, reload binds again, two entries share
   a port and each gets only its sender, events reach the bus, a port
   taken by another program retries, and stopping Home Assistant closes
-  without an unload. The harness fails on any task or timer left behind.
+  without an unload. Every `asnf-validate` check, `--throughput` at low
+  rates included, also runs in Home Assistant's own event loop. The
+  harness fails on any task or timer left behind.
 - Integration guide: close the handle on `EVENT_HOMEASSISTANT_STOP` too,
   since Home Assistant does not unload entries when it stops.
 - Tools: `asnf-validate --throughput` measures how many Sophos syslog

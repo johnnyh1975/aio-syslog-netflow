@@ -220,6 +220,7 @@ pytest:
 
 ```bash
 pip install -r tests_ha/requirements.txt -e .
+pip install -e ./tools --no-deps
 pytest -c tests_ha/pytest.ini tests_ha
 ```
 

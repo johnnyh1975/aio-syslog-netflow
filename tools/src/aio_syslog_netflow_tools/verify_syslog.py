@@ -192,13 +192,21 @@ def connection_progress(listener: dict[str, Any]) -> str:
     return text
 
 
+_TLS_ON_PLAIN_PORT = (
+    "{} connection(s) spoke TLS to this plain TCP port: turn TLS off on the device "
+    '(on a Sophos: "Secure log transmission") or run with --transport tls'
+)
+
+
 def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: float) -> None:
     """Turn what was received into the report's checks."""
     capture.finish()
     listener = stats["listener"]
     if capture.count == 0:
         hint = "check the device's syslog target (this machine's address, port, protocol)"
-        if listener.get("tls_handshake_failures"):
+        if listener.get("tls_on_plain_port"):
+            hint = _TLS_ON_PLAIN_PORT.format(listener["tls_on_plain_port"])
+        elif listener.get("tls_handshake_failures"):
             hint = (
                 f"{listener['tls_handshake_failures']} TLS handshakes failed: the device "
                 "does not trust this certificate (CA not imported, or its name is not the "
@@ -265,6 +273,18 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
         report.add("Headers", WARN, f"{problems}; those messages arrived with what could be read")
     else:
         report.add("Headers", OK, "every header parsed")
+    if listener.get("messages_cut"):
+        report.add(
+            "Long messages",
+            WARN,
+            f"{listener['messages_cut']} longer than the limit arrived cut to it",
+        )
+    if listener.get("tls_on_plain_port"):
+        report.add(
+            "TLS on a plain port",
+            FAILED,
+            _TLS_ON_PLAIN_PORT.format(listener["tls_on_plain_port"]),
+        )
 
     lost = {
         name: listener[name]
@@ -272,6 +292,7 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
             "oversize",
             "framing_errors",
             "truncated",
+            "tls_on_plain_port",
             "ring_overflow",
             "kernel_drops",
             "internal_errors",

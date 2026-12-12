@@ -329,6 +329,36 @@ def test_verify_assessment_of_problems_and_clock() -> None:
     assert statuses["Headers"][0] == WARN
     assert statuses["Losses"] == (WARN, "{'ring_overflow': 5}")
     assert statuses["Device clock"][0] == SKIPPED
+    assert "Long messages" not in statuses
+    assert "TLS on a plain port" not in statuses
+
+
+def test_verify_names_cut_messages_and_tls_on_a_plain_port() -> None:
+    stats = {
+        "listener": {
+            "rejected_acl": 0,
+            "messages_cut": 3,
+            "tls_on_plain_port": 1,
+            "kernel_drops": 0,
+        },
+        "subscription": {"callback_ms_max": 0.1},
+    }
+    report = _report()
+    verify_syslog.assess(report, verify_syslog.Capture(samples=0), stats, seconds=10)
+    # Nothing arrived: the hint names the cause.
+    assert report.results[0].status == FAILED
+    assert "spoke TLS to this plain TCP port" in report.results[0].detail
+    capture = verify_syslog.Capture(samples=0)
+    capture(asnf.Batch((_line("x"),), {}))
+    report = _report()
+    verify_syslog.assess(report, capture, stats, seconds=10)
+    statuses = {r.name: (r.status, r.detail) for r in report.results}
+    assert statuses["Long messages"] == (WARN, "3 longer than the limit arrived cut to it")
+    status, detail = statuses["TLS on a plain port"]
+    assert status == FAILED
+    assert "Secure log transmission" in detail
+    assert "--transport tls" in detail
+    assert statuses["Losses"] == (WARN, "{'tls_on_plain_port': 1}")
 
 
 def _line(msg: str) -> asnf.SyslogMessage:

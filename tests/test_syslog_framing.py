@@ -1,22 +1,18 @@
 from __future__ import annotations
 
-import re
-
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from aio_syslog_netflow._syslog.framing import MAX_MESSAGE, TcpFramer, strip_datagram
-from aio_syslog_netflow.errors import FramingError
 
 
-def _broken(framer: TcpFramer, data: bytes, match: str = "") -> FramingError:
-    """Feed ``data``, expect no message and a framing error matching ``match``."""
+def _resynced(framer: TcpFramer, data: bytes) -> None:
+    """Feed ``data``, expect no message, one skipped frame, and framing to go on."""
+    before = framer.resyncs
     assert framer.feed(data) == []
-    error = framer.error
-    assert isinstance(error, FramingError)
-    assert re.search(match, str(error)), str(error)
-    return error
+    assert framer.resyncs == before + 1
+    assert framer.feed(b"\n<14>next\n") == [b"<14>next"]
 
 
 @pytest.mark.parametrize(
@@ -68,25 +64,45 @@ def test_message_of_exactly_the_limit_is_accepted() -> None:
     assert TcpFramer().feed(str(MAX_MESSAGE).encode() + b" " + body) == [body]
 
 
-def test_line_without_end_beyond_the_limit_is_an_error() -> None:
+def test_line_without_end_beyond_the_limit_is_cut_and_the_rest_skipped() -> None:
     framer = TcpFramer(max_message=16)
     assert framer.feed(b"<14>" + b"x" * 12) == []
-    _broken(framer, b"xxx", "no line feed")
+    assert framer.feed(b"xxx") == [b"<14>" + b"x" * 12]
+    assert framer.cut == 1
+    # The rest of the line goes, up to its line feed, in any number of pieces.
+    assert framer.feed(b"y" * 40) == []
+    assert framer.buffered == 0
+    assert framer.feed(b"yy\n<14>next\n") == [b"<14>next"]
+    assert (framer.cut, framer.resyncs) == (1, 0)
 
 
-def test_announced_length_beyond_the_limit_is_an_error() -> None:
-    _broken(TcpFramer(max_message=100), b"101 ", "exceeds")
+def test_announced_length_beyond_the_limit_is_cut_and_the_rest_skipped() -> None:
+    framer = TcpFramer(max_message=10)
+    assert framer.feed(b"15 <14>456") == []
+    assert framer.feed(b"7890ab") == [b"<14>456789"]
+    assert framer.feed(b"cd") == []
+    assert framer.feed(b"5 <14>x") == [b"<14>x"]
+    assert (framer.cut, framer.resyncs, framer.buffered) == (1, 0, 0)
+
+
+def test_a_long_frame_skipped_across_many_reads() -> None:
+    framer = TcpFramer(max_message=10)
+    out = framer.feed(b"99999 " + b"a" * 10)
+    for _ in range(99):
+        out += framer.feed(b"b" * 1000)
+    out += framer.feed(b"b" * 989 + b"<14>after\n")
+    assert out == [b"a" * 10, b"<14>after"]
 
 
 @pytest.mark.parametrize("data", [b"123456 <14>x", b"12a <14>", b"01 x", b"1x"])
-def test_malformed_length_is_an_error(data: bytes) -> None:
-    _broken(TcpFramer(), data)
+def test_a_malformed_length_skips_to_the_next_line(data: bytes) -> None:
+    _resynced(TcpFramer(), data)
 
 
-def test_a_sixth_length_digit_is_an_error_even_when_it_arrives_later() -> None:
+def test_a_sixth_length_digit_is_skipped_even_when_it_arrives_later() -> None:
     framer = TcpFramer()
     assert framer.feed(b"12345") == []
-    _broken(framer, b"6", "1 to 5 digits")
+    _resynced(framer, b"6")
 
 
 def test_incomplete_length_waits_for_more() -> None:
@@ -114,14 +130,15 @@ def test_octet_counted_messages_round_trip_in_any_chunking(messages: list[bytes]
 
 
 @given(st.binary(max_size=2000))
-def test_any_stream_yields_bounded_messages_or_a_framing_error(data: bytes) -> None:
+def test_any_stream_yields_bounded_messages_and_framing_goes_on(data: bytes) -> None:
     framer = TcpFramer(max_message=256)
     messages = framer.feed(data)
-    if framer.error is not None:
-        assert framer.buffered == 0
-        assert framer.feed(b"<14>more\n") == []
     assert all(len(message) <= 256 for message in messages)
     assert framer.buffered <= 256 + 6
+    # Whatever came before, a line feed and a good line get through, unless
+    # a counted frame (cut or not) is still taking bytes.
+    if not framer._skip and not framer.buffered:
+        assert framer.feed(b"\n<14>more\n")[-1:] == [b"<14>more"]
 
 
 # --- Boundaries and error reasons (found by mutation testing) ---------------
@@ -138,14 +155,12 @@ def test_two_character_line_is_split_at_its_line_feed() -> None:
     assert framer.feed(b"a\nbc\n") == [b"a", b"bc"]
 
 
-def test_six_digit_length_is_rejected_even_if_the_limit_allows_it() -> None:
-    _broken(
-        TcpFramer(max_message=10**7), b"100000 x", "^octet-counting length is not 1 to 5 digits"
-    )
+def test_six_digit_length_is_skipped_even_if_the_limit_allows_it() -> None:
+    _resynced(TcpFramer(max_message=10**7), b"100000 x")
 
 
-def test_length_with_leading_zero_names_the_reason() -> None:
-    _broken(TcpFramer(), b"012 x", "^octet-counting length is not a number without leading zero$")
+def test_length_with_leading_zero_is_skipped() -> None:
+    _resynced(TcpFramer(), b"012 x")
 
 
 def test_byte_after_the_digits_is_not_a_digit() -> None:
@@ -162,14 +177,26 @@ def test_bad_frame_keeps_the_good_messages_before_it() -> None:
         b"<13>good one",
         b"<13>good two",
     ]
-    assert framer.error is not None
+    assert framer.resyncs == 1
     assert framer.buffered == 0
 
 
-def test_after_an_error_the_stream_stays_broken() -> None:
+def test_a_bad_frame_that_ends_the_read_leaves_the_framer_empty() -> None:
+    # Found by the property test: the skipped line's end was the last byte.
     framer = TcpFramer()
-    _broken(framer, b"012 x")
-    assert framer.feed(b"<14>fine\n") == []
+    assert framer.feed(b"012 x\n") == []
+    assert framer.feed(b"012 x\x00") == []
+    assert (framer.resyncs, framer.buffered) == (2, 0)
+    framer = TcpFramer(max_message=10)
+    assert framer.feed(b"x" * 12 + b"\n") == [b"x" * 10]
+    assert framer.buffered == 0
+
+
+def test_after_a_bad_frame_the_stream_goes_on() -> None:
+    framer = TcpFramer()
+    assert framer.feed(b"012 x\n<14>fine\n") == [b"<14>fine"]
+    assert framer.feed(b"012 y\x00<14>also\n") == [b"<14>also"]
+    assert framer.resyncs == 2
 
 
 def test_counted_trailing_line_feed_is_removed() -> None:
@@ -183,8 +210,10 @@ def test_crlf_line_of_exactly_the_limit_is_accepted() -> None:
     assert TcpFramer(max_message=10).feed(b"<1>4567890\r\n") == [b"<1>4567890"]
 
 
-def test_line_one_over_the_limit_is_an_error_even_with_its_line_feed() -> None:
-    _broken(TcpFramer(max_message=10), b"<1>45678901\n", "longer than 10")
+def test_line_one_over_the_limit_is_cut_even_with_its_line_feed() -> None:
+    framer = TcpFramer(max_message=10)
+    assert framer.feed(b"<1>45678901\n<1>next\n") == [b"<1>4567890", b"<1>next"]
+    assert framer.cut == 1
 
 
 def test_nul_ends_a_line_framed_message() -> None:
@@ -215,9 +244,29 @@ def test_nul_inside_a_line_splits_it() -> None:
     # and a rest that starts with a digit is read as octet counting.
     framer = TcpFramer()
     assert framer.feed(b"<14>a\x00b c\n") == [b"<14>a", b"b c"]
-    assert framer.feed(b"<14>a\x001x\n") == [b"<14>a"]
-    assert isinstance(framer.error, FramingError)
+    assert framer.feed(b"<14>a\x001x\n<14>c\n") == [b"<14>a", b"<14>c"]
+    assert framer.resyncs == 1
 
 
-def test_a_line_without_any_end_names_both() -> None:
-    _broken(TcpFramer(max_message=10), b"x" * 12, "no line feed or NUL within 10 bytes")
+def test_a_line_ends_at_nul_too_when_cut() -> None:
+    framer = TcpFramer(max_message=10)
+    assert framer.feed(b"x" * 12 + b"\x00<14>b\n") == [b"x" * 10, b"<14>b"]
+
+
+def test_the_end_of_a_stream_cuts_a_long_last_line() -> None:
+    framer = TcpFramer(max_message=10)
+    assert framer.feed(b"<14>4567") == []
+    assert framer.finish() == (b"<14>4567", False)
+    framer = TcpFramer(max_message=10)
+    framer._buffer += b"<14>4567890123"
+    assert framer.finish() == (b"<14>456789", False)
+    assert framer.cut == 1
+
+
+def test_the_end_of_a_stream_while_skipping_gives_nothing() -> None:
+    framer = TcpFramer(max_message=10)
+    assert framer.feed(b"20 " + b"a" * 12) == [b"a" * 10]
+    assert framer.finish() == (None, False)
+    framer = TcpFramer()
+    assert framer.feed(b"012 x") == []
+    assert framer.finish() == (None, False)

@@ -22,6 +22,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 - A changed client CA file keeps the TLS connections whose verified
   chain it still contains (`tls_kept_for_new_client_ca`) and closes only
   the others (`tls_closed_for_new_client_ca`).
+- A bad TCP or TLS frame no longer closes the connection. A message over
+  `MAX_MESSAGE` is cut to it and delivered, and the rest of its frame or
+  line is skipped (`messages_cut`, as syslog-ng does); a length prefix
+  that is no number skips to the next line feed or NUL
+  (`framing_errors`). Both are logged at most once a minute.
+- A TLS ClientHello on a plain TCP port is recognised: counted as
+  `tls_on_plain_port` (a loss in `batch.losses`), logged with a hint, and
+  that connection closed, instead of delivering binary "messages".
 
 ### Added
 
@@ -50,6 +58,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Tools: `asnf-verify-netflow` lists the largest pairs and hosts of a
   capture (bytes and flows, anonymised like the rest of the report),
   summed by `FlowAggregator`.
+- Tools: `asnf-verify-syslog` reports messages cut to the limit and a
+  device that speaks TLS to a plain TCP port (with the hint to turn
+  "Secure log transmission" off or use `--transport tls`).
 
 ## [0.3.0] - 2026-12-11
 

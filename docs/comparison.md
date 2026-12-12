@@ -1,9 +1,9 @@
 # How aio-syslog-netflow compares
 
-As of **12 December 2026**. aio-syslog-netflow **0.4.0** with the fixes
-merged since (main) is compared with every library, Home Assistant
-integration and collector looked at while it was designed. Each project
-is rated on the same criteria, at its latest release on that date.
+As of **12 December 2026**. aio-syslog-netflow **0.5.0** is compared
+with every library, Home Assistant integration and collector looked at
+while it was designed. Each project is rated on the same criteria, at
+its latest release on that date.
 
 This page is written by this project, so read it with that in mind. The
 aim is a fair picture. Most of the other projects are something else: a
@@ -47,7 +47,7 @@ as patch files (`scripts/netflume-patches/`).
 
 | Short name | Project | Kind | Language | Licence | Version rated |
 | --- | --- | --- | --- | --- | --- |
-| **asnf** | aio-syslog-netflow | Library: syslog and NetFlow receiver for asyncio | Python | MIT | 0.4.0 + main (2026-12-12) |
+| **asnf** | aio-syslog-netflow | Library: syslog and NetFlow receiver for asyncio | Python | MIT | 0.5.0 (2026-12-12) |
 | netflume | [mjaksn/netflume](https://github.com/mjaksn/netflume) | Library: NetFlow decoder and small collector | Python | MIT | 0.6.0 (2026-09-11) |
 | netflow | [bitkeks/python-netflow-v9-softflowd](https://github.com/bitkeks/python-netflow-v9-softflowd) | Library and threaded collector | Python | MIT | 0.12.2 (2023-08-20) |
 | aiosyslogd | [cwt/aiosyslogd](https://github.com/cwt/aiosyslogd) | Syslog server with storage and web UI | Python | MIT | 1.6.0 (PyPI has 1.5.0) |

@@ -22,7 +22,7 @@ Pin the exact version, since the API may still change between 0.x
 releases:
 
 ```json
-"requirements": ["aio-syslog-netflow==0.4.0"]
+"requirements": ["aio-syslog-netflow==0.5.0"]
 ```
 
 Do not list `aio-syslog-netflow-tools`: the commands are for people

@@ -34,6 +34,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   hassfest and the HACS validation. Its manifest names the release
   version and requires the tools at exactly that version;
   `scripts/check_version_pin.py` checks it.
+- Diagnose integration: its options are a menu of checks (this machine,
+  throughput, a syslog device, a NetFlow device) with Home Assistant's
+  progress display and a result page; reports and optional captures are
+  written anonymised to `asnf_diagnose/` in the configuration folder.
+- Tools: captures are written in a thread, so a caller's event loop does
+  not block; the tools export `Report` and the status names.
 
 ## [0.6.0] - 2026-12-12
 

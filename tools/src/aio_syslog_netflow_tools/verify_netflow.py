@@ -21,6 +21,7 @@ are what the library's NetFlow tests are checked against.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import ipaddress
 import json
 import math
@@ -490,7 +491,8 @@ async def receive(
     if exporters:
         report.fact("exporters", exporter_facts(exporters))
     if dump is not None and capture.kept:
-        written = write_dump(dump, capture.kept, report.anonymizer)
+        # In a thread: a caller's event loop (Home Assistant) must not block.
+        written = await asyncio.to_thread(write_dump, dump, capture.kept, report.anonymizer)
         report.fact("capture", f"{written} anonymised exports in {dump.name}")
 
 

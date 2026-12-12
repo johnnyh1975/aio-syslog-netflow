@@ -1,0 +1,184 @@
+"""The checks in the diagnose entry's options: menu, progress, result page,
+and the report files, end to end with real sockets on 127.0.0.1."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import socket
+from pathlib import Path
+from typing import Any
+
+import pytest
+from aio_syslog_netflow_tools import _throughput as throughput
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.asnf_diagnose import config_flow
+
+DOMAIN = "asnf_diagnose"
+SOPHOS = (
+    b'device_name="SFW" timestamp="2026-12-12T10:00:00+0100" device_model="XGS" '
+    b'log_type="Firewall" log_component="Firewall Rule" log_subtype="Allowed" '
+    b'src_ip="192.0.2.10" dst_ip="198.51.100.20"'
+)
+
+
+@pytest.fixture
+async def entry(hass: HomeAssistant, tmp_path: Path) -> MockConfigEntry:
+    # Reports go to <config>/asnf_diagnose: a temporary folder, not the
+    # harness's own testing_config inside site-packages.
+    hass.config.config_dir = str(tmp_path)
+    entry = MockConfigEntry(domain=DOMAIN, unique_id="diagnose", data={"kind": "diagnose"})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def _choose(hass: HomeAssistant, entry: MockConfigEntry, check: str) -> dict[str, Any]:
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.MENU
+    assert result["menu_options"] == ["machine", "throughput", "syslog", "netflow"]
+    return dict(
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": check}
+        )
+    )
+
+
+async def _finish(hass: HomeAssistant, result: dict[str, Any]) -> dict[str, Any]:
+    """Wait for the check, then the result page; close it."""
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    await hass.async_block_till_done(wait_background_tasks=True)
+    page = dict(await hass.config_entries.options.async_configure(result["flow_id"]))
+    assert page["type"] is FlowResultType.FORM
+    assert page["step_id"] == "result"
+    done = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert done["type"] is FlowResultType.CREATE_ENTRY
+    return page
+
+
+def _reports(tmp_path: Path, pattern: str = "*.json") -> list[Path]:
+    return sorted((tmp_path / DOMAIN).glob(pattern))
+
+
+async def test_check_this_machine_shows_a_result_and_writes_a_report(
+    hass: HomeAssistant, entry: MockConfigEntry, tmp_path: Path
+) -> None:
+    page = await _finish(hass, await _choose(hass, entry, "machine"))
+    summary = page["description_placeholders"]["summary"]
+    assert "0 FAILED" in summary
+    assert "✅" in summary
+    [report] = _reports(tmp_path)
+    assert page["description_placeholders"]["report"] == f"{DOMAIN}/{report.name}"
+    assert report.name.endswith("-machine.json")
+    data = json.loads(report.read_text())
+    assert data["results"]
+    assert not any(r["status"] == "FAILED" for r in data["results"])
+    assert hass.data[DOMAIN]["last"]["machine"]["check"] == "machine"
+    assert entry.options == {}
+
+
+async def test_measure_throughput(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(throughput, "SYSLOG_RATES", (200,))
+    monkeypatch.setattr(throughput, "NETFLOW_RATES", (10,))
+    monkeypatch.setattr(config_flow, "THROUGHPUT_SECONDS", 0.5)
+    page = await _finish(hass, await _choose(hass, entry, "throughput"))
+    assert "Throughput" in page["description_placeholders"]["summary"]
+    assert len(_reports(tmp_path)) == 1
+
+
+async def test_check_a_syslog_device_counts_lines_and_keeps_a_capture(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    tmp_path: Path,
+    udp_port: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config_flow, "SECONDS_PER_MINUTE", 1.5)
+    monkeypatch.setattr(config_flow, "REFRESH_EVERY", 0.0)
+    form = await _choose(hass, entry, "syslog")
+    assert form["type"] is FlowResultType.FORM
+
+    async def sender() -> None:
+        await asyncio.sleep(0.3)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            for _ in range(5):
+                sock.sendto(SOPHOS, ("127.0.0.1", udp_port))
+
+    task = asyncio.create_task(sender())
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"],
+        {
+            "source": "127.0.0.1",
+            "port": udp_port,
+            "transport": "udp",
+            "minutes": 1,
+            "time_zone": "Europe/Berlin",
+            "capture": True,
+        },
+    )
+    await task
+    page = await _finish(hass, dict(result))
+    summary = page["description_placeholders"]["summary"]
+    assert "✅ **Listening**" in summary
+    assert "Messages from the device" in summary
+    [report] = _reports(tmp_path)
+    assert report.name.endswith("-syslog.json")
+    assert page["description_placeholders"]["report"] == f"{DOMAIN}/{report.name}"
+    [capture] = _reports(tmp_path, "*.jsonl")
+    assert capture.name == report.name.replace(".json", "-capture.jsonl")
+    assert page["description_placeholders"]["capture"] == f"{DOMAIN}/{capture.name}"
+    assert "Review every line" in capture.read_text()
+
+
+async def test_the_syslog_form_refuses_bad_input(
+    hass: HomeAssistant, entry: MockConfigEntry, udp_port: int
+) -> None:
+    form = await _choose(hass, entry, "syslog")
+    values = {
+        "source": "not an address",
+        "port": udp_port,
+        "transport": "udp",
+        "minutes": 1,
+        "time_zone": "Nowhere/Place",
+        "capture": False,
+    }
+    result = await hass.config_entries.options.async_configure(form["flow_id"], values)
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"source": "invalid_source", "time_zone": "invalid_time_zone"}
+    values |= {"source": "127.0.0.1", "time_zone": "", "transport": "tls"}
+    result = await hass.config_entries.options.async_configure(form["flow_id"], values)
+    assert result["errors"] == {"base": "tls_cert_missing"}
+    values |= {"tls_cert": "missing.pem"}
+    result = await hass.config_entries.options.async_configure(form["flow_id"], values)
+    assert result["errors"] == {"base": "tls_file_missing"}
+    values |= {"transport": "udp"}
+    result = await hass.config_entries.options.async_configure(form["flow_id"], values)
+    assert result["errors"] == {"base": "tls_without_tls"}
+
+
+async def test_check_a_netflow_device_without_exports_warns(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    tmp_path: Path,
+    udp_port: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config_flow, "SECONDS_PER_MINUTE", 1.0)
+    form = await _choose(hass, entry, "netflow")
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"],
+        {"source": "192.0.2.1", "port": udp_port, "minutes": 1, "capture": False},
+    )
+    page = await _finish(hass, dict(result))
+    assert "Flows from the device" in page["description_placeholders"]["summary"]
+    assert page["description_placeholders"]["capture"] == "-"
+    assert len(_reports(tmp_path)) == 1

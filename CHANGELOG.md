@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-12
+
 ### Changed
 
 - TCP and TLS connections are no longer closed for being quiet: the

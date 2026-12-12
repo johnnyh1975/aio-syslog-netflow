@@ -130,6 +130,7 @@ async def test_check_a_syslog_device_counts_lines_and_keeps_a_capture(
     summary = page["description_placeholders"]["summary"]
     assert "✅ **Listening**" in summary
     assert "Messages from the device" in summary
+    assert "'" not in summary  # the frontend would show &#39;
     [report] = _reports(tmp_path)
     assert report.name.endswith("-syslog.json")
     assert page["description_placeholders"]["report"] == f"{DOMAIN}/{report.name}"
@@ -204,7 +205,6 @@ async def test_closing_the_dialog_ends_a_check_without_files(
             "port": udp_port,
             "transport": "udp",
             "minutes": 5,
-            "time_zone": "",
             "capture": True,
         },
     )
@@ -277,3 +277,23 @@ async def test_tls_files_that_do_not_load_are_refused(
         },
     )
     assert result["errors"] == {"base": "invalid_tls_files"}
+
+
+def test_the_time_zone_may_stay_empty() -> None:
+    """An empty required text field blocks the form in the frontend."""
+    import voluptuous as vol
+
+    from custom_components.asnf_diagnose import config_flow
+
+    for schema in (config_flow._syslog_schema({}), config_flow._listen_syslog_schema({})):
+        (key,) = (k for k in schema.schema if k == "time_zone")
+        assert isinstance(key, vol.Optional)
+        assert not isinstance(key, vol.Required)
+
+
+def test_facts_show_mappings_without_quotes() -> None:
+    from custom_components.asnf_diagnose import checks
+
+    assert checks._fact({"info": 1899, "notice": 72}) == "info (1899), notice (72)"
+    assert checks._fact({}) == "-"
+    assert checks._fact(1245) == "1245"

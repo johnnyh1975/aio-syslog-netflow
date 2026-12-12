@@ -342,8 +342,18 @@ def test_local_networks_are_checked() -> None:
     with pytest.raises(asnf.ConfigError) as raised:
         asnf.FlowAggregator(local_networks=["192.0.2.0/33"])
     assert raised.value.field == "local_networks"
-    with pytest.raises(asnf.ConfigError):
+    with pytest.raises(asnf.ConfigError) as raised:
         asnf.FlowAggregator(local_networks="192.0.2.0/24")
+    assert str(raised.value) == "local_networks: is a single string, not a list of networks"
+    with pytest.raises(asnf.ConfigError) as raised:
+        asnf.FlowAggregator(local_networks=["nonsense"], ipv6_prefix=64)
+    assert raised.value.field == "local_networks"
+
+
+def test_unaddressed_flows_add_up() -> None:
+    agg = asnf.FlowAggregator()
+    agg.add([flow(src=None, nbytes=9, packets=3), flow(dst=None, nbytes=4, packets=1)])
+    assert agg.rotate().unaddressed == asnf.FlowTotals(13, 4, 2)
 
 
 # --- exact values (mutation test) ---------------------------------------------

@@ -414,3 +414,19 @@ def test_exporters_sharing_an_address_and_domain_degrade() -> None:
     assert dict(churn.problems) == {P.EXPORTERS_SHARING: 2}
     unlearned = check(replace(ZERO, delivered=1, exports_unlearned=5))
     assert dict(unlearned.problems) == {P.EXPORTERS_SHARING: 5}
+
+
+def test_exporters_sharing_counts_only_what_changed_in_the_window() -> None:
+    then = replace(ZERO, delivered=1, templates_churned=4, exports_unlearned=3)
+    still = assess(
+        replace(then, at=10.0, delivered=2), then, closed=False, started_at=0.0, window=10.0
+    )
+    assert still.status is S.OK
+    once = assess(
+        replace(then, at=10.0, delivered=2, templates_churned=5),
+        then,
+        closed=False,
+        started_at=0.0,
+        window=10.0,
+    )
+    assert dict(once.problems) == {P.EXPORTERS_SHARING: 1}

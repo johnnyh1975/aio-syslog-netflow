@@ -7,8 +7,20 @@ tests against each change. A change no test notices, a *surviving mutant*,
 marks either a missing test or a change that cannot alter behaviour (an
 *equivalent mutant*).
 
-It runs by hand, once per milestone, not in CI: a full run takes minutes
-and its result needs reading, not a pass/fail gate.
+It runs by hand, not in CI: its result needs reading, not a pass/fail
+gate. How much to run:
+
+- **Before a release:** every module that changed since the last
+  release, whole.
+- **For a fix or a small change in between:** only the functions the
+  change touched. List every other module in `do_not_mutate` and leave
+  error texts, type casts and log messages out of the reading: they make
+  up about a third of the survivors and are nearly always equivalent.
+  That is a few dozen mutants and minutes, instead of thousands and an
+  hour.
+- **Per mutant, run the tests of its module first** (the files that use
+  it, not only the one named after it), and the full suite only for what
+  survives those. The full suite costs about a minute per mutant.
 
 ## Running it
 
@@ -230,3 +242,52 @@ equivalent:
 | `popitem(last=False)` → `last=None` | `None` is false as well. |
 | `seconds * 1e6` → `* 1000001.0` | The difference vanishes in the rounding to one decimal. |
 | `find(b">", 1, 5)` start `1` → `None` or `2` | Byte 0 is `<`, and a PRI has at least one digit. |
+
+## Review 3 (December 2026)
+
+The modules review 3 changed: `_aggregate.py`, `_health.py`,
+`_netflow/ipfix.py`, `_netflow/sequence.py` and `_syslog/framing.py`,
+2,734 mutants. `test_an_ipv6_network_narrower_than_the_prefix_is_refused`
+no longer passes a one-shot iterator as a parameter (it now builds it per
+run), so mutmut's clean run passes without deselecting it.
+
+The first four modules: 2,409 mutants, 89 survived the tests of their
+module. Tests were added for the real gaps
+(`tests/test_aggregate.py`, `tests/test_health.py`,
+`tests/test_netflow_sequence.py`, `tests/test_netflow_ipfix_details.py`):
+`exporters_sharing` counting only what changed in the window and firing
+at one, the single-string refusal text and the field of an invalid
+local network under `ipv6_prefix` (the M-0.5.0 table above called that
+field mutant equivalent: it is not, for `local_networks`), unaddressed
+flows adding up, an address forgetting its oldest domain first, switching
+the numbering rule taking `RELEARN_AFTER` exports each time and starting
+its counts afresh, `_fill` at a gap's end and past it, v9 and IPFIX
+options from one address kept apart, flows without counts not being
+totals, each out-of-range time counted (absolute and delta), times
+exactly at `MAX_FLOW_TIME_OFFSET` kept, `templates_seen` for a template
+sent again, expiry and eviction counters adding up, options exactly
+`MAX_OPTIONS_AGE` old kept, and saved templates at the upper edges of
+their bounds. One finding in the code: `FlowAggregator._clock` was set
+and never read; it is gone.
+
+The 46 that survive are equivalent (and the `_clock` mutant went with the line):
+
+| Where | Why no test can tell |
+|---|---|
+| `_aggregate`: `_mask`, `limit_width`, the `_Ipv6Prefix` memo, `zip(strict=)`, `rate >= 1`, `_fold_pairs` | As in the 0.5.0 table above (13). |
+| `_netflow/ipfix.py`: `cast(...)` targets and the type string of `decode`'s cast (11) | A cast does nothing at run time. |
+| `_Store.now` initial value (2) | Set before every read, by `decode` and `import_state`. |
+| `_Store._drop` and `export_state`: `seen.pop(key, None)`, `seen.get(key, now)` default (3) | Every stored template has a `seen` entry. |
+| `_learn`: `popitem(last=False)` → `None` | `None` is false as well. |
+| `_take_time` uptime paths: `out_of_range` → `None` (2) | An uptime time is at most 2^32 ms (49.7 days) from the export, never past `MAX_FLOW_TIME_OFFSET`. |
+| `_any_rate`: `1e-9 <= p` → `<` | A probability of 1e-9 is a rate of 10^9, above `MAX_SAMPLING_RATE`: no rate either way. |
+| `_template`: `0 < len(specs)` → `0 <=`; `_is_spec`: length `0` → `1` | The template store refuses a template without fields or with a zero-length field anyway. |
+| `sequence.stream`: v9 and IPFIX keys swapped (2) | The keys stay distinct; nothing outside the tracker builds them. |
+| `observe`: count `0` → `1` after an incomplete export | Both are below 2, which `_rule` and `_learn` treat alike. |
+| `_judge`: `unsure = None`; `_remember`: `popitem(last=None)` | `None` is false as well. |
+| `_judge`: `+ _HALF` → `- _HALF` | The same modulo 2^32. |
+| `_judge`: `0 < ahead` → `0 <=`, `ahead < 0` → `<= 0` or `< 1` (3) | `ahead` is never 0 there: a sequence equal to the expected one returned before. |
+| `_learn`: `agreed = 0` → `1` when no rule fits | The next fitting rule differs from the cleared candidate and resets it to 0. |
+| `_learn`: `counts[-2:]` → `[-3:]` | Only whether more than one count was seen matters. |
+
+`_syslog/framing.py` (325 mutants) follows in its own change.

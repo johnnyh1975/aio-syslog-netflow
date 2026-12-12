@@ -33,6 +33,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- NetFlow v9 and IPFIX: a record without delta or total counts takes
+  `postOctetDeltaCount`/`postPacketDeltaCount`, then a firewall's
+  `initiatorOctets`/`initiatorPackets` (Cisco ASA NSEL) as `bytes` and
+  `packets`; the responder counts stay in `extra`. A count that is there,
+  even 0, is never replaced (OPNsense sends IN and an OUT of 0). PSAMP's
+  `samplingProbability` (RFC 5477) gives the sampling rate (0.25 is one
+  in 4); it was ignored, so such flows counted as unsampled.
 - RFC 3164 headers in the forms real devices send (as syslog-ng and
   rsyslog read them): one space after PRI, the month in any case, a
   Cisco sequence number and `*`/`.` clock marker, a fraction of a second

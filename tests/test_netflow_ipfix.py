@@ -196,6 +196,32 @@ def test_total_counts_stand_in_for_missing_delta_counts() -> None:
     assert (both.packets, both.bytes, dict(both.extra)) == (2, None, {"packetTotalCount": 9})
 
 
+def test_counts_after_the_observation_point_stand_in_next() -> None:
+    (post,) = records([(24, 4), (23, 4), (8, 4)], u(3, 4) + u(300, 4) + v4("192.0.2.1")).records
+    assert (post.packets, post.bytes, dict(post.extra)) == (3, 300, {})
+
+
+def test_an_ipfix_firewalls_initiator_counts_stand_in_last() -> None:
+    # Cisco ASA (NSEL) sends initiator and responder counts only.
+    fields: list[Field] = [(298, 4), (231, 4), (299, 4), (232, 4), (8, 4)]
+    payload = u(3, 4) + u(300, 4) + u(2, 4) + u(900, 4) + v4("192.0.2.1")
+    (flow,) = records(fields, payload).records
+    assert (flow.packets, flow.bytes) == (3, 300)
+    assert dict(flow.extra) == {"responderPackets": 2, "responderOctets": 900}
+
+
+def test_an_in_count_of_zero_is_not_replaced_by_the_out_count() -> None:
+    # OPNsense and pfSense (ng_netflow) send IN and OUT counts, OUT often
+    # 0. IN is taken whenever it is there, even when it is 0.
+    fields: list[Field] = [(1, 4), (2, 4), (23, 4), (24, 4), (8, 4)]
+    (flow,) = records(fields, u(1500, 4) + u(3, 4) + u(0, 4) + u(0, 4) + v4("192.0.2.1")).records
+    assert (flow.bytes, flow.packets) == (1500, 3)
+    assert dict(flow.extra) == {"postOctetDeltaCount": 0, "postPacketDeltaCount": 0}
+    (zero,) = records(fields, u(0, 4) + u(0, 4) + u(700, 4) + u(5, 4) + v4("192.0.2.1")).records
+    assert (zero.bytes, zero.packets) == (0, 0)
+    assert dict(zero.extra) == {"postOctetDeltaCount": 700, "postPacketDeltaCount": 5}
+
+
 # --- flow times -------------------------------------------------------------
 
 
@@ -310,6 +336,10 @@ PLAIN_FLOW = ipfix([template(256, [(8, 4), (12, 4)]), a_set(256, v4("192.0.2.1")
         ([(305, 4), (306, 4)], u(1, 4) + u(99, 4), 100),
         ([(309, 4), (310, 4)], u(10, 4) + u(1000, 4), 100),
         ([(309, 4), (310, 4)], u(10, 4) + u(5, 4), 1),
+        # PSAMP's probability (RFC 5477): one in four, one in a thousand.
+        ([(311, 8)], struct.pack("!d", 0.25), 4),
+        ([(311, 8)], struct.pack("!d", 0.001), 1000),
+        ([(311, 8)], struct.pack("!d", 1.0), 1),
     ],
 )
 def test_an_options_record_gives_the_sampling_rate(
@@ -327,6 +357,10 @@ def test_an_options_record_gives_the_sampling_rate(
         ([(305, 4)], u(1, 4)),
         ([(309, 4), (310, 4)], u(0, 4) + u(1000, 4)),
         ([(82, 4)], b"eth0"),
+        ([(311, 8)], struct.pack("!d", 0.0)),
+        ([(311, 8)], struct.pack("!d", 1.5)),
+        ([(311, 8)], struct.pack("!d", 5e-324)),
+        ([(311, 8)], struct.pack("!d", float("nan"))),
     ],
 )
 def test_options_without_a_rate_change_nothing(fields: list[Field], payload: bytes) -> None:

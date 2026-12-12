@@ -566,6 +566,69 @@ async def test_a_connection_that_delivered_keeps_its_slot_against_a_stranger(
         await handle.close()
 
 
+async def test_a_connection_silent_for_long_gives_way_when_all_are_taken(
+    tcp_port: int,
+) -> None:
+    got = Collector()
+    spec = asnf.ListenerSpec(asnf.Transport.TCP, tcp_port, max_connections=2)
+    handle = await asnf.get_hub().subscribe(spec, sub(got, ("127.0.0.0/8",)))
+    writers = []
+    readers = []
+    try:
+        for source in ("127.0.0.1", "127.0.0.2"):
+            reader, writer = await connect(tcp_port, source)
+            readers.append(reader)
+            writers.append(writer)
+            writer.write(b"<14>delivered\n")
+            await writer.drain()
+        await until(lambda: len(got.messages) == 2)
+        listener: Listener = handle._listener
+        start = listener._clock()
+        # Not silent long enough yet: a third sender is refused.
+        reader, writer = await connect(tcp_port, "127.0.0.3")
+        writers.append(writer)
+        assert await closed_by_peer(reader)
+        listener._clock = lambda: start + _listener.GIVE_WAY_AFTER - 1
+        writers[1].write(b"<14>still here\n")
+        await writers[1].drain()
+        await until(lambda: len(got.messages) == 3)
+        listener._clock = lambda: start + _listener.GIVE_WAY_AFTER + 1
+        _, writer = await connect(tcp_port, "127.0.0.3")
+        writers.append(writer)
+        writer.write(b"<14>newcomer\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 4)
+        # The one silent longest went; the one that talked recently stayed.
+        assert await closed_by_peer(readers[0])
+        assert not readers[1].at_eof()
+        stats = flat(handle)
+        assert (stats["connections_gave_way"], stats["connections_evicted"]) == (1, 1)
+        assert stats["connections_open"] == 2
+    finally:
+        for writer in writers:
+            writer.close()
+        await handle.close()
+
+
+async def test_max_connections_sets_the_limit_and_the_share(tcp_port: int) -> None:
+    got = Collector()
+    spec = asnf.ListenerSpec(asnf.Transport.TCP, tcp_port, max_connections=1)
+    handle = await asnf.get_hub().subscribe(spec, sub(got))
+    try:
+        _, first = await connect(tcp_port)
+        first.write(b"<14>a\n")
+        await first.drain()
+        await until(lambda: len(got.messages) == 1)
+        reader, second = await connect(tcp_port)
+        assert await closed_by_peer(reader)
+        assert flat(handle)["connections_rejected"] == 1
+        assert handle._listener.max_connections == 1
+        for writer in (first, second):
+            writer.close()
+    finally:
+        await handle.close()
+
+
 async def test_a_refused_connection_pushes_nobody_out(
     tcp_port: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:

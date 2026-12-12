@@ -38,6 +38,10 @@ type OnBatch = Callable[[Batch], object] | Callable[[FlowBatch], object]
 
 #: Ports below this need privileges on most systems.
 _PRIVILEGED_BELOW = 1024
+#: ListenerSpec.max_connections: the default, and the most it may be.
+#: Each connection may hold about a third of a MiB (one read and a frame).
+DEFAULT_CONNECTIONS = 32
+MAX_CONNECTIONS_LIMIT = 1024
 #: Bounds of ListenerSpec.max_message: RFC 5424's least, and 64 KiB.
 MIN_MESSAGE_LIMIT = 2048
 MAX_MESSAGE_LIMIT = 65536
@@ -69,6 +73,10 @@ class ListenerSpec:
     to it on TCP and TLS and dropped on UDP (``oversize``). None means
     the default, 8,192, and 8,192 is stored as None, so the two never
     conflict. NetFlow has its own limit and refuses it.
+
+    ``max_connections`` is the most TCP or TLS connections open at once,
+    1 to 1,024; None (and 32) means the default, 32. Each sender may hold
+    at most 4 of them. UDP refuses it.
     """
 
     transport: Transport
@@ -77,6 +85,7 @@ class ListenerSpec:
     bind: str | None = None
     tls: TlsSettings | None = None
     max_message: int | None = None
+    max_connections: int | None = None
 
     def __post_init__(self) -> None:
         # Config entries store strings: "udp" is taken for Transport.UDP.
@@ -87,6 +96,8 @@ class ListenerSpec:
                     object.__setattr__(self, name, kind(value))
                 except ValueError:
                     pass  # validate() names the field
+        if type(self.max_connections) is int and self.max_connections == DEFAULT_CONNECTIONS:
+            object.__setattr__(self, "max_connections", None)
         # The default written out is the default: no conflict with None.
         if (
             self.payload is Payload.SYSLOG
@@ -137,6 +148,23 @@ class ListenerSpec:
                     f"{self.max_message} is not between {MIN_MESSAGE_LIMIT} and "
                     f"{MAX_MESSAGE_LIMIT} bytes",
                 )
+        if self.max_connections is not None:
+            if self.transport is Transport.UDP:
+                raise ConfigError("max_connections", "is for TCP and TLS; UDP has no connections")
+            if isinstance(self.max_connections, bool) or not isinstance(self.max_connections, int):
+                raise ConfigError(
+                    "max_connections", f"{self.max_connections!r} is not a number of connections"
+                )
+            if not 1 <= self.max_connections <= MAX_CONNECTIONS_LIMIT:
+                raise ConfigError(
+                    "max_connections",
+                    f"{self.max_connections} is not between 1 and {MAX_CONNECTIONS_LIMIT}",
+                )
+
+    @property
+    def connection_limit(self) -> int:
+        """The most TCP or TLS connections open at once on the port."""
+        return DEFAULT_CONNECTIONS if self.max_connections is None else self.max_connections
 
     @property
     def message_limit(self) -> int:

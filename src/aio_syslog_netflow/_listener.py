@@ -55,7 +55,7 @@ from ._allowlist import Allowlist, IPAddress
 from ._batch import Batch, FlowBatch
 from ._bind import bind_socket, receive_buffer
 from ._budget import ByteRing, WorkBudget
-from ._config import ListenerSpec, Payload, Subscription
+from ._config import DEFAULT_CONNECTIONS, ListenerSpec, Payload, Subscription
 from ._health import HEALTH_WINDOW, Health, Sample, assess
 from ._kernel import counts_drops, read_drops, socket_inode
 from ._localtime import LOCAL_TIME
@@ -67,10 +67,13 @@ from ._syslog.message import Format, SyslogMessage, decode_syslog
 from ._tls import (
     HANDSHAKE_TIMEOUT,
     FileStamp,
+    Revoked,
     TlsPeer,
+    certificate_id,
     file_stamps,
     load_context,
     peer_of,
+    read_revoked,
 )
 from ._transport import Transport
 from .errors import ConfigError, ParseError
@@ -84,9 +87,15 @@ RING_BYTES = 4 << 20
 #: 0.1 to 0.2 ms for a burst of syslog messages or v5 exports, about
 #: 1 ms for one of 64 KiB NetFlow datagrams.
 READ_BURST = 64
-#: TCP connections in total and per sender.
-MAX_CONNECTIONS = 32
+#: TCP connections in total (unless ListenerSpec.max_connections says
+#: otherwise) and per sender.
+MAX_CONNECTIONS = DEFAULT_CONNECTIONS
 MAX_CONNECTIONS_PER_SOURCE = 4
+#: When every slot is taken and no connection is unused, the one silent
+#: longest gives its slot up to a new one, if it has been silent this
+#: long: an allowlisted host cannot hold slots forever with connections
+#: that once sent a message. A firewall that logs sends every few seconds.
+GIVE_WAY_AFTER = 3600.0
 #: The listener never closes an admitted TCP or TLS connection because it
 #: is quiet: some senders (Sophos SFOS over TLS among them) do not connect
 #: again once a collector closed on them. Dead peers are found by TCP
@@ -186,6 +195,7 @@ _COUNTERS = (
     "connections_accepted",
     "connections_rejected",
     "connections_evicted",
+    "connections_gave_way",
     "connections_broken",
     "paused_reading",
     "no_pri",
@@ -203,6 +213,7 @@ _COUNTERS = (
     "tls_reload_failures",
     "tls_closed_for_new_client_ca",
     "tls_kept_for_new_client_ca",
+    "tls_closed_revoked",
 )
 
 _NETFLOW_COUNTERS = (
@@ -431,7 +442,7 @@ class Listener:
                 self._server = await self._loop.create_server(
                     lambda: _TcpConnection(self),
                     sock=sock,
-                    backlog=MAX_CONNECTIONS,
+                    backlog=min(self.max_connections, 128),
                     start_serving=False,
                 )
             except BaseException:
@@ -982,6 +993,12 @@ class Listener:
         for connection in self._connections:
             connection.resume()
 
+    @property
+    def max_connections(self) -> int:
+        """The most TCP or TLS connections this listener keeps open."""
+        spec = self.spec.max_connections
+        return MAX_CONNECTIONS if spec is None else spec
+
     def connection_opened(self, connection: _TcpConnection, source: IPAddress) -> bool:
         """Whether ``connection`` from ``source`` may stay open.
 
@@ -989,25 +1006,28 @@ class Listener:
         EVICT_AFTER); one that has delivered is never pushed out by a stranger.
         """
         now = self._clock()
+        limit = self.max_connections
+        per_source = min(MAX_CONNECTIONS_PER_SOURCE, limit)
         # Who would make room is decided first, and only pushed out if the
         # new connection is then taken: a refused one costs nobody a slot.
         victims: list[_TcpConnection] = []
         refused = False
         own = [c for c in self._connections if c.source == source]
-        if len(own) >= MAX_CONNECTIONS_PER_SOURCE:
+        if len(own) >= per_source:
             quiet = min(own, key=lambda c: c.last_activity)
             if now - quiet.last_activity >= EVICT_AFTER:
                 victims.append(quiet)
             else:
                 refused = True
-        if not refused and len(self._connections) - len(victims) >= MAX_CONNECTIONS:
-            unused = [
-                c
-                for c in self._connections
-                if c not in victims and c.messages == 0 and now - c.opened_at >= EVICT_AFTER
-            ]
+        if not refused and len(self._connections) - len(victims) >= limit:
+            others = [c for c in self._connections if c not in victims]
+            unused = [c for c in others if c.messages == 0 and now - c.opened_at >= EVICT_AFTER]
+            silent = [c for c in others if now - c.last_activity >= GIVE_WAY_AFTER]
             if unused:
                 victims.append(min(unused, key=lambda c: c.opened_at))
+            elif silent:
+                victims.append(min(silent, key=lambda c: c.last_activity))
+                self._counters["connections_gave_way"] += 1
             else:
                 refused = True
         if refused:
@@ -1017,8 +1037,8 @@ class Listener:
                     "Syslog %s port %s refused a connection: limit of %s in total, %s per sender",
                     self.spec.transport.upper(),
                     self.spec.port,
-                    MAX_CONNECTIONS,
-                    MAX_CONNECTIONS_PER_SOURCE,
+                    limit,
+                    per_source,
                 )
             return False
         for victim in victims:
@@ -1090,6 +1110,9 @@ class Listener:
                     error,
                 )
             return False
+        revoked: Revoked = frozenset()
+        if settings.crl is not None:
+            revoked = await self._loop.run_in_executor(None, read_revoked, settings.crl)
         if self._closed:
             return False
         # Taken only once loaded, so a failed attempt is tried again at the
@@ -1111,12 +1134,24 @@ class Listener:
                     # Let in by the old trust a moment ago, like those just
                     # before it; its chain cannot be read until it is done.
                     continue
-                if connection.chain() & anchors:
-                    connection.context = context
-                    self._counters["tls_kept_for_new_client_ca"] += 1
-                else:
+                if not connection.chain() & anchors:
                     connection.close()
                     self._counters["tls_closed_for_new_client_ca"] += 1
+                elif revoked and connection.certificate_id() in revoked:
+                    # ssl checks the list only in the handshake: without
+                    # this, a revoked sender would keep sending.
+                    connection.close()
+                    self._counters["tls_closed_revoked"] += 1
+                    if self._throttle.allow("tls_closed_revoked"):
+                        _LOGGER.warning(
+                            "Syslog on TLS port %s closed the connection of %s: its "
+                            "certificate is revoked",
+                            self.spec.port,
+                            connection.source,
+                        )
+                else:
+                    connection.context = context
+                    self._counters["tls_kept_for_new_client_ca"] += 1
         return True
 
     def handshake_started(self, task: asyncio.Task[None]) -> None:
@@ -1729,6 +1764,17 @@ class _TcpConnection(asyncio.Protocol):
         tls = self._transport.get_extra_info("ssl_object") if self._transport else None
         chain = tls.get_verified_chain() if tls is not None else None
         return {bytes(der) for der in chain or ()}
+
+    def certificate_id(self) -> tuple[bytes, bytes] | None:
+        """(issuer, serial number) of the sender's certificate, if any."""
+        tls = self._transport.get_extra_info("ssl_object") if self._transport else None
+        der = tls.getpeercert(binary_form=True) if tls is not None else None
+        if not der:
+            return None
+        try:
+            return certificate_id(der)
+        except (ValueError, IndexError):  # pragma: no cover - ssl verified it
+            return None
 
     def abort(self) -> None:
         if self._transport is not None:

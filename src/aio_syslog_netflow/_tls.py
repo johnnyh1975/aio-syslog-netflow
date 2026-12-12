@@ -8,6 +8,7 @@ them share the port. Loading reads files and is done off the event loop.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import os
 import ssl
@@ -341,3 +342,108 @@ def _load_crl(context: ssl.SSLContext, path: str) -> None:
             "tls.crl", f"{path} holds certificates too; give only the revocation lists"
         )
     context.verify_flags |= ssl.VERIFY_CRL_CHECK_LEAF
+
+
+# --- revocation of open connections -----------------------------------------
+#
+# ssl checks a revocation list only in the handshake. To close a connection
+# whose certificate a new list revokes, the listener compares the sender's
+# certificate (issuer and serial number) with the list itself. The list was
+# loaded by ssl just before, so its signature has been checked; only the
+# few DER fields needed are read here.
+
+_CRL_END = b"-----END X509 CRL-----"
+_SEQUENCE = 0x30
+_INTEGER = 0x02
+_TIMES = (0x17, 0x18)  # UTCTime, GeneralizedTime
+_EXPLICIT_VERSION = 0xA0
+#: Most revoked certificates read from one file; a home CA revokes a few.
+MAX_REVOKED = 100_000
+
+#: (issuer name as DER, serial number as DER content)
+Revoked = frozenset[tuple[bytes, bytes]]
+
+
+def _tlv(data: bytes, at: int) -> tuple[int, int, int]:
+    """The tag at ``at``, and where its content starts and ends."""
+    tag = data[at]
+    length = data[at + 1]
+    start = at + 2
+    if length & 0x80:
+        count = length & 0x7F
+        if not 0 < count <= 4:  # noqa: PLR2004 -- a length of up to 4 bytes
+            raise ValueError("bad DER length")
+        length = int.from_bytes(data[start : start + count], "big")
+        start += count
+    end = start + length
+    if end > len(data):
+        raise ValueError("DER runs past its end")
+    return tag, start, end
+
+
+def _children(data: bytes, start: int, end: int) -> list[tuple[int, int, int, int]]:
+    """(tag, element start, content start, content end) of each element."""
+    found = []
+    at = start
+    while at < end:
+        tag, content, after = _tlv(data, at)
+        found.append((tag, at, content, after))
+        at = after
+    return found
+
+
+def certificate_id(der: bytes) -> tuple[bytes, bytes]:
+    """(issuer, serial number) of a DER certificate."""
+    _, cert, cert_end = _tlv(der, 0)
+    _, tbs, tbs_end = _tlv(der, cert)
+    fields = _children(der, tbs, tbs_end)
+    if fields[0][0] == _EXPLICIT_VERSION:
+        fields = fields[1:]
+    serial, issuer = fields[0], fields[2]
+    if serial[0] != _INTEGER or issuer[0] != _SEQUENCE:
+        raise ValueError("not a certificate")
+    return der[issuer[1] : issuer[3]], der[serial[2] : serial[3]]
+
+
+def _revoked_in(der: bytes, into: set[tuple[bytes, bytes]]) -> None:
+    _, crl, _ = _tlv(der, 0)
+    _, tbs, tbs_end = _tlv(der, crl)
+    fields = _children(der, tbs, tbs_end)
+    if fields[0][0] == _INTEGER:
+        fields = fields[1:]
+    issuer = fields[1]
+    if issuer[0] != _SEQUENCE:
+        raise ValueError("not a revocation list")
+    name = der[issuer[1] : issuer[3]]
+    rest = fields[3:]  # after the signature algorithm, issuer and thisUpdate
+    if rest and rest[0][0] in _TIMES:
+        rest = rest[1:]
+    if not rest or rest[0][0] != _SEQUENCE:
+        return  # nothing revoked
+    for _, _, entry, entry_end in _children(der, rest[0][2], rest[0][3]):
+        tag, start, end = _tlv(der, entry)
+        if tag != _INTEGER or entry >= entry_end:
+            raise ValueError("bad revoked entry")
+        if len(into) >= MAX_REVOKED:
+            raise ValueError("too many revoked certificates")
+        into.add((name, der[start:end]))
+
+
+def read_revoked(path: str) -> Revoked:
+    """The certificates the PEM revocation lists in ``path`` revoke. An
+    empty set if the file cannot be read: nothing is closed then."""
+    revoked: set[tuple[bytes, bytes]] = set()
+    try:
+        with open(path, "rb") as file:
+            data = file.read()
+        at = data.find(_CRL_BEGIN)
+        while at >= 0:
+            end = data.find(_CRL_END, at)
+            if end < 0:
+                break
+            body = data[at + len(_CRL_BEGIN) : end]
+            _revoked_in(base64.b64decode(b"".join(body.split()), validate=True), revoked)
+            at = data.find(_CRL_BEGIN, end)
+    except (OSError, ValueError, IndexError):
+        return frozenset()
+    return frozenset(revoked)

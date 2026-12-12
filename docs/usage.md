@@ -284,7 +284,10 @@ start time are taken from them. The rate is a whole number (one packet
 in N): a PSAMP `samplingProbability` of 0.4 becomes 2, so counts scaled
 by it are an estimate. Packets and bytes always come from the same pair
 of counters (delta, total, post-observation delta or total, initiator),
-the first the record has.
+the first the record has. When that pair holds running totals since the
+flow began, `flow.totals` is True: adding such records up would count a
+long flow's bytes again with every update. `FlowAggregator` leaves them
+out and counts them in `summary.totals_skipped`.
 
 So that flows can be read right after a restart, keep the templates:
 `handle.export_templates()` gives those of the exporters the subscription

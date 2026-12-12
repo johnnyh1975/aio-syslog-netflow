@@ -7,6 +7,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `FlowRecord.totals`: True when packets and bytes are running totals
+  since the flow began (IPFIX `octetTotalCount`, `postOctetTotalCount`),
+  not counts since the exporter's previous record. `FlowAggregator`
+  leaves such records out and counts them in
+  `FlowSummary.totals_skipped`. The field is keyword-only and comes after
+  `extra` in positional patterns, so existing code keeps working.
 - `handle.exporters()` and `ExporterStats`: per exporter address on a
   NetFlow port, versions, exports decoded and refused, flows, options,
   losses and recoveries, sequence numbering, templates held, data before

@@ -81,10 +81,11 @@ def test_a_positional_pattern_binds_the_read_only_view() -> None:
             assert isinstance(extra, MappingProxyType)
         case _:
             pytest.fail("no match")
-    assert FlowRecord.__match_args__[-1] == "extra"
-    assert (
-        FlowRecord.__match_args__[:-1] == tuple(f.name for f in dataclasses.fields(FlowRecord))[:-1]
-    )
+    # Fields added later come after ``extra``, so that existing positional
+    # patterns keep binding what they did.
+    names = tuple(f.name for f in dataclasses.fields(FlowRecord))
+    assert FlowRecord.__match_args__ == (*names[:18], "extra", *names[18:-1])
+    assert FlowRecord.__match_args__[18:] == ("extra", "totals")
 
 
 def test_extra_defaults_to_empty() -> None:

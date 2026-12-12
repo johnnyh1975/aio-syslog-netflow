@@ -192,13 +192,16 @@ def test_total_counts_stand_in_for_missing_delta_counts() -> None:
         [(86, 4), (85, 4), (8, 4)], u(3, 4) + u(300, 4) + v4("192.0.2.1")
     ).records
     assert (only_total.packets, only_total.bytes, dict(only_total.extra)) == (3, 300, {})
+    assert only_total.totals  # running totals: not to be added up
     (both,) = records([(2, 4), (86, 4), (8, 4)], u(2, 4) + u(9, 4) + v4("192.0.2.1")).records
     assert (both.packets, both.bytes, dict(both.extra)) == (2, None, {"packetTotalCount": 9})
+    assert not both.totals
 
 
 def test_counts_after_the_observation_point_stand_in_next() -> None:
     (post,) = records([(24, 4), (23, 4), (8, 4)], u(3, 4) + u(300, 4) + v4("192.0.2.1")).records
     assert (post.packets, post.bytes, dict(post.extra)) == (3, 300, {})
+    assert not post.totals
 
 
 def test_packets_and_bytes_come_from_the_same_pair() -> None:
@@ -212,6 +215,7 @@ def test_post_total_counts_stand_in_before_the_initiator_counts() -> None:
     payload = u(4, 4) + u(400, 4) + u(9, 4) + v4("192.0.2.1")
     (flow,) = records(fields, payload).records
     assert (flow.packets, flow.bytes, dict(flow.extra)) == (4, 400, {"initiatorPackets": 9})
+    assert flow.totals  # post-observation totals
 
 
 def test_an_ipfix_firewalls_initiator_counts_stand_in_last() -> None:
@@ -221,6 +225,7 @@ def test_an_ipfix_firewalls_initiator_counts_stand_in_last() -> None:
     (flow,) = records(fields, payload).records
     assert (flow.packets, flow.bytes) == (3, 300)
     assert dict(flow.extra) == {"responderPackets": 2, "responderOctets": 900}
+    assert not flow.totals
 
 
 def test_an_in_count_of_zero_is_not_replaced_by_the_out_count() -> None:

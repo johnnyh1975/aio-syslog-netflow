@@ -24,6 +24,11 @@ class FlowRecord:
     ``engine_type << 8 | engine_id``; for version 9 the source ID).
 
     ``None`` means the exporter did not send the value, never zero.
+    ``packets`` and ``bytes`` count what passed since the exporter's
+    previous record of this flow; ``totals`` is True when the exporter
+    sent running totals since the flow began instead (IPFIX
+    ``octetTotalCount`` and the like), which must not be added up across
+    records of one flow.
     ``extra`` holds further fields under IANA IPFIX information element
     names, for example ``bgpSourceAsNumber``; its keys are part of the API.
     It is read-only: a record may be shared by several subscriptions.
@@ -47,6 +52,7 @@ class FlowRecord:
     tcp_flags: int | None
     tos: int | None
     sampling_rate: int | None
+    totals: bool
     # The extra fields live in a plain dict, shown read-only through
     # ``extra``. A mapping proxy per flow was one more object for the
     # garbage collector to count and walk; at hundreds of thousands of
@@ -60,6 +66,7 @@ class FlowRecord:
         "received_at", "exporter", "observation_domain", "version", "src", "dst",
         "src_port", "dst_port", "protocol", "packets", "bytes", "start", "end",
         "input_if", "output_if", "tcp_flags", "tos", "sampling_rate", "extra",
+        "totals",
     )  # fmt: skip
 
     def __init__(  # noqa: PLR0913 -- one parameter per field, as the dataclass had
@@ -84,6 +91,7 @@ class FlowRecord:
         sampling_rate: int | None,
         extra: Mapping[str, object] = _UNSET,
         *,
+        totals: bool = False,
         _extra: Mapping[str, object] | None = None,
     ) -> None:
         # ``_extra`` is how dataclasses.replace() hands the fields over;
@@ -110,6 +118,7 @@ class FlowRecord:
             tcp_flags,
             tos,
             sampling_rate,
+            totals,
             dict(extra),
         )
 
@@ -147,6 +156,7 @@ _NAMES: Final = tuple(field.name for field in fields(FlowRecord))[:-1]
     _set_tcp_flags,
     _set_tos,
     _set_sampling_rate,
+    _set_totals,
     _set_extra,
 ) = (getattr(FlowRecord, field.name).__set__ for field in fields(FlowRecord))
 _new = object.__new__
@@ -172,6 +182,7 @@ def _fill(  # noqa: PLR0913 -- one parameter per field
     tcp_flags: int | None,
     tos: int | None,
     sampling_rate: int | None,
+    totals: bool,
     extra: dict[str, object],
 ) -> None:
     _set_received_at(record, received_at)
@@ -192,6 +203,7 @@ def _fill(  # noqa: PLR0913 -- one parameter per field
     _set_tcp_flags(record, tcp_flags)
     _set_tos(record, tos)
     _set_sampling_rate(record, sampling_rate)
+    _set_totals(record, totals)
     _set_extra(record, extra)
 
 
@@ -214,6 +226,7 @@ def make_record(  # noqa: PLR0913 -- one parameter per field
     tcp_flags: int | None,
     tos: int | None,
     sampling_rate: int | None,
+    totals: bool,
     extra: dict[str, object],
 ) -> FlowRecord:
     """The same as ``FlowRecord(...)`` with positional arguments, without
@@ -240,6 +253,7 @@ def make_record(  # noqa: PLR0913 -- one parameter per field
         tcp_flags,
         tos,
         sampling_rate,
+        totals,
         extra,
     )
     return record

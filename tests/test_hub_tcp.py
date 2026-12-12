@@ -7,6 +7,7 @@ import gc
 import logging
 import socket
 import struct
+import time
 from datetime import UTC
 
 import pytest
@@ -602,5 +603,47 @@ async def test_the_message_limit_is_set_per_listener(tcp_port: int) -> None:
         with pytest.raises(asnf.ListenerConflictError):
             await asnf.get_hub().subscribe(tcp(tcp_port), sub(Collector()))
         writer.close()
+    finally:
+        await handle.close()
+
+
+class _Timed(Collector):
+    """A collector that notes when each batch came."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.times: list[float] = []
+
+    def __call__(self, batch: asnf.Batch) -> None:
+        self.times.append(time.monotonic())
+        super().__call__(batch)
+
+
+def _stream(port: int, seconds: float, done: list[float]) -> int:
+    """Send lines steadily for ``seconds``; note when the last went out."""
+    sent = 0
+    with socket.create_connection(("127.0.0.1", port)) as sock:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            sock.sendall(b"".join(b"<14>line %d\n" % (sent + i) for i in range(50)))
+            sent += 50
+            time.sleep(0.01)
+        done.append(time.monotonic())
+    return sent
+
+
+async def test_batches_come_while_a_stream_still_runs(tcp_port: int) -> None:
+    # A sender that never pauses must not hold delivery back until it stops.
+    got = _Timed()
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
+    try:
+        done: list[float] = []
+        started = time.monotonic()
+        sent = await asyncio.to_thread(_stream, tcp_port, 1.5, done)
+        await until(lambda: len(got.messages) == sent)
+        during = [at for at in got.times if at < done[0]]
+        assert len(during) >= 5
+        assert during[0] - started < 0.5
+        assert [m.msg for m in got.messages] == [f"line {i}" for i in range(sent)]
     finally:
         await handle.close()

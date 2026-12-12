@@ -162,6 +162,7 @@ NetFlow v9 or IPFIX. [All device reports](https://github.com/johnnyh1975/aio-sys
 | [Limits](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/limits.md) | Every bound, and what happens when it is reached |
 | [Threat model](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/threat-model.md) | What the library defends against, and what it leaves to you |
 | [Performance](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/performance.md) | Measured throughput and how to measure it |
+| [Comparison](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/comparison.md) | How it compares with other syslog and NetFlow libraries and collectors, and where they are better |
 | [Tools](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/tools/README.md) | The test commands in detail |
 | [Changelog](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/CHANGELOG.md) | What changed in each release |
 

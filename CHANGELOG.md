@@ -42,6 +42,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   DNS and IP subject alternative names, SHA-256) names the certificate
   the sender presented. Data that arrives before the handshake task has
   read it is held until then.
+- `TlsSettings(crl=...)` checks senders against the client CA's
+  revocation lists (with `client_ca`); a file without a PEM CRL is a
+  `ConfigError`, since it would refuse every sender. A changed list is
+  loaded like a renewed certificate; open connections stay.
 - A renewed TLS file is also noticed when a copy keeps its modification
   time and size (`cp -p`): the stamp now holds the change time and the
   device as well.

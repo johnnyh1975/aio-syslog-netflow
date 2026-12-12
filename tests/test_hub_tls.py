@@ -767,3 +767,117 @@ def test_peer_details_may_be_missing() -> None:
     peer = peer_of(FakeTls(b"der", edge))
     assert peer is not None
     assert (peer.subject, peer.names) == ("y" * 253, ("z" * 253,))
+
+
+def make_crl(
+    pki: Pki, into: Path, revoked: tuple[Path, ...] = (), *, expired: bool = False
+) -> Path:
+    """A revocation list of the client CA, listing ``revoked``."""
+    work = into / f"crl-{len(list(into.glob('crl-*')))}"
+    work.mkdir()
+    (work / "index.txt").write_text("")
+    (work / "crlnumber").write_text("01\n")
+    config = work / "ca.cnf"
+    config.write_text(
+        "[ca]\ndefault_ca = own\n[own]\n"
+        f"database = {work / 'index.txt'}\ncrlnumber = {work / 'crlnumber'}\n"
+        f"certificate = {pki.client_ca}\nprivate_key = {pki.directory / 'client-ca.key'}\n"
+        "default_md = sha256\ndefault_crl_days = 2\n"
+    )
+    for cert in revoked:
+        _openssl("ca", "-config", config, "-revoke", cert)
+    crl = work / "crl.pem"
+    dates = ("-crl_lastupdate", "20200101000000Z", "-crl_nextupdate", "20200102000000Z")
+    _openssl("ca", "-config", config, "-gencrl", "-out", crl, *(dates if expired else ()))
+    return crl
+
+
+async def test_a_revoked_certificate_is_refused(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int, tmp_path: Path
+) -> None:
+    crl = make_crl(pki, tmp_path, (pki.other_client[0],))
+    settings = dataclasses.replace(tls_files, client_ca=str(pki.client_ca), crl=str(crl))
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(got))
+    try:
+        assert await refused(tcp_port, client_context(pki, pki.other_client))
+        _, writer = await connect_tls(tcp_port, client_context(pki, pki.client))
+        writer.write(b"<14>not revoked\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 1)
+        assert got.messages[0].msg == "not revoked"
+        assert flat(handle)["tls_handshake_failures"] == 1
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_a_new_revocation_list_is_loaded_and_keeps_open_connections(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int, tmp_path: Path
+) -> None:
+    crl = tmp_path / "current.pem"
+    shutil.copy(make_crl(pki, tmp_path), crl)
+    settings = dataclasses.replace(tls_files, client_ca=str(pki.client_ca), crl=str(crl))
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(got))
+    listener = handle._listener
+    try:
+        _, writer = await connect_tls(tcp_port, client_context(pki, pki.other_client))
+        writer.write(b"<14>before\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 1)
+        shutil.copy(make_crl(pki, tmp_path, (pki.other_client[0],)), crl)
+        assert await listener.reload_tls()
+        stats = flat(handle)
+        assert (stats["tls_reloads"], stats["tls_kept_for_new_client_ca"]) == (1, 1)
+        # Open connections stay (SFOS would not come back); new ones are checked.
+        writer.write(b"<14>still open\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 2)
+        assert await refused(tcp_port, client_context(pki, pki.other_client))
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_an_expired_revocation_list_refuses_every_sender(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int, tmp_path: Path
+) -> None:
+    crl = make_crl(pki, tmp_path, expired=True)
+    settings = dataclasses.replace(tls_files, client_ca=str(pki.client_ca), crl=str(crl))
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(Collector()))
+    try:
+        assert await refused(tcp_port, client_context(pki, pki.client))
+        await until(lambda: flat(handle)["tls_handshake_failures"] == 1)
+    finally:
+        await handle.close()
+
+
+async def test_revocation_lists_that_cannot_be_used_are_config_errors(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int, tmp_path: Path
+) -> None:
+    broken = tmp_path / "broken.pem"
+    broken.write_text("-----BEGIN X509 CRL-----\nnot base64\n-----END X509 CRL-----\n")
+    cases = {
+        str(tmp_path / "missing.pem"): f"tls.crl: {tmp_path / 'missing.pem'} does not exist",
+        str(pki.client_ca): f"tls.crl: {pki.client_ca} holds no revocation list (PEM X509 CRL)",
+        str(broken): "tls.crl: revocation list cannot be used",
+    }
+    for path, message in cases.items():
+        settings = dataclasses.replace(tls_files, client_ca=str(pki.client_ca), crl=path)
+        with pytest.raises(asnf.ConfigError) as caught:
+            await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(Collector()))
+        assert str(caught.value).startswith(message)
+
+
+def test_a_revocation_list_needs_a_client_ca() -> None:
+    with pytest.raises(asnf.ConfigError) as caught:
+        asnf.TlsSettings("c.pem", crl="crl.pem").validate()
+    assert str(caught.value) == "tls.crl: a revocation list needs tls.client_ca"
+    with pytest.raises(asnf.ConfigError) as caught:
+        asnf.TlsSettings("c.pem", client_ca="ca.pem", crl="").validate()
+    assert caught.value.field == "tls.crl"
+    settings = asnf.TlsSettings("c.pem", client_ca=Path("ca.pem"), crl=Path("crl.pem"))
+    settings.validate()
+    assert settings.files() == ("c.pem", "ca.pem", "crl.pem")
+    assert settings.trust_files() == ("ca.pem", "crl.pem")

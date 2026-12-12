@@ -1,0 +1,297 @@
+"""The listening entries of the diagnose integration with a real Home
+Assistant core: setup, unload, reload, a shared port, Sophos events on the
+bus, a port taken by another program, stop without unload, health as a
+repair issue, the diagnostics download, and adding one through the flow."""
+
+from __future__ import annotations
+
+import asyncio
+import socket
+from collections.abc import Callable
+from typing import Any
+
+from homeassistant import config_entries
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import Event, HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import issue_registry as ir
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+import aio_syslog_netflow as asnf
+from custom_components.asnf_diagnose import diagnostics, listener
+from custom_components.asnf_diagnose.listener import Listener
+
+DOMAIN = "asnf_diagnose"
+LINE = b"<14>1 2026-12-12T10:00:00Z host app - - - hello"
+
+
+def send(port: int, *lines: bytes, source: str = "127.0.0.1") -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind((source, 0))
+        for line in lines:
+            sock.sendto(line, ("127.0.0.1", port))
+
+
+async def until(condition: Callable[[], bool], seconds: float = 3.0) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
+    while not condition():
+        assert loop.time() < deadline, "timed out"
+        await asyncio.sleep(0.02)
+
+
+def data(port: int, sources: list[str], **more: Any) -> dict[str, Any]:
+    return {
+        "kind": "listener",
+        "payload": "syslog",
+        "sources": sources,
+        "port": port,
+        "transport": "udp",
+        "time_zone": "",
+        "sfos": False,
+        "sfos_events": False,
+        "silent_minutes": 0,
+    } | more
+
+
+async def add_entry(
+    hass: HomeAssistant, port: int, sources: list[str], **more: Any
+) -> MockConfigEntry:
+    entry = MockConfigEntry(domain=DOMAIN, data=data(port, sources, **more))
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    return entry
+
+
+def probe(entry: MockConfigEntry) -> Listener:
+    runtime: Listener = entry.runtime_data
+    return runtime
+
+
+def port_is_free(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        try:
+            sock.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+async def test_setup_receives_and_unload_releases_the_port(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"])
+    send(udp_port, LINE)
+    await until(lambda: len(probe(entry).recent) == 1)
+    assert probe(entry).recent[0].msg == "hello"
+    assert probe(entry).handle.health().status is asnf.HealthStatus.OK
+    assert not port_is_free(udp_port)
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    assert port_is_free(udp_port)
+
+
+async def test_reload_binds_again_and_keeps_receiving(hass: HomeAssistant, udp_port: int) -> None:
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"])
+    first = probe(entry).handle
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert probe(entry).handle is not first
+    send(udp_port, LINE)
+    await until(lambda: len(probe(entry).recent) == 1)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_two_entries_share_a_port_and_each_gets_its_sender(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    one = await add_entry(hass, udp_port, ["127.0.0.1"])
+    two = await add_entry(hass, udp_port, ["127.0.0.2"])
+    send(udp_port, b"<14>1 - - - - - - from one")
+    send(udp_port, b"<14>1 - - - - - - from two", source="127.0.0.2")
+    await until(lambda: len(probe(one).recent) == 1 and len(probe(two).recent) == 1)
+    assert probe(one).recent[0].msg == "from one"
+    assert probe(two).recent[0].msg == "from two"
+
+    # Unloading one entry keeps the port for the other.
+    assert await hass.config_entries.async_unload(one.entry_id)
+    await hass.async_block_till_done()
+    send(udp_port, b"<14>1 - - - - - - again", source="127.0.0.2")
+    await until(lambda: len(probe(two).recent) == 2)
+    assert await hass.config_entries.async_unload(two.entry_id)
+    await hass.async_block_till_done()
+    assert port_is_free(udp_port)
+
+
+IDP = (
+    b'device_name="SFW" timestamp="2026-12-12T10:00:00+0100" device_model="XGS" '
+    b'log_type="IDP" log_component="Anomaly" log_subtype="Drop" '
+    b'src_ip="192.0.2.10" dst_ip="198.51.100.20"'
+)
+
+
+async def test_sophos_events_reach_the_bus(hass: HomeAssistant, udp_port: int) -> None:
+    fired: list[Event] = []
+    hass.bus.async_listen(f"{DOMAIN}_event", fired.append)
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"], sfos=True, sfos_events=True)
+    send(udp_port, IDP)
+    await until(lambda: len(fired) == 1)
+    assert fired[0].data["rule"] == "ips_alert"
+    assert fired[0].data["key"] == "192.0.2.10"
+    assert fired[0].data["entry_id"] == entry.entry_id
+    assert fired[0].data["host"] == "SFW"
+    assert probe(entry).events == 1
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_without_events_nothing_is_fired(hass: HomeAssistant, udp_port: int) -> None:
+    fired: list[Event] = []
+    hass.bus.async_listen(f"{DOMAIN}_event", fired.append)
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"], sfos=True)
+    send(udp_port, IDP)
+    await until(lambda: probe(entry).received == 1)
+    await asyncio.sleep(0.05)
+    assert fired == []
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_a_port_taken_by_another_program_retries_later(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+        other.bind(("127.0.0.1", udp_port))
+        entry = MockConfigEntry(domain=DOMAIN, data=data(udp_port, ["127.0.0.1"]))
+        entry.add_to_hass(hass)
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert entry.state is ConfigEntryState.SETUP_RETRY
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_stopping_home_assistant_closes_without_an_unload(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    """Home Assistant does not unload entries when it stops; the entry
+    closes on EVENT_HOMEASSISTANT_STOP, as the integration guide says."""
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"])
+    send(udp_port, LINE)
+    await until(lambda: len(probe(entry).recent) == 1)
+    await hass.async_stop()
+    assert entry.state is ConfigEntryState.LOADED  # never unloaded
+    assert port_is_free(udp_port)
+    await probe(entry).handle.close()  # a second close is harmless
+
+
+async def test_health_becomes_a_repair_issue_and_goes_away(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"])
+    issues = ir.async_get(hass)
+    failing = asnf.Health(asnf.HealthStatus.FAILING, {asnf.HealthProblem.SILENT: 1}, 300.0)
+    listener.report_health(hass, entry, failing)
+    issue = issues.async_get_issue(DOMAIN, f"health_{entry.entry_id}")
+    assert issue is not None
+    assert issue.translation_key == "health_failing"
+    assert issue.severity is ir.IssueSeverity.ERROR
+    assert issue.translation_placeholders == {"title": entry.title, "problems": "silent (1)"}
+
+    # The periodic check finds the subscription fine and removes it.
+    send(udp_port, LINE)
+    await until(lambda: probe(entry).received == 1)
+    listener.report_health(hass, entry, probe(entry).handle.health())
+    assert issues.async_get_issue(DOMAIN, f"health_{entry.entry_id}") is None
+
+    listener.report_health(hass, entry, failing)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert issues.async_get_issue(DOMAIN, f"health_{entry.entry_id}") is None
+
+
+async def test_diagnostics_hide_the_sources(hass: HomeAssistant, udp_port: int) -> None:
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"])
+    send(udp_port, LINE)
+    await until(lambda: probe(entry).received == 1)
+    found = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    assert found["entry"]["sources"] == "**REDACTED**"
+    assert found["listener"]["received"] == 1
+    assert found["listener"]["health"]["status"] == "ok"
+    assert found["listener"]["recent"] == [{"format": "rfc5424", "severity": 6}]
+    assert "127.0.0.1" not in str(found)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_a_netflow_entry_counts_flows(hass: HomeAssistant, udp_port: int) -> None:
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"], payload="netflow")
+    assert probe(entry).payload == "netflow"
+    found = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    assert found["listener"]["exporters"] == 0
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def _flow(hass: HomeAssistant, step: str) -> str:
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.MENU
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": step}
+    )
+    assert result["type"] is FlowResultType.FORM
+    flow_id: str = result["flow_id"]
+    return flow_id
+
+
+async def test_the_flow_adds_a_listening_entry_once(hass: HomeAssistant, udp_port: int) -> None:
+    values = {
+        "source": "127.0.0.1",
+        "port": udp_port,
+        "transport": "udp",
+        "time_zone": "",
+        "sfos": True,
+        "sfos_events": True,
+        "silent_minutes": 15,
+    }
+    flow_id = await _flow(hass, "listen_syslog")
+    result = await hass.config_entries.flow.async_configure(flow_id, values)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == f"Syslog UDP {udp_port} from 127.0.0.1"
+    assert result["data"] == data(
+        udp_port, ["127.0.0.1"], sfos=True, sfos_events=True, silent_minutes=15
+    )
+    await hass.async_block_till_done()
+    entry = result["result"]
+    assert entry.state is ConfigEntryState.LOADED
+    assert not entry.supports_options
+
+    flow_id = await _flow(hass, "listen_syslog")
+    again = await hass.config_entries.flow.async_configure(flow_id, values)
+    assert again["type"] is FlowResultType.ABORT
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_the_netflow_flow_refuses_a_bad_source(hass: HomeAssistant, udp_port: int) -> None:
+    flow_id = await _flow(hass, "listen_netflow")
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {"source": "nowhere", "port": udp_port, "silent_minutes": 0}
+    )
+    assert result["errors"] == {"source": "invalid_source"}
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {"source": "192.0.2.0/24", "port": udp_port, "silent_minutes": 0}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["payload"] == "netflow"
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_unload(result["result"].entry_id)
+    await hass.async_block_till_done()

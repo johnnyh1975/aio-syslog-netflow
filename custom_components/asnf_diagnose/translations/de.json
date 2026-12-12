@@ -3,11 +3,57 @@
     "step": {
       "user": {
         "title": "aio-syslog-netflow Diagnose",
+        "description": "Füge den Diagnose-Eintrag hinzu, um Prüfungen bei Bedarf zu starten, oder einen Empfangs-Eintrag, der dauerhaft von einem Gerät empfängt und Probleme unter Reparaturen meldet.",
+        "menu_options": {
+          "diagnose": "Diagnose-Eintrag (Prüfungen bei Bedarf)",
+          "listen_syslog": "Dauerhaft Syslog empfangen",
+          "listen_netflow": "Dauerhaft NetFlow empfangen"
+        }
+      },
+      "diagnose": {
+        "title": "aio-syslog-netflow Diagnose",
         "description": "Prüft, ob diese Home-Assistant-Maschine Syslog und NetFlow gut empfängt und was dein Gerät sendet. Die Prüfungen hören nur zu, an kein Gerät wird etwas gesendet. Nach dem Hinzufügen startest du sie über Konfigurieren."
+      },
+      "listen_syslog": {
+        "title": "Dauerhaft Syslog empfangen",
+        "description": "Empfängt ständig vom Gerät. Probleme (Verluste, abgelehntes TLS, ein verstummtes Gerät) erscheinen unter Reparaturen; der Diagnose-Download enthält die Zähler.",
+        "data": {
+          "source": "Adresse des Geräts (oder Netz)",
+          "port": "Port",
+          "transport": "Transport",
+          "time_zone": "Zeitzone des Geräts (leer: die von Home Assistant)",
+          "sfos": "Zeilen kommen von einer Sophos Firewall",
+          "sfos_events": "Sophos-Firewall-Events auslösen (asnf_diagnose_event)",
+          "silent_minutes": "Minuten Stille bis zum Reparaturhinweis (0: nie)",
+          "tls_cert": "TLS-Zertifikatsdatei",
+          "tls_key": "TLS-Schlüsseldatei",
+          "tls_client_ca": "Client-CA-Datei (gegenseitiges TLS)"
+        },
+        "data_description": {
+          "sfos_events": "Die Vorlagen der Bibliothek, etwa wiederholt abgewiesener Verkehr oder fehlgeschlagene Anmeldungen, als Events für Automationen.",
+          "tls_cert": "Nur für TLS: Pfad im Konfigurationsordner, z. B. ssl/syslog.pem."
+        }
+      },
+      "listen_netflow": {
+        "title": "Dauerhaft NetFlow empfangen",
+        "description": "Empfängt ständig NetFlow v5, v9 und IPFIX vom Gerät. Probleme erscheinen unter Reparaturen.",
+        "data": {
+          "source": "Adresse des Geräts (oder Netz)",
+          "port": "Port",
+          "silent_minutes": "Minuten Stille bis zum Reparaturhinweis (0: nie)"
+        }
       }
     },
     "abort": {
-      "already_configured": "Der Diagnose-Eintrag existiert schon. Starte die Prüfungen über seinen Konfigurieren-Knopf."
+      "already_configured": "Diesen Eintrag gibt es schon."
+    },
+    "error": {
+      "invalid_source": "Gib eine IP-Adresse oder ein Netz wie 192.0.2.0/24 ein.",
+      "invalid_time_zone": "Unbekannte Zeitzone. Nutze einen Namen wie Europe/Berlin.",
+      "tls_cert_missing": "TLS braucht eine Zertifikatsdatei.",
+      "tls_file_missing": "Eine TLS-Datei wurde nicht gefunden.",
+      "tls_without_tls": "TLS-Dateien gelten nur mit Transport TLS.",
+      "invalid_listener": "Diese Empfangseinstellungen sind ungültig."
     }
   },
   "options": {
@@ -78,6 +124,16 @@
         "tcp": "TCP",
         "tls": "TLS"
       }
+    }
+  },
+  "issues": {
+    "health_degraded": {
+      "title": "{title}: Daten kommen an, aber mit Problemen",
+      "description": "Der Empfang meldet: {problems}.\n\nWas die einzelnen Probleme bedeuten, steht in der Dokumentation. Der Hinweis verschwindet von selbst, sobald der Empfang wieder in Ordnung ist."
+    },
+    "health_failing": {
+      "title": "{title}: es kommt nichts mehr an",
+      "description": "Der Empfang meldet: {problems}.\n\nPrüfe, ob das Gerät noch an diese Maschine sendet. Eine Sophos Firewall, die über TLS sendet, braucht nach einem Neustart von Home Assistant eventuell ein erneutes Speichern ihres Syslog-Servers. Der Hinweis verschwindet von selbst, sobald Daten ankommen."
     }
   }
 }

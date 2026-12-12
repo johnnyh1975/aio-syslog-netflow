@@ -1,0 +1,56 @@
+"""Diagnostics download: the last result of each check for the diagnose
+entry; counters and health for a listening entry. Addresses and names are
+replaced as in the tools' reports, so the file can go into an issue."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from aio_syslog_netflow_tools import Report
+from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.core import HomeAssistant
+
+from . import DiagnoseConfigEntry
+from .const import DOMAIN
+
+TO_REDACT = {"sources", "tls_cert", "tls_key", "tls_client_ca"}
+
+
+async def async_get_config_entry_diagnostics(
+    hass: HomeAssistant, entry: DiagnoseConfigEntry
+) -> dict[str, Any]:
+    data: dict[str, Any] = {"entry": async_redact_data(dict(entry.data), TO_REDACT)}
+    listener = entry.runtime_data
+    if listener is None:
+        data["checks"] = hass.data.get(DOMAIN, {}).get("last", {})
+        return data
+    hide = Report("diagnostics").hide
+    health = listener.handle.health()
+    data["listener"] = {
+        "received": listener.received,
+        "events_fired": listener.events,
+        "health": {
+            "status": health.status.value,
+            "problems": {problem.value: count for problem, count in health.problems.items()},
+        },
+        "stats": _hidden(listener.handle.stats(), hide),
+        "senders_seen": len(listener.handle.last_seen()),
+        # Formats and severities only: message text can name people and
+        # places that no anonymiser knows. asnf-verify-syslog --dump (or the
+        # syslog check with a capture) gives reviewed sample lines.
+        "recent": [{"format": m.format.value, "severity": m.severity} for m in listener.recent],
+    }
+    if listener.payload == "netflow":
+        data["listener"]["exporters"] = len(listener.handle.exporters())
+    return data
+
+
+def _hidden(value: Any, hide: Any) -> Any:
+    """``value`` with every string passed through the report's anonymiser."""
+    if isinstance(value, dict):
+        return {key: _hidden(item, hide) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_hidden(item, hide) for item in value]
+    if isinstance(value, str):
+        return hide(value)
+    return value

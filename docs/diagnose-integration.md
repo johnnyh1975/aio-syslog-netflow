@@ -35,11 +35,39 @@ for example `ssl/syslog.pem`. A check shares its port with an integration
 that already listens there with the same settings, through the library's
 hub.
 
-## State
+## Listening entries
 
-Work in progress. Coming next: a long-running entry that keeps
-listening, turns the library's health into repair issues, offers a
-diagnostics download and optionally fires Sophos Firewall events.
+Besides the diagnose entry, the integration can keep listening: add it
+again and choose *Keep listening for syslog* or *Keep listening for
+NetFlow*. Such an entry receives from the device all the time and
+
+- checks the subscription's health every minute and shows a repair issue
+  while it is not ok (see [Health](#health));
+- offers a diagnostics download with its counters and health (addresses
+  replaced; formats and severities of recent messages, never their text);
+- for Sophos Firewall lines, optionally fires the library's presets as
+  `asnf_diagnose_event` on the event bus (`entry_id`, `rule`, `key`,
+  `count`, `host`, `message`), for automations.
+
+Several entries can share a port when their settings match; each gets
+only its own senders. A port another program holds is retried later.
+
+## Health
+
+| Issue | Meaning |
+| --- | --- |
+| data is getting through with problems | `degraded`: something was lost, refused or fell behind, but data arrives |
+| nothing is getting through | `failing`: closed, everything lost, or silent for the chosen minutes |
+
+The issue names the library's problems (`losses`, `silent`,
+`tls_handshake_failures`, `sender_silent` and so on), which
+[the library's limits](limits.md) and the `HealthProblem` docstrings
+explain. It goes away by itself once the subscription is fine again. A
+Sophos Firewall that sends over TLS may not reconnect after Home
+Assistant restarted; saving its syslog server again makes it reconnect.
+
+The diagnose entry's own diagnostics download holds the last result of
+each check.
 
 ## Versions
 

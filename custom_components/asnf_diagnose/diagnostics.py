@@ -9,6 +9,7 @@ from typing import Any
 from aio_syslog_netflow_tools import Report
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 import aio_syslog_netflow as asnf
 
@@ -28,8 +29,15 @@ async def async_get_config_entry_diagnostics(
         return data
     hide = Report("diagnostics").hide
     health = listener.handle.health()
+    now = dt_util.utcnow()
+    seconds = max((now - listener.started).total_seconds(), 0.0)
     data["listener"] = {
+        # The counters count from "started"; two downloads give rates.
+        "started": listener.started.isoformat(timespec="seconds"),
+        "downloaded": now.isoformat(timespec="seconds"),
+        "running_seconds": round(seconds),
         "received": listener.received,
+        "received_per_second": round(listener.received / seconds, 2) if seconds >= 1 else None,
         "events_fired": listener.events,
         "health": {
             "status": health.status.value,

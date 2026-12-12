@@ -14,6 +14,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `severity`, `sent_bytes` → `bytes_sent`, 24 pairs), after their own
   fields, so the SFOS presets and rules work on both formats. The
   repeat preset also ignores legacy `date` and `time`.
+- Diagnose integration: a listening entry's diagnostics say when it
+  started listening (`started`), when they were downloaded, how long it
+  ran and the messages or flows per second since then, so two downloads
+  of a long test give rates.
 - Diagnose integration: "Show the last result" in the menu. A check
   finishes even when the app lost its connection (a phone that locked),
   and its result page was gone; it can now be opened again.

@@ -69,7 +69,9 @@ NetFlow*. Such an entry receives from the device all the time and
 - checks the subscription's health every minute and shows a repair issue
   while it is not ok (see [Health](#health));
 - offers a diagnostics download with its counters and health (addresses
-  replaced; formats and severities of recent messages, never their text);
+  replaced; formats, severities and Sophos log kinds of recent messages,
+  never their text), with the time it started listening, the time of the
+  download and the messages or flows per second since the start;
 - for Sophos Firewall lines, optionally fires the library's presets as
   `asnf_diagnose_event` on the event bus (`entry_id`, `rule`, `key`,
   `count`, `host`, `message`), for automations. The recorder stores
@@ -79,6 +81,12 @@ NetFlow*. Such an entry receives from the device all the time and
 
 Several entries can share a port when their settings match; each gets
 only its own senders. A port another program holds is retried later.
+
+For a long test, download the diagnostics now and then (*Settings >
+Devices & services*, the entry's menu, *Download diagnostics*). The
+counters count from `started`, so two downloads give the rates in
+between. Restarting Home Assistant, reloading the entry or updating the
+integration starts them again from 0.
 
 ## Health
 

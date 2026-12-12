@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- GitHub releases follow the Roomba+ and Denon AVR Plus standard:
+  `scripts/build_release_body.py` wraps the hand-written notes in the
+  channel, the files changed per area since the previous release and a
+  table of release details; `release-notes/README.md` says how notes
+  are written.
 - The README is reorganised for integration builders and testers: quick
   start, an outline of the new integration guide
   (`docs/integration-guide.md`), the test commands, known gaps, and links

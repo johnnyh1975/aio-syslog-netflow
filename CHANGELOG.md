@@ -33,6 +33,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- SFOS parser: a line that starts right but is cut short or over a limit
+  is no longer thrown away. It gives the fields it holds, the message has
+  `fields_partial` set, and the subscription counts `parse_partial`
+  (syslog-ng's key=value scanner never fails either). SFOS values may
+  now be up to 65,536 characters, as messages may.
+- SFOS parser: the firewall's `device_name` becomes the message's
+  `hostname` (the line has no syslog header), as syslog-ng's Fortigate
+  parser does with `devname`.
 - `ListenerSpec(max_message=...)`: the largest syslog message for a port,
   2,048 to 65,536 bytes (default 8,192 as before); Vector takes 100 KiB,
   syslog-ng 64 KiB. Specs with different limits are different settings

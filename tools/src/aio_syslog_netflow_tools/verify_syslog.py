@@ -327,6 +327,14 @@ def parser_report(report: Report, capture: Capture, subscription: dict[str, Any]
     """Whether the library's SFOS parser read every Sophos line."""
     unread = capture.unread
     duplicates = subscription.get("duplicate_keys", 0)
+    partial = subscription.get("parse_partial", 0)
+    if partial:
+        report.add(
+            "Sophos lines cut short",
+            WARN,
+            f"{partial} Sophos lines were read only in part (cut short or over a limit); "
+            "their fields up to that point arrived",
+        )
     if unread > 0:
         report.add(
             "Sophos parser",

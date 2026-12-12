@@ -20,6 +20,13 @@ protocol", December 2026, and Sophos' documentation):
 - Keys may repeat (Sophos NC-118327); the first value wins and the line
   says how many repeated.
 
+A line that starts with pairs but breaks a rule further on is not thrown
+away, as syslog-ng's key=value scanner never fails: a line cut short (an
+unterminated quote, the rest of the line is its value), a key over
+MAX_KEY (left out), a value over MAX_VALUE (cut) or pairs beyond
+MAX_FIELDS (left out) give the pairs that could be read, marked
+``partial``.
+
 The scan is linear in the length of the line: every character is looked
 at a bounded number of times, whatever a sender puts in it.
 """
@@ -36,8 +43,8 @@ from ..errors import ParseError
 #: Firewall lines carry about 60 to 80 fields; room for new ones.
 MAX_FIELDS: Final = 256
 MAX_KEY: Final = 64
-#: The longest syslog message the library accepts.
-MAX_VALUE: Final = 8192
+#: The longest syslog message the library accepts (ListenerSpec.max_message).
+MAX_VALUE: Final = 65536
 
 _KEY = re.compile(r"[A-Za-z0-9_]+=")
 _SPACE = " "
@@ -59,16 +66,21 @@ class Tokens:
     fields: MappingProxyType[str, str]
     #: Pairs whose key had already been seen and were left out.
     duplicates: int
+    #: The line broke a rule after its first pair: these are the pairs
+    #: that could be read (see the module's text).
+    partial: bool = False
 
 
 def tokenize(text: str) -> Tokens:
     """The key=value pairs of ``text``.
 
-    Raises :class:`~aio_syslog_netflow.ParseError` for a line that is
-    not a sequence of pairs, or that exceeds the limits above.
+    Raises :class:`~aio_syslog_netflow.ParseError` for a line that does
+    not start with a pair; a line that breaks a rule later on gives the
+    pairs read, marked ``partial``.
     """
     fields: dict[str, str] = {}
     duplicates = 0
+    partial = False
     end = len(text)
     while end and text[end - 1] in " \t\r\n\0":
         end -= 1
@@ -84,26 +96,33 @@ def tokenize(text: str) -> Tokens:
     while at < end:
         key_match = _KEY.match(text, at, end)
         if key_match is None:
+            # After a value comes the end or the next key=, so only the
+            # line's start can be no pair.
             raise ParseError(f"expected key=value at offset {at}")
         key = text[at : key_match.end() - 1]
-        if len(key) > MAX_KEY:
-            raise ParseError(f"key longer than {MAX_KEY} characters at offset {at}")
         at = key_match.end()
         if at < end and text[at] == '"':
-            value, at = _quoted(text, at, end)
+            value, at, cut_short = _quoted(text, at, end)
+            partial |= cut_short
         else:
             value, at = _bare(text, at, end)
         if len(value) > MAX_VALUE:
-            raise ParseError(f"value of {key} longer than {MAX_VALUE} characters")
-        if key in fields:
+            value = value[:MAX_VALUE]
+            partial = True
+        if len(key) > MAX_KEY:
+            partial = True  # left out: no consumer expects such a key
+        elif key in fields:
             duplicates += 1
+        elif len(fields) == MAX_FIELDS:
+            partial = True
+            break
         else:
-            if len(fields) == MAX_FIELDS:
-                raise ParseError(f"more than {MAX_FIELDS} fields")
             fields[key] = value
         while at < end and text[at] == _SPACE:
             at += 1
-    return Tokens(MappingProxyType(fields), duplicates)
+    if not fields:
+        raise ParseError("no key=value pairs of usable length")
+    return Tokens(MappingProxyType(fields), duplicates, partial)
 
 
 def _plain(text: str, start: int, end: int) -> Tokens | None:
@@ -118,16 +137,17 @@ def _plain(text: str, start: int, end: int) -> Tokens | None:
     return Tokens(MappingProxyType(fields), 0)
 
 
-def _quoted(text: str, start: int, end: int) -> tuple[str, int]:
+def _quoted(text: str, start: int, end: int) -> tuple[str, int, bool]:
     """The value of a quote at ``start``: up to the quote that ends the
     line or is followed by spaces and the next ``key=``. A quote inside a
     value (``message="User "admin" failed"``) and backslashes stay as
-    they are: Sophos documents no escaping."""
+    they are: Sophos documents no escaping. Without such a quote the line
+    was cut short: the rest of it is the value, and the flag says so."""
     search = start + 1
     while True:
         close = text.find('"', search, end)
         if close < 0:
-            raise ParseError(f"unterminated quote at offset {start}")
+            return text[start + 1 : end], end, True
         after = close + 1
         if after == end:
             break
@@ -137,7 +157,7 @@ def _quoted(text: str, start: int, end: int) -> tuple[str, int]:
             if after == end or _KEY.match(text, after, end):
                 break
         search = close + 1
-    return text[start + 1 : close], close + 1
+    return text[start + 1 : close], close + 1, False
 
 
 def _bare(text: str, start: int, end: int) -> tuple[str, int]:

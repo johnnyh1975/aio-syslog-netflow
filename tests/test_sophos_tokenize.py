@@ -109,8 +109,7 @@ def test_leading_spaces_and_trailing_line_ends_are_ignored() -> None:
         ("", "^no key=value pairs$"),
         ("   \n", "^no key=value pairs$"),
         ("just text", "expected key=value at offset 0"),
-        ('a="1" text', "unterminated quote at offset 2"),
-        ('a="unterminated', "unterminated quote at offset 2"),
+        ("k" * (MAX_KEY + 1) + "=1", "^no key=value pairs of usable length$"),
         ('=value a="1"', "expected key=value at offset 0"),
         ('a-b="1"', "expected key=value at offset 0"),
     ],
@@ -120,18 +119,18 @@ def test_what_is_not_a_line_of_pairs(text: str, error: str) -> None:
         tokenize(text)
 
 
-def test_limits() -> None:
-    tokenize("k" * MAX_KEY + "=1")
-    with pytest.raises(ParseError, match="key longer"):
-        tokenize("k" * (MAX_KEY + 1) + "=1")
-    tokenize('v="' + "x" * MAX_VALUE + '"')
-    with pytest.raises(ParseError, match="value of v longer"):
-        tokenize('v="' + "x" * (MAX_VALUE + 1) + '"')
-    with pytest.raises(ParseError, match="value of v longer"):
-        tokenize("v=" + "x" * (MAX_VALUE + 1))
-    tokenize(" ".join(f"k{i}=1" for i in range(MAX_FIELDS)))
-    with pytest.raises(ParseError, match=f"more than {MAX_FIELDS} fields"):
-        tokenize(" ".join(f"k{i}=1" for i in range(MAX_FIELDS + 1)))
+def test_limits_give_the_pairs_read_marked_partial() -> None:
+    assert not tokenize("k" * MAX_KEY + "=1").partial
+    long_key = tokenize("a=1 " + "k" * (MAX_KEY + 1) + "=2 b=3")
+    assert (dict(long_key.fields), long_key.partial) == ({"a": "1", "b": "3"}, True)
+    assert not tokenize('v="' + "x" * MAX_VALUE + '"').partial
+    for line in ('v="' + "x" * (MAX_VALUE + 1) + '"', "v=" + "x" * (MAX_VALUE + 1)):
+        tokens = tokenize(line)
+        assert (tokens.fields["v"], tokens.partial) == ("x" * MAX_VALUE, True)
+    assert not tokenize(" ".join(f"k{i}=1" for i in range(MAX_FIELDS))).partial
+    over = tokenize(" ".join(f"k{i}=1" for i in range(MAX_FIELDS + 1)))
+    assert (len(over.fields), over.partial) == (MAX_FIELDS, True)
+    assert f"k{MAX_FIELDS}" not in over.fields
     # Repeats do not count against the limit: they are left out.
     many = " ".join(f"k{i}=1" for i in range(MAX_FIELDS)) + " k0=2"
     assert tokenize(many).duplicates == 1
@@ -168,13 +167,25 @@ def test_the_scan_reads_quotes() -> None:
 
 
 def test_the_scan_keeps_the_limits() -> None:
-    _slow("k" * MAX_KEY + "=1")
-    with pytest.raises(ParseError, match="key longer"):
-        _slow("k" * (MAX_KEY + 1) + "=1")
-    _slow('v="' + "x" * MAX_VALUE + '"')
-    with pytest.raises(ParseError, match="value of v longer"):
-        _slow('v="' + "x" * (MAX_VALUE + 1) + '"')
+    assert _slow("k" * MAX_KEY + "=1") == {"k" * MAX_KEY: "1"}
+    assert _slow("a=1 " + "k" * (MAX_KEY + 1) + "=1") == {"a": "1"}
+    assert _slow('v="' + "x" * (MAX_VALUE + 1) + '"') == {"v": "x" * MAX_VALUE}
     _slow("v=" + "x" * MAX_VALUE)
+
+
+def test_a_line_cut_short_gives_what_it_holds() -> None:
+    # A cut SFOS line: the last quoted value has lost its closing quote.
+    tokens = tokenize('device_name="SFW" log_type="Event" message="User admin fa')
+    assert dict(tokens.fields) == {
+        "device_name": "SFW",
+        "log_type": "Event",
+        "message": "User admin fa",
+    }
+    assert tokens.partial
+    tokens = tokenize('a="1" text')
+    assert (dict(tokens.fields), tokens.partial) == ({"a": '1" text'}, True)
+    assert tokenize('a="').fields == {"a": ""}
+    assert not tokenize('a="1"').partial
 
 
 @pytest.mark.parametrize("ending", ["\n", "\r\n", " ", "\0", " \r\n\0"])

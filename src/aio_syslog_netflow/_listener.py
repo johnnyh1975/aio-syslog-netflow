@@ -298,6 +298,7 @@ class _Member:
     # Syslog with a parser: lines it could not read, repeated keys left out.
     parse_errors: int = 0
     duplicate_keys: int = 0
+    parse_partial: int = 0
     batches: int = 0
     callback_errors: int = 0
     discarded: int = 0
@@ -800,10 +801,11 @@ class Listener:
             if entry is None:
                 entry = _parse(message, subscription.parser, member.zone)
                 parsed[parser_key] = entry
-            message, failed, duplicates = entry
+            message, failed, duplicates, partial = entry
             _seen(member, message.source, now)
             member.parse_errors += failed
             member.duplicate_keys += duplicates
+            member.parse_partial += partial
             if subscription.wants(message.severity):
                 member.pending.append(message)
                 member.pending_bytes += len(item.data)
@@ -1232,12 +1234,14 @@ class Listener:
         stats["senders_not_tracked"] = member.senders_not_tracked
         if member.subscription.parser is not None:
             stats["parse_errors"] = member.parse_errors
+            stats["parse_partial"] = member.parse_partial
             stats["duplicate_keys"] = member.duplicate_keys
         return stats
 
 
-#: A decoded message, whether its parser failed (0 or 1), repeated keys.
-_Decoded = tuple[SyslogMessage, int, int]
+#: A decoded message, whether its parser failed (0 or 1), repeated keys,
+#: whether it read only part of the line (0 or 1).
+_Decoded = tuple[SyslogMessage, int, int, int]
 
 
 def _parse(message: SyslogMessage, parser: parsers.Parser | None, zone: tzinfo) -> _Decoded:
@@ -1245,22 +1249,26 @@ def _parse(message: SyslogMessage, parser: parsers.Parser | None, zone: tzinfo) 
     cannot read, or one with a syslog header (device lines have none),
     is delivered as it is and counted."""
     if parser is None:
-        return message, 0, 0
+        return message, 0, 0, 0
     if message.format is not Format.NONE:
-        return message, 1, 0
+        return message, 1, 0, 0
     try:
         parsed = parser._parse(message.msg, zone)  # noqa: SLF001 -- our own parsers
     except ParseError:
-        return message, 1, 0
+        return message, 1, 0, 0
     return (
         replace(
             message,
             fields=parsed.fields,
             parser=parser.name,
             timestamp=parsed.timestamp,
+            # A device line has no syslog header; the device names itself.
+            hostname=message.hostname or parsed.fields.get("device_name") or None,
+            fields_partial=parsed.partial,
         ),
         0,
         parsed.duplicates,
+        int(parsed.partial),
     )
 
 

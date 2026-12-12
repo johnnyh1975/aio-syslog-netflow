@@ -87,8 +87,11 @@ U+FFFD, in every field.
 A Sophos Firewall sends key=value pairs and no syslog header. With
 `parser=asnf.parsers.SOPHOS_SFOS` each of its messages carries `fields`
 (the pairs, values as text, in the line's order), `parser="sophos_sfos"`
-and the line's own time in `timestamp`. A line the parser cannot read is
-delivered unchanged and counted in the subscription's `parse_errors`.
+the line's own time in `timestamp`, and the firewall's `device_name` as
+`hostname`. A line cut short or over a limit gives the fields it holds,
+with `fields_partial` set and counted in `parse_partial`. A line the
+parser cannot read is delivered unchanged and counted in the
+subscription's `parse_errors`.
 See [docs/sophos.md](docs/sophos.md).
 
 Batches reach a subscription at most ten times a second, earlier when

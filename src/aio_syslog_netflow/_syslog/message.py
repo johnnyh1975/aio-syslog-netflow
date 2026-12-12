@@ -67,6 +67,9 @@ class SyslogMessage:
     fields: Mapping[str, str] = _EMPTY
     parser: str | None = None
     raw: str | None = None
+    #: The parser read only part of the line (cut short, or over a
+    #: limit): ``fields`` holds what it could read.
+    fields_partial: bool = False
 
     # Comparable, but not hashable: the mappings inside are not.
     __hash__ = None  # type: ignore[assignment]

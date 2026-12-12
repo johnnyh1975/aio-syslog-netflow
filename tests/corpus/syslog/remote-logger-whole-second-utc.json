@@ -1,0 +1,19 @@
+{
+  "source": "Modelled on rhizomatics/remote_logger, custom_components/remote_logger/helpers.py isotimestamp after rhizomatics/remote_logger#171: always six fractional digits, Z for every UTC zone; values invented",
+  "received": "2026-12-12T08:00:01+00:00",
+  "zone": "UTC",
+  "input": "<132>1 2026-12-12T08:00:00.000000Z - homeassistant - - - Entity sensor.boiler has an invalid state",
+  "expected": {
+    "facility": 16,
+    "severity": 4,
+    "format": "rfc5424",
+    "timestamp": "2026-12-12T08:00:00+00:00",
+    "hostname": null,
+    "app_name": "homeassistant",
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "Entity sensor.boiler has an invalid state"
+  },
+  "problems": []
+}

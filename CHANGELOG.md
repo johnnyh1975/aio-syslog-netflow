@@ -55,6 +55,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   port are distinct; TLS files that do not load are refused in the form,
   and a missing certificate at start retries; recorder hint for events;
   tools export `check_throughput`.
+- Mutation test of the tools' new code (514 mutants): new tests for the
+  throughput climb and the progress callback; docs/mutation-testing.md
+  "0.7.0".
 - Tools: captures are written in a thread, so a caller's event loop does
   not block; the tools export `Report` and the status names.
 

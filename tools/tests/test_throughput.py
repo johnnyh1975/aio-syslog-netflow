@@ -99,3 +99,73 @@ async def test_a_cancelled_climb_stops_its_sender(monkeypatch: pytest.MonkeyPatc
     with pytest.raises(asyncio.CancelledError):
         await task
     assert started[0].returncode is not None
+
+
+def test_a_sender_at_exactly_nine_tenths_still_counts() -> None:
+    assert throughput.best([step(100, sent_share=0.9)]) == step(100, sent_share=0.9)
+
+
+async def test_the_climb_goes_on_while_clean_and_stops_at_the_first_problem(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    planned = {
+        100: step(100),
+        200: step(200, sent_share=0.9),  # just inside the sender's share
+        400: step(400, lost=0.5),  # lost, but the sender kept up
+        800: step(800),
+    }
+
+    async def fake(kind: str, rate: int, seconds: float) -> throughput.Step:
+        return planned[rate]
+
+    monkeypatch.setattr(throughput, "_one_rate", fake)
+    steps = await throughput.climb("syslog", (100, 200, 400, 800), 0.1)
+    assert steps == [planned[100], planned[200], planned[400]]
+    slow = {100: step(100, sent_share=0.5), 200: step(200)}
+    monkeypatch.setattr(throughput, "_one_rate", lambda k, r, s: fake_step(slow[r]))
+    assert await throughput.climb("syslog", (100, 200), 0.1) == [slow[100]]
+
+
+async def fake_step(found: throughput.Step) -> throughput.Step:
+    return found
+
+
+def test_the_verdict_names_its_check_and_the_rates_tried() -> None:
+    report = Report("test", out=io.StringIO())
+    throughput._judge(report, "T", "lines", [step(100), step(200, lost=0.5)], 1)
+    assert report.facts == {"T steps": "100/s 0.0% lost, 200/s 50.0% lost"}
+    assert (report.results[-1].name, report.results[-1].status) == ("T", OK)
+    report = Report("test", out=io.StringIO())
+    throughput._judge(report, "T", "lines", [step(100, lost=0.5)], 1)
+    assert report.results[-1].name == "T"
+
+
+async def test_check_throughput_reports_both_payloads(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(throughput, "SYSLOG_RATES", (200,))
+    monkeypatch.setattr(throughput, "NETFLOW_RATES", (10,))
+    report = Report("test", out=io.StringIO())
+    await throughput.check_throughput(report, seconds=0.3)
+    names = [result.name for result in report.results]
+    assert names == ["Throughput: Sophos syslog over UDP", "Throughput: NetFlow v5"]
+    assert [result.status for result in report.results] == [WARN, WARN]  # below the minimum
+    assert report.results[0].detail.startswith("200 lines/s without loss")
+    assert report.results[1].detail.startswith("300 flows/s without loss")
+    assert set(report.facts) == {
+        "Throughput: Sophos syslog over UDP steps",
+        "Throughput: NetFlow v5 steps",
+    }
+
+
+async def test_one_rate_measures_the_loop_in_milliseconds() -> None:
+    measured = await throughput._one_rate("syslog", 200, 0.3)
+    assert 0.001 < measured.worst_lateness_ms < 500
+    assert measured.sent == measured.delivered > 0
+
+
+async def test_without_an_interpreter_the_check_says_why(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("sys.executable", "")
+    report = Report("test", out=io.StringIO())
+    await throughput.check_throughput(report)
+    assert [(r.name, r.status, r.detail) for r in report.results] == [
+        ("Throughput", SKIPPED, "no Python interpreter to run the sender with")
+    ]

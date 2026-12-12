@@ -371,3 +371,35 @@ of the reading (35):
 | `_syslog/rfc3164.py`: the fast path's year, its sign and upper edge, `classic = None`, `astimezone(None)` (2), a seventh fraction digit (7) | The loop after the fast path finds the same year; the general header pattern reads a classic line too; `astimezone(None)` fails where `UTC` does (year 1 and 9999) and differences of aware times do not depend on it; `fromisoformat` drops digits past six. |
 | `_syslog_aggregate`: `time.monotonic` for the default clock | Only the source of the elapsed time changes. |
 | `parsers`: `log_id[7:13]`, `0 <= len`, default `"XXXX"` | A log id has exactly 12 digits; neither an empty nor a non-digit string is a count. |
+
+## 0.7.0 (December 2026): the tools
+
+0.7.0 leaves the library unchanged; it adds `asnf-validate --throughput`
+(`_throughput.py`, new) and the progress callback in `_cli.listen`. Both
+were mutated with mutmut 3.10 in a copy of `tools/`, every other module
+in `do_not_mutate`, against the tools' own tests without
+`test_commands.py` (it prints to a closed stream under mutmut) and the
+other command tests: 514 mutants. The functions of `_cli.py` that 0.7.0
+did not change (`check_writable`, `explain_bind_error`, `free_port`,
+`settled`, `until`, `run`) are left out of the reading; the command
+tests cover them.
+
+The first run left 15 survivors in `listen` and 128 in `_throughput.py`.
+New tests in `tools/tests/test_progress.py` and `test_throughput.py`
+close the gaps: the console line's exact text with and without the
+extra, the elapsed time a callback sees, the last wait being only what
+is left, a command cancelled twice stopping at once, listening without
+an end until cancelled, the climb going on at exactly nine tenths of the
+rate and stopping at the first loss or slow sender, the names and facts
+of both verdicts from `check_throughput`, the loop lateness in
+milliseconds, and the reason given without an interpreter.
+
+What survives is equivalent:
+
+| Where | Why no test can tell |
+|---|---|
+| `listen`: `<=` for `<` on the elapsed time | Equal floats from two `monotonic()` calls do not occur. |
+| `climb`, `best`, `_judge`: `>=` / `<` for `>` / `<=` on `TOLERANCE` | `1 - delivered / sent` is never exactly 0.001 in floating point. |
+| `check_throughput`: another kind name for `"syslog"` | Every kind other than `"netflow"` is syslog. |
+| `netflow_export`: every field value and signed struct codes (24) | Any valid v5 export serves; the values fit both signed and unsigned codes. |
+| `_one_rate`: `bind=None`, `timezone`, `parser`, the subscription owner, `-i` for `-I`, the prober's sleep, `settled`'s quiet time and limit, the payload for syslog (23) | Receiving on all addresses or without parsing delivers the same count on loopback; the rest changes only timing or names nobody reads. |

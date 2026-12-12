@@ -33,6 +33,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `TlsSettings(client_fingerprints=[...])` pins the senders'
+  certificates by SHA-256 (with `client_ca`, up to 64): a certificate of
+  the CA that is not pinned is refused right after the handshake,
+  before anything it sent is taken (`tls_fingerprint_rejected`, counted
+  for `health()` with the failed handshakes).
+- A renewed TLS file is also noticed when a copy keeps its modification
+  time and size (`cp -p`): the stamp now holds the change time and the
+  device as well.
 - `FlowAggregator(networks={"192.0.2.0/25": "IoT", ...})` names
   networks (up to 1,024 prefixes and 64 names; the most specific prefix
   wins): each host says its `network`, and `summary.networks` and

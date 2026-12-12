@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import hashlib
 import ipaddress
 import os
 import shutil
@@ -18,12 +19,14 @@ import time
 from dataclasses import dataclass
 from datetime import UTC
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow import _listener
 from aio_syslog_netflow._listener import Listener
+from aio_syslog_netflow._tls import file_stamps
 
 from .test_hub_udp import Collector, flat, until
 
@@ -79,6 +82,8 @@ class Pki:
     client_ca: Path
     client: tuple[Path, Path]
     stranger: tuple[Path, Path]
+    #: A second sender certificate from the client CA.
+    other_client: tuple[Path, Path]
 
     def server_files(self, into: Path) -> asnf.TlsSettings:
         """A fresh copy of the server certificate and key, for one test."""
@@ -99,7 +104,8 @@ def pki(tmp_path_factory: pytest.TempPathFactory) -> Pki:
     )
     client = _issue(directory, "client", client_ca, "extendedKeyUsage=clientAuth\n")
     stranger = _issue(directory, "stranger", other_ca, "extendedKeyUsage=clientAuth\n")
-    return Pki(directory, server_ca[0], server, client_ca[0], client, stranger)
+    other_client = _issue(directory, "other-client", client_ca, "extendedKeyUsage=clientAuth\n")
+    return Pki(directory, server_ca[0], server, client_ca[0], client, stranger, other_client)
 
 
 @pytest.fixture
@@ -557,3 +563,115 @@ async def test_a_failed_handshake_is_logged_with_a_reason(
     first, second = [r.getMessage() for r in caplog.records if "TLS handshake" in r.getMessage()]
     assert first.endswith("Connection reset by peer"), first
     assert second.endswith("failed: ConnectionResetError"), second
+
+
+def sha256_of(cert: Path, *, spelled_as_openssl: bool = False) -> str:
+    digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).hexdigest()
+    if spelled_as_openssl:  # AB:CD:..., as openssl x509 -fingerprint prints it
+        return ":".join(digest[i : i + 2] for i in range(0, 64, 2)).upper()
+    return digest
+
+
+async def test_pinned_certificates_narrow_the_client_ca(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    settings = dataclasses.replace(
+        tls_files,
+        client_ca=str(pki.client_ca),
+        client_fingerprints=(sha256_of(pki.client[0], spelled_as_openssl=True),),
+    )
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(got))
+    try:
+        # Issued by the client CA, but not pinned.
+        assert await refused(tcp_port, client_context(pki, pki.other_client))
+        await until(lambda: flat(handle)["connections_open"] == 0)
+        stats = flat(handle)
+        assert (stats["tls_fingerprint_rejected"], stats["tls_handshakes"]) == (1, 1)
+        assert stats["tls_handshake_failures"] == 0
+        assert sha256_of(pki.other_client[0]) in caplog.text
+        assert "is not pinned" in caplog.text
+        _, writer = await connect_tls(tcp_port, client_context(pki, pki.client))
+        writer.write(b"<14>pinned\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 1)
+        assert got.messages[0].msg == "pinned"
+        assert flat(handle)["tls_fingerprint_rejected"] == 1
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_a_rejected_pin_counts_for_health(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int
+) -> None:
+    settings = dataclasses.replace(
+        tls_files, client_ca=str(pki.client_ca), client_fingerprints=("ab" * 32,)
+    )
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(Collector()))
+    try:
+        assert await refused(tcp_port, client_context(pki, pki.client))
+        await until(lambda: flat(handle)["tls_fingerprint_rejected"] == 1)
+        listener = handle._listener
+        member = next(iter(listener._members))
+        assert listener._sample(member).tls_handshake_failures == 1
+    finally:
+        await handle.close()
+
+
+def test_pins_are_spelled_one_way_and_compare_equal() -> None:
+    first = asnf.TlsSettings(
+        "c.pem", client_ca="ca.pem", client_fingerprints=["AB:" * 31 + "AB", " " + "01" * 32]
+    )
+    second = asnf.TlsSettings(
+        "c.pem", client_ca="ca.pem", client_fingerprints=("01" * 32, "ab" * 32, "ab" * 32)
+    )
+    assert first == second
+    assert first.client_fingerprints == ("01" * 32, "ab" * 32)
+    first.validate()
+    assert asnf.TlsSettings("c.pem").client_fingerprints == ()
+
+
+@pytest.mark.parametrize(
+    ("pins", "client_ca", "message"),
+    [
+        (("ab" * 32,), None, "pinning needs tls.client_ca, the CA that issued them"),
+        (("ab" * 31,), "ca.pem", f"{'ab' * 31!r} is not a SHA-256 fingerprint"),
+        (("zz" * 32,), "ca.pem", f"{'zz' * 32!r} is not a SHA-256 fingerprint"),
+        ("ab" * 32, "ca.pem", None),  # one string is one pin
+        ((b"ab" * 32,), "ca.pem", f"{b'ab' * 32!r} is not a SHA-256 fingerprint"),
+        (tuple(f"{i:064x}" for i in range(65)), "ca.pem", "pin at most 64"),
+    ],
+)
+def test_pins_are_checked(pins: Any, client_ca: str | None, message: str | None) -> None:
+    settings = asnf.TlsSettings("c.pem", client_ca=client_ca, client_fingerprints=pins)
+    if message is None:
+        settings.validate()
+        assert settings.client_fingerprints == ("ab" * 32,)
+        return
+    with pytest.raises(asnf.ConfigError) as caught:
+        settings.validate()
+    assert str(caught.value) == f"tls.client_fingerprints: {message}"
+
+
+def test_sixty_four_pins_are_allowed() -> None:
+    asnf.TlsSettings(
+        "c.pem", client_ca="ca.pem", client_fingerprints=[f"{i:064x}" for i in range(64)]
+    ).validate()
+
+
+def test_a_copy_that_keeps_size_and_modification_time_is_noticed(tmp_path: Path) -> None:
+    cert = tmp_path / "c.pem"
+    cert.write_text("first")
+    settings = asnf.TlsSettings(str(cert))
+    before = file_stamps(settings)
+    stat = cert.stat()
+    time.sleep(0.01)
+    cert.write_text("other")  # same size
+    os.utime(cert, ns=(stat.st_atime_ns, stat.st_mtime_ns))  # as cp -p leaves it
+    after = file_stamps(settings)
+    assert before[0] is not None
+    assert after[0] is not None
+    assert (before[0][0], before[0][2]) == (after[0][0], after[0][2])
+    assert before != after
+    assert file_stamps(asnf.TlsSettings(str(tmp_path / "missing.pem"))) == (None,)

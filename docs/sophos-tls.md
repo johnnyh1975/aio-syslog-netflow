@@ -116,7 +116,10 @@ asnf-verify-syslog --source 192.0.2.1 --transport tls --port 6514 \
 optional: with it, only a sender presenting a certificate of the
 firewall's Default CA gets in. Make sure the file you give is your own
 firewall's CA (its subject names your firewall), since any certificate of
-that CA is accepted from the addresses in `--source`.
+that CA is accepted from the addresses in `--source`. In the library,
+`TlsSettings(client_fingerprints=[...])` narrows that to the firewall's
+own syslog certificate: read its SHA-256 with
+`openssl x509 -noout -fingerprint -sha256 -in firewall.pem`.
 
 Every progress line shows the connections and TLS handshakes so far,
 so you see whether the firewall connected at all. The report shows

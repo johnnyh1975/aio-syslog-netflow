@@ -1,0 +1,19 @@
+{
+  "source": "Modelled on rhizomatics/remote_logger, custom_components/remote_logger/helpers.py isotimestamp after rhizomatics/remote_logger#171: six fractional digits on a whole second in a zone with an offset; values invented",
+  "received": "2026-12-12T08:00:01+00:00",
+  "zone": "America/Los_Angeles",
+  "input": "<134>1 2026-12-12T13:56:40.000000-08:00 - homeassistant - - - Home Assistant started",
+  "expected": {
+    "facility": 16,
+    "severity": 6,
+    "format": "rfc5424",
+    "timestamp": "2026-12-12T13:56:40-08:00",
+    "hostname": null,
+    "app_name": "homeassistant",
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "Home Assistant started"
+  },
+  "problems": []
+}

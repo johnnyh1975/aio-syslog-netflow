@@ -182,8 +182,9 @@ those CAs is accepted from any sender the subscriptions allow: it is not
 tied to the sender's address, so give `client_ca` a CA that issues only
 to your senders, list revoked ones with `crl="/ssl/sender-ca.crl"` (PEM,
 only revocation lists, no certificates; keep it current, since OpenSSL
-refuses every sender once the list is past its next update; a sender
-revoked while connected keeps that connection until it ends), or pin the
+refuses every sender once the list is past its next update; when the
+list changes, open connections of senders it now revokes are closed
+within 30 s, `tls_closed_revoked`), or pin the
 senders' certificates with `client_fingerprints=["AB:CD:...", ...]`
 (SHA-256, as `openssl x509 -noout -fingerprint -sha256 -in sender.pem`
 prints it; up to 64). A certificate of the CA that is not pinned is
@@ -214,8 +215,12 @@ on at the next line feed, NUL or, on an octet-counted connection, the
 next frame. The listener does
 not close a TCP or TLS connection because it is quiet: Sophos SFOS does not connect again over TLS once a collector
 closed on it. TCP keepalive finds a peer that is gone within about two
-minutes (`connections_broken`). A connection gives its slot up only
-when a new one needs it (`connections_evicted`, see
+minutes (`connections_broken`). A port keeps up to 32 connections open,
+at most 4 per sender; `ListenerSpec(..., max_connections=...)` sets 1 to
+1,024. A connection gives its slot up only when a new one needs it:
+one that never sent a message, or, when all slots are taken, the one
+silent longest if that is over an hour (`connections_evicted`, the
+latter also `connections_gave_way`; see
 [docs/limits.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/limits.md)).
 
 For a Sophos Firewall, step by step (certificates, firewall settings,

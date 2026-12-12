@@ -35,6 +35,27 @@ def _noop(batch: asnf.Batch) -> None:
         ({"max_message": 65537}, "max_message", "not between 2048 and 65536 bytes"),
         ({"max_message": True}, "max_message", "not a number of bytes"),
         ({"max_message": "8k"}, "max_message", "not a number of bytes"),
+        ({"transport": "tcp", "max_connections": 0}, "max_connections", "not between 1 and 1024"),
+        (
+            {"transport": "tcp", "max_connections": 1025},
+            "max_connections",
+            "not between 1 and 1024",
+        ),
+        (
+            {"transport": "tcp", "max_connections": True},
+            "max_connections",
+            "not a number of connections",
+        ),
+        (
+            {"transport": "tcp", "max_connections": 2.0},
+            "max_connections",
+            "not a number of connections",
+        ),
+        (
+            {"transport": asnf.Transport.UDP, "max_connections": 8},
+            "max_connections",
+            "UDP has no connections",
+        ),
         (
             {"payload": asnf.Payload.NETFLOW, "max_message": 4096},
             "max_message",
@@ -61,6 +82,17 @@ def test_message_limit_defaults_to_8_kib_and_takes_the_bounds() -> None:
     assert asnf.ListenerSpec(asnf.Transport.TCP, 5140) != asnf.ListenerSpec(
         asnf.Transport.TCP, 5140, max_message=4096
     )
+
+
+def test_connection_limit_defaults_to_32_and_takes_the_bounds() -> None:
+    assert asnf.ListenerSpec(asnf.Transport.TCP, 5140).connection_limit == 32
+    for limit in (1, 1024):
+        spec = asnf.ListenerSpec(asnf.Transport.TCP, 5140, max_connections=limit)
+        spec.validate()
+        assert spec.connection_limit == limit
+    written = asnf.ListenerSpec(asnf.Transport.TCP, 5140, max_connections=32)
+    assert written == asnf.ListenerSpec(asnf.Transport.TCP, 5140)
+    assert written.max_connections is None
 
 
 def test_the_default_limit_written_out_is_the_default() -> None:

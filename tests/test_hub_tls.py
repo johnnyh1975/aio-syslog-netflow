@@ -29,6 +29,7 @@ from aio_syslog_netflow import _listener
 from aio_syslog_netflow._listener import Listener
 from aio_syslog_netflow._tls import MAX_PEER_NAMES, file_stamps, peer_of
 
+from .test_hub_tcp import closed_by_peer
 from .test_hub_udp import Collector, flat, until
 
 pytestmark = pytest.mark.skipif(shutil.which("openssl") is None, reason="needs openssl")
@@ -812,7 +813,7 @@ async def test_a_revoked_certificate_is_refused(
         await handle.close()
 
 
-async def test_a_new_revocation_list_is_loaded_and_keeps_open_connections(
+async def test_a_new_revocation_list_closes_only_the_revoked_connections(
     pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int, tmp_path: Path
 ) -> None:
     crl = tmp_path / "current.pem"
@@ -822,20 +823,28 @@ async def test_a_new_revocation_list_is_loaded_and_keeps_open_connections(
     handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(got))
     listener = handle._listener
     try:
-        _, writer = await connect_tls(tcp_port, client_context(pki, pki.other_client))
-        writer.write(b"<14>before\n")
-        await writer.drain()
-        await until(lambda: len(got.messages) == 1)
+        revoked_reader, revoked = await connect_tls(tcp_port, client_context(pki, pki.other_client))
+        _, kept = await connect_tls(tcp_port, client_context(pki, pki.client))
+        for writer in (revoked, kept):
+            writer.write(b"<14>before\n")
+            await writer.drain()
+        await until(lambda: len(got.messages) == 2)
         shutil.copy(make_crl(pki, tmp_path, (pki.other_client[0],)), crl)
         assert await listener.reload_tls()
         stats = flat(handle)
-        assert (stats["tls_reloads"], stats["tls_kept_for_new_client_ca"]) == (1, 1)
-        # Open connections stay (SFOS would not come back); new ones are checked.
-        writer.write(b"<14>still open\n")
-        await writer.drain()
-        await until(lambda: len(got.messages) == 2)
+        assert (
+            stats["tls_reloads"],
+            stats["tls_kept_for_new_client_ca"],
+            stats["tls_closed_revoked"],
+        ) == (1, 1, 1)
+        # The revoked sender is closed now, not at its next connection.
+        assert await closed_by_peer(revoked_reader)
+        kept.write(b"<14>still open\n")
+        await kept.drain()
+        await until(lambda: len(got.messages) == 3)
         assert await refused(tcp_port, client_context(pki, pki.other_client))
-        writer.close()
+        for writer in (revoked, kept):
+            writer.close()
     finally:
         await handle.close()
 
@@ -1018,3 +1027,61 @@ async def test_a_trust_reload_during_a_handshake_keeps_that_connection(
         writer.close()
     finally:
         await handle.close()
+
+
+# --- reading revocation lists for open connections ---------------------------
+
+
+def _der(pem: Path) -> bytes:
+    return ssl.PEM_cert_to_DER_cert(pem.read_text())
+
+
+def test_revoked_certificates_are_read_by_issuer_and_serial(pki: Pki, tmp_path: Path) -> None:
+    from aio_syslog_netflow._tls import certificate_id, read_revoked  # noqa: PLC0415
+
+    revoked = certificate_id(_der(pki.other_client[0]))
+    kept = certificate_id(_der(pki.client[0]))
+    assert revoked != kept
+    assert read_revoked(str(make_crl(pki, tmp_path))) == frozenset()
+    two = tmp_path / "two.pem"
+    two.write_bytes(
+        make_crl(pki, tmp_path).read_bytes()
+        + make_crl(pki, tmp_path, (pki.other_client[0],)).read_bytes()
+    )
+    assert read_revoked(str(two)) == {revoked}
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"",
+        b"-----BEGIN X509 CRL-----\nnot base64!\n-----END X509 CRL-----\n",
+        b"-----BEGIN X509 CRL-----\nMAA=\n-----END X509 CRL-----\n",
+        b"-----BEGIN X509 CRL-----\nMIQAAAAA\n-----END X509 CRL-----\n",
+        b"-----BEGIN X509 CRL-----\nMAo=\n-----END X509 CRL-----\n",
+        b"-----BEGIN X509 CRL-----\nMAoACg==\n",
+    ],
+)
+def test_a_revocation_list_that_cannot_be_read_closes_nothing(
+    content: bytes, tmp_path: Path
+) -> None:
+    from aio_syslog_netflow._tls import read_revoked  # noqa: PLC0415
+
+    path = tmp_path / "crl.pem"
+    path.write_bytes(content)
+    assert read_revoked(str(path)) == frozenset()
+    assert read_revoked(str(tmp_path / "missing.pem")) == frozenset()
+
+
+def test_a_certificate_without_version_field_and_bad_ones() -> None:
+    from aio_syslog_netflow._tls import certificate_id  # noqa: PLC0415
+
+    name = bytes([0x30, 0x02, 0x31, 0x00])
+    # tbsCertificate: serial, signature algorithm, issuer (v1, no [0] version).
+    tbs = bytes([0x02, 0x01, 0x07, 0x30, 0x00]) + name
+    cert = bytes([0x30, len(tbs) + 2, 0x30, len(tbs)]) + tbs
+    assert certificate_id(cert) == (name, b"\x07")
+    with pytest.raises(ValueError, match="not a certificate"):
+        certificate_id(bytes([0x30, 0x0B, 0x30, 0x09, 0x04, 0x01, 0x07, 0x30, 0x00]) + name)
+    with pytest.raises(ValueError, match="DER length"):
+        certificate_id(bytes([0x30, 0x85, 0, 0, 0, 0, 1]))

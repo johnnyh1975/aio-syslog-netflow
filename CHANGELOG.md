@@ -77,6 +77,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `ListenerSpec(max_connections=...)` sets how many TCP or TLS
+  connections a port keeps open (1 to 1,024, default 32).
+- A changed `crl` closes the open connections of senders it now revokes
+  (`tls_closed_revoked`); before, they kept sending until they ended.
+- When every connection slot is taken, a connection silent for over an
+  hour gives its slot to a new one (`connections_gave_way`), so senders
+  cannot hold every slot with connections that once sent a message.
 - `TlsSettings(client_fingerprints=[...])` pins the senders'
   certificates by SHA-256 (with `client_ca`, up to 64): a certificate of
   the CA that is not pinned is refused right after the handshake,
@@ -89,7 +96,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `TlsSettings(crl=...)` checks senders against the client CA's
   revocation lists (with `client_ca`); a file without a PEM CRL is a
   `ConfigError`, since it would refuse every sender. A changed list is
-  loaded like a renewed certificate; open connections stay.
+  loaded like a renewed certificate; open connections of revoked senders
+  are closed, the others stay.
 - A renewed TLS file is also noticed when a copy keeps its modification
   time and size (`cp -p`): the stamp now holds the change time and the
   device as well.

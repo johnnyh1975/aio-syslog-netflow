@@ -88,8 +88,10 @@ Everything not delivered is counted by reason. Losses before routing
 reach the subscriptions on
 the port in `batch.losses`: `oversize`, `framing_errors` (a TCP frame
 with a bad length, skipped to the next line feed, NUL or frame start),
-`truncated` (a TCP connection ended inside an octet-counted frame; a
-last line without its line feed is delivered), `tls_on_plain_port` (a sender speaks
+`truncated` (a TCP connection ended inside an octet-counted frame, or
+was closed by this side, to make room or on a revoked certificate, in
+the middle of a line; a last line without its line feed is delivered
+when the sender ends the connection), `tls_on_plain_port` (a sender speaks
 TLS to a plain TCP port), `ring_overflow` (UDP only; TCP stops
 reading instead), `internal_errors` and, on Linux, `kernel_drops` read
 from `/proc/net/udp`. `oversize`, `framing_errors`, `truncated` and

@@ -288,7 +288,7 @@ class EventDetector:
         now = message.received_at
         if rule.count == 1 and not rule.cooldown:
             # Nothing to remember: every match is an event.
-            return self._limit(rule, state, Event(rule.name, key, 1, now, now, message))
+            return self._limit(state, Event(rule.name, key, 1, now, now, message))
         groups = state.groups
         group = groups.get(key)
         if group is None:
@@ -321,9 +321,9 @@ class EventDetector:
         times.clear()
         group.quiet_until = now + rule.cooldown
         group.fired = now
-        return self._limit(rule, state, event)
+        return self._limit(state, event)
 
-    def _limit(self, rule: EventRule, state: _RuleState, event: Event) -> Event | None:
+    def _limit(self, state: _RuleState, event: Event) -> Event | None:
         recent = state.events
         if recent is None:
             return event

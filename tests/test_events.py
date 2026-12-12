@@ -16,6 +16,7 @@ from hypothesis import strategies as st
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow._aggregate import MAX_ENTRIES, MIN_ENTRIES
 from aio_syslog_netflow._events import (
+    CLOCK_STEP,
     MAX_CONDITIONS,
     MAX_COUNT,
     MAX_HELD_TIMES,
@@ -397,3 +398,44 @@ def test_events_match_a_plain_recount(
     assert [(e.first, e.last) for e in events] == expected
     assert all(e.count == count for e in events)
     assert det.suppressed == suppressed
+
+
+def test_a_detector_keeps_1024_keys_per_rule_by_default() -> None:
+    assert asnf.EventDetector([LOGIN]).max_keys == 1024  # noqa: PLR2004 -- the documented default
+
+
+def test_a_group_whose_cooldown_ends_as_it_goes_is_not_cooling() -> None:
+    rule = asnf.EventRule("r", key="src_ip", cooldown=10)
+    det = asnf.EventDetector([rule], max_keys=MIN_ENTRIES)
+    det.feed([msg(1000, src_ip="first")])
+    det.feed([msg(1000 + n * 0.01, src_ip=str(n)) for n in range(1, MIN_ENTRIES)])
+    det.feed([msg(1010, src_ip="new")])  # "first" goes as its cooldown ends
+    assert (det.evicted, det.evicted_cooling) == (1, 0)
+
+
+def test_a_clock_step_of_exactly_clock_step_is_no_step() -> None:
+    det = asnf.EventDetector([asnf.EventRule("r", cooldown=60)])
+    assert len(det.feed([msg(5000)])) == 1
+    assert det.feed([msg(5000 - CLOCK_STEP)]) == []  # still cooling down
+    assert len(det.feed([msg(5000 - CLOCK_STEP - 0.5)])) == 1  # a step: afresh
+
+
+def test_the_rate_limit_forgets_exactly_a_minute_ago_and_keeps_clock_step_ahead() -> None:
+    rule = asnf.EventRule("r", key="src_ip", max_per_minute=1)
+    det = asnf.EventDetector([rule])
+    assert len(det.feed([msg(1000, src_ip="a")])) == 1
+    assert det.feed([msg(1059.5, src_ip="b")]) == []
+    assert len(det.feed([msg(1060, src_ip="c")])) == 1  # 1000 is a minute ago
+    # An event up to CLOCK_STEP ahead of the message still counts.
+    assert det.feed([msg(1060 - CLOCK_STEP, src_ip="d")]) == []
+
+
+def test_prune_keeps_a_time_exactly_at_the_window_and_sums_over_rules() -> None:
+    other = asnf.EventRule("other", key="src_ip", count=3, within=10)
+    det = asnf.EventDetector([LOGIN, other])
+    det.feed([failed(1000, "a"), failed(1000, "b")])
+    assert len(det) == 4  # noqa: PLR2004 -- two keys in each rule
+    assert det.prune(1010) == 0  # exactly at "other"'s window: kept
+    assert det.prune(1010.5) == 2  # "other" forgets both; LOGIN's 60 s keep them
+    assert det.prune(1060) == 0  # exactly at LOGIN's window: kept
+    assert det.prune(1060.5) == 2  # noqa: PLR2004 -- both of LOGIN's groups

@@ -1134,3 +1134,16 @@ def test_a_full_table_at_the_largest_bound_stays_quick() -> None:
     # Generous for CI runners with coverage; was 157 ms at 100,000.
     assert folded < 0.1, folded
     assert detached < 0.001, detached
+
+
+def test_folded_pairs_keep_their_flows_in_the_protocol_totals() -> None:
+    agg = asnf.FlowAggregator(max_pairs=MIN_ENTRIES)
+    agg.add(
+        flow(f"192.0.2.{n}", "198.51.100.1", protocol=17)
+        for n in range(1, 4 * MIN_ENTRIES)
+        for _ in range(2)
+    )
+    summary = agg.summary()
+    assert summary.other_pairs.flows > 0
+    (udp,) = summary.protocols
+    assert (udp.protocol, udp.flows) == (17, 2 * (4 * MIN_ENTRIES - 1))

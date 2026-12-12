@@ -12,9 +12,11 @@ integrations.
 
 > **Status: alpha (0.x).** Syslog over UDP, TCP and TLS, NetFlow v5,
 > v9 and IPFIX, and the Sophos Firewall parser work, and are checked
-> against a real Sophos Firewall (SFOS 22.0.3). The API may still change
-> between 0.x releases; pin the exact version. Every other device is
-> untested so far: [please report yours](https://github.com/johnnyh1975/aio-syslog-netflow/issues/85).
+> against a real Sophos Firewall (SFOS 22.0.3, both syslog formats) and
+> in a real Home Assistant (Home Assistant OS, through the Diagnose
+> integration). The API may still change between 0.x releases; pin the
+> exact version. Every other device is untested so far:
+> [please report yours](https://github.com/johnnyh1975/aio-syslog-netflow/issues/85).
 
 ## Contents
 
@@ -40,8 +42,13 @@ integrations.
   per message.
 - **No runtime dependencies**, so it cannot clash with anything else in a
   shared environment such as Home Assistant.
+- **Fast enough to forget.** On a Home Assistant VM it took 20,000 syslog
+  lines and 90,000 NetFlow flows a second without loss; a real firewall
+  sends a few dozen ([performance](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/performance.md)).
 - **Device parsers.** Sophos Firewall (SFOS) key=value lines arrive
-  split into fields, checked against real firewall lines; other
+  split into fields, in the standard and the legacy format (legacy lines
+  also get the standard field names), checked against real firewall
+  lines; other
   messages arrive as RFC 5424, RFC 3164 or plain text. RFC 3164 also in
   the forms real devices send: Cisco sequence numbers, years and
   fractions, RFC 3339 times (rsyslog forwarding), any-case months,
@@ -155,13 +162,14 @@ only from the configuration pages:
    aio-syslog-netflow Diagnose → Diagnose entry*.
 3. *Configure* on that entry: check this machine, measure throughput, or
    check a syslog or NetFlow device, with a progress display and a result
-   page. Reports and captures land anonymised in `asnf_diagnose/` in the
-   configuration folder.
+   page (*Show the last result* opens it again). Reports and captures
+   land anonymised in `asnf_diagnose/` in the configuration folder.
 
-It can also keep listening to a device and report problems under
-*Repairs*. Details: [docs/diagnose-integration.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/diagnose-integration.md).
-Its version is the release tag; HACS offers it from the first release
-that contains it.
+It can also keep listening to a device, report problems under *Repairs*
+and put its counters, rates and the kinds of recent lines into the
+diagnostics download, for a test over days. Details:
+[docs/diagnose-integration.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/diagnose-integration.md).
+Its version is the library's release tag.
 
 ### Tested devices
 
@@ -169,7 +177,7 @@ Checked with the device itself, not only against its documentation:
 
 | Device | Firmware | Syslog | NetFlow | Notes |
 |---|---|---|---|---|
-| Sophos Firewall (SFOS) | 22.0.3 | UDP, TLS, TLS with client certificates; "Standard syslog protocol" format, read by `parsers.SOPHOS_SFOS` | v5 | Over TLS, SFOS connects only when its syslog server setting is saved and does not reconnect after the collector restarts ([docs/sophos-tls.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-tls.md)) |
+| Sophos Firewall (SFOS) | 22.0.3 | UDP, TLS, TLS with client certificates; "Standard syslog protocol" and legacy "Device standard format", read by `parsers.SOPHOS_SFOS` | v5 (two flows per export, numbered per flow) | Over TLS, SFOS connects only when its syslog server setting is saved and does not reconnect after the collector restarts ([docs/sophos-tls.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-tls.md)) |
 
 **Your device is missing?** Run the two `asnf-verify-*` commands above
 against it for a few minutes (step by step in
@@ -187,7 +195,7 @@ NetFlow v9 or IPFIX. [All device reports](https://github.com/johnnyh1975/aio-sys
 |---|---|
 | [Usage](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/usage.md) | Everything a consumer can call and every counter: syslog, TLS, NetFlow, summaries, history, repeats and event rules |
 | [Integration guide](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/integration-guide.md) | Building it into a Home Assistant integration |
-| [Sophos Firewall](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos.md) | The SFOS parser, its fields and presets |
+| [Sophos Firewall](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos.md) | The SFOS parser, both formats, its fields and presets |
 | [Sophos Firewall over TLS](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-tls.md) | Certificates and firewall settings, step by step |
 | [Sophos Firewall: which logs to send](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-log-settings.md) | Which rows of the log settings to tick, what each gives and costs |
 | [Limits](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/limits.md) | Every bound, and what happens when it is reached |
@@ -212,8 +220,9 @@ NetFlow v9 or IPFIX. [All device reports](https://github.com/johnnyh1975/aio-sys
 - Of the nine Sophos event presets, only `denied_traffic` has matched
   real firewall lines; the others follow Sophos's documentation until a
   capture with a failover, VPN reconnect or failed login confirms them.
-- No user has yet run the library for days in a real installation, and
-  no Home Assistant integration uses it so far.
+- No run over days in a real installation has finished yet (the first
+  one, a weekend on Home Assistant OS, is under way), and apart from the
+  Diagnose integration no Home Assistant integration uses it so far.
 - No DTLS: Python's `ssl` module does not offer it.
 - The API may change until 1.0.
 

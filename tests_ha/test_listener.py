@@ -333,3 +333,31 @@ async def test_a_tls_entry_whose_certificate_is_missing_retries(
     assert entry.state is ConfigEntryState.SETUP_RETRY
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+
+
+async def test_diagnostics_name_the_kind_of_sophos_lines_not_their_text(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"], sfos=True)
+    line = (
+        b'<30>device_name="fw" timestamp="2026-12-12T21:11:20+0100" log_type="Firewall" '
+        b'log_component="Invalid Traffic" log_subtype="Denied" src_ip="192.0.2.7" '
+        b'message="Could not associate packet to any connection."'
+    )
+    send(udp_port, line)
+    await until(lambda: probe(entry).received == 1)
+    found = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    assert found["listener"]["recent"] == [
+        {
+            "format": "none",
+            "severity": 6,
+            "parser": "sophos_sfos",
+            "log_type": "Firewall",
+            "log_component": "Invalid Traffic",
+            "log_subtype": "Denied",
+        }
+    ]
+    assert "192.0.2.7" not in str(found)
+    assert "associate" not in str(found)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()

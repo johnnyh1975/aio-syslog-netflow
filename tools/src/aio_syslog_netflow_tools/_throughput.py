@@ -41,6 +41,11 @@ TOLERANCE = 0.001
 #: A sender that gets out less than this share of a rate is the limit,
 #: not the receiver: stop there.
 SENDER_SHARE = 0.9
+#: A step whose event loop falls this far behind (seconds) is stopped at
+#: once: the host program (Home Assistant) must not hang while the check
+#: overloads it on purpose. Lossless rates stayed under 30 ms on real
+#: machines; an overload step reached 616 ms.
+STOP_LATENESS = 0.2
 
 #: The sender: only to 127.0.0.1, argv port, rate, seconds, kind, payload.
 _SENDER = r"""
@@ -113,9 +118,13 @@ class Step:
     sent: int
     delivered: int
     worst_lateness_ms: float
+    #: Stopped because the event loop fell STOP_LATENESS behind.
+    stopped: bool = False
 
     @property
     def lost_share(self) -> float:
+        if self.stopped:
+            return 1.0
         return 1 - self.delivered / self.sent if self.sent else 0.0
 
 
@@ -148,6 +157,7 @@ async def _one_rate(kind: str, rate: int, seconds: float) -> Step:
     handle = await asnf.get_hub().subscribe(spec, subscription)
     loop = asyncio.get_running_loop()
     worst = 0.0
+    too_late = asyncio.Event()
 
     async def probe() -> None:
         nonlocal worst
@@ -155,6 +165,8 @@ async def _one_rate(kind: str, rate: int, seconds: float) -> Step:
             start = loop.time()
             await asyncio.sleep(0.001)
             worst = max(worst, loop.time() - start - 0.001)
+            if worst > STOP_LATENESS:
+                too_late.set()
 
     prober = loop.create_task(probe())
     payload = netflow_export() if netflow else SFOS_LINE
@@ -172,7 +184,16 @@ async def _one_rate(kind: str, rate: int, seconds: float) -> Step:
             payload.hex(),
             stdout=subprocess.PIPE,
         )
-        out, _ = await sender.communicate()
+        talking = loop.create_task(sender.communicate())
+        waiting = loop.create_task(too_late.wait())
+        await asyncio.wait((talking, waiting), return_when=asyncio.FIRST_COMPLETED)
+        waiting.cancel()
+        if not talking.done():
+            sender.kill()
+            await talking
+            unit = FLOWS_PER_EXPORT if netflow else 1
+            return Step(rate * unit, 0.0, 0, delivered, worst * 1000, stopped=True)
+        out, _ = talking.result()
         if sender.returncode != 0:
             raise RuntimeError(f"the sender failed with exit code {sender.returncode}")
         sent_text, took_text = out.split()
@@ -211,7 +232,12 @@ def best(steps: list[Step]) -> Step | None:
 
 def _judge(report: Report, name: str, unit: str, steps: list[Step], minimum: int) -> None:
     top = best(steps)
-    tried = ", ".join(f"{step.rate:,}/s {step.lost_share:.1%} lost" for step in steps)
+    tried = ", ".join(
+        f"{step.rate:,}/s stopped ({step.worst_lateness_ms:.0f} ms late)"
+        if step.stopped
+        else f"{step.rate:,}/s {step.lost_share:.1%} lost"
+        for step in steps
+    )
     report.fact(f"{name} steps", tried)
     if top is None:
         report.add(name, WARN, f"lost {unit} already at {steps[0].rate:,}/s")
@@ -219,14 +245,17 @@ def _judge(report: Report, name: str, unit: str, steps: list[Step], minimum: int
     last = steps[-1]
     if last is top:
         limit = "the highest rate tried"
+    elif last.stopped:
+        limit = (
+            f"stopped at {last.rate:,}/s: the event loop was {last.worst_lateness_ms:.0f} ms late"
+        )
     elif last.lost_share <= TOLERANCE:
         limit = f"the sender got out only {last.sent_rate:,.0f} of {last.rate:,}/s"
     else:
         limit = f"lost {last.lost_share:.1%} at {last.rate:,}/s"
-    detail = (
-        f"{top.rate:,} {unit}/s without loss ({limit}); event loop at most "
-        f"{max(step.worst_lateness_ms for step in steps):.0f} ms late"
-    )
+    # A stopped step names its own lateness above.
+    late = max(step.worst_lateness_ms for step in steps if not step.stopped)
+    detail = f"{top.rate:,} {unit}/s without loss ({limit}); event loop at most {late:.0f} ms late"
     report.add(name, OK if top.rate >= minimum else WARN, detail)
 
 

@@ -10,6 +10,8 @@ from aio_syslog_netflow_tools import Report
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.core import HomeAssistant
 
+import aio_syslog_netflow as asnf
+
 from . import DiagnoseConfigEntry
 from .const import DOMAIN
 
@@ -35,14 +37,27 @@ async def async_get_config_entry_diagnostics(
         },
         "stats": _hidden(listener.handle.stats(), hide),
         "senders_seen": len(listener.handle.last_seen()),
-        # Formats and severities only: message text can name people and
-        # places that no anonymiser knows. asnf-verify-syslog --dump (or the
-        # syslog check with a capture) gives reviewed sample lines.
-        "recent": [{"format": m.format.value, "severity": m.severity} for m in listener.recent],
+        # Formats, severities and the Sophos log kind only: message text
+        # can name people and places that no anonymiser knows.
+        # asnf-verify-syslog --dump (or the syslog check with a capture)
+        # gives reviewed sample lines.
+        "recent": [_recent(m) for m in listener.recent],
     }
     if listener.payload == "netflow":
         data["listener"]["exporters"] = len(listener.handle.exporters())
     return data
+
+
+#: Fields of a parsed line that name what kind of event it is, never who.
+_KIND_FIELDS = ("log_type", "log_component", "log_subtype")
+
+
+def _recent(message: asnf.SyslogMessage) -> dict[str, Any]:
+    entry: dict[str, Any] = {"format": message.format.value, "severity": message.severity}
+    if message.parser is not None:
+        entry["parser"] = message.parser
+        entry |= {name: message.fields[name] for name in _KIND_FIELDS if name in message.fields}
+    return entry
 
 
 def _hidden(value: Any, hide: Any) -> Any:

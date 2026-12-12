@@ -146,6 +146,10 @@ count. The problem names are stable: use them as translation keys.
 - Sophos Firewall over TLS does not reconnect after Home Assistant
   restarted ([sophos-tls.md](sophos-tls.md)). `silent` is the
   signal to tell the user to save the syslog server on the firewall again.
+- `exporters_sharing` means two NetFlow exporting processes send from one
+  address with the same observation domain (for example one per
+  interface). Tell the user to give each its own observation domain or
+  source ID on the device; until then their flows can be decoded wrong.
 
 ### Flow views
 

@@ -119,7 +119,7 @@ gets through) or `failing` (nothing gets through, every batch raised in
 the callback, or the handle is closed), and `problems` says why, with
 stable names (`losses`, `all_lost`, `callback_failing`, `backpressure`,
 `connections_rejected`, `tls_handshake_failures`, `tls_reload_failed`,
-`flows_missing`, `missing_templates`, ...) that a Home Assistant
+`flows_missing`, `missing_templates`, `exporters_sharing`, ...) that a Home Assistant
 integration can use as repair-issue keys. A problem that stops drops out
 by itself after the window, so wait for it to persist across a few
 updates before raising an issue.
@@ -310,7 +310,16 @@ templates again. Templates are bounded per port (256), per sender address
 records of at least 8 bytes, no field of 0 bytes; `templates_rejected`
 counts the others), so that no sender can push out another's templates;
 when the port is full, templates that never decoded data go first, then
-the address holding the most gives one up. At most 2,048 records are read from one datagram (`records_capped`
+the address holding the most gives one up. Templates and sequence
+numbers are kept per sender address and observation domain, not per
+source port: two exporting processes on one address that use the same
+observation domain disturb each other's templates and numbering. That is
+counted instead of hidden: a template whose layout changes again within
+five minutes of its last change (`templates_churned`), and exports of an
+exporter whose numbering is still not learned after 32 exports
+(`exports_unlearned`), make the health problem `exporters_sharing`. The
+fix is on the exporter: give each process its own observation domain.
+At most 2,048 records are read from one datagram (`records_capped`
 counts datagrams cut short). A data set whose last record is cut short
 (bytes left after the last whole record that are not the zero padding
 RFC 7011 allows) is counted in `records_truncated`; its whole records are

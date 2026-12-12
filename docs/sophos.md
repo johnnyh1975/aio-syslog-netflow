@@ -6,7 +6,9 @@ syslog protocol", UDP, December 2026, 13 log types), Sophos'
 documentation and other collectors' reports. The golden files in
 `tests/corpus/sophos/` are lines of that capture, anonymised.
 
-For syslog over TLS from a Sophos Firewall see [sophos-tls.md](sophos-tls.md).
+For syslog over TLS from a Sophos Firewall see [sophos-tls.md](sophos-tls.md);
+for which logs to tick in the firewall's log settings see
+[sophos-log-settings.md](sophos-log-settings.md).
 
 ## Use
 

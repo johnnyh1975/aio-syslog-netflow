@@ -5,6 +5,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Documentation
+
+- docs/sophos-log-settings.md: which logs to tick in the Sophos
+  Firewall's log settings, what each gives the presets, what it costs
+  (with the log mix of a real SFOS 22.0.3 firewall), and the "Log
+  firewall traffic" switch that firewall rule lines and NetFlow need.
+
 ### Added
 
 - Sophos parser: legacy lines also get the standard field names that

@@ -33,6 +33,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- RFC 3164 headers in the forms real devices send (as syslog-ng and
+  rsyslog read them): one space after PRI, the month in any case, a
+  Cisco sequence number and `*`/`.` clock marker, a fraction of a second
+  (`.` or Aruba's `,`), a year before the time (Cisco ASA) or after it
+  (Linksys), a colon after the time, and an RFC 3339 time instead
+  (rsyslog's forwarding format; space for `T` and `+hhmm` taken). Tags
+  may hold any printable character but `:`, `[` and space
+  (`%ASA-6-302013`, `sshd(pam_unix)`, UniFi's device,MAC,firmware). These
+  lines were plain text (`format=none`) before. The RFC's own form is
+  checked first, so it is as fast as before (~3.5 µs).
+- RFC 5424: fractions of a second with up to nine digits (Go and Java
+  senders) are read, cut to microseconds; they made the header invalid
+  before.
 - SFOS parser: a line that starts right but is cut short or over a limit
   is no longer thrown away. It gives the fields it holds, the message has
   `fields_partial` set, and the subscription counts `parse_partial`

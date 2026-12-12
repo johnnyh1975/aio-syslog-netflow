@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -161,3 +161,128 @@ def test_an_ipv6_host_ending_in_two_colons_is_a_host() -> None:
         "42",
         "hello",
     )
+
+
+# --- variants seen from real devices (syslog-ng, rsyslog, Telegraf) ----------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (" Dec 10 08:00:00 host x: y", datetime(2026, 12, 10, 8, tzinfo=BERLIN)),
+        ("DEC 10 08:00:00 host x: y", datetime(2026, 12, 10, 8, tzinfo=BERLIN)),
+        ("dec 10 08:00:00 host x: y", datetime(2026, 12, 10, 8, tzinfo=BERLIN)),
+        ("123: *Dec 10 08:00:00 host x: y", datetime(2026, 12, 10, 8, tzinfo=BERLIN)),
+        (".Dec 10 08:00:00 host x: y", datetime(2026, 12, 10, 8, tzinfo=BERLIN)),
+        ("Dec 10 08:00:00: host x: y", datetime(2026, 12, 10, 8, tzinfo=BERLIN)),
+        (
+            "Dec 10 08:00:00.123 host x: y",
+            datetime(2026, 12, 10, 8, 0, 0, 123000, tzinfo=BERLIN),
+        ),
+        (
+            "Dec 10 08:00:00,123456789 host x: y",
+            datetime(2026, 12, 10, 8, 0, 0, 123456, tzinfo=BERLIN),
+        ),
+        ("Mar  7 2008 19:06:53 host x: y", datetime(2008, 3, 7, 19, 6, 53, tzinfo=BERLIN)),
+        ("Mar  7 19:06:53 2008 host x: y", datetime(2008, 3, 7, 19, 6, 53, tzinfo=BERLIN)),
+        (
+            "2026-12-10T08:00:00.5+01:00 host x: y",
+            datetime(2026, 12, 10, 7, 0, 0, 500000, tzinfo=UTC),
+        ),
+        ("2026-12-10 08:00:00+0100 host x: y", datetime(2026, 12, 10, 7, tzinfo=UTC)),
+        ("2026-12-10T07:00:00Z host x: y", datetime(2026, 12, 10, 7, tzinfo=UTC)),
+        ("2026-12-10T08:00:00 host x: y", datetime(2026, 12, 10, 8, tzinfo=BERLIN)),
+    ],
+)
+def test_header_variants(text: str, expected: datetime) -> None:
+    env = parse(text)
+    assert env is not None
+    assert env.timestamp == expected
+    assert (env.hostname, env.app_name, env.msg) == ("host", "x", "y")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Xyz 10 08:00:00 host x",
+        "2026-13-10T08:00:00 host x",
+        "2026-12-10T08:00:00+24:00 host x",
+        "2026-12-10T08:00:00+01:60 host x",
+        "Feb 30 2026 08:00:00 host x",
+        "1234567890123: Dec 10 08:00:00 host x",
+    ],
+)
+def test_variants_that_are_not_headers(text: str) -> None:
+    assert parse(text) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "tag", "pid", "msg"),
+    [
+        ("%ASA-6-302013: Built inbound", "%ASA-6-302013", None, "Built inbound"),
+        ("sshd(pam_unix)[42]: session opened", "sshd(pam_unix)", "42", "session opened"),
+        (
+            "U7PG2,a1b2c3,v6.6.55+14221: hostapd: up",
+            "U7PG2,a1b2c3,v6.6.55+14221",
+            None,
+            "hostapd: up",
+        ),
+    ],
+)
+def test_tags_with_punctuation(text: str, tag: str, pid: str | None, msg: str) -> None:
+    env = parse("Dec 10 08:00:00 " + text)
+    assert env is not None
+    assert (env.hostname, env.app_name, env.procid, env.msg) == (None, tag, pid, msg)
+
+
+def test_a_stated_year_is_taken_even_far_from_the_arrival() -> None:
+    env = parse("Jan  5 2020 10:00:00 host x: y")
+    assert env is not None
+    assert env.timestamp.year == 2020
+
+
+class _Broken(tzinfo):
+    """A zone that cannot say its offset."""
+
+    def utcoffset(self, dt: datetime | None) -> timedelta:
+        raise ValueError("no offset")
+
+    def dst(self, dt: datetime | None) -> timedelta:
+        return timedelta(0)
+
+    def tzname(self, dt: datetime | None) -> str:
+        return "broken"
+
+
+class _Local(tzinfo):
+    """A zone that is not a fixed rule, like the host's local time."""
+
+    def utcoffset(self, dt: datetime | None) -> timedelta:
+        return timedelta(hours=2)
+
+    def dst(self, dt: datetime | None) -> timedelta:
+        return timedelta(0)
+
+    def tzname(self, dt: datetime | None) -> str:
+        return "local"
+
+
+def test_a_stated_year_in_a_zone_that_is_no_fixed_rule_is_pinned() -> None:
+    env = parse_rfc3164("Jan  5 2020 10:00:00 host x: y", received=NOW, zone=_Local())
+    assert env is not None
+    assert env.timestamp.tzinfo == timezone(timedelta(hours=2))
+    env = parse_rfc3164("2026-12-10T08:00:00 host x: y", received=NOW, zone=_Local())
+    assert env is not None
+    assert env.timestamp.tzinfo == timezone(timedelta(hours=2))
+
+
+def test_a_zone_without_an_offset_gives_no_header() -> None:
+    assert parse_rfc3164("Jan  5 2020 10:00:00 host x: y", received=NOW, zone=_Broken()) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Jan  1 0001 00:00:00 host x: y", "0001-01-01T00:00:00+01:00 host x: y"],
+)
+def test_a_time_that_cannot_be_converted_to_utc_gives_no_header(text: str) -> None:
+    assert parse_rfc3164(text, received=NOW, zone=timezone(timedelta(hours=5))) is None

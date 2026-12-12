@@ -34,8 +34,11 @@ MAX_SD_ELEMENTS = 32
 MAX_SD_PARAMS = 128
 
 # Bounded quantifiers only, so the match is linear.
+#: RFC 3339 as RFC 5424 allows it, except that the fraction may have up to
+#: nine digits (Go and Java senders write nanoseconds); digits beyond the
+#: sixth are dropped.
 _TIMESTAMP = re.compile(
-    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})",
+    r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})",
     re.ASCII,
 )
 
@@ -94,10 +97,14 @@ class _Scanner:
 def _timestamp(value: str | None) -> datetime | None:
     if value is None:
         return None
-    if _TIMESTAMP.fullmatch(value) is None:
+    match = _TIMESTAMP.fullmatch(value)
+    if match is None:
         raise ParseError("timestamp is not RFC 3339")
+    whole, fraction, offset = match.groups()
+    if fraction is not None:
+        whole += "." + fraction[:6]
     try:
-        parsed = datetime.fromisoformat(value)
+        parsed = datetime.fromisoformat(whole + offset)
         # 0001-01-01T00:00:00+23:59 parses but cannot be converted to UTC;
         # a consumer doing so must not be the one to fail.
         parsed.astimezone(UTC)
@@ -224,7 +231,7 @@ def parse_rfc5424(text: str) -> Envelope5424:
         raise ParseError("not RFC 5424: version 1 expected")
     scanner = _Scanner(text)
     scanner.pos = 2
-    timestamp = _timestamp(scanner.token("TIMESTAMP", 32))
+    timestamp = _timestamp(scanner.token("TIMESTAMP", 35))
     hostname = scanner.token("HOSTNAME", MAX_HOSTNAME)
     app_name = scanner.token("APP-NAME", MAX_APP_NAME)
     procid = scanner.token("PROCID", MAX_PROCID)

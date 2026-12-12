@@ -9,6 +9,7 @@ import pytest
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow._exporters import ExporterTable
 from aio_syslog_netflow._netflow.decoder import Export, NetflowDecoder
+from aio_syslog_netflow._netflow.sequence import Numbering
 
 from .conftest import send_udp
 from .netflow import teaching_exports, v5_export, v5_record
@@ -144,3 +145,40 @@ async def test_exporters_needs_a_netflow_port(udp_port: int) -> None:
             handle.exporters()
     finally:
         await handle.close()
+
+
+def test_counts_add_up_over_exports_and_refusals() -> None:
+    # Written for the mutation test of 0.5.0: every counter must add up.
+    table = ExporterTable()
+    exporter = "192.0.2.1"
+    for _ in range(2):
+        by_export = Export(9, [], missing=3, recovered=1, numbering=Numbering.EXPORTS)
+        by_export.missing_template = 2
+        by_export.clock_off = True
+        table.observe(exporter, by_export, 10.0, 0.00000123456)
+        table.observe(exporter, Export(9, [], missing=5, recovered=2), 10.0, 0.00000123456)
+    table.refused(exporter, 11.0)
+    table.refused(exporter, 12.0)
+    stats = table.snapshot(_everyone, {})[exporter]
+    assert (stats.missing_exports, stats.recovered_exports) == (6, 2)
+    assert (stats.missing, stats.recovered) == (10, 4)
+    assert (stats.missing_template, stats.clock_off, stats.refused) == (4, 2, 2)
+    assert stats.decode_us == 1.2  # one decimal
+    assert stats.recovered == 4
+
+
+def test_decode_time_and_delay_are_averaged_and_rounded() -> None:
+    table = ExporterTable()
+    exporter = "192.0.2.1"
+    table.observe(exporter, Export(5, [_record(99.87655)]), 100.0, 0.000002)
+    table.observe(exporter, Export(5, [_record(99.87655)]), 100.0, 0.000004)
+    stats = table.snapshot(_everyone, {})[exporter]
+    assert stats.decode_us == 2.1  # 2 + (4 - 2) / 16, not the last value
+    assert stats.delay == 0.123  # three decimals
+
+
+def test_a_refused_exporter_is_seen_once_at_its_time() -> None:
+    table = ExporterTable()
+    table.refused("192.0.2.1", 5.0)
+    stats = table.snapshot(_everyone, {})["192.0.2.1"]
+    assert (stats.first_seen, stats.last_seen, stats.refused) == (5.0, 5.0, 1)

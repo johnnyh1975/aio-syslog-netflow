@@ -667,7 +667,20 @@ def test_an_ipv6_network_narrower_than_the_prefix_is_refused(
     with pytest.raises(asnf.ConfigError) as raised:
         asnf.FlowAggregator(ipv6_prefix=56, **options)
     assert raised.value.field == field
-    assert "narrower than ipv6_prefix /56" in str(raised.value)
+    assert str(raised.value).endswith(
+        "is narrower than ipv6_prefix /56: its addresses are counted as their prefix, "
+        "which it cannot match"
+    )
+
+
+def test_with_ipv6_prefix_networks_are_still_checked_and_may_be_wide() -> None:
+    # Written for the mutation test of 0.5.0.
+    with pytest.raises(asnf.ConfigError) as raised:
+        asnf.FlowAggregator(ipv6_prefix=64, networks={"not a network": "x"})
+    assert raised.value.field == "networks"
+    agg = asnf.FlowAggregator(ipv6_prefix=64, local_networks=["2000::/3", "0.0.0.0/1"])
+    agg.add([flow("2001:db8::1", "2001:db8:1::1")])
+    assert agg.rotate().total.flows == 1
 
 
 def test_networks_at_or_wider_than_the_prefix_and_ipv4_are_taken() -> None:
@@ -941,3 +954,83 @@ def test_icmp_type_and_code_are_not_ports() -> None:
     assert [(p.protocol, p.port) for p in summary.ports] == [(6, 443)]
     assert summary.other_ports == asnf.FlowTotals(0, 0, 0)
     assert {p.protocol for p in summary.protocols} == {1, 6, 58}
+
+
+# --- written for the mutation test of 0.5.0 ------------------------------------
+
+
+def test_folded_sums_are_exact() -> None:
+    agg = asnf.FlowAggregator(max_pairs=MIN_ENTRIES, by_port=True)
+    flows = [flow(f"192.0.2.{n}", nbytes=10 + n, packets=n + 1, dst_port=n) for n in range(40)]
+    agg.add(flows)
+    summary = agg.rotate()
+    kept = {(p.src, p.dst_port) for p in summary.pairs}
+    folded = [f for f in flows if (f.src, f.dst_port) not in kept]
+    assert len(folded) > 1
+    expected = asnf.FlowTotals(
+        sum(f.bytes or 0 for f in folded), sum(f.packets or 0 for f in folded), len(folded)
+    )
+    assert summary.other_pairs == expected
+    assert summary.other_ports == expected
+    assert summary.protocols == (asnf.ProtocolTotals(6, *dataclasses.astuple(summary.total)),)
+
+
+def test_without_by_port_folding_leaves_other_ports_empty() -> None:
+    agg = asnf.FlowAggregator(max_pairs=MIN_ENTRIES)
+    agg.add([flow(f"192.0.2.{n}", nbytes=10 + n, dst_port=n) for n in range(40)])
+    summary = agg.rotate()
+    assert summary.other_pairs.flows > 0
+    assert summary.other_ports == asnf.FlowTotals(0, 0, 0)
+
+
+def test_interfaces_add_up_and_a_missing_index_skips_only_its_side() -> None:
+    agg = asnf.FlowAggregator(interfaces=True)
+    agg.add([flow(nbytes=100, packets=2, input_if=None, output_if=3)] * 2)
+    (interface,) = agg.rotate().interfaces
+    assert (interface.index, interface.bytes_out, interface.packets_out, interface.flows_out) == (
+        3,
+        200,
+        4,
+        2,
+    )
+
+
+def test_ties_in_bytes_go_to_more_flows() -> None:
+    agg = asnf.FlowAggregator(networks={"192.0.2.0/25": "A", "192.0.2.128/25": "B"})
+    agg.add([flow("192.0.2.1", nbytes=100, protocol=17)])
+    agg.add([flow("192.0.2.200", nbytes=50, protocol=6)] * 2)
+    summary = agg.rotate()
+    assert [p.protocol for p in summary.protocols] == [6, 17]
+    assert [p.src for p in summary.pairs] == ["192.0.2.200", "192.0.2.1"]
+    assert [n.name for n in summary.networks] == [None, "B", "A"]  # None: the destination
+    assert [(n.src, n.dst) for n in summary.network_pairs] == [("B", None), ("A", None)]
+
+
+def test_unaddressed_flows_keep_their_protocol() -> None:
+    agg = asnf.FlowAggregator()
+    agg.add([flow(None, protocol=17)])
+    assert agg.rotate().protocols == (asnf.ProtocolTotals(17, 100, 2, 1),)
+
+
+def test_bits_per_second_of_a_short_window() -> None:
+    clock = Clock()
+    agg = asnf.FlowAggregator(clock=clock)
+    agg.add([flow(nbytes=100)])
+    clock.now += 0.5
+    assert agg.summary().bits_per_second() == 1600.0
+
+
+def test_folded_pairs_keep_their_flow_counts_per_protocol() -> None:
+    agg = asnf.FlowAggregator(max_pairs=MIN_ENTRIES)
+    agg.add([flow(f"192.0.2.{n}", nbytes=10 + n, protocol=17) for n in range(40)] * 2)
+    summary = agg.rotate()
+    assert summary.other_pairs.flows > summary.other_pairs.flows // 2 > 0
+    assert summary.protocols == (asnf.ProtocolTotals(17, *dataclasses.astuple(summary.total)),)
+
+
+def test_network_ties_count_flows_in_both_directions() -> None:
+    agg = asnf.FlowAggregator(networks={"192.0.2.0/25": "A", "192.0.2.128/25": "B"})
+    agg.add([flow("192.0.2.1", "198.51.100.1", nbytes=100)])  # A: one flow out
+    agg.add([flow("198.51.100.1", "192.0.2.200", nbytes=50)] * 2)  # B: two flows in
+    names = [n.name for n in agg.rotate().networks]
+    assert names.index("B") < names.index("A")

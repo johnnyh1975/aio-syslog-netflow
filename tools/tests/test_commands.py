@@ -411,6 +411,49 @@ def test_verify_reports_what_sophos_lines_show() -> None:
     assert "Sophos clock (timestamp field)" not in statuses
 
 
+def test_verify_reports_which_sfos_rules_fired() -> None:
+    capture = verify_syslog.Capture(samples=0)
+
+    def parsed(at: float, **fields: str) -> asnf.SyslogMessage:
+        # What the report's count of Sophos lines looks at.
+        line = 'device_name="fw-example" log_type="Firewall" log_component="Firewall Rule"'
+        return dataclasses.replace(_line(line), received_at=at, fields=fields, parser="sophos_sfos")
+
+    denied = {"log_type": "Firewall", "log_subtype": "Denied", "src_ip": "192.0.2.7"}
+    gateway = {"log_type": "Event", "message": "Gateway WAN2 is Down"}
+    lines = [parsed(1000.0 + n, **denied) for n in range(20)]
+    lines.append(parsed(1030.0, **gateway))
+    capture(asnf.Batch(tuple(lines), {}))
+    stats = {
+        "listener": {"rejected_acl": 0, "kernel_drops": None},
+        "subscription": {"callback_ms_max": 0.1},
+    }
+    report = _report()
+    verify_syslog.assess(report, capture, stats, seconds=10)
+    facts = dict(report.facts)
+    assert facts["SFOS event rules that fired"] == {
+        "denied_traffic": 1,
+        "gateway_status (not yet checked on a device)": 1,
+    }
+    assert facts["SFOS lines repeating an earlier one (RepeatFilter)"] == 19  # noqa: PLR2004
+    # The rules' keys (addresses) stay out of the report.
+    assert "192.0.2.7" not in str(facts)
+
+
+def test_verify_without_parsed_lines_reports_no_rules() -> None:
+    capture = verify_syslog.Capture(samples=0)
+    line = 'device_name="fw-example" log_type="Firewall" log_component="Firewall Rule"'
+    capture(asnf.Batch((_line(line),), {}))
+    stats = {
+        "listener": {"rejected_acl": 0, "kernel_drops": None},
+        "subscription": {"callback_ms_max": 0.1},
+    }
+    report = _report()
+    verify_syslog.assess(report, capture, stats, seconds=10)
+    assert "Sophos Firewall lines" in dict(report.facts)
+    assert "SFOS event rules that fired" not in dict(report.facts)
+
+
 def test_verify_argument_errors_exit_before_listening(capsys: pytest.CaptureFixture[str]) -> None:
     for argv in (
         ["--source", "127.0.0.1", "--timezone", "Mars/Olympus"],

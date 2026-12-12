@@ -83,6 +83,12 @@ class Capture:
         self._pending: deque[asnf.SyslogMessage] = deque()
         #: Messages counted but not analysed (more than MAX_PENDING waiting).
         self.not_analysed = 0
+        #: The SFOS parser's presets, run over the parsed lines: which of
+        #: its event rules fire, and how many lines are repeats.
+        sfos = asnf.parsers.SOPHOS_SFOS
+        self.detector = asnf.EventDetector(sfos.rules)
+        self.repeats = asnf.RepeatFilter(ignore_fields=sfos.repeat_ignore)
+        self.events: Counter[str] = Counter()
 
     def __call__(self, batch: asnf.Batch) -> None:
         self.count += len(batch.messages)
@@ -125,6 +131,9 @@ class Capture:
         looks_sophos = self.sophos.take(message.msg, message.received_at)
         if message.parser is not None:
             self.parsed += 1
+            for event in self.detector.feed((message,)):
+                self.events[event.rule] += 1
+            self.repeats.filter((message,))
         elif looks_sophos:
             self.unread += 1
         if len(self.samples) < self.max_samples and message.msg not in self._seen:
@@ -267,6 +276,7 @@ def assess(
     if capture.sophos.lines:
         sophos_report(report, capture.sophos)
         parser_report(report, capture, stats["subscription"])
+        presets_report(report, capture)
 
     if listener.get("tls_handshake_failures"):
         report.add(
@@ -359,6 +369,24 @@ def parser_report(report: Report, capture: Capture, subscription: dict[str, Any]
             f"all {capture.sophos.lines} Sophos lines read into fields"
             + (f"; {duplicates} repeated keys left out" if duplicates else ""),
         )
+
+
+def presets_report(report: Report, capture: Capture) -> None:
+    """What the SFOS parser's presets made of the parsed lines: which event
+    rules fired (the keys, addresses mostly, stay out of the report), and
+    how many lines repeated an earlier one."""
+    if not capture.parsed:
+        return
+    checked = asnf.parsers.SOPHOS_SFOS.rules_checked
+    report.fact(
+        "SFOS event rules that fired",
+        {
+            f"{rule}{'' if rule in checked else ' (not yet checked on a device)'}": count
+            for rule, count in sorted(capture.events.items())
+        }
+        or "none",
+    )
+    report.fact("SFOS lines repeating an earlier one (RepeatFilter)", capture.repeats.held)
 
 
 def sophos_report(report: Report, sophos: SfosStats) -> None:

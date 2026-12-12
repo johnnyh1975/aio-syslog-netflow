@@ -33,6 +33,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   `rules_checked` names the two matched against real SFOS 22.0.3
   lines, the others await a capture. A parser's attributes are
   read-only: every integration in the process shares it.
+- `asnf-verify-syslog` runs the SFOS presets over the parsed lines and
+  reports which event rules fired (marking those not yet checked on a
+  device; the keys, mostly addresses, stay out of the report) and how
+  many lines repeated an earlier one: a capture with a gateway
+  failover, a VPN reconnect or a failed login checks the rules.
 - `SyslogAggregator`: messages of a window per severity, per sender
   (with its severities) and per value of chosen fields (keys of
   `SyslogMessage.fields` or `hostname`, `app_name`, `procid`, `msgid`),

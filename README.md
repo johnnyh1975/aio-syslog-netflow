@@ -419,7 +419,8 @@ Checked with the device itself, not only against its documentation:
 | Sophos Firewall (SFOS) | 22.0.3 | UDP, TLS, TLS with client certificates; "Standard syslog protocol" format, read by `parsers.SOPHOS_SFOS` | v5 | Over TLS, SFOS connects only when its syslog server setting is saved and does not reconnect after the collector restarts ([docs/sophos-tls.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-tls.md)) |
 
 **Your device is missing?** Run the two `asnf-verify-*` commands above
-against it for a few minutes and
+against it for a few minutes (step by step in
+[the call for device reports](https://github.com/johnnyh1975/aio-syslog-netflow/issues/85)) and
 [file a device report](https://github.com/johnnyh1975/aio-syslog-netflow/issues/new?template=device_report.yml),
 whether it worked or not. Every report adds a row here, and its
 anonymised capture becomes a test. What is wanted most: firewalls and

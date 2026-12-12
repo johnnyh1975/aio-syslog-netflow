@@ -71,6 +71,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Release and CI (review 3): the release builds in its own job that
+  installs only the hash-pinned build tools; tests run before it in
+  another job, and every later job checks the files against the SHA-256
+  the build recorded. An upload that broke off half way is completed
+  (`check_published.py`: files already there with the same digest are
+  skipped), instead of needing a new version. sdists get fixed file
+  modes, so the umask of the build no longer changes them. CI runs
+  zizmor and actionlint (job "Workflows"). `check_version_pin.py` also
+  checks the version pins shown in README.md and docs/. NetFlow
+  datagrams in the test corpus are checked for private data.
+  CONTRIBUTING.md says how to rebuild and compare a release.
 - GitHub releases follow the Roomba+ and Denon AVR Plus standard:
   `scripts/build_release_body.py` wraps the hand-written notes in the
   channel, the files changed per area since the previous release and a

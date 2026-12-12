@@ -4,9 +4,10 @@ setuptools writes the files it generates (PKG-INFO, *.egg-info) with the
 build time as their modification time, and gzip stores the build time in
 its header, so two builds of one commit differ. The wheel already
 honours SOURCE_DATE_EPOCH. This rewrites each sdist given with every
-member's time set to SOURCE_DATE_EPOCH, owners cleared, members in name
-order, and the gzip header time set the same way. The contents stay as
-they were.
+member's time set to SOURCE_DATE_EPOCH, owners cleared, modes set to
+0o644 (0o755 for directories and executable files, so a umask of 077
+gives the same bytes as 022), members in name order, and the gzip
+header time set the same way. The contents stay as they were.
 
 Usage: SOURCE_DATE_EPOCH=<commit time> python scripts/normalize_sdist.py dist/*.tar.gz
 """
@@ -19,6 +20,16 @@ import os
 import sys
 import tarfile
 from pathlib import Path
+
+FILE_MODE = 0o644
+EXECUTABLE_MODE = 0o755
+
+
+def _mode(member: tarfile.TarInfo) -> int:
+    """The mode a member gets, whatever the umask of the build was."""
+    if member.isdir() or member.mode & 0o100:
+        return EXECUTABLE_MODE
+    return FILE_MODE
 
 
 def normalize(path: Path, epoch: int) -> None:
@@ -35,6 +46,7 @@ def normalize(path: Path, epoch: int) -> None:
             member.mtime = epoch
             member.uid = member.gid = 0
             member.uname = member.gname = ""
+            member.mode = _mode(member)
             member.pax_headers = {}
             data = payloads.get(member.name)
             target.addfile(member, io.BytesIO(data) if data is not None else None)

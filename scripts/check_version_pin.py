@@ -12,13 +12,16 @@ THE RULE. With V the library's version in pyproject.toml:
 
   - tools/pyproject.toml has version V,
   - the tools depend on ``aio-syslog-netflow==V``,
-  - the library's ``tools`` extra asks for ``aio-syslog-netflow-tools==V``.
+  - the library's ``tools`` extra asks for ``aio-syslog-netflow-tools==V``,
+  - every ``aio-syslog-netflow==…`` (or ``-tools``) pin shown in README.md,
+    tools/README.md and docs/ names V, so a reader copies the current one.
 
 Exit 0: in step. Exit 1: what differs.
 """
 
 from __future__ import annotations
 
+import re
 import sys
 import tomllib
 from pathlib import Path
@@ -29,6 +32,10 @@ CORE = ROOT / "pyproject.toml"
 TOOLS = ROOT / "tools" / "pyproject.toml"
 CORE_NAME = "aio-syslog-netflow"
 TOOLS_NAME = "aio-syslog-netflow-tools"
+DOCS = ("README.md", "tools/README.md", "docs/*.md")
+_DOC_PIN = re.compile(
+    r"\baio-syslog-netflow(?:-tools)?(?:\[[a-z,]+\])?==([0-9][0-9A-Za-z.]*[0-9A-Za-z])"
+)
 
 
 def _load(path: Path) -> dict[str, Any]:
@@ -69,8 +76,30 @@ def problems(core: dict[str, Any], tools: dict[str, Any]) -> list[str]:
     return found
 
 
+def doc_problems(version: str, texts: dict[str, str]) -> list[str]:
+    """Pins in the documentation that name another version than ``version``."""
+    found: list[str] = []
+    for name, text in texts.items():
+        for line_number, line in enumerate(text.splitlines(), start=1):
+            found.extend(
+                f"{name}:{line_number} pins {match.group(0)}, the library is {version}"
+                for match in _DOC_PIN.finditer(line)
+                if match.group(1) != version
+            )
+    return found
+
+
+def _doc_texts() -> dict[str, str]:
+    texts = {}
+    for pattern in DOCS:
+        for path in sorted(ROOT.glob(pattern)):
+            texts[str(path.relative_to(ROOT))] = path.read_text(encoding="utf-8")
+    return texts
+
+
 def main() -> int:
-    found = problems(_load(CORE), _load(TOOLS))
+    core = _load(CORE)
+    found = problems(core, _load(TOOLS)) + doc_problems(core["version"], _doc_texts())
     for problem in found:
         print(f"::error::{problem}")
     if found:

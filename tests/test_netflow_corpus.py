@@ -3,7 +3,9 @@ Telegraf, a second and independent decoder, decodes them."""
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -73,3 +75,40 @@ def test_sampling_is_read() -> None:
     assert [f.sampling_rate for f in v5] == [500]
     psamp = [f for e in _decode("ipfix_reduced_size_float")[0] for f in e.records]
     assert [f.sampling_rate for f in psamp] == [4]
+
+
+def _private_data_check() -> Any:
+    path = Path(__file__).resolve().parent.parent / "scripts" / "check_private_data.py"
+    spec = importlib.util.spec_from_file_location("check_private_data", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault(spec.name, module)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_binary_datagrams_hold_no_private_data() -> None:
+    """scripts/check_private_data.py reads text and cannot see an address
+    stored as 4 or 16 raw bytes, so every datagram in the corpus is
+    decoded and what it carries is checked the same way."""
+    check = _private_data_check()
+    folders = sorted({path.parent for path in CORPUS.parent.rglob("*.bin")})
+    assert folders
+    found = {}
+    seen = 0
+    for folder in folders:
+        decoder = NetflowDecoder()
+        for path in sorted(folder.glob("*.bin")):
+            result = decoder.decode(path.read_bytes(), exporter=EXPORTER, received_at=1.7e9)
+            if not isinstance(result, Export):
+                continue
+            for flow in result.records:
+                values = [flow.src, flow.dst, *map(str, flow.extra.values())]
+                seen += len(values)
+                for value in values:
+                    if kinds := check.categories(str(value)):
+                        found[f"{path.relative_to(CORPUS.parent)}: {value}"] = kinds
+    assert seen > 100
+    assert check.categories(".".join(("10", "1", "2", "3")))  # the check does see one
+    assert found == {}

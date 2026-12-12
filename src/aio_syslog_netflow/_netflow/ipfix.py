@@ -162,6 +162,9 @@ class TemplateExport:
     data_sets: int = 0
     #: Absolute flow times too far from the export time, taken as unset.
     times_out_of_range: int = 0
+    #: Data sets that ended in a record cut short (non-zero bytes after
+    #: the last whole record, where only zero padding may be).
+    records_truncated: int = 0
 
 
 @dataclass(slots=True)
@@ -189,6 +192,7 @@ class _Store(TemplateStore):
         self.now = 0.0
         self.seen: dict[_Key, float] = {}
         self.provisional: set[_Key] = set()
+        self.expired = 0
 
     def has_room(self, exporter: str, domain: int) -> bool:
         """Whether a template of this exporter and domain fits without
@@ -356,7 +360,21 @@ class TemplateDecoder:
             bool(stats["capped"]),
             stats["data_sets"],
             out_of_range[0],
+            stats["records_truncated"],
         )
+
+    def expire(self, now: float) -> int:
+        """Forget templates their exporter has not sent for
+        :data:`MAX_TEMPLATE_AGE`, as :meth:`import_state` leaves them out;
+        returns how many. An exporter sends its templates every few
+        minutes, so one that stopped for a day is gone or changed."""
+        store = self.store
+        oldest = now - MAX_TEMPLATE_AGE
+        stale = [key for key, seen in store.seen.items() if seen < oldest]
+        for key in stale:
+            store._drop(key)  # noqa: SLF001 -- our own subclass
+        store.expired += len(stale)
+        return len(stale)
 
     def export_state(self, accepts: Callable[[str], str | None], now: float) -> dict[str, Any]:
         """The templates of the exporters that ``accepts`` takes, as data

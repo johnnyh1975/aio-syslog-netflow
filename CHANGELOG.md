@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- NetFlow v9 and IPFIX: a data set that ends in a record cut short
+  (non-zero bytes after the last whole record, where RFC 7011 allows
+  only zero padding) is counted in `records_truncated` instead of being
+  passed over silently (netflume patch 0007). Templates not sent for a
+  day are forgotten, `templates_expired`.
 - `FlowRecord.totals`: True when packets and bytes are running totals
   since the flow began (IPFIX `octetTotalCount`, `postOctetTotalCount`),
   not counts since the exporter's previous record. `FlowAggregator`

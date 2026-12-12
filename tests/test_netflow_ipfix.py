@@ -18,6 +18,7 @@ from aio_syslog_netflow._netflow.elements import ELEMENTS
 from aio_syslog_netflow._netflow.ipfix import (
     MAX_CONTEXTS,
     MAX_SAMPLERS,
+    MAX_TEMPLATE_AGE,
     MAX_TEMPLATE_FIELDS,
     TemplateDecoder,
     TemplateExport,
@@ -747,3 +748,38 @@ def test_a_datagram_of_empty_sets_is_quick_and_counted() -> None:
     # it was seconds. The bound only has to tell those apart.
     assert time.perf_counter() - started < 0.5
     assert result.data_sets == 16_379
+
+
+# --- records cut short and templates that expire ------------------------------
+
+
+def test_a_record_cut_short_is_counted_and_zero_padding_is_not() -> None:
+    fields: list[Field] = [(8, 4), (12, 4), (2, 4)]
+    whole = v4("192.0.2.1") + v4("198.51.100.1") + u(3, 4)
+    padded = records(fields, whole, bytes(3))
+    assert (len(padded.records), padded.records_truncated) == (1, 0)
+    cut = records(fields, whole, v4("192.0.2.2")[:3])
+    assert (len(cut.records), cut.records_truncated) == (1, 1)
+
+
+def test_a_variable_length_field_past_the_set_is_a_record_cut_short() -> None:
+    fields: list[Field] = [(8, 4), (82, 0xFFFF), (2, 4)]
+    whole = v4("192.0.2.1") + b"\x03eth" + u(3, 4)
+    cut = records(fields, whole, v4("192.0.2.2") + b"\x09eth")
+    assert (len(cut.records), cut.records_truncated) == (1, 1)
+
+
+def test_templates_not_sent_for_a_day_expire() -> None:
+    decoder = TemplateDecoder()
+    message = ipfix([template(256, [(8, 4), (2, 4)])])
+    decoder.decode(message, exporter="192.0.2.1", received_at=1000.0)
+    decoder.decode(
+        ipfix([template(257, [(8, 4), (2, 4)])]), exporter="192.0.2.2", received_at=50_000.0
+    )
+    assert decoder.expire(1000.0 + MAX_TEMPLATE_AGE) == 0  # not older than a day
+    assert decoder.expire(1000.0 + MAX_TEMPLATE_AGE + 1) == 1
+    assert [key[0] for key in decoder.store.templates] == ["192.0.2.2"]
+    assert decoder.store.expired == 1
+    # Sent again, it is learned again.
+    decoder.decode(message, exporter="192.0.2.1", received_at=100_000.0)
+    assert len(decoder.store) == 2

@@ -666,6 +666,27 @@ async def test_maintenance_keeps_running_on_a_netflow_listener(udp_port: int) ->
         assert len(member.samples) == before + 2
         assert listener._maintenance is not None
         assert listener.stats()["internal_errors"] == 0
+        assert (listener.stats()["templates_expired"], listener.stats()["records_truncated"]) == (
+            0,
+            0,
+        )
+    finally:
+        await handle.close()
+
+
+async def test_maintenance_expires_templates_not_sent_for_a_day(udp_port: int) -> None:
+    got = Flows()
+    handle = await asnf.get_hub().subscribe(
+        netflow(udp_port), sub(got, netflow=asnf.NetFlowFilter([10]))
+    )
+    try:
+        send_udp(udp_port, ipfix([template(256, FLOW_FIELDS)]))
+        listener = handle._listener
+        await until(lambda: listener.stats()["templates"] == 1)
+        real = listener._wall
+        listener._wall = lambda: real() + 86_400.0 + 60
+        listener._maintain()
+        assert (listener.stats()["templates"], listener.stats()["templates_expired"]) == (0, 1)
     finally:
         await handle.close()
 

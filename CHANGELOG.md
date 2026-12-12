@@ -11,6 +11,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   "Check a syslog device" and the syslog listening entry. It was a
   required field with an empty default, which the frontend refused as
   not filled in.
+- Diagnose integration: the result page showed every apostrophe as
+  `&#39;`; counts per kind now read `info (1899), notice (72)`.
 
 ### Documentation
 

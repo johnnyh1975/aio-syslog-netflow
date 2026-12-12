@@ -106,8 +106,18 @@ def summary(outcome: Outcome) -> str:
         lines.append(f"- {marker} **{result.name}**{detail}")
     if report.facts:
         lines.append("")
-        lines.extend(f"- {name}: {report.hide(str(value))}" for name, value in report.facts.items())
-    return "\n".join(lines)
+        lines.extend(
+            f"- {name}: {report.hide(_fact(value))}" for name, value in report.facts.items()
+        )
+    # The frontend shows a straight apostrophe in a placeholder as &#39;.
+    return "\n".join(lines).replace("'", "\u2019")
+
+
+def _fact(value: object) -> str:
+    """A fact for the result page: a mapping as ``key (count)`` pairs."""
+    if isinstance(value, dict):
+        return ", ".join(f"{key} ({count})" for key, count in value.items()) or "-"
+    return str(value)
 
 
 def relative(hass: HomeAssistant, path: Path | None) -> str:

@@ -29,6 +29,7 @@ import aio_syslog_netflow as asnf
 
 from ._cli import check_writable, explain_bind_error, free_port, run, settled, until
 from ._report import FAILED, OK, SKIPPED, WARN, Report
+from ._throughput import check_throughput
 
 OWNER = "asnf-validate"
 #: What a healthy receive buffer is: the library asks for 1 MiB, which
@@ -751,7 +752,11 @@ async def _guarded(report: Report, name: str, check: Callable[[Report], Awaitabl
 
 
 async def validate(
-    report: Report, *, check_usual_ports: bool = True, tls: asnf.TlsSettings | None = None
+    report: Report,
+    *,
+    check_usual_ports: bool = True,
+    tls: asnf.TlsSettings | None = None,
+    throughput: bool = False,
 ) -> None:
     check_tls_support(report)
     for check in CHECKS:
@@ -759,6 +764,8 @@ async def validate(
     await _guarded(report, "check_tls", lambda report: check_tls(report, tls))
     if check_usual_ports:
         await check_ports(report, USUAL_PORTS)
+    if throughput:
+        await _guarded(report, "check_throughput", check_throughput)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -775,6 +782,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--skip-port-check",
         action="store_true",
         help="do not check whether ports 5140 and 2055 are free",
+    )
+    parser.add_argument(
+        "--throughput",
+        action="store_true",
+        help="also measure how many Sophos lines and NetFlow flows a second this machine "
+        "takes without loss (about a minute; sends only to itself on 127.0.0.1)",
     )
     parser.add_argument(
         "--tls-cert",
@@ -808,7 +821,12 @@ def main(argv: list[str] | None = None) -> int:
 
     async def body() -> int:
         report.header()
-        await validate(report, check_usual_ports=not args.skip_port_check, tls=tls)
+        await validate(
+            report,
+            check_usual_ports=not args.skip_port_check,
+            tls=tls,
+            throughput=args.throughput,
+        )
         report.summary()
         if args.report:
             report.write_json(args.report)

@@ -83,7 +83,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - Mutation test of the modules review 3 changed (aggregator, health,
-  IPFIX, sequence numbers): new tests for the gaps it found, the
+  IPFIX, sequence numbers, TCP framer): new tests for the gaps it found, the
   equivalent survivors listed in docs/mutation-testing.md, and when to
   run it whole and when only for the changed functions.
 - docs/performance.md: re-measured after review 3, main against 0.4.0 on

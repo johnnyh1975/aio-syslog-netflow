@@ -1,0 +1,19 @@
+{
+  "source": "Modelled on mib1185/ha-addon-syslog, syslog/journal2syslog.py (default RFC 3164 format: time, HAOS host name, SYSLOG_IDENTIFIER without PID; the trailing NUL of Python's SysLogHandler is removed by framing); values invented",
+  "received": "2026-12-12T08:00:01+00:00",
+  "zone": "UTC",
+  "input": "<12>Dec 12 08:00:00 homeassistant homeassistant: 2026-12-12 08:00:00.123 WARNING (MainThread) [homeassistant.components.sensor] Entity sensor.boiler has an invalid state",
+  "expected": {
+    "facility": 1,
+    "severity": 4,
+    "format": "rfc3164",
+    "timestamp": "2026-12-12T08:00:00+00:00",
+    "hostname": "homeassistant",
+    "app_name": "homeassistant",
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "2026-12-12 08:00:00.123 WARNING (MainThread) [homeassistant.components.sensor] Entity sensor.boiler has an invalid state"
+  },
+  "problems": []
+}

@@ -1,0 +1,19 @@
+{
+  "source": "Modelled on mib1185/ha-addon-syslog, syslog/journal2syslog.py (RFC 5424 format: microseconds with offset, PID as PROCID, BOM before non-ASCII text); values invented",
+  "received": "2026-12-12T08:00:01+00:00",
+  "zone": "Europe/Berlin",
+  "input": "<14>1 2026-12-12T09:00:00.123456+01:00 homeassistant hassio_supervisor 512 - - ﻿2026-12-12 09:00:00.120 INFO (MainThread) [supervisor.store] Grüße aus dem Add-on-Store",
+  "expected": {
+    "facility": 1,
+    "severity": 6,
+    "format": "rfc5424",
+    "timestamp": "2026-12-12T09:00:00.123456+01:00",
+    "hostname": "homeassistant",
+    "app_name": "hassio_supervisor",
+    "procid": "512",
+    "msgid": null,
+    "structured_data": {},
+    "msg": "2026-12-12 09:00:00.120 INFO (MainThread) [supervisor.store] Grüße aus dem Add-on-Store"
+  },
+  "problems": []
+}

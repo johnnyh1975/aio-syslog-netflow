@@ -1,0 +1,37 @@
+{
+  "source": "Modelled on rhizomatics/remote_logger 2.14.0, custom_components/remote_logger/syslog/exporter.py (strict RFC 5424 mode, SD-ID with the RFC 5612 documentation enterprise number, escaped ']' in a value); values invented",
+  "received": "2026-12-12T08:00:01+00:00",
+  "zone": "UTC",
+  "input": "<131>1 2026-12-12T08:00:00.000100Z - homeassistant - - [homeassistant@32473 source=\"custom_components/demo/sensor.py:42\" name=\"custom_components.demo\" count=\"2\" first_occurred=\"2026-12-12T07:59:00.000001Z\" exception=\"IndexError: list[0\\] out of range\"] Update failed",
+  "expected": {
+    "facility": 16,
+    "severity": 3,
+    "format": "rfc5424",
+    "timestamp": "2026-12-12T08:00:00.000100+00:00",
+    "hostname": null,
+    "app_name": "homeassistant",
+    "procid": null,
+    "msgid": null,
+    "structured_data": {
+      "homeassistant@32473": {
+        "source": [
+          "custom_components/demo/sensor.py:42"
+        ],
+        "name": [
+          "custom_components.demo"
+        ],
+        "count": [
+          "2"
+        ],
+        "first_occurred": [
+          "2026-12-12T07:59:00.000001Z"
+        ],
+        "exception": [
+          "IndexError: list[0] out of range"
+        ]
+      }
+    },
+    "msg": "Update failed"
+  },
+  "problems": []
+}

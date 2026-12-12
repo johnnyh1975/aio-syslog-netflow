@@ -56,6 +56,19 @@ versions follow [Semantic Versioning](https://semver.org/).
   anonymised by `scripts/import_telegraf_netflow.py`. Every case decodes
   to the same flows and options records as Telegraf reads from it.
 
+- RFC 5424 SD-IDs and PARAM-NAMEs longer than the RFC's 32 characters
+  are read up to 255, as syslog-ng does, and counted in
+  `rfc5424_long_name` (`asnf-verify-syslog` reports it under Headers).
+  Remote Logger, the usual way to send Home Assistant's own log, writes
+  OpenTelemetry names such as
+  `event.data.new_state.attributes.friendly_name` when it forwards
+  events; those messages used to end up as plain text with
+  `rfc5424_invalid`.
+- Golden files and framing tests for the two usual Home Assistant
+  senders, Remote Logger (RFC 5424, octet counting, stack traces in
+  structured data, strict mode) and the Syslog app for HAOS (RFC 3164
+  ending in NUL, RFC 5424 with BOM).
+
 ### Changed
 
 - GitHub releases follow the Roomba+ and Denon AVR Plus standard:

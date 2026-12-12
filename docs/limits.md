@@ -59,7 +59,8 @@ an issue.
 | --- | --- | --- | --- |
 | `_syslog.rfc5424.MAX_SD_ELEMENTS` | 32 | structured data elements per message | not RFC 5424, `rfc5424_invalid`; read as RFC 3164 or plain text |
 | `_syslog.rfc5424.MAX_SD_PARAMS` | 128 | structured data parameters per message | as above |
-| `_syslog.rfc5424.MAX_HOSTNAME`, `MAX_APP_NAME`, `MAX_PROCID`, `MAX_MSGID`, `MAX_SD_NAME` | 255, 48, 128, 32, 32 | header fields (RFC 5424 limits) | as above |
+| `_syslog.rfc5424.MAX_HOSTNAME`, `MAX_APP_NAME`, `MAX_PROCID`, `MAX_MSGID` | 255, 48, 128, 32 | header fields (RFC 5424 limits) | as above |
+| `_syslog.rfc5424.MAX_SD_NAME_READ` | 255 | SD-ID and PARAM-NAME length (RFC 5424: 32, `MAX_SD_NAME`) | over 32: read and counted in `rfc5424_long_name`; over 255: as above |
 | `_sophos.tokenize.MAX_FIELDS` | 256 | key=value pairs in an SFOS line (`parser=parsers.SOPHOS_SFOS`) | further pairs are left out; the message has `fields_partial`, `parse_partial` of the subscription |
 | `_sophos.tokenize.MAX_KEY`, `MAX_VALUE` | 64, 65,536 characters | one key, one value of an SFOS line | a longer key's pair is left out, a longer value cut; as above |
 

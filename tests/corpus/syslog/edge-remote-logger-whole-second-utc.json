@@ -1,0 +1,21 @@
+{
+  "source": "Modelled on rhizomatics/remote_logger 2.14.0, custom_components/remote_logger/syslog/exporter.py helpers.isotimestamp: in UTC, a time on a whole second has no fraction, so cutting isoformat() to 26 characters keeps the offset and 'Z' is added after it; not RFC 3339, kept as text",
+  "received": "2026-12-12T08:00:01+00:00",
+  "zone": "UTC",
+  "input": "<132>1 2026-12-12T08:00:00+00:00Z - homeassistant - - - Entity sensor.boiler has an invalid state",
+  "expected": {
+    "facility": 16,
+    "severity": 4,
+    "format": "none",
+    "timestamp": null,
+    "hostname": null,
+    "app_name": null,
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "1 2026-12-12T08:00:00+00:00Z - homeassistant - - - Entity sensor.boiler has an invalid state"
+  },
+  "problems": [
+    "rfc5424_invalid"
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "source": "Modelled on rhizomatics/remote_logger 2.14.0, custom_components/remote_logger/syslog/exporter.py (default OpenTelemetry names, a WARNING log record); values invented",
+  "received": "2026-12-12T08:00:01+00:00",
+  "zone": "UTC",
+  "input": "<132>1 2026-12-12T08:00:00.123456Z - homeassistant - - [opentelemetry code.file.path=\"homeassistant/components/sensor/__init__.py\" code.line.number=\"652\" code.function.name=\"homeassistant.components.sensor\" exception.count=\"1\" exception.first_occurred=\"2026-12-12T08:00:00.123456Z\"] Entity sensor.boiler has an invalid state",
+  "expected": {
+    "facility": 16,
+    "severity": 4,
+    "format": "rfc5424",
+    "timestamp": "2026-12-12T08:00:00.123456+00:00",
+    "hostname": null,
+    "app_name": "homeassistant",
+    "procid": null,
+    "msgid": null,
+    "structured_data": {
+      "opentelemetry": {
+        "code.file.path": [
+          "homeassistant/components/sensor/__init__.py"
+        ],
+        "code.line.number": [
+          "652"
+        ],
+        "code.function.name": [
+          "homeassistant.components.sensor"
+        ],
+        "exception.count": [
+          "1"
+        ],
+        "exception.first_occurred": [
+          "2026-12-12T08:00:00.123456Z"
+        ]
+      }
+    },
+    "msg": "Entity sensor.boiler has an invalid state"
+  },
+  "problems": []
+}

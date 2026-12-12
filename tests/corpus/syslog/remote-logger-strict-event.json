@@ -1,0 +1,37 @@
+{
+  "source": "Modelled on rhizomatics/remote_logger 2.14.0, custom_components/remote_logger/syslog/exporter.py (strict mode, a forwarded Home Assistant event: event type as MSGID, shortened names); values invented",
+  "received": "2026-12-12T08:00:01+00:00",
+  "zone": "UTC",
+  "input": "<134>1 2026-12-12T08:00:00.250000Z - homeassistant - state_changed [homeassistant@32473 event_type=\"state_changed\" entity_id=\"light.kitchen\" new.state=\"on\" old.state=\"off\" new.attr.friendly_name=\"Kitchen\"] state_changed : light.kitchen",
+  "expected": {
+    "facility": 16,
+    "severity": 6,
+    "format": "rfc5424",
+    "timestamp": "2026-12-12T08:00:00.250000+00:00",
+    "hostname": null,
+    "app_name": "homeassistant",
+    "procid": null,
+    "msgid": "state_changed",
+    "structured_data": {
+      "homeassistant@32473": {
+        "event_type": [
+          "state_changed"
+        ],
+        "entity_id": [
+          "light.kitchen"
+        ],
+        "new.state": [
+          "on"
+        ],
+        "old.state": [
+          "off"
+        ],
+        "new.attr.friendly_name": [
+          "Kitchen"
+        ]
+      }
+    },
+    "msg": "state_changed : light.kitchen"
+  },
+  "problems": []
+}

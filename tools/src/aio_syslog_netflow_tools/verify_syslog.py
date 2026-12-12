@@ -268,7 +268,7 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
         )
     problems = {
         name: listener[name]
-        for name in ("no_pri", "pri_leading_zero", "rfc5424_invalid")
+        for name in ("no_pri", "pri_leading_zero", "rfc5424_invalid", "rfc5424_long_name")
         if listener.get(name)
     }
     if problems:

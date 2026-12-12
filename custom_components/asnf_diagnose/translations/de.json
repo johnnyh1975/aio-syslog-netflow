@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "aio-syslog-netflow Diagnose",
+        "description": "Prüft, ob diese Home-Assistant-Maschine Syslog und NetFlow gut empfängt und was dein Gerät sendet. Die Prüfungen hören nur zu, an kein Gerät wird etwas gesendet. Nach dem Hinzufügen startest du sie über Konfigurieren."
+      }
+    },
+    "abort": {
+      "already_configured": "Der Diagnose-Eintrag existiert schon. Starte die Prüfungen über seinen Konfigurieren-Knopf."
+    }
+  }
+}

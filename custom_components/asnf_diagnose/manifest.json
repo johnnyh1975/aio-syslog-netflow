@@ -1,0 +1,13 @@
+{
+  "domain": "asnf_diagnose",
+  "name": "aio-syslog-netflow Diagnose",
+  "codeowners": ["@johnnyh1975"],
+  "config_flow": true,
+  "documentation": "https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/diagnose-integration.md",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/johnnyh1975/aio-syslog-netflow/issues",
+  "loggers": ["aio_syslog_netflow", "aio_syslog_netflow_tools"],
+  "requirements": ["aio-syslog-netflow-tools==0.6.0"],
+  "version": "0.6.0"
+}

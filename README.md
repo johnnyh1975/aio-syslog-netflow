@@ -105,8 +105,9 @@ function is refused with `ConfigError`.
 Everything not delivered is counted by reason. Losses before routing,
 when nobody can tell whose message it was, reach every subscription on
 the port in `batch.losses`: `oversize`, `framing_errors` (a TCP frame
-with a bad length, skipped to the next line feed), `truncated` (a
-TCP connection ended mid-message), `tls_on_plain_port` (a sender speaks
+with a bad length, skipped to the next line feed, NUL or frame start),
+`truncated` (a TCP connection ended inside an octet-counted frame; a
+last line without its line feed is delivered), `tls_on_plain_port` (a sender speaks
 TLS to a plain TCP port), `ring_overflow` (UDP only; TCP stops
 reading instead), `internal_errors` and, on Linux, `kernel_drops` read
 from `/proc/net/udp`. They arrive even when nothing else does: a batch
@@ -206,7 +207,10 @@ for TCP: octet counting or a line feed, and a NUL ends a message too,
 for Sophos firmware that sent one instead of a line feed.
 
 A message longer than the limit is cut to it and delivered
-(`messages_cut`); a bad frame costs that frame only. The listener does
+(`messages_cut`, not counted as a loss); a bad frame costs that frame
+only (`framing_errors`, its bytes in `bytes_skipped`), and framing goes
+on at the next line feed, NUL or, on an octet-counted connection, the
+next frame. The listener does
 not close a TCP or TLS connection because it is quiet: Sophos SFOS does not connect again over TLS once a collector
 closed on it. TCP keepalive finds a peer that is gone within about two
 minutes (`connections_broken`). A connection gives its slot up only

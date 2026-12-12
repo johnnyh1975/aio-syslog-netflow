@@ -618,6 +618,22 @@ async def test_accepted_connections_use_keepalive(tcp_port: int) -> None:
         await listener.close()
 
 
+def test_a_refused_keepalive_option_leaves_the_others_set() -> None:
+    class Sock:
+        def __init__(self) -> None:
+            self.set: list[int] = []
+
+        def setsockopt(self, level: int, option: int, value: int) -> None:
+            if option == getattr(socket, "TCP_KEEPINTVL", None):
+                raise OSError("refused")
+            self.set.append(option)
+
+    sock = Sock()
+    _listener._keep_alive(sock)  # type: ignore[arg-type]
+    assert socket.SO_KEEPALIVE in sock.set
+    assert getattr(socket, "TCP_KEEPCNT", socket.SO_KEEPALIVE) in sock.set
+
+
 async def test_received_bytes_and_idle_time_on_tcp(tcp_port: int) -> None:
     clock = Clock()
     got = Collector()

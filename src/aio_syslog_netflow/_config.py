@@ -67,7 +67,8 @@ class ListenerSpec:
     ``max_message`` is the largest syslog message in bytes, 2,048 (the
     least RFC 5424 asks receivers to take) to 65,536; longer ones are cut
     to it on TCP and TLS and dropped on UDP (``oversize``). None means
-    the default, 8,192. NetFlow has its own limit and refuses it.
+    the default, 8,192, and 8,192 is stored as None, so the two never
+    conflict. NetFlow has its own limit and refuses it.
     """
 
     transport: Transport
@@ -86,6 +87,13 @@ class ListenerSpec:
                     object.__setattr__(self, name, kind(value))
                 except ValueError:
                     pass  # validate() names the field
+        # The default written out is the default: no conflict with None.
+        if (
+            self.payload is Payload.SYSLOG
+            and type(self.max_message) is int
+            and self.max_message == MAX_MESSAGE
+        ):
+            object.__setattr__(self, "max_message", None)
         # "0::1" and "::1" are one address and must share one listener.
         if isinstance(self.bind, str):
             try:

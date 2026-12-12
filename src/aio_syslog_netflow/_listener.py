@@ -175,6 +175,7 @@ _COUNTERS = (
     "empty",
     "framing_errors",
     "messages_cut",
+    "bytes_skipped",
     "truncated",
     "tls_on_plain_port",
     "ring_overflow",
@@ -985,20 +986,28 @@ class Listener:
         EVICT_AFTER); one that has delivered is never pushed out by a stranger.
         """
         now = self._clock()
+        # Who would make room is decided first, and only pushed out if the
+        # new connection is then taken: a refused one costs nobody a slot.
+        victims: list[_TcpConnection] = []
+        refused = False
         own = [c for c in self._connections if c.source == source]
         if len(own) >= MAX_CONNECTIONS_PER_SOURCE:
             quiet = min(own, key=lambda c: c.last_activity)
             if now - quiet.last_activity >= EVICT_AFTER:
-                self._evict(quiet)
-        if len(self._connections) >= MAX_CONNECTIONS:
+                victims.append(quiet)
+            else:
+                refused = True
+        if not refused and len(self._connections) - len(victims) >= MAX_CONNECTIONS:
             unused = [
-                c for c in self._connections if c.messages == 0 and now - c.opened_at >= EVICT_AFTER
+                c
+                for c in self._connections
+                if c not in victims and c.messages == 0 and now - c.opened_at >= EVICT_AFTER
             ]
             if unused:
-                self._evict(min(unused, key=lambda c: c.opened_at))
-        if len(self._connections) >= MAX_CONNECTIONS or (
-            sum(1 for c in self._connections if c.source == source) >= MAX_CONNECTIONS_PER_SOURCE
-        ):
+                victims.append(min(unused, key=lambda c: c.opened_at))
+            else:
+                refused = True
+        if refused:
             self._counters["connections_rejected"] += 1
             if self._throttle.allow("connections_rejected"):
                 _LOGGER.warning(
@@ -1009,6 +1018,8 @@ class Listener:
                     MAX_CONNECTIONS_PER_SOURCE,
                 )
             return False
+        for victim in victims:
+            self._evict(victim)
         self._connections.add(connection)
         self._counters["connections_accepted"] += 1
         self._counters["connections_open"] = len(self._connections)
@@ -1381,6 +1392,24 @@ _KEEPALIVE = (
 )
 
 
+def _keep_alive(sock: socket.socket) -> None:
+    """Turn keepalive on with short timings; each option is tried on its
+    own, so a system that refuses one still gets the others."""
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    except OSError:  # pragma: no cover - a socket that refuses keeps working
+        return
+    # Systems wait two hours by default before the first probe.
+    for name, value in _KEEPALIVE:
+        option = getattr(socket, name, None)
+        if option is None:
+            continue
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, option, value)
+        except OSError:
+            continue
+
+
 class _TcpConnection(asyncio.Protocol):
     """One TCP or TLS connection; frames its stream and feeds the listener.
 
@@ -1413,7 +1442,9 @@ class _TcpConnection(asyncio.Protocol):
         self._ended = False
         self._cut = 0
         self._resyncs = 0
+        self._skipped = 0
         self._first = True
+        self._first_bytes = b""
         self._reading = True
         # With mutual TLS, data that comes before the handshake task has
         # read the sender's certificate (and checked a pin) is held, and
@@ -1438,15 +1469,7 @@ class _TcpConnection(asyncio.Protocol):
             return
         sock = transport.get_extra_info("socket")
         if sock is not None:
-            try:
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-                # Systems wait two hours by default before the first probe.
-                for name, value in _KEEPALIVE:
-                    option = getattr(socket, name, None)
-                    if option is not None:
-                        sock.setsockopt(socket.IPPROTO_TCP, option, value)
-            except OSError:  # pragma: no cover - a socket that refuses keeps working
-                pass
+            _keep_alive(sock)
         context = self._listener.tls_context
         self.context = context
         if context is not None:
@@ -1526,11 +1549,18 @@ class _TcpConnection(asyncio.Protocol):
             self.close()
             return
         if self._first:
+            if self.context is None:
+                data = self._first_bytes + data
+                if len(data) < len(_TLS_HANDSHAKE) and _TLS_HANDSHAKE.startswith(data):
+                    # A ClientHello's first byte alone: wait for the next.
+                    self._first_bytes = data
+                    return
+                self._first_bytes = b""
+                if data.startswith(_TLS_HANDSHAKE):
+                    listener.tls_on_plain_port(self.source)
+                    self.close()
+                    return
             self._first = False
-            if self.context is None and data.startswith(_TLS_HANDSHAKE):
-                listener.tls_on_plain_port(self.source)
-                self.close()
-                return
         self._frame(data)
         if not self.drain():
             # The rest waits here, at most one read's worth, mostly still
@@ -1553,6 +1583,9 @@ class _TcpConnection(asyncio.Protocol):
         connection stays open: a bad frame costs that frame only."""
         framer = self._framer
         listener = self._listener
+        if framer.skipped != self._skipped:
+            listener.count("bytes_skipped", framer.skipped - self._skipped)
+            self._skipped = framer.skipped
         if framer.cut != self._cut:
             listener.count("messages_cut", framer.cut - self._cut)
             self._cut = framer.cut
@@ -1568,8 +1601,8 @@ class _TcpConnection(asyncio.Protocol):
             self._resyncs = framer.resyncs
             if listener._throttle.allow("framing_errors"):
                 _LOGGER.warning(
-                    "Syslog from %s on port %s: a frame with a bad length was skipped "
-                    "up to the next line feed",
+                    "Syslog from %s on port %s: a bad frame was skipped up to the next "
+                    "line end or frame",
                     self.source,
                     listener.spec.port,
                 )

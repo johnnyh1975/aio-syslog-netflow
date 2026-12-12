@@ -72,7 +72,7 @@ async def test_a_bad_frame_is_skipped_and_the_connection_stays_open(
         assert [m.msg for m in got.messages] == ["good", "after"]
         stats = flat(handle)
         assert (stats["framing_errors"], stats["connections_open"]) == (1, 1)
-        assert "a frame with a bad length was skipped" in caplog.text
+        assert "a bad frame was skipped" in caplog.text
         writer.close()
     finally:
         await handle.close()
@@ -120,6 +120,43 @@ async def test_tls_on_a_plain_port_is_named_and_closed(
         stats = flat(handle)
         assert stats["tls_on_plain_port"] == 1
         assert "speaks TLS to plain TCP port" in caplog.text
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_tls_on_a_plain_port_is_found_when_its_first_byte_comes_alone(
+    tcp_port: int,
+) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
+    try:
+        reader, writer = await connect(tcp_port)
+        writer.write(b"\x16")
+        await writer.drain()
+        await asyncio.sleep(0.05)
+        writer.write(b"\x03\x01\x02\x00\x01\x00\x01\xfc\x03\x03" + b"\x00" * 40)
+        await writer.drain()
+        assert await closed_by_peer(reader)
+        assert got.messages == []
+        assert flat(handle)["tls_on_plain_port"] == 1
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_a_first_read_of_one_byte_that_is_no_tls_is_framed(tcp_port: int) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got))
+    try:
+        _, writer = await connect(tcp_port)
+        writer.write(b"<")
+        await writer.drain()
+        await asyncio.sleep(0.05)
+        writer.write(b"14>whole\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 1)
+        assert got.messages[0].msg == "whole"
         writer.close()
     finally:
         await handle.close()
@@ -471,6 +508,7 @@ async def test_a_bad_frame_after_a_large_read_is_counted_once(
         await writer.drain()
         await until(lambda: len(got.messages) == 11)
         assert flat(handle)["framing_errors"] == 1
+        assert flat(handle)["bytes_skipped"] == len(b"999999 <14>bad length\n")
         writer.close()
     finally:
         await handle.close()
@@ -522,6 +560,40 @@ async def test_a_connection_that_delivered_keeps_its_slot_against_a_stranger(
         stats = flat(handle)
         assert (stats["connections_evicted"], stats["connections_rejected"]) == (0, 1)
         assert stats["connections_open"] == 2
+    finally:
+        for writer in writers:
+            writer.close()
+        await handle.close()
+
+
+async def test_a_refused_connection_pushes_nobody_out(
+    tcp_port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_listener, "MAX_CONNECTIONS", 2)
+    monkeypatch.setattr(_listener, "MAX_CONNECTIONS_PER_SOURCE", 1)
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(got, ("127.0.0.0/8",)))
+    writers = []
+    try:
+        silent_reader, silent = await connect(tcp_port, "127.0.0.2")
+        _, talker = await connect(tcp_port, "127.0.0.1")
+        writers += [silent, talker]
+        await until(lambda: handle.stats()["listener"]["connections_open"] == 2)
+        listener: Listener = handle._listener
+        start = listener._clock()
+        listener._clock = lambda: start + _listener.EVICT_AFTER + 1
+        talker.write(b"<14>just now\n")
+        await talker.drain()
+        await until(lambda: len(got.messages) == 1)
+        # The silent one could make room, but the sender's own share is
+        # full with a connection that just talked: refused, nobody evicted.
+        reader, writer = await connect(tcp_port, "127.0.0.1")
+        writers.append(writer)
+        assert await closed_by_peer(reader)
+        stats = flat(handle)
+        assert (stats["connections_evicted"], stats["connections_rejected"]) == (0, 1)
+        assert stats["connections_open"] == 2
+        assert not silent_reader.at_eof()
     finally:
         for writer in writers:
             writer.close()

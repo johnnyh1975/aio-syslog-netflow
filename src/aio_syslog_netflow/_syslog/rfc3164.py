@@ -66,7 +66,7 @@ _HEADER = re.compile(
 )
 _HOSTNAME = re.compile(r"[!-~]{1,255}(?= )", re.ASCII)
 # Tag: printable ASCII without ":", "[" and "]". Pid: printable ASCII
-# without "[", "\\" and "]". Hex ranges, so no range reads as a typo.
+# without "[", "\" and "]". Hex ranges, so no range reads as a typo.
 _TAG = re.compile(
     r"(?P<tag>[\x21-\x39\x3b-\x5a\x5c\x5e-\x7e]{1,48})"
     r"(?:\[(?P<pid>[\x21-\x5a\x5e-\x7e]{1,128})\])?: ?",

@@ -55,7 +55,7 @@ pip install aio-syslog-netflow
 
 Python 3.13 or newer, no runtime dependencies.
 
-**Pin the exact version** (`aio-syslog-netflow==0.4.0`): while the version
+**Pin the exact version** (`aio-syslog-netflow==0.5.0`): while the version
 starts with 0, a release may change the API, and the
 [changelog](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/CHANGELOG.md) says how. The test commands are a separate
 distribution, `aio-syslog-netflow-tools`, which pins the library exactly

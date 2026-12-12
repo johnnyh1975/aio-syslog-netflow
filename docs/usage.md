@@ -523,3 +523,31 @@ also carries what the batches of the window reported lost (`missing`,
 `summary.incomplete` is true when anything was lost and did not come
 after all (`missing` beyond `recovered`, per exporter), so a view can mark
 that window instead of showing a dip in traffic.
+
+### Now against before: FlowHistory
+
+`FlowHistory` keeps the last few summaries (default 12, at most 288, a
+day of five-minute windows) in reduced form: the totals, every named
+network and protocol, and the largest hosts of each window (default 64).
+It answers "is this more than usual?" without the integration storing
+anything:
+
+```python
+history = asnf.FlowHistory(windows=12)
+
+async def every_five_minutes() -> None:
+    history.add(aggregator.rotate())
+    change = history.change("total")
+    if change is not None and change.ratio is not None and change.ratio > 3:
+        warn(f"traffic {change.ratio:.1f} times the last hour's mean")
+    sparkline = [point.bits_per_second for point in history.series("host", "192.0.2.10")]
+    busiest_now = history.top(5)
+    busiest_hour = history.top(5, by="peak")
+```
+
+Keys are a kind and a name: `("total", None)`, `("host", address)`,
+`("network", name)` and `("protocol", number)`. A host outside a
+window's largest is unknown there (`None`), not zero, unless the window
+had no more hosts than that. `change()` compares the current window's
+rate with the mean of the windows before it that know the key. Baselines
+over days and anomaly scores stay with the integration.

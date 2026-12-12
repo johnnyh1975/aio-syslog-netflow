@@ -7,6 +7,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `FlowHistory(windows=12, max_hosts=64)`: the last flow summaries in
+  reduced form; `series(kind, name)` (`HistoryPoint` with
+  `bits_per_second`), `change(kind, name)` (`FlowChange`: current rate
+  against the mean of the windows before) and `top(count, by="current"
+  | "peak")` for totals, hosts, named networks and protocols. A host
+  outside a window's largest counts as unknown, not zero.
 - `SyslogAggregator`: messages of a window per severity, per sender
   (with its severities) and per value of chosen fields (keys of
   `SyslogMessage.fields` or `hostname`, `app_name`, `procid`, `msgid`),

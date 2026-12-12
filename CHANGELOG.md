@@ -13,6 +13,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Sophos parser: real legacy lines ("Device standard format", SFOS
+  22.0.3) were not recognised. They start with `device=` and a value
+  other than the documented `SFW`; a line is now legacy when `date=` and
+  `time=` follow `device=`. The tools' Sophos statistics recognise them
+  too. Seven real legacy lines are in `tests/corpus/sophos-legacy/`.
 - Diagnose integration: the device time zone may stay empty again in
   "Check a syslog device" and the syslog listening entry. It was a
   required field with an empty default, which the frontend refused as

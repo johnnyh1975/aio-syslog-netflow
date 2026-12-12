@@ -90,6 +90,29 @@ def test_without_pri_a_leading_version_is_not_rfc5424() -> None:
     assert message.format is Format.NONE
 
 
+def test_rfc5424_without_pri_is_read_when_it_has_a_timestamp() -> None:
+    message, problems = decode(b"1 2026-12-10T07:29:00Z fw.example app - ID1 - hi")
+    assert problems == [Problem.NO_PRI]
+    assert message.format is Format.RFC5424
+    assert (message.facility, message.severity) == (None, None)
+    assert message.hostname == "fw.example"
+    assert message.msg == "hi"
+
+
+def test_invalid_rfc5424_without_pri_is_plain_text_and_not_invalid() -> None:
+    message, problems = decode(b"1 apple and 2 pears")
+    assert problems == [Problem.NO_PRI]
+    assert message.format is Format.NONE
+    assert message.msg == "1 apple and 2 pears"
+
+
+def test_pri_with_leading_zero_is_read_and_reported() -> None:
+    message, problems = decode(b"<013>1 2026-12-10T07:29:00Z h a - - - hi")
+    assert problems == [Problem.PRI_LEADING_ZERO]
+    assert (message.facility, message.severity) == (1, 5)
+    assert message.format is Format.RFC5424
+
+
 def test_invalid_utf8_is_replaced_and_bom_removed() -> None:
     message, _ = decode(b"<14>\xef\xbb\xbfcaf\xe9")
     assert message.msg == "caf�"

@@ -7,6 +7,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `handle.clock_offsets()`: per tracked syslog sender, how far its clock
+  lags behind the receiver's (arrival minus message time, the least of a
+  minute's messages, so delay and backlogs do not inflate it). Holds
+  addresses like `last_seen()`.
+- Connection ends by reason: `connections_ended` (the sender closed) and
+  `connections_closed_acl` (no subscription wants the sender any more),
+  next to the existing `connections_broken`, `connections_evicted` and
+  TLS counters.
+- A PRI with a leading zero (`<013>`) is read instead of being left in
+  the text, and counted in `pri_leading_zero`. An RFC 5424 header with a
+  timestamp but no PRI is read as RFC 5424 (`no_pri` still counts it);
+  without a PRI, a failed RFC 5424 read is plain text, not
+  `rfc5424_invalid`.
 - `asnf.Facility` and `asnf.Severity`: `SyslogMessage.facility` and
   `.severity` are now these `IntEnum` members, so `severity.name` gives a
   label. They are ints: comparisons, `max_severity=4` and JSON output are

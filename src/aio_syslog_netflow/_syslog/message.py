@@ -15,7 +15,7 @@ from .._names import Facility, Severity
 from .._tls import TlsPeer
 from .._transport import Transport
 from ..errors import ParseError
-from .pri import split_pri
+from .pri import has_leading_zero, split_pri
 from .rfc3164 import parse_rfc3164
 from .rfc5424 import StructuredData, parse_rfc5424
 
@@ -40,6 +40,8 @@ class Problem(StrEnum):
     """Something wrong with a message that did not stop it from being delivered."""
 
     NO_PRI = "no_pri"
+    #: A PRI such as ``<013>``, read as 13 although RFC 5424 forbids the zero.
+    PRI_LEADING_ZERO = "pri_leading_zero"
     RFC5424_INVALID = "rfc5424_invalid"
     NOT_UTF8 = "not_utf8"
 
@@ -120,6 +122,8 @@ def decode_syslog(
     else:
         facility, severity, offset = pri
         body = data[offset:]
+        if has_leading_zero(data):
+            problems.append(Problem.PRI_LEADING_ZERO)
     try:
         text = body.decode("utf-8")
     except UnicodeDecodeError as error:
@@ -144,12 +148,19 @@ def decode_syslog(
         text = clean_control(text)
     raw = text[:RAW_LIMIT] if keep_raw else None
 
-    if pri is not None and text.startswith("1 "):
+    if text.startswith("1 "):
         try:
             modern = parse_rfc5424(text)
         except ParseError:
-            problems.append(Problem.RFC5424_INVALID)
-        else:
+            # Without a PRI, "1 " is as likely the start of plain text.
+            if pri is not None:
+                problems.append(Problem.RFC5424_INVALID)
+            modern = None
+        if modern is not None and (pri is not None or modern.timestamp is not None):
+            # Without a PRI (some relays strip it), a valid header with a
+            # timestamp is read as RFC 5424 all the same: facility and
+            # severity None, counted in no_pri. All-nil text such as
+            # "1 - - - - - - hi" stays plain text.
             return SyslogMessage(
                 received_at=received_at,
                 source=source,

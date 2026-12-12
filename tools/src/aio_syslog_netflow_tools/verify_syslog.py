@@ -267,7 +267,9 @@ def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: flo
             f"{listener['tls_handshake_failures']} failed besides the connections that worked",
         )
     problems = {
-        name: listener[name] for name in ("no_pri", "rfc5424_invalid") if listener.get(name)
+        name: listener[name]
+        for name in ("no_pri", "pri_leading_zero", "rfc5424_invalid")
+        if listener.get(name)
     }
     if problems:
         report.add("Headers", WARN, f"{problems}; those messages arrived with what could be read")

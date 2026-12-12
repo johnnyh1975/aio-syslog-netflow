@@ -146,6 +146,9 @@ jobs:
             echo "::error::No release-notes/$TAG.md found for this tag."
             exit 1
           fi
+          # The release text is built again in github-release; build it here
+          # too, so a script error stops the run before anything is published.
+          python3 scripts/build_release_body.py "$TAG" > /dev/null
 
       - name: Install package + test dependencies
         run: |
@@ -327,17 +330,29 @@ jobs:
         with:
           ref: ${{ needs.build.outputs.sha }}
           persist-credentials: false
+          # Every tag, for the comparison with the previous release in the
+          # release body (scripts/build_release_body.py).
+          fetch-depth: 0
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: distributions
+
+      # The hand-written notes, wrapped in the channel, what changed since
+      # the previous release and the release details, as in Roomba+ and
+      # Denon AVR Plus. The tag arrives through env:, not spliced in.
+      - name: Build the release text
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+          SHA: ${{ needs.build.outputs.sha }}
+        run: python3 scripts/build_release_body.py "$TAG" --ref "$SHA" > "$RUNNER_TEMP/release-body.md"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ needs.build.outputs.tag }}
           prerelease: ${{ needs.build.outputs.prerelease }}
-          body_path: release-notes/${{ needs.build.outputs.tag }}.md
+          body_path: ${{ runner.temp }}/release-body.md
           files: |
             dist/*.whl
             dist/*.tar.gz

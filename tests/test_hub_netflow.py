@@ -691,6 +691,40 @@ async def test_maintenance_expires_templates_not_sent_for_a_day(udp_port: int) -
         await handle.close()
 
 
+async def test_a_wall_clock_step_does_not_age_templates(udp_port: int) -> None:
+    got = Flows()
+    handle = await asnf.get_hub().subscribe(
+        netflow(udp_port), sub(got, netflow=asnf.NetFlowFilter([10]))
+    )
+    try:
+        send_udp(udp_port, ipfix([template(256, FLOW_FIELDS)]))
+        listener = handle._listener
+        await until(lambda: listener.stats()["templates"] == 1)
+        listener._maintain()  # notes the clocks
+        wall, mono = listener._wall, listener._clock
+        listener._wall = lambda: wall() + 86_400.0 + 60  # NTP's first sync
+        listener._maintain()
+        assert (listener.stats()["templates"], listener.stats()["templates_expired"]) == (1, 0)
+        listener._clock = lambda: mono() + 86_400.0 + 60  # and then a real day
+        listener._wall = lambda: wall() + 2 * (86_400.0 + 60)
+        listener._maintain()
+        assert (listener.stats()["templates"], listener.stats()["templates_expired"]) == (0, 1)
+    finally:
+        await handle.close()
+
+
+async def test_exporters_are_refused_on_a_syslog_port(udp_port: int) -> None:
+    handle = await asnf.get_hub().subscribe(
+        asnf.ListenerSpec(asnf.Transport.UDP, udp_port),
+        asnf.Subscription("test", ["127.0.0.1"], Flows()),
+    )
+    try:
+        with pytest.raises(asnf.ConfigError, match="exporters exist on NetFlow ports only"):
+            handle.exporters()
+    finally:
+        await handle.close()
+
+
 async def test_a_failing_maintenance_step_is_counted_and_the_next_turn_still_comes(
     udp_port: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

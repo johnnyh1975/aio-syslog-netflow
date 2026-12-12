@@ -376,6 +376,13 @@ class TemplateDecoder:
         store.expired += len(stale)
         return len(stale)
 
+    def shift(self, seconds: float) -> None:
+        """Move every template's last sighting by ``seconds``: the wall
+        clock was set, and the templates did not age by the step."""
+        seen = self.store.seen
+        for key in seen:
+            seen[key] += seconds
+
     def export_state(self, accepts: Callable[[str], str | None], now: float) -> dict[str, Any]:
         """The templates of the exporters that ``accepts`` takes, as data
         that JSON can hold, for :meth:`import_state` after a restart."""

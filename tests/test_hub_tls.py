@@ -16,6 +16,7 @@ import shutil
 import socket
 import ssl
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 from datetime import UTC
@@ -221,6 +222,8 @@ async def test_a_plain_tcp_sender_fails_the_handshake_and_frees_its_slot(
         assert got.messages == []
         stats = flat(handle)
         assert (stats["connections_accepted"], stats["tls_handshakes"]) == (1, 0)
+        # A failed handshake is one reason, not also a broken connection.
+        assert (stats["connections_broken"], stats["connections_ended"]) == (0, 0)
         writer.close()
     finally:
         await handle.close()
@@ -1085,3 +1088,37 @@ def test_a_certificate_without_version_field_and_bad_ones() -> None:
         certificate_id(bytes([0x30, 0x0B, 0x30, 0x09, 0x04, 0x01, 0x07, 0x30, 0x00]) + name)
     with pytest.raises(ValueError, match="DER length"):
         certificate_id(bytes([0x30, 0x85, 0, 0, 0, 0, 1]))
+
+
+def _send_and_stay_silent(port: int, context: ssl.SSLContext, release: threading.Event) -> None:
+    """Send one line over TLS, then neither read nor answer close_notify."""
+    with socket.create_connection(("127.0.0.1", port)) as raw:
+        sock = context.wrap_socket(raw, server_hostname="syslog.example.org")
+        sock.sendall(b"<14>one line\n")
+        release.wait(10)
+
+
+async def test_a_tls_connection_closed_here_counts_one_reason(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The TLS shutdown of a sender that never answers ends in a timeout
+    # error: that is not a broken connection on top of the reason.
+    monkeypatch.setattr("asyncio.constants.SSL_SHUTDOWN_TIMEOUT", 0.3)
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, tls_files), sub(got))
+    release = threading.Event()
+    sending = asyncio.create_task(
+        asyncio.to_thread(_send_and_stay_silent, tcp_port, client_context(pki), release)
+    )
+    try:
+        await until(lambda: len(got.messages) == 1)
+        handle.update(sub(got, sources=("127.0.0.2",)))
+        await until(lambda: flat(handle)["connections_open"] == 0)
+        await asyncio.sleep(0.5)  # past the shutdown timeout
+        stats = flat(handle)
+        assert stats["connections_closed_acl"] == 1
+        assert (stats["connections_broken"], stats["connections_ended"]) == (0, 0)
+    finally:
+        release.set()
+        await sending
+        await handle.close()

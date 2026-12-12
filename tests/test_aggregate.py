@@ -930,3 +930,14 @@ def test_folded_pairs_keep_protocol_and_port_sums() -> None:
     assert {(p.protocol, p.port) for p in summary.ports} <= {
         (6 if n % 2 else 17, n % 5) for n in range(40)
     }
+
+
+def test_icmp_type_and_code_are_not_ports() -> None:
+    agg = asnf.FlowAggregator(max_pairs=MIN_ENTRIES, by_port=True)
+    agg.add([flow(protocol=1, dst_port=2048), flow(protocol=58, dst_port=32768), flow()])
+    agg.add([flow(f"192.0.2.{n}", nbytes=1, protocol=1, dst_port=n) for n in range(40)])
+    summary = agg.rotate()
+    assert summary.other_pairs.flows > 0
+    assert [(p.protocol, p.port) for p in summary.ports] == [(6, 443)]
+    assert summary.other_ports == asnf.FlowTotals(0, 0, 0)
+    assert {p.protocol for p in summary.protocols} == {1, 6, 58}

@@ -49,7 +49,7 @@ async def test_a_cancelled_close_still_closes_and_releases_the_port(udp_port: in
 
     closing = asyncio.create_task(handle.close())
     # Every loop turn, until the flush has routed its first portion.
-    deadline = asyncio.get_running_loop().time() + 3
+    deadline = asyncio.get_running_loop().time() + 15  # slow CI runners under coverage
     while not handle.stats()["subscription"]["pending"]:
         assert asyncio.get_running_loop().time() < deadline
         await asyncio.sleep(0)

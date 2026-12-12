@@ -68,6 +68,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   (`docs/integration-guide.md`), the test commands, known gaps, and links
   to the documentation. The full reference for consumers moved to
   `docs/usage.md` unchanged.
+- Objects pickled by 0.4.0 (`FlowRecord`, `FlowSummary`) do not load in
+  0.5.0: both gained fields. Pickles are for copies within one version.
+- A connection whose sender no subscription wants any more after
+  `update()` or `close()` of a subscription is closed at once
+  (`connections_closed_acl`), not at its next message, and no longer
+  counts in `rejected_acl`.
 
 ## [0.4.0] - 2026-12-12
 

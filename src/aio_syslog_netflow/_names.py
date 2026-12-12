@@ -87,12 +87,12 @@ PROTOCOL_NAMES: Final[dict[int, str]] = {
     108: "IPComp", 109: "SNP", 110: "Compaq-Peer", 111: "IPX-in-IP",
     112: "VRRP", 113: "PGM", 115: "L2TP", 116: "DDX",
     117: "IATP", 118: "STP", 119: "SRP", 120: "UTI",
-    121: "SMP", 122: "SM", 123: "PTP", 124: "ISIS",
+    121: "SMP", 122: "SM", 123: "PTP", 124: "ISIS over IPv4",
     125: "FIRE", 126: "CRTP", 127: "CRUDP", 128: "SSCOPMCE",
     129: "IPLT", 130: "SPS", 131: "PIPE", 132: "SCTP",
-    133: "FC", 134: "RSVP-E2E-IGNORE", 135: "Mobility-Header", 136: "UDPLite",
+    133: "FC", 134: "RSVP-E2E-IGNORE", 135: "Mobility Header", 136: "UDPLite",
     137: "MPLS-in-IP", 138: "manet", 139: "HIP", 140: "Shim6",
-    141: "WESP", 142: "ROHC", 143: "Ethernet", 144: "AGGFRAG",
+    141: "WESP", 142: "ROHC", 143: "Ethernet", 144: "AGGFRAG", 145: "NSH",
 }  # fmt: skip
 
 

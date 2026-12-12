@@ -87,6 +87,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   `update()` or `close()` of a subscription is closed at once
   (`connections_closed_acl`), not at its next message, and no longer
   counts in `rejected_acl`.
+- Faster syslog path (review 3, measured with `scripts/bench.py ab`):
+  RFC 3164 messages about 40 % faster, RFC 5424 about 20 %, TCP and TLS
+  throughput back above 50,000 messages/s. Messages are built without the
+  frozen dataclass's `__init__`, the listener routes by each sender's
+  text, kept once, and RFC 3164 takes this year's date directly when it
+  is within half a year of the arrival.
 - Review 3, syslog path: a skip after a bad TCP frame searches only up
   to the next line end, and one framing portion takes at most 2,000
   steps, empty and bad frames included (a read of `1\x00` frames held the

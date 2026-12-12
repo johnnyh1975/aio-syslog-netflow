@@ -372,6 +372,11 @@ class _Member:
     recovered_exports: dict[str, int] = field(default_factory=dict)
     last_delivery: float = float("-inf")
     losses_seen: dict[str, int] = field(default_factory=dict)
+    #: Running sums for health(), of the exporters this subscription takes
+    #: only: flows or exports missing less those recovered, and data sets
+    #: whose template had not come yet.
+    gap_total: int = 0
+    missing_template_total: int = 0
     #: SENDER_LOSSES of the senders this subscription accepts.
     sender_losses: dict[str, int] = field(default_factory=dict)
     delivered: int = 0
@@ -914,6 +919,8 @@ class Listener:
                 continue
             member.pending.extend(flows)
             member.pending_bytes += cost
+            member.gap_total += export.missing - export.recovered
+            member.missing_template_total += export.missing_template
             if export.missing:
                 missing = member.missing_exports if by_exports else member.missing
                 missing[exporter] = missing.get(exporter, 0) + export.missing
@@ -1465,6 +1472,7 @@ class Listener:
             stats["templates_redefined"] = store.redefined
             stats["templates_expired"] = store.expired
             stats["option_contexts_evicted"] = self._decoder.templates.contexts_evicted
+            stats["option_contexts_expired"] = self._decoder.templates.contexts_expired
         return stats
 
     # --- NetFlow templates ---------------------------------------------------
@@ -1497,14 +1505,9 @@ class Listener:
     def _sample(self, member: _Member) -> Sample:
         counters = self._counters
         get = counters.get
-        missing = 0
-        if self._netflow:
-            missing = (
-                counters["flows_missing"]
-                - counters["flows_recovered"]
-                + counters["exports_missing"]
-                - counters["exports_recovered"]
-            )
+        # NetFlow gaps and missing templates of this subscription's own
+        # exporters: another subscription's exporter is not its problem.
+        missing = member.gap_total if self._netflow else 0
         return Sample(
             at=self._clock(),
             losses=sum(self._member_loss(member, name) for name in self._loss_names),
@@ -1519,7 +1522,7 @@ class Listener:
             + get("tls_fingerprint_rejected", 0),
             tls_reload_failures=get("tls_reload_failures", 0),
             missing=missing,
-            missing_template=get("missing_template", 0),
+            missing_template=member.missing_template_total,
         )
 
     def health(self, member: _Member, *, closed: bool) -> Health:

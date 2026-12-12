@@ -1,6 +1,6 @@
 # How aio-syslog-netflow compares
 
-As of **12 December 2026**. aio-syslog-netflow **0.5.0** is compared
+As of **12 December 2026**. aio-syslog-netflow **0.6.0** is compared
 with every library, Home Assistant integration and collector looked at
 while it was designed. Each project is rated on the same criteria, at
 its latest release on that date.
@@ -47,7 +47,7 @@ as patch files (`scripts/netflume-patches/`).
 
 | Short name | Project | Kind | Language | Licence | Version rated |
 | --- | --- | --- | --- | --- | --- |
-| **asnf** | aio-syslog-netflow | Library: syslog and NetFlow receiver for asyncio | Python | MIT | 0.5.0 (2026-12-12) |
+| **asnf** | aio-syslog-netflow | Library: syslog and NetFlow receiver for asyncio | Python | MIT | 0.6.0 (2026-12-12) |
 | netflume | [mjaksn/netflume](https://github.com/mjaksn/netflume) | Library: NetFlow decoder and small collector | Python | MIT | 0.6.0 (2026-09-11) |
 | netflow | [bitkeks/python-netflow-v9-softflowd](https://github.com/bitkeks/python-netflow-v9-softflowd) | Library and threaded collector | Python | MIT | 0.12.2 (2023-08-20) |
 | aiosyslogd | [cwt/aiosyslogd](https://github.com/cwt/aiosyslogd) | Syslog server with storage and web UI | Python | MIT | 1.6.0 (PyPI has 1.5.0) |
@@ -169,8 +169,9 @@ exists but is off or unlimited by default.
 
 - **Speed.** The Go, Rust and C programs use several cores and are far
   faster. This library runs in one Python event loop: on a 4-core
-  cloud container about 225,000 to 300,000 NetFlow v5 flows/s, 60,000
-  to 90,000 IPFIX flows/s, and 20,000 to 40,000 syslog messages/s over UDP without
+  cloud container about 225,000 to 300,000 NetFlow v5 flows/s, about
+  a third more IPFIX flows/s than the 60,000 to 90,000 measured for
+  0.5.0, and 20,000 to 40,000 syslog messages/s over UDP without
   loss ([performance.md](performance.md)). That is plenty for a home
   or small office firewall, not for an ISP.
 - **Storage, search and dashboards.** Akvorado (ClickHouse and a web
@@ -202,7 +203,9 @@ exists but is off or unlimited by default.
   library.
 - **Rule languages.** rsyslog and syslog-ng route and rewrite messages
   with rules and offer many parsers. This library parses RFC 3164,
-  RFC 5424 and Sophos SFOS, and hands everything else on as it came.
+  RFC 5424 and Sophos SFOS, and hands everything else on as it came;
+  its own rules (`EventRule`, like syslog-ng's grouping-by, and
+  `RepeatFilter`) only count and group, they do not rewrite or route.
 
 ## Where this library is stronger
 

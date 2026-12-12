@@ -108,6 +108,16 @@ def _patterns() -> list[tuple[str, re.Pattern[Any]]]:
                     f"{module.__name__}.{attribute}",  # type: ignore[attr-defined]
                     value,
                 )
+    # The event rules a parser brings: their patterns run on every line.
+    for parser_name in ("SOPHOS_SFOS",):
+        parser = getattr(aio_syslog_netflow.parsers, parser_name)
+        for rule in parser.rules:
+            for field_name, condition in rule.match.items():
+                if isinstance(condition, re.Pattern):
+                    found[(condition.pattern, condition.flags)] = (
+                        f"parsers.{parser_name}.{rule.name}.{field_name}",
+                        condition,
+                    )
     return sorted(found.values(), key=lambda entry: entry[0])
 
 

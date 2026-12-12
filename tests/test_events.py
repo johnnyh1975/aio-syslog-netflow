@@ -19,7 +19,9 @@ from aio_syslog_netflow._events import (
     CLOCK_STEP,
     MAX_CONDITIONS,
     MAX_COUNT,
+    MAX_GROUPS,
     MAX_HELD_TIMES,
+    MAX_KEY,
     MAX_NAME,
     MAX_PER_MINUTE,
     MAX_RULES,
@@ -439,3 +441,45 @@ def test_prune_keeps_a_time_exactly_at_the_window_and_sums_over_rules() -> None:
     assert det.prune(1010.5) == 2  # "other" forgets both; LOGIN's 60 s keep them
     assert det.prune(1060) == 0  # exactly at LOGIN's window: kept
     assert det.prune(1060.5) == 2  # noqa: PLR2004 -- both of LOGIN's groups
+
+
+def test_an_event_held_back_by_the_limit_starts_no_cooldown() -> None:
+    # Forged lines fill the limit; the real sender must still fire once
+    # there is room, not stay hidden for its cooldown.
+    rule = asnf.EventRule("r", key="src_ip", count=2, within=60, cooldown=600, max_per_minute=1)
+    det = asnf.EventDetector([rule])
+    assert len(det.feed([msg(1000, src_ip="forged"), msg(1000, src_ip="forged")])) == 1
+    assert det.feed([msg(1001, src_ip="real"), msg(1002, src_ip="real")]) == []
+    assert det.limited == 1
+    events = det.feed([msg(1061, src_ip="real")])
+    assert [(e.key, e.count) for e in events] == [("real", 2)]
+    assert det.suppressed == 0
+
+
+def test_a_value_that_is_not_text_never_matches_and_keys_none() -> None:
+    rule = asnf.EventRule("r", match={"status": "x"}, key="src_ip", cooldown=1)
+    det = asnf.EventDetector([rule])
+    odd: dict[str, object] = {"status": 5, "src_ip": "a"}
+    bad = replace(msg(1000), fields=MappingProxyType(odd))  # type: ignore[arg-type]
+    good = msg(1000, status="x", src_ip="a")
+    assert [e.key for e in det.feed([bad, good])] == ["a"]
+    keyed = asnf.EventRule("k", key="n")
+    other: dict[str, object] = {"n": 7}
+    assert keyed.key_of(replace(msg(1), fields=MappingProxyType(other))) is None  # type: ignore[arg-type]
+
+
+def test_a_long_key_is_cut() -> None:
+    rule = asnf.EventRule("r", key="msg", cooldown=10)
+    det = asnf.EventDetector([rule])
+    (event,) = det.feed([msg(1000, "x" * 10_000)])
+    assert event.key == "x" * MAX_KEY
+    assert det.feed([msg(1001, "x" * 9_000)]) == []  # the same group
+
+
+def test_the_groups_of_all_rules_are_bounded() -> None:
+    rules = [asnf.EventRule(str(n), cooldown=1) for n in range(MAX_GROUPS // MAX_ENTRIES + 1)]
+    with pytest.raises(asnf.ConfigError, match="more than 131,072"):
+        asnf.EventDetector(rules, max_keys=MAX_ENTRIES)
+    asnf.EventDetector(rules[:-1], max_keys=MAX_ENTRIES)
+    # Rules that keep no groups do not count.
+    asnf.EventDetector([*rules[:-1], asnf.EventRule("free")], max_keys=MAX_ENTRIES)

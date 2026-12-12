@@ -134,8 +134,8 @@ def test_a_pair_inside_another_value_stays() -> None:
     base = replace(msg(1000), fields=MappingProxyType({"t": "5"}))
     # The pair is only inside another value, or runs on into more text.
     for text in ('x="a t=5" y', "t=55 x", 'xt="5" t=55'):
-        assert rf._key(replace(base, msg=text))[3] == text
-    assert rf._key(replace(base, msg='x t="5"'))[3] == "x t"
+        assert rf._key(replace(base, msg=text))[-1] == text
+    assert rf._key(replace(base, msg='x t="5"'))[-1] == "x t"
 
 
 def test_a_text_without_fields_compares_whole() -> None:
@@ -312,3 +312,28 @@ def test_without_cuts_the_first_pair_that_stands_on_its_own() -> None:
     assert _without("a=xk=v k=v y k=v", "k", "v") == "a=xk=v k y k=v"
     assert _without('k="v" k="v"', "k", "v") == 'k k="v"'
     assert _without("xk=v", "k", "v") == "xk=v"
+
+
+def test_the_same_text_from_two_hosts_behind_a_relay_is_no_repeat() -> None:
+    rf = asnf.RepeatFilter()
+    one = replace(msg(1000), hostname="a.example")
+    two = replace(msg(1001), hostname="b.example")
+    other_pid = replace(msg(1002), hostname="a.example", procid="2")
+    assert rf.filter([one, two, other_pid])[0] == [one, two, other_pid]
+
+
+def test_a_long_text_is_keyed_by_a_digest() -> None:
+    rf = asnf.RepeatFilter()
+    long = "x" * 5000
+    key = rf._key(msg(1000, long))[-1]
+    assert isinstance(key, bytes)
+    assert len(key) == 16  # noqa: PLR2004
+    passed, _ = rf.filter([msg(1000, long), msg(1001, long), msg(1002, long + "y")])
+    assert [len(m.msg) for m in passed] == [5000, 5001]
+
+
+def test_a_time_that_is_not_finite_passes_untracked() -> None:
+    rf = asnf.RepeatFilter()
+    odd = msg(float("nan"))
+    assert rf.filter([odd, odd])[0] == [odd, odd]
+    assert len(rf) == 0

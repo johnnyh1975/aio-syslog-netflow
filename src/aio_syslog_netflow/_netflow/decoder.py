@@ -46,6 +46,7 @@ class Export:
     capped: bool = False
     data_sets: int = 0
     times_out_of_range: int = 0
+    records_truncated: int = 0
 
 
 class NetflowDecoder:
@@ -123,4 +124,5 @@ class NetflowDecoder:
             export.capped,
             export.data_sets,
             export.times_out_of_range,
+            export.records_truncated,
         )

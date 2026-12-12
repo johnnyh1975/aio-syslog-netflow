@@ -1,0 +1,26 @@
+--- a/src/aio_syslog_netflow/_vendor/netflume/parse.py
++++ b/src/aio_syslog_netflow/_vendor/netflume/parse.py
+@@ -668,10 +668,12 @@ def parse_v9_or_ipfix(data, exporter, store, stats=None, ie=IE):
+                 names = [f[0] for f in fields]
+                 dedupe = len(set(names)) != len(names)
+             limit = store.max_records
++            capped = False
+             while set_end - body >= min_len:
+                 if limit is not None and len(records) + len(options) >= limit:
+                     # aio-syslog-netflow: the rest of the message is left.
+                     stats["capped"] += 1
++                    capped = True
+                     break
+                 rec, new_body = parse_data_record(data, body, set_end, fields,
+                                                   ipfix, dedupe)
+@@ -679,6 +681,10 @@ def parse_v9_or_ipfix(data, exporter, store, stats=None, ie=IE):
+                     break
+                 body = new_body
+                 sink.append(rec)
++            # aio-syslog-netflow: padding after the last record is zeros
++            # (RFC 7011, 3.3.1); anything else left is a record cut short.
++            if not capped and body < set_end and any(data[body:set_end]):
++                stats["records_truncated"] += 1
+ 
+     if truncated:
+         stats["truncated"] += 1

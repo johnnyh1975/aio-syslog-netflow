@@ -241,6 +241,7 @@ _NETFLOW_COUNTERS = (
     "templates_learned",
     "missing_template",
     "records_capped",
+    "records_truncated",
     "flow_times_out_of_range",
     "unrouted",
     "portions",
@@ -769,6 +770,7 @@ class Listener:
         counters["templates_learned"] += export.templates_learned
         counters["missing_template"] += export.missing_template
         counters["records_capped"] += export.capped
+        counters["records_truncated"] += export.records_truncated
         counters["flow_times_out_of_range"] += export.times_out_of_range
         # A v9 or IPFIX record may carry long text and octet arrays (as hex,
         # twice their size): charged by the datagram it came from, too.
@@ -1083,6 +1085,8 @@ class Listener:
                 self._maintenance_task = self._loop.create_task(self.update_kernel_drops())
             if self.spec.tls is not None and (self._tls_task is None or self._tls_task.done()):
                 self._tls_task = self._loop.create_task(self.reload_tls())
+            if self._decoder is not None:
+                self._decoder.templates.expire(self._wall())
         except Exception:
             self._counters["internal_errors"] += 1
             if self._throttle.allow("internal_errors"):
@@ -1230,6 +1234,7 @@ class Listener:
             stats["templates_evicted"] = store.evicted
             stats["templates_rejected"] = store.rejected
             stats["templates_redefined"] = store.redefined
+            stats["templates_expired"] = store.expired
             stats["option_contexts_evicted"] = self._decoder.templates.contexts_evicted
         return stats
 

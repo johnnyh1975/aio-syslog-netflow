@@ -83,7 +83,7 @@ an issue.
 | `_netflow.ipfix.MAX_RECORDS` | 2,048 | records (data and options) read from one datagram, so that one datagram holds the loop for about 10 ms at most (real exporters send a few hundred per datagram) | the rest of the datagram is left unread, `records_capped` |
 | `_netflow.ipfix.MAX_FLOW_TIME_OFFSET` | 366 days | how far an absolute v9/IPFIX flow time may lie from the export time | the time is taken as unset (it stays in `extra`), `flow_times_out_of_range` |
 | `_netflow.ipfix.MAX_NEW_TEMPLATES_PER_MESSAGE` | 32 | template IDs one datagram may add (each new one costs a pass over the store) | further new ones are refused, `templates_rejected`, until the exporter sends them again; IDs below 256 are always refused |
-| `_netflow.ipfix.MAX_TEMPLATE_AGE` | 1 day | how long ago a saved template may have been sent last | `import_templates` leaves it out |
+| `_netflow.ipfix.MAX_TEMPLATE_AGE` | 1 day | how long ago a template may have been sent last | a held template is forgotten at the next maintenance turn, `templates_expired`; `import_templates` leaves it out |
 | `_netflow.ipfix.MAX_CONTEXTS`, `MAX_CONTEXTS_PER_EXPORTER`, `MAX_SAMPLERS` | 256, 4, 16 | exporting processes whose options (sampling rate, start time) are kept, in all and per sender address, samplers per process | the one heard from least recently (options or data) is forgotten, first the sender's own, `option_contexts_evicted`; a further sampler gets the process's last rate |
 
 `exporters_evicted` should stay at zero. If it grows, something is sending

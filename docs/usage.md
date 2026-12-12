@@ -278,7 +278,12 @@ records of at least 8 bytes, no field of 0 bytes; `templates_rejected`
 counts the others), so that no sender can push out another's templates;
 when the port is full, templates that never decoded data go first, then
 the address holding the most gives one up. At most 2,048 records are read from one datagram (`records_capped`
-counts datagrams cut short). Options records describe the exporter and are
+counts datagrams cut short). A data set whose last record is cut short
+(bytes left after the last whole record that are not the zero padding
+RFC 7011 allows) is counted in `records_truncated`; its whole records are
+delivered. A template its exporter has not sent for a day is forgotten
+(`templates_expired`): an exporter repeats its templates every few
+minutes, so one silent for a day is gone or has changed. Options records describe the exporter and are
 not delivered (`option_records`); the sampling rate and the exporter's
 start time are taken from them. The rate is a whole number (one packet
 in N): a PSAMP `samplingProbability` of 0.4 becomes 2, so counts scaled

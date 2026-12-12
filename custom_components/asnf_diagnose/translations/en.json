@@ -3,11 +3,57 @@
     "step": {
       "user": {
         "title": "aio-syslog-netflow Diagnose",
+        "description": "Add the diagnose entry to run checks on demand, or a listening entry that keeps receiving from a device and reports problems under Repairs.",
+        "menu_options": {
+          "diagnose": "Diagnose entry (checks on demand)",
+          "listen_syslog": "Keep listening for syslog",
+          "listen_netflow": "Keep listening for NetFlow"
+        }
+      },
+      "diagnose": {
+        "title": "aio-syslog-netflow Diagnose",
         "description": "Checks whether this Home Assistant machine receives syslog and NetFlow well, and what your device sends. The checks only listen; nothing is sent to a device. After adding, run them from Configure."
+      },
+      "listen_syslog": {
+        "title": "Keep listening for syslog",
+        "description": "Receives from the device all the time. Problems (losses, refused TLS, a device gone silent) show up under Repairs; the diagnostics download has the counters.",
+        "data": {
+          "source": "Device address (or network)",
+          "port": "Port",
+          "transport": "Transport",
+          "time_zone": "Device time zone (empty: Home Assistant's)",
+          "sfos": "Lines come from a Sophos Firewall",
+          "sfos_events": "Fire Sophos Firewall events (asnf_diagnose_event)",
+          "silent_minutes": "Minutes of silence before a repair issue (0: never)",
+          "tls_cert": "TLS certificate file",
+          "tls_key": "TLS key file",
+          "tls_client_ca": "Client CA file (mutual TLS)"
+        },
+        "data_description": {
+          "sfos_events": "The library's presets, such as repeated denied traffic or failed logins, as events for automations.",
+          "tls_cert": "Only for TLS: path in the configuration folder, e.g. ssl/syslog.pem."
+        }
+      },
+      "listen_netflow": {
+        "title": "Keep listening for NetFlow",
+        "description": "Receives NetFlow v5, v9 and IPFIX from the device all the time. Problems show up under Repairs.",
+        "data": {
+          "source": "Device address (or network)",
+          "port": "Port",
+          "silent_minutes": "Minutes of silence before a repair issue (0: never)"
+        }
       }
     },
     "abort": {
-      "already_configured": "The diagnose entry already exists. Run the checks from its Configure button."
+      "already_configured": "This entry already exists."
+    },
+    "error": {
+      "invalid_source": "Enter an IP address or a network such as 192.0.2.0/24.",
+      "invalid_time_zone": "Unknown time zone. Use a name such as Europe/Berlin.",
+      "tls_cert_missing": "TLS needs a certificate file.",
+      "tls_file_missing": "A TLS file was not found.",
+      "tls_without_tls": "TLS files are only used with transport TLS.",
+      "invalid_listener": "These listener settings are not valid."
     }
   },
   "options": {
@@ -78,6 +124,16 @@
         "tcp": "TCP",
         "tls": "TLS"
       }
+    }
+  },
+  "issues": {
+    "health_degraded": {
+      "title": "{title}: data is getting through with problems",
+      "description": "The listener reports: {problems}.\n\nSee the documentation for what each problem means. The issue goes away by itself once the listener is fine again."
+    },
+    "health_failing": {
+      "title": "{title}: nothing is getting through",
+      "description": "The listener reports: {problems}.\n\nCheck that the device still sends to this machine. A Sophos Firewall sending over TLS may need its syslog server saved again after Home Assistant restarted. The issue goes away by itself once data arrives."
     }
   }
 }

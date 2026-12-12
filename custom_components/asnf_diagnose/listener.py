@@ -1,0 +1,175 @@
+"""The long-running entry: one subscription that keeps listening.
+
+It follows docs/integration-guide.md: subscribe in setup, only buffer and
+count in the callback, close on unload and on Home Assistant's stop. Its
+health becomes a repair issue; its counters go into the diagnostics
+download; for Sophos Firewall lines it can fire the library's preset
+events on the bus.
+"""
+
+from __future__ import annotations
+
+import collections
+import logging
+from dataclasses import dataclass, field
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.util import dt as dt_util
+
+import aio_syslog_netflow as asnf
+
+from .const import DOMAIN, EVENT, HEALTH_EVERY
+
+_LOGGER = logging.getLogger(__name__)
+
+#: Recent messages kept for the diagnostics download (anonymised there).
+KEEP_RECENT = 20
+
+
+@dataclass
+class Listener:
+    """What a listening entry holds while it is loaded."""
+
+    handle: asnf.SubscriptionHandle
+    payload: str
+    received: int = 0
+    events: int = 0
+    recent: collections.deque[asnf.SyslogMessage] = field(
+        default_factory=lambda: collections.deque(maxlen=KEEP_RECENT)
+    )
+    health: asnf.Health | None = None
+
+
+def spec_for(hass: HomeAssistant, data: dict[str, Any]) -> asnf.ListenerSpec:
+    """The listener the entry's data describes. Reads no file: TlsSettings
+    loads certificates when the listener starts."""
+    if data["payload"] == "netflow":
+        return asnf.ListenerSpec(asnf.Transport.UDP, data["port"], asnf.Payload.NETFLOW)
+    tls = None
+    if data["transport"] == "tls":
+        tls = asnf.TlsSettings(
+            Path(hass.config.path(data["tls_cert"])),
+            Path(hass.config.path(data["tls_key"])) if data.get("tls_key") else None,
+            Path(hass.config.path(data["tls_client_ca"])) if data.get("tls_client_ca") else None,
+        )
+    return asnf.ListenerSpec(asnf.Transport(data["transport"]), data["port"], tls=tls)
+
+
+async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Listener:
+    data = dict(entry.data)
+    listener: Listener | None = None
+    detector: asnf.EventDetector | None = None
+    parser = None
+    if data["payload"] == "syslog" and data.get("sfos"):
+        parser = asnf.parsers.SOPHOS_SFOS
+        if data.get("sfos_events"):
+            detector = asnf.EventDetector(parser.rules)
+
+    def on_batch(batch: asnf.Batch | asnf.FlowBatch) -> None:
+        # Runs in the event loop: count, buffer, never block.
+        if listener is None:
+            return
+        if isinstance(batch, asnf.FlowBatch):
+            listener.received += len(batch.flows)
+            return
+        listener.received += len(batch.messages)
+        listener.recent.extend(batch.messages)
+        if detector is None:
+            return
+        for found in detector.feed(batch):
+            listener.events += 1
+            hass.bus.async_fire(
+                EVENT,
+                {
+                    "entry_id": entry.entry_id,
+                    "rule": found.rule,
+                    "key": found.key,
+                    "count": found.count,
+                    "host": found.sample.hostname,
+                    "message": found.sample.msg,
+                },
+            )
+
+    syslog = data["payload"] == "syslog"
+    zone = None
+    if syslog:
+        zone = await dt_util.async_get_time_zone(data.get("time_zone") or hass.config.time_zone)
+    subscription = asnf.Subscription(
+        f"{DOMAIN}.{entry.entry_id}",
+        data["sources"],
+        on_batch,
+        timezone=zone,
+        parser=parser,
+        netflow=None if syslog else asnf.NetFlowFilter([5, 9, 10]),
+        silent_after=float(data["silent_minutes"]) * 60 if data.get("silent_minutes") else None,
+    )
+    try:
+        handle = await asnf.get_hub().subscribe(spec_for(hass, data), subscription)
+    except asnf.PortInUseError as err:
+        raise ConfigEntryNotReady(str(err)) from err
+    except (asnf.BindError, asnf.ListenerConflictError, asnf.ConfigError) as err:
+        # Another listener on the port with other settings, a port below
+        # 1024 without the right, or settings the library refuses: a retry
+        # does not change that.
+        raise ConfigEntryError(str(err)) from err
+    listener = Listener(handle, data["payload"])
+
+    async def on_stop(_: Event) -> None:
+        # Home Assistant does not unload entries when it stops.
+        await handle.close()
+
+    entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, on_stop))
+
+    @callback
+    def check_health(_: Any = None) -> None:
+        assert listener is not None  # noqa: S101 - set above
+        listener.health = handle.health()
+        report_health(hass, entry, listener.health)
+
+    entry.async_on_unload(
+        async_track_time_interval(hass, check_health, timedelta(seconds=HEALTH_EVERY))
+    )
+    return listener
+
+
+def issue_id(entry: ConfigEntry) -> str:
+    return f"health_{entry.entry_id}"
+
+
+@callback
+def report_health(hass: HomeAssistant, entry: ConfigEntry, health: asnf.Health) -> None:
+    """A repair issue while the subscription is not ok; gone once it is."""
+    if health.status is asnf.HealthStatus.OK:
+        ir.async_delete_issue(hass, DOMAIN, issue_id(entry))
+        return
+    problems = ", ".join(f"{problem.value} ({count})" for problem, count in health.problems.items())
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id(entry),
+        is_fixable=False,
+        is_persistent=False,
+        severity=(
+            ir.IssueSeverity.ERROR
+            if health.status is asnf.HealthStatus.FAILING
+            else ir.IssueSeverity.WARNING
+        ),
+        translation_key=f"health_{health.status.value}",
+        translation_placeholders={"title": entry.title, "problems": problems},
+        learn_more_url="https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/diagnose-integration.md#health",
+    )
+
+
+async def async_unload_listener(
+    hass: HomeAssistant, entry: ConfigEntry, listener: Listener
+) -> None:
+    await listener.handle.close()
+    ir.async_delete_issue(hass, DOMAIN, issue_id(entry))

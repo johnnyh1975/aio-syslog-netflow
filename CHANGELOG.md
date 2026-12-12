@@ -38,6 +38,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   throughput, a syslog device, a NetFlow device) with Home Assistant's
   progress display and a result page; reports and optional captures are
   written anonymised to `asnf_diagnose/` in the configuration folder.
+- Diagnose integration: listening entries for syslog and NetFlow that
+  keep receiving, turn the library's health into repair issues, offer a
+  diagnostics download (addresses replaced) and optionally fire the
+  Sophos Firewall presets as `asnf_diagnose_event`. They replace the
+  test-only `asnf_probe`; its Home Assistant tests now run on them.
 - Tools: captures are written in a thread, so a caller's event loop does
   not block; the tools export `Report` and the status names.
 

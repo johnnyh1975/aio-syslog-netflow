@@ -260,12 +260,15 @@ From the [threat model](threat-model.md#advice-for-consumers):
 
 ## 11. Testing your integration
 
-- [tests_ha](../tests_ha) in this repository is a working example: a
-  small integration (`asnf_probe`) built as this guide says, tested with
+- The diagnose integration in this repository
+  ([custom_components/asnf_diagnose](../custom_components/asnf_diagnose))
+  is a working example: its listening entries are built as this guide
+  says, and [tests_ha](../tests_ha) tests them with
   `pytest-homeassistant-custom-component` against a real Home Assistant
-  core. It covers setup and unload, a reload, two entries sharing a
+  core. The tests cover setup and unload, a reload, two entries sharing a
   port, events on the bus, a port taken by another program
-  (`ConfigEntryNotReady`) and stopping Home Assistant. Sockets are off
+  (`ConfigEntryNotReady`), stopping Home Assistant, health as a repair
+  issue and the diagnostics download. Sockets are off
   by default in that harness: the `socket_enabled` fixture turns them on.
 
 - Test with real sockets on the loopback interface (`127.0.0.1` as

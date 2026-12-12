@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -20,14 +19,14 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     OptionsFlow,
 )
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
 from homeassistant.util import dt as dt_util
 
 import aio_syslog_netflow as asnf
 
 from .checks import Outcome, as_dict, prepare, relative, run_check, stem, summary
-from .const import DOMAIN, KIND_DIAGNOSE
+from .const import DOMAIN, KIND_DIAGNOSE, KIND_LISTENER
 
 CHECKS = ("machine", "throughput", "syslog", "netflow")
 #: Minutes a device check listens: the tools' defaults are 2 and 5.
@@ -45,21 +44,113 @@ REFRESH_EVERY = 5.0
 
 
 class DiagnoseConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Adds the diagnose entry; a second one is refused."""
+    """Adds the one diagnose entry (checks on demand), or a listening entry
+    that keeps receiving from a device and reports its health."""
 
     VERSION = 1
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return self.async_show_menu(
+            step_id="user", menu_options=["diagnose", "listen_syslog", "listen_netflow"]
+        )
+
+    async def async_step_diagnose(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         await self.async_set_unique_id(KIND_DIAGNOSE)
         self._abort_if_unique_id_configured()
         if user_input is None:
-            return self.async_show_form(step_id="user")
+            return self.async_show_form(step_id="diagnose")
         return self.async_create_entry(title="Diagnose", data={"kind": KIND_DIAGNOSE})
+
+    async def async_step_listen_syslog(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            data = await self._listener_data("syslog", user_input, errors)
+            if data is not None:
+                return await self._create_listener(data)
+        return self.async_show_form(
+            step_id="listen_syslog",
+            data_schema=_listen_syslog_schema(user_input or {}),
+            errors=errors,
+        )
+
+    async def async_step_listen_netflow(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            data = await self._listener_data("netflow", user_input, errors)
+            if data is not None:
+                return await self._create_listener(data)
+        return self.async_show_form(
+            step_id="listen_netflow",
+            data_schema=_listen_netflow_schema(user_input or {}),
+            errors=errors,
+        )
+
+    async def _listener_data(
+        self, payload: str, values: dict[str, Any], errors: dict[str, str]
+    ) -> dict[str, Any] | None:
+        """The entry's data, or None with ``errors`` filled in."""
+        try:
+            sources = _sources(values["source"])
+        except ValueError:
+            errors["source"] = "invalid_source"
+            return None
+        data: dict[str, Any] = {
+            "kind": KIND_LISTENER,
+            "payload": payload,
+            "sources": sources,
+            "port": int(values["port"]),
+            "silent_minutes": int(values["silent_minutes"]),
+        }
+        if payload == "netflow":
+            return data
+        zone = values["time_zone"].strip()
+        if zone and await dt_util.async_get_time_zone(zone) is None:
+            errors["time_zone"] = "invalid_time_zone"
+            return None
+        _, error = await self.hass.async_add_executor_job(syslog_spec, self.hass, values)
+        if error:
+            errors["base"] = error
+            return None
+        data |= {
+            "transport": values["transport"],
+            "time_zone": zone,
+            "sfos": bool(values["sfos"]),
+            "sfos_events": bool(values["sfos"] and values["sfos_events"]),
+        }
+        data |= {
+            key: values[key].strip()
+            for key in ("tls_cert", "tls_key", "tls_client_ca")
+            if values.get(key, "").strip()
+        }
+        return data
+
+    async def _create_listener(self, data: dict[str, Any]) -> ConfigFlowResult:
+        sources = ",".join(sorted(data["sources"]))
+        await self.async_set_unique_id(f"{data['payload']}:{data['port']}:{sources}")
+        self._abort_if_unique_id_configured()
+        kind = "Syslog" if data["payload"] == "syslog" else "NetFlow"
+        transport = data.get("transport", "udp").upper()
+        return self.async_create_entry(
+            title=f"{kind} {transport} {data['port']} from {', '.join(data['sources'])}",
+            data=data,
+        )
 
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> DiagnoseOptionsFlow:
         return DiagnoseOptionsFlow()
+
+    @classmethod
+    @callback
+    def async_supports_options_flow(cls, config_entry: ConfigEntry) -> bool:
+        """Only the diagnose entry has options: its menu of checks."""
+        return bool(config_entry.data.get("kind") == KIND_DIAGNOSE)
 
 
 def _sources(text: str) -> list[str]:
@@ -100,6 +191,77 @@ def _syslog_schema(defaults: dict[str, Any]) -> vol.Schema:
             ): selector.TextSelector(),
         }
     )
+
+
+def _listen_syslog_schema(defaults: dict[str, Any]) -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Required("source", default=defaults.get("source", "")): selector.TextSelector(),
+            vol.Required("port", default=defaults.get("port", 5140)): _port(),
+            vol.Required(
+                "transport", default=defaults.get("transport", "udp")
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=["udp", "tcp", "tls"], translation_key="transport"
+                )
+            ),
+            vol.Required(
+                "time_zone", default=defaults.get("time_zone", "")
+            ): selector.TextSelector(),
+            vol.Required("sfos", default=defaults.get("sfos", True)): bool,
+            vol.Required("sfos_events", default=defaults.get("sfos_events", False)): bool,
+            vol.Required("silent_minutes", default=defaults.get("silent_minutes", 15)): _silent(),
+            vol.Optional(
+                "tls_cert", description={"suggested_value": defaults.get("tls_cert")}
+            ): selector.TextSelector(),
+            vol.Optional(
+                "tls_key", description={"suggested_value": defaults.get("tls_key")}
+            ): selector.TextSelector(),
+            vol.Optional(
+                "tls_client_ca", description={"suggested_value": defaults.get("tls_client_ca")}
+            ): selector.TextSelector(),
+        }
+    )
+
+
+def _listen_netflow_schema(defaults: dict[str, Any]) -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Required("source", default=defaults.get("source", "")): selector.TextSelector(),
+            vol.Required("port", default=defaults.get("port", 2055)): _port(),
+            vol.Required("silent_minutes", default=defaults.get("silent_minutes", 15)): _silent(),
+        }
+    )
+
+
+def _silent() -> selector.NumberSelector:
+    """Minutes without data before the health says ``silent``; 0: never."""
+    return selector.NumberSelector(
+        selector.NumberSelectorConfig(min=0, max=1440, step=1, mode=selector.NumberSelectorMode.BOX)
+    )
+
+
+def syslog_spec(hass: HomeAssistant, data: dict[str, Any]) -> tuple[asnf.ListenerSpec | None, str]:
+    """The syslog listener for a form's values, or an error key. In a
+    thread: checking certificate files reads them."""
+    transport = asnf.Transport(data["transport"])
+    tls = None
+    files = {key: data.get(key, "").strip() for key in ("tls_cert", "tls_key", "tls_client_ca")}
+    if transport is asnf.Transport.TLS:
+        if not files["tls_cert"]:
+            return None, "tls_cert_missing"
+        paths = {key: Path(hass.config.path(value)) for key, value in files.items() if value}
+        if not all(path.is_file() for path in paths.values()):
+            return None, "tls_file_missing"
+        tls = asnf.TlsSettings(paths["tls_cert"], paths.get("tls_key"), paths.get("tls_client_ca"))
+    elif any(files.values()):
+        return None, "tls_without_tls"
+    spec = asnf.ListenerSpec(transport, int(data["port"]), tls=tls)
+    try:
+        spec.validate()
+    except asnf.ConfigError:
+        return None, "invalid_listener"
+    return spec, ""
 
 
 def _netflow_schema(defaults: dict[str, Any]) -> vol.Schema:
@@ -178,7 +340,7 @@ class DiagnoseOptionsFlow(OptionsFlow):
             spec: asnf.ListenerSpec | None = None
             if not errors:
                 spec, error = await self.hass.async_add_executor_job(
-                    partial(self._syslog_spec, user_input)
+                    syslog_spec, self.hass, user_input
                 )
                 if error:
                     errors["base"] = error
@@ -300,29 +462,3 @@ class DiagnoseOptionsFlow(OptionsFlow):
 
     async def _dump(self, name: str) -> Path:
         return await self.hass.async_add_executor_job(prepare, self.hass, name)
-
-    def _syslog_spec(self, data: dict[str, Any]) -> tuple[asnf.ListenerSpec | None, str]:
-        """The listener for the form's values, or an error key. In a thread:
-        checking certificate files reads them."""
-        transport = asnf.Transport(data["transport"])
-        tls = None
-        files = {key: data.get(key, "").strip() for key in ("tls_cert", "tls_key", "tls_client_ca")}
-        if transport is asnf.Transport.TLS:
-            if not files["tls_cert"]:
-                return None, "tls_cert_missing"
-            paths = {
-                key: Path(self.hass.config.path(value)) for key, value in files.items() if value
-            }
-            if not all(path.is_file() for path in paths.values()):
-                return None, "tls_file_missing"
-            tls = asnf.TlsSettings(
-                paths["tls_cert"], paths.get("tls_key"), paths.get("tls_client_ca")
-            )
-        elif any(files.values()):
-            return None, "tls_without_tls"
-        spec = asnf.ListenerSpec(transport, int(data["port"]), tls=tls)
-        try:
-            spec.validate()
-        except asnf.ConfigError:
-            return None, "invalid_listener"
-        return spec, ""

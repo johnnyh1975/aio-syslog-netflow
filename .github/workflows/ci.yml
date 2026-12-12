@@ -71,9 +71,10 @@ jobs:
         run: pytest tools/tests -v --cov=aio_syslog_netflow_tools --cov-report=term-missing
 
   home-assistant:
-    # The library inside a real Home Assistant core, as an integration
-    # uses it: setup, unload, reload, a shared port, events on the bus,
-    # stop; and every asnf-validate check in Home Assistant's own loop.
+    # The diagnose integration inside a real Home Assistant core: its
+    # listening entries (setup, unload, reload, a shared port, events on
+    # the bus, stop, repair issues, diagnostics), its checks with progress,
+    # and every asnf-validate check in Home Assistant's own loop.
     # The harness fails a test that leaves tasks or timers behind.
     # Own job: pytest-homeassistant-custom-component pins its own pytest.
     name: Home Assistant (setup, unload, shared port)

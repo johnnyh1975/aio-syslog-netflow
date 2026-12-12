@@ -67,6 +67,7 @@ an issue.
 | --- | --- | --- | --- |
 | `_netflow.sequence.MAX_EXPORTERS` | 256 | exporting processes tracked per port | the one heard from least recently is forgotten, first among those whose numbering is not learned yet, so a sender of a few (or forged) exports cannot push out exporters that follow their sequence, `exporters_evicted`; it is learned again when it sends |
 | `_netflow.sequence.MAX_DOMAINS_PER_ADDRESS` | 16 | observation domains per sender address | the oldest domain of that address is forgotten, so one address cannot push others out |
+| `_exporters.MAX_EXPORTERS` (same as `_netflow.sequence.MAX_EXPORTERS`) | 256 | exporter addresses `handle.exporters()` describes per port | the one heard from least recently is forgotten and starts from zero when it sends again |
 | `_netflow.sequence.OPEN_GAPS` | 4 | gaps per exporter that late exports may still fill, also after a late export splits one | older gaps stay counted as missing |
 | `_netflow.sequence.MAX_GAP` | 2^20 | a forward jump still counted as loss, in the exporter's unit (flows or exports) | larger jumps are a restart, `exporter_restarts` |
 | `_netflow.sequence.REORDER_WINDOW` | 4,096 | how far behind a late export may be, in the exporter's unit | further behind is a restart |

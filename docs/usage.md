@@ -253,6 +253,21 @@ those named `flows…` and `exports_…`; a subscription's `delivered`, `filtere
 `timezone`, `keep_raw`, `legacy_encoding`, `strip_control`, `parser`) are refused on a NetFlow port, and a
 `NetFlowFilter` on a syslog port, with `ConfigError`.
 
+`handle.exporters()` says, per exporter address the subscription
+accepts, what the port knows about it (`ExporterStats`): the NetFlow
+versions it sent, exports decoded and refused, flows and options
+records, flows (or exports) missing and recovered, what its sequence
+numbers count (`numbering`, None while learning), the templates held
+and data sets that came before their template, the newest sampling
+rate, exports with a clock more than a day off, how long after a flow
+ended its export arrived (`delay`, seconds) and the decode time per
+export (`decode_us`), both averaged over about the last 16 exports, and
+when it was first and last heard from. It shows, for example, an
+exporter that sends late, one whose templates never came, or one that
+costs much more decoding than the others. Like `last_seen()`, it holds
+addresses, so keep it out of diagnostics users share. Up to 256
+exporters are kept per port.
+
 Version 9 and IPFIX describe their records with templates the exporter
 sends every few minutes. Data that arrives before its template cannot
 be read and is counted (`missing_template`); after a restart of the

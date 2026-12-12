@@ -15,6 +15,7 @@ from weakref import WeakKeyDictionary
 
 from ._allowlist import Allowlist
 from ._config import ListenerSpec, Subscription
+from ._exporters import ExporterStats
 from ._health import Health
 from ._listener import Listener, _Member
 from ._transport import Transport
@@ -227,6 +228,21 @@ class SubscriptionHandle:
         if self._closed:
             raise ConfigError("subscription", "is closed")
         return self._listener.export_templates(self._member)
+
+    def exporters(self) -> dict[str, ExporterStats]:
+        """What this NetFlow port knows about each exporter this
+        subscription accepts, by address: versions, flows, losses,
+        sequence numbering, templates, sampling rate, delay and decode
+        time (see :class:`ExporterStats`).
+
+        It holds addresses, unlike :meth:`stats`, so keep it out of
+        diagnostics users share. Up to 256 exporters are kept per port;
+        the one heard from longest ago gives way. Raises
+        :class:`ConfigError` on a syslog port.
+        """
+        if self._closed:
+            raise ConfigError("subscription", "is closed")
+        return self._listener.exporters(self._member)
 
     def import_templates(self, state: Any) -> int:
         """Load templates that :meth:`export_templates` gave; returns how many.

@@ -417,6 +417,25 @@ def _clock(report: Report, capture: Capture) -> None:
         report.add("Exporter clock", OK, f"newest flows end {lag:.1f} s before they arrive")
 
 
+def exporter_facts(exporters: dict[str, asnf.ExporterStats]) -> dict[str, dict[str, object]]:
+    """What the library knows about each exporter, for the report; the
+    report replaces the addresses when it prints or writes them."""
+    return {
+        address: {
+            "versions": sorted(stats.versions),
+            "exports": stats.exports,
+            "refused": stats.refused,
+            "flows": stats.flows,
+            "options": stats.options,
+            "templates": stats.templates,
+            "sampling_rate": stats.sampling_rate,
+            "delay_s": stats.delay,
+            "decode_us": stats.decode_us,
+        }
+        for address, stats in exporters.items()
+    }
+
+
 def learned_numbering(handle: asnf.SubscriptionHandle, capture: Capture) -> dict[str, str]:
     """What each exporter's sequence numbers count, as the listener learned it.
 
@@ -463,10 +482,13 @@ async def receive(
     try:
         await listen(duration, lambda: capture.flows, "flows", started, report)
         numbering = learned_numbering(handle, capture)
+        exporters = handle.exporters()
     finally:
         await handle.close()
     seconds = max(time.monotonic() - started, 1e-3)
     assess(report, capture, {**handle.stats(), "numbering": numbering}, seconds)
+    if exporters:
+        report.fact("exporters", exporter_facts(exporters))
     if dump is not None and capture.kept:
         written = write_dump(dump, capture.kept, report.anonymizer)
         report.fact("capture", f"{written} anonymised exports in {dump.name}")

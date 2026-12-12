@@ -1,7 +1,8 @@
 """Ready-made settings for Sophos Firewall (SFOS) lines: fields worth
 summing per window, fields that differ on every repeat, and event rules.
 
-The field names are SFOS's standard format ("Standard syslog protocol").
+The field names are SFOS's standard format ("Standard syslog protocol");
+the parser adds them to legacy lines too (see LEGACY_NAMES).
 Rules marked CHECKED were matched against lines of a real SFOS 22.0.3
 (tests/corpus/sophos); the others follow Sophos's log documentation and
 the naming the real lines show, and are not yet checked on a device:
@@ -32,8 +33,9 @@ FIELDS: Final = (
 )
 
 #: For :class:`RepeatFilter`: fields that differ between repeats of the
-#: same event (its own time, and SFOS's own repeat count).
-REPEAT_IGNORE: Final = ("timestamp", "log_occurrence")
+#: same event (its own time, in either format, and SFOS's own repeat
+#: count).
+REPEAT_IGNORE: Final = ("timestamp", "date", "time", "log_occurrence")
 
 _SEVERE = re.compile(r"\A(?:Emergency|Alert|Critical)\Z")
 

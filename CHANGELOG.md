@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Sophos parser: legacy lines also get the standard field names that
+  real lines of one firewall in both formats confirm (`priority` →
+  `severity`, `sent_bytes` → `bytes_sent`, 24 pairs), after their own
+  fields, so the SFOS presets and rules work on both formats. The
+  repeat preset also ignores legacy `date` and `time`.
 - Diagnose integration: "Show the last result" in the menu. A check
   finishes even when the app lost its connection (a phone that locked),
   and its result page was gone; it can now be opened again.

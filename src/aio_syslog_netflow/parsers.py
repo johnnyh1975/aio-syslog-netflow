@@ -98,11 +98,12 @@ _BUILTIN = object()
 
 #: Sophos Firewall (SFOS), both syslog formats: "Standard syslog
 #: protocol" (``device_name=…``) and "Device standard format (legacy)"
-#: (``device="…" date=… time=…``). Field names stay as the firewall sends them.
+#: (``device="…" date=… time=…``). Field names stay as the firewall sends them;
+#: legacy lines also get the standard names real lines confirm.
 #: ``timestamp`` of the message is the line's own time when its header
 #: has none: the ``timestamp`` field (standard), or ``date`` and ``time``
 #: read in the subscription's time zone (legacy). Its presets use the
-#: standard format's names; of its rules, ``denied_traffic`` and
+#: standard format's names, which legacy lines then carry too; of its rules, ``denied_traffic`` and
 #: ``severe`` are checked against real lines, the others (failed
 #: logins, IPS/ATP, gateway, VPN, HA) follow Sophos's documentation.
 SOPHOS_SFOS = Parser(

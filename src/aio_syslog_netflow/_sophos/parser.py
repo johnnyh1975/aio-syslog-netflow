@@ -16,9 +16,13 @@ whole line in ``msg``. This module splits that line (see
   zone, named by an abbreviation in ``timezone=`` that is not a zone a
   program can look up. It is read in the subscription's time zone.
 
-Field names stay as the line has them, in both formats: no legacy name
-is renamed to its standard counterpart until real legacy lines show
-that the documented mapping holds.
+Field names stay as the line has them, in both formats. A legacy line
+also gets the standard name of each field whose mapping real lines of
+one firewall in both formats confirm (SFOS 22.0.3, December 2026:
+``priority`` is also ``severity``, ``sent_bytes`` also ``bytes_sent``,
+see LEGACY_NAMES), so presets and rules written for the standard format
+work on both. Like the standard format, which leaves empty fields out,
+an empty legacy value gets no standard name.
 """
 
 from __future__ import annotations
@@ -41,6 +45,40 @@ _TIMESTAMP: Final = re.compile(
 )
 _DATE: Final = re.compile(r"(\d{4})-(\d\d)-(\d\d)", re.ASCII)
 _TIME: Final = re.compile(r"(\d\d):(\d\d):(\d\d)", re.ASCII)
+
+
+#: Legacy name -> standard name, each pair seen with the same kind of
+#: value in real lines of both formats (tests/corpus/sophos and
+#: tests/corpus/sophos-legacy). ``device`` and the legacy ``timestamp``
+#: (epoch seconds in SSL lines, not the standard ISO time) are not mapped.
+LEGACY_NAMES: Final = MappingProxyType(
+    {
+        "priority": "severity",
+        "device_id": "device_serial_id",
+        "sent_pkts": "packets_sent",
+        "recv_pkts": "packets_received",
+        "sent_bytes": "bytes_sent",
+        "recv_bytes": "bytes_received",
+        "src_country_code": "src_country",
+        "dst_country_code": "dst_country",
+        "srczonetype": "src_zone_type",
+        "srczone": "src_zone",
+        "dstzonetype": "dst_zone_type",
+        "dstzone": "dst_zone",
+        "tran_src_ip": "src_trans_ip",
+        "connevent": "con_event",
+        "connid": "con_id",
+        "hb_health": "hb_status",
+        "appresolvedby": "app_resolved_by",
+        "application": "app_name",
+        "application_risk": "app_risk",
+        "application_technology": "app_technology",
+        "application_category": "app_category",
+        "category": "http_category",
+        "category_type": "http_category_type",
+        "status_code": "http_status",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +112,7 @@ def parse_sfos(text: str, zone: tzinfo) -> Parsed:
     elif _legacy(fields):
         kind = "legacy"
         stamp = _legacy_time(fields.get("date"), fields.get("time"), zone)
+        fields = _with_standard_names(fields)
     else:
         raise ParseError(
             "not an SFOS line: it starts with neither device_name= nor device= date= time="
@@ -89,6 +128,17 @@ def sfos_kind(fields: Mapping[str, str]) -> Kind | None:
     if _legacy(fields):
         return "legacy"
     return None
+
+
+def _with_standard_names(fields: MappingProxyType[str, str]) -> MappingProxyType[str, str]:
+    """``fields`` and, after them, the standard name of every non-empty
+    legacy field that has one and is not already in the line."""
+    added = {
+        standard: value
+        for name, value in fields.items()
+        if value and (standard := LEGACY_NAMES.get(name)) is not None and standard not in fields
+    }
+    return MappingProxyType({**fields, **added}) if added else fields
 
 
 def _legacy(fields: Mapping[str, str]) -> bool:

@@ -1,0 +1,24 @@
+{
+  "source": "SFOS 22.0.3, Device standard format (legacy), UDP; real capture 2026-12-12, anonymised by the Diagnose integration (asnf-verify-syslog)",
+  "facility": 3,
+  "severity": 6,
+  "msg": "device=\"device1\" date=2026-12-12 time=21:11:28 timezone=\"CET\" device_name=\"device2\" device_id=device3 log_id=\"065709617507\" log_type=\"Event\" log_component=\"API\" log_subtype=\"Admin\" status=\"Successful\" priority=Information user_name=\"admin\" src_ip=192.0.2.3 N/A message=\"Administrator 'admin' logged in successfully to Web Admin Console.\"",
+  "fields": {
+    "device": "device1",
+    "date": "2026-12-12",
+    "time": "21:11:28",
+    "timezone": "CET",
+    "device_name": "device2",
+    "device_id": "device3",
+    "log_id": "065709617507",
+    "log_type": "Event",
+    "log_component": "API",
+    "log_subtype": "Admin",
+    "status": "Successful",
+    "priority": "Information",
+    "user_name": "admin",
+    "src_ip": "192.0.2.3 N/A",
+    "message": "Administrator 'admin' logged in successfully to Web Admin Console."
+  },
+  "duplicates": 0
+}

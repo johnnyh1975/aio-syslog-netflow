@@ -98,7 +98,7 @@ _BUILTIN = object()
 
 #: Sophos Firewall (SFOS), both syslog formats: "Standard syslog
 #: protocol" (``device_name=…``) and "Device standard format (legacy)"
-#: (``device="SFW"``). Field names stay as the firewall sends them.
+#: (``device="…" date=… time=…``). Field names stay as the firewall sends them.
 #: ``timestamp`` of the message is the line's own time when its header
 #: has none: the ``timestamp`` field (standard), or ``date`` and ``time``
 #: read in the subscription's time zone (legacy). Its presets use the

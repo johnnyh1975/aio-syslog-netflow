@@ -4,7 +4,7 @@ What real lines look like (a capture of SFOS 22, "Standard syslog
 protocol", December 2026, and Sophos' documentation):
 
 - After PRI the line starts with ``device_name="…"`` (standard format)
-  or ``device="SFW"`` (legacy format); there is no RFC 3164 or 5424
+  or ``device="…" date=… time=…`` (legacy format); there is no RFC 3164 or 5424
   header.
 - Pairs are separated by one space, sometimes two
   (``packets_sent=12  packets_received=13``).

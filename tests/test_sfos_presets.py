@@ -130,3 +130,14 @@ def test_a_flapping_gateway_is_one_event_per_change() -> None:
         ("gateway_status", "Gateway WAN2 is Down"),
         ("gateway_status", "Gateway WAN2 is Up"),
     ]
+
+
+def test_twenty_real_legacy_denied_lines_make_one_event() -> None:
+    """The presets use names both formats share (log_type, log_subtype,
+    src_ip), so denied_traffic also fires on real legacy lines."""
+    legacy = Path(__file__).parent / "corpus" / "sophos-legacy"
+    case = json.loads((legacy / "sfos22-legacy-firewall-invalid-traffic-denied.json").read_text())
+    message: asnf.SyslogMessage = _decode(case["msg"])[0]
+    assert message.parser == SFOS.name
+    lines = [replace(message, received_at=1000.0 + n) for n in range(25)]
+    assert fired(*lines) == [("denied_traffic", case["fields"]["src_ip"])]

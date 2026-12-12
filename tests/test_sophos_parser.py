@@ -305,7 +305,7 @@ def test_the_error_names_what_an_sfos_line_starts_with() -> None:
     with pytest.raises(ParseError) as raised:
         parse_sfos('device="XG" log_type="Firewall"', BERLIN)
     assert str(raised.value) == (
-        "not an SFOS line: it starts with neither device_name= nor device=SFW"
+        "not an SFOS line: it starts with neither device_name= nor device= date= time="
     )
 
 
@@ -368,3 +368,48 @@ def test_a_parser_and_a_parsed_message_survive_pickling() -> None:
     again = pickle.loads(pickle.dumps(message))  # noqa: S301 -- our own bytes
     assert again == message
     assert again.fields == FIREWALL["fields"]
+
+
+# --- real legacy lines ---------------------------------------------------------
+
+LEGACY_CORPUS = Path(__file__).parent / "corpus" / "sophos-legacy"
+LEGACY_CASES = sorted(LEGACY_CORPUS.glob("*.json"))
+
+
+def test_the_legacy_corpus_has_every_log_type_of_its_capture() -> None:
+    assert len(LEGACY_CASES) == 7
+
+
+@pytest.mark.parametrize("path", LEGACY_CASES, ids=lambda p: p.stem)
+def test_every_real_legacy_line_is_a_legacy_line_with_its_time(path: Path) -> None:
+    """SFOS 22.0.3 does not send device="SFW", as documented: the value
+    is something else (here anonymised), so date= and time= decide."""
+    case = json.loads(path.read_text())
+    assert not case["msg"].startswith('device="SFW"')
+    parsed = parse_sfos(case["msg"], BERLIN)
+    assert parsed.kind == "legacy"
+    assert dict(parsed.fields) == case["fields"]
+    assert list(parsed.fields) == list(case["fields"])
+    assert parsed.duplicates == case["duplicates"]
+    assert parsed.timestamp is not None
+    assert parsed.timestamp.utcoffset() == timedelta(hours=1)
+    assert parsed.timestamp.isoformat().startswith("2026-12-12T21:1")
+    assert sfos_kind(parsed.fields) == "legacy"
+
+
+def test_legacy_needs_date_and_time_right_after_device() -> None:
+    assert sfos_kind({"device": "fw", "date": "2026-12-12", "time": "21:11:20"}) == "legacy"
+    assert sfos_kind({"device": "fw", "time": "21:11:20", "date": "2026-12-12"}) is None
+    assert sfos_kind({"device": "fw", "date": "2026-12-12"}) is None
+    with pytest.raises(ParseError, match="device= date= time="):
+        parse_sfos('device="fw" log_type="Firewall"', BERLIN)
+
+
+def test_real_legacy_lines_through_a_subscription() -> None:
+    for path in LEGACY_CASES:
+        case = json.loads(path.read_text())
+        message, failed, duplicates, partial = _decode(case["msg"])
+        assert (failed, duplicates, partial) == (0, case["duplicates"], 0)
+        assert message.parser == parsers.SOPHOS_SFOS.name
+        assert message.timestamp is not None
+        assert message.timestamp.isoformat().startswith("2026-12-12T21:1")

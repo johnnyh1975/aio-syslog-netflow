@@ -18,13 +18,16 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 #: Sophos Firewall's two formats: "Device standard format (legacy)" starts
-#: with device="SFW"; the standard format (v19 and later) starts with
+#: with device="…" date=… time=… (documented as device="SFW"; SFOS 22.0.3
+#: sends another value); the standard format (v19 and later) starts with
 #: device_name="<host name>" and names the log type and component.
-_LEGACY = re.compile(r'(?:^|\s)device="SFW"')
+_LEGACY = re.compile(r'(?:^|\s)device="(?:SFW"|[^"]*"\s+date=\d{4}-\d\d-\d\d\s+time=)')
 _STANDARD = re.compile(r'^\s*device_name="[^"]*"\s.*\blog_component=')
 #: One record starts here; a message with two holds two records, which
 #: is what a delimiter this receiver does not know looks like.
-_RECORD_START = re.compile(r'(?<!\w)(?:device="SFW"|device_name="[^"]*"\s+timestamp=)')
+_RECORD_START = re.compile(
+    r'(?<!\w)(?:device="(?:SFW"|[^"]*"\s+date=\d{4}-)|device_name="[^"]*"\s+timestamp=)'
+)
 
 #: key=value with the value quoted (a backslash escapes) or bare.
 _PAIR = re.compile(r'(?<![A-Za-z0-9_])([A-Za-z0-9_]+)=("(?:[^"\\]|\\.)*"|[^\s"]*)')

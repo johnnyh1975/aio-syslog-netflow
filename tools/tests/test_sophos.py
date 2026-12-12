@@ -30,6 +30,9 @@ LEGACY = (
     [
         (STANDARD, "standard"),
         (LEGACY, "legacy"),
+        # SFOS 22.0.3 does not send device="SFW" (real capture, 2026-12-12).
+        ('device="fw-example" date=2026-12-12 time=21:11:20 timezone="CET" log_id="1"', "legacy"),
+        ('device="fw-example" log_type="Firewall"', None),
         ('device_name="fw-example" status="up"', None),
         ("sshd[42]: Accepted password", None),
     ],
@@ -51,6 +54,12 @@ def test_the_standard_line_reads_cleanly() -> None:
 def test_an_unquoted_value_with_a_space_is_found() -> None:
     assert shape(LEGACY).bare_with_spaces == ["ether_type"]
     assert shape("a=1 b=two words").bare_with_spaces == ["b"]
+
+
+def test_one_real_legacy_line_is_one_record() -> None:
+    line = 'device="fw-example" date=2026-12-12 time=21:11:20 timezone="CET" log_type="Firewall"'
+    assert shape(line).records == 1
+    assert shape(line + " " + line).records == 2
 
 
 def test_repeated_keys_and_escapes_are_found() -> None:

@@ -9,7 +9,10 @@ whole line in ``msg``. This module splits that line (see
   Reporting Format"): the line starts with ``device_name=``; the time is
   ``timestamp="2026-12-11T20:12:02+0100"``.
 - **Legacy format** ("Device standard format"): the line starts with
-  ``device="SFW"``; the time is ``date=`` and ``time=`` in the firewall's
+  ``device="…"``, then ``date=`` and ``time=``. Sophos documents the
+  value as ``SFW``; SFOS 22.0.3 (a real capture, December 2026) sends
+  something else there, so the value is not checked. The time is
+  ``date=`` and ``time=`` in the firewall's
   zone, named by an abbreviation in ``timezone=`` that is not a zone a
   program can look up. It is read in the subscription's time zone.
 
@@ -68,11 +71,13 @@ def parse_sfos(text: str, zone: tzinfo) -> Parsed:
     if first == "device_name":
         kind = "standard"
         stamp = _standard_time(fields.get("timestamp"))
-    elif first == "device" and fields["device"] == "SFW":
+    elif _legacy(fields):
         kind = "legacy"
         stamp = _legacy_time(fields.get("date"), fields.get("time"), zone)
     else:
-        raise ParseError("not an SFOS line: it starts with neither device_name= nor device=SFW")
+        raise ParseError(
+            "not an SFOS line: it starts with neither device_name= nor device= date= time="
+        )
     return Parsed(fields, kind, stamp, tokens.duplicates, tokens.partial)
 
 
@@ -81,9 +86,18 @@ def sfos_kind(fields: Mapping[str, str]) -> Kind | None:
     first = next(iter(fields), None)
     if first == "device_name":
         return "standard"
-    if first == "device" and fields["device"] == "SFW":
+    if _legacy(fields):
         return "legacy"
     return None
+
+
+def _legacy(fields: Mapping[str, str]) -> bool:
+    """``device=`` first, then ``date=`` and ``time=`` (or the documented
+    ``device="SFW"``)."""
+    keys = iter(fields)
+    if next(keys, None) != "device":
+        return False
+    return fields["device"] == "SFW" or (next(keys, None) == "date" and next(keys, None) == "time")
 
 
 def _standard_time(value: str | None) -> datetime | None:

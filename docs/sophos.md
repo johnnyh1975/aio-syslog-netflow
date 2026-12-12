@@ -74,7 +74,7 @@ SFOS line) or value (cut), or a message the listener
 cut to `max_message` on TCP or TLS. The message then has
 `fields_partial` set, and the subscription counts it in
 `parse_partial`. A line that starts with something other than
-`device_name=` or `device="SFW"`, or carries a syslog header, is
+`device_name=` or `device="…" date=… time=…`, or carries a syslog header, is
 delivered unchanged and counted in `parse_errors`.
 
 The firewall's `device_name` becomes the message's `hostname`, since the
@@ -93,14 +93,23 @@ the host's local time keep the offset that applied when they were read.
 | Format | In SFOS | Line starts with | Time |
 |---|---|---|---|
 | standard | "Standard syslog protocol" (was "Central Reporting Format") | `device_name=` | `timestamp="2026-12-11T20:12:02+0100"` |
-| legacy | "Device standard format (legacy)" | `device="SFW"` | `date=2026-12-11 time=20:12:02`, read in the subscription's `timezone` |
+| legacy | "Device standard format (legacy)" | `device="…" date=… time=…` | `date=2026-12-11 time=20:12:02`, read in the subscription's `timezone` |
 
 `parsers.sfos_kind(fields)` tells them apart. Field names stay as the
 firewall sends them in both formats: legacy names (`priority`,
 `sent_bytes`, `src_country_code`) are not renamed to their standard
 counterparts (`severity`, `bytes_sent`, `src_country`). Sophos documents
-the mapping, but no real legacy line has been checked against it yet.
-Prefer the standard format.
+the mapping. Prefer the standard format.
+
+Real legacy lines (SFOS 22.0.3, December 2026, in
+`tests/corpus/sophos-legacy/`) differ from the documentation in three
+ways: `device=` does not hold `SFW` (so the value is not checked: a line
+is legacy when `date=` and `time=` follow `device=`); Content Filtering
+SSL lines repeat `key_type` (counted in `duplicates`); and the API login
+line has a word without a key after `src_ip` (`src_ip=192.0.2.3 N/A
+message=…`), which the bare-value rule reads as part of `src_ip`. The
+presets use names both formats share (`log_type`, `log_subtype`,
+`src_ip`), and `denied_traffic` fires on real legacy lines too.
 
 The legacy `timezone` field holds an abbreviation such as `CET`, which
 names no zone a program can look up, so the subscription's `timezone`

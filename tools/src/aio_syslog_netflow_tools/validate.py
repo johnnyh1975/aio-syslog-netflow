@@ -804,6 +804,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     check_writable(parser, args.report)
     report = Report("asnf-validate: the library on this machine")
+    report.known_paths(args.report, args.tls_cert, args.tls_key, args.tls_client_ca)
 
     async def body() -> int:
         report.header()
@@ -811,7 +812,7 @@ def main(argv: list[str] | None = None) -> int:
         report.summary()
         if args.report:
             report.write_json(args.report)
-            print(f"Report written to {args.report}")
+            print(report.hide(f"Report written to {args.report}"))
         return report.exit_code()
 
     return run(body)

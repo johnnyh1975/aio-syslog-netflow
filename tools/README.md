@@ -189,11 +189,21 @@ identical lines kept once. Before writing, it replaces:
   `dvchost`, `fname` and Fortinet's `devname`, `unauthuser` all count. Also
   `'single-quoted'` values, CEF values with spaces, and a value cut off at the
   end of a long line;
-- URLs in free text;
+- the values of keys that hold a secret (`password`, `passwd`, `psk`,
+  `wpa_passphrase`, `secret`, `token`, `api_key`, `community`, `key`, `pin`,
+  `otp`, ...) with `[secret]`, numbers too, and bearer tokens, JSON web
+  tokens and prefixed service keys (`sk_live_…`, `ghp_…`) anywhere;
+- positions (`latitude`, `lat`, `lon`, `gps`, JSON numbers and decimal
+  degree pairs in free text), and device and phone numbers (`serial`,
+  `iccid`, `msisdn`, `phone`, an IMEI named in free text), even when they
+  are short numbers;
+- URLs and host names in free text (`query[A] nas.home.example`), but not
+  file names such as `dnsmasq.conf`;
 - the host name in the syslog header (also in a Sophos UTM header and after an
   RFC 3339 time stamp, as rsyslog forwards), and every replaced name wherever
   else it appears in the capture, in any case, with a host's first label and
-  its domain. Numbers are never replaced this way.
+  its domain. Numbers are never replaced this way, apart from the secrets,
+  positions and device numbers above.
 
 Product markers such as Sophos' `device="SFW"` stay, so the capture still
 shows which device sent it. On Sophos Firewall v19 and later `device_name` is

@@ -32,6 +32,9 @@ _MARKERS = {OK: "✓", WARN: "!", FAILED: "✗", SKIPPED: "-"}
 #: A file path with at least two parts; only its last part is shown, since
 #: the folders above it often name the user (``/home/<name>/...``).
 _PATH = re.compile(r"(?<![\w:/\\.])(?:[A-Za-z]:)?(?:[\\/]+[^\s\\/:;,'\"]+){2,}")
+#: A home folder, whose name may hold spaces (``C:\\Users\\John Doe``):
+#: cut before the path pattern ends a part at the space.
+_HOME = re.compile(r"(?i)(?:[A-Za-z]:)?[\\/](?:Users|home)[\\/][^\\/\n\"']+(?=[\\/])")
 
 
 @dataclass(slots=True)
@@ -52,6 +55,16 @@ class Report:
     #: Shared with the command's --dump, so that an address has the same
     #: stand-in in the report as in the capture.
     anonymizer: Anonymizer = field(default_factory=Anonymizer, repr=False)
+    #: Paths given on the command line, shown by their last part only.
+    paths: list[str] = field(default_factory=list, repr=False)
+
+    def known_paths(self, *paths: object) -> None:
+        """Paths from the command line: whatever they hold (spaces, a
+        relative folder that names the user), only their last part shows."""
+        for path in paths:
+            if path is not None and str(path) and str(path) not in self.paths:
+                self.paths.append(str(path))
+        self.paths.sort(key=len, reverse=True)
 
     def header(self) -> None:
         self._print(f"{self.title}")
@@ -117,6 +130,10 @@ class Report:
     def hide(self, text: str) -> str:
         """``text`` as it may be shared: addresses replaced, names learnt
         from a capture replaced, and file paths cut to their last part."""
+        for path in self.paths:
+            if path in text:
+                text = text.replace(path, "…/" + re.split(r"[\\/]", path.rstrip("\\/"))[-1])
+        text = _HOME.sub("", text)  # what follows is cut below
         text = _PATH.sub(lambda m: "…/" + re.split(r"[\\/]", m.group(0))[-1], text)
         return self.anonymizer.scrub(self.anonymizer.addresses(text))
 

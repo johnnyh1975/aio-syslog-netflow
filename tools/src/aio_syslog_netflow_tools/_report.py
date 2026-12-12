@@ -34,7 +34,7 @@ _MARKERS = {OK: "✓", WARN: "!", FAILED: "✗", SKIPPED: "-"}
 _PATH = re.compile(r"(?<![\w:/\\.])(?:[A-Za-z]:)?(?:[\\/]+[^\s\\/:;,'\"]+){2,}")
 #: A home folder, whose name may hold spaces (``C:\\Users\\John Doe``):
 #: cut before the path pattern ends a part at the space.
-_HOME = re.compile(r"(?i)(?:[A-Za-z]:)?[\\/]+(?:Users|home)[\\/]+[^\\/\n\"']+(?=[\\/])")
+_HOME = re.compile(r"(?i)(?:[A-Za-z]:)?[\\/](?:Users|home)[\\/][^\\/\n\"']+(?=[\\/])")
 
 
 @dataclass(slots=True)

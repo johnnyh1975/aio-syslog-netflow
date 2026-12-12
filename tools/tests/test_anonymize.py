@@ -513,7 +513,7 @@ def test_host_names_in_free_text_are_replaced_but_not_files_or_categories() -> N
     for kept in ("dnsmasq.conf", "sshd.service", "nf_conntrack.ko", "Microsoft.Teams"):
         assert kept in out
     assert "user1@example.com" in out
-    assert "www.example.org" in out
+    assert out.endswith(" at www.example.org")
     # Learnt: the same name in a later line's free text is replaced the same way.
     assert anonymizer.scrub("nas again") != "nas again"
 

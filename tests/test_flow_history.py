@@ -165,3 +165,41 @@ def test_bad_arguments_are_refused() -> None:
         history.top(1, kind="pair")  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="by"):
         history.top(1, by="mean")  # type: ignore[arg-type]
+
+
+def test_the_defaults_are_twelve_windows_of_64_hosts() -> None:
+    history = asnf.FlowHistory()
+    assert (history.windows, history.max_hosts) == (12, 64)
+
+
+def test_the_total_ignores_a_name_and_flows_count_both_directions() -> None:
+    clock = Clock()
+    history = asnf.FlowHistory()
+    history.add(
+        window(
+            clock,
+            [flow(A, R), flow(R, A), flow(A, B, protocol=17)],
+            local_networks=["192.0.2.0/24"],
+            networks={"192.0.2.0/24": "lan"},
+        )
+    )
+    assert history.series("total", "anything") == history.series("total")
+    assert [p.flows for p in history.series("host", A)] == [3]  # two out, one in
+    assert [p.flows for p in history.series("network", "lan")] == [4]  # A to B twice
+    assert [(p.bytes, p.flows) for p in history.series("protocol", 1)] == [(0, 0)]
+
+
+def test_a_window_of_exactly_max_hosts_is_complete() -> None:
+    clock = Clock()
+    history = asnf.FlowHistory(max_hosts=2)
+    history.add(window(clock, [flow(A, R)]))  # two hosts: A and R
+    assert [p.bytes for p in history.series("host", B)] == [0]
+
+
+def test_top_skips_windows_without_length_and_ranks_ties_by_name() -> None:
+    clock = Clock()
+    history = asnf.FlowHistory()
+    history.add(window(clock, [flow(A, R, nbytes=10)], seconds=0))
+    assert history.top(5) == ()
+    history.add(window(clock, [flow(C, R, nbytes=100), flow(B, R, nbytes=100)], seconds=1))
+    assert ranks(history.top(3, by="peak")) == ((R, 1600.0), (B, 800.0), (C, 800.0))

@@ -318,3 +318,36 @@ def test_counts_add_up(entries: list[tuple[str, asnf.Severity | None, str | None
     values = summary.field("k")
     assert values is not None
     assert sum(v.messages for v in values.values) + values.other + values.missing == len(entries)
+
+
+def test_folding_goes_by_count_not_by_name_or_order() -> None:
+    agg = asnf.SyslogAggregator(fields=["k"], max_senders=MIN_ENTRIES, max_values=MIN_ENTRIES)
+    # The last sender and value, by name and by arrival, are the rarest.
+    agg.add(
+        msg(f"192.0.2.{n + 10}", k=f"v{n + 10}")
+        for n in range(MIN_ENTRIES)
+        for _ in range(MIN_ENTRIES + 2 - n)
+    )
+    agg.add([msg("198.51.100.1", k="new")])
+    summary = agg.summary()
+    rarest = f"192.0.2.{MIN_ENTRIES + 9}"
+    assert rarest not in {s.source for s in summary.senders}
+    values = summary.field("k")
+    assert values is not None
+    assert f"v{MIN_ENTRIES + 9}" not in {v.value for v in values.values}
+    assert (summary.other_senders, values.other) == (3, 3)
+
+
+def test_senders_rank_by_messages_not_by_address() -> None:
+    agg = asnf.SyslogAggregator()
+    agg.add([msg("192.0.2.1"), msg("192.0.2.2"), msg("192.0.2.2")])
+    summary = agg.summary()
+    assert [s.source for s in summary.senders] == ["192.0.2.2", "192.0.2.1"]
+
+
+def test_a_window_shorter_than_a_second_has_a_rate() -> None:
+    clock = Clock()
+    agg = asnf.SyslogAggregator(clock=clock)
+    agg.add([msg()])
+    clock.now += 0.5
+    assert agg.rotate().per_second(1) == 2.0  # noqa: PLR2004

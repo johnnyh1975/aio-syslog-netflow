@@ -178,3 +178,64 @@ def test_top_peers_builds_its_index_once_and_it_survives_pickle() -> None:
     again = pickle.loads(pickle.dumps(summary))  # noqa: S301 -- our own bytes
     assert again == summary
     assert again.top_peers(HOST, 3) == first
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        # Small ints hash to themselves, so these estimates are fixed: a
+        # change to the hash, the registers or the estimate shows.
+        (range(65), 68),
+        (range(130, 195), EXACT + 1),  # the sketch says 61: never below the set
+        (range(100), 103),
+        (range(300), 301),
+        (range(600), 567),  # linear counting, below 2.5 x 256
+        (range(700), 695),  # the raw estimate, above it
+        (range(1000), 1015),
+        (range(5000), 5120),
+        (range(100_000), 96_176),
+        (range(2**40, 2**40 + 1000), 1087),  # high bits count too
+    ],
+)
+def test_distinct_estimates_are_those_of_the_sketch(values: range, expected: int) -> None:
+    distinct = Distinct()
+    for value in values:
+        distinct.add(value)
+    assert (distinct.count(), distinct.estimated) == (expected, True)
+
+
+def test_one_estimated_count_marks_the_host_estimated() -> None:
+    agg = asnf.FlowAggregator(local_networks=LOCAL, fan_out=True)
+    # Many peers, one port; and a host that only received.
+    agg.add(flow(HOST, f"198.51.100.{n}", dst_port=443) for n in range(1, 101))
+    agg.add([flow("198.51.100.1", OTHER)])
+    summary = agg.summary()
+    host = _host(summary, HOST)
+    assert (host.port_count, host.fan_out_estimated) == (1, True)
+    assert host.peer_count is not None
+    assert host.peer_count > EXACT
+    assert _host(summary, OTHER).fan_out_estimated is False
+
+
+def test_ports_count_apart_per_protocol() -> None:
+    agg = asnf.FlowAggregator(local_networks=LOCAL, fan_out=True)
+    agg.add(
+        [
+            flow(HOST, "198.51.100.1", dst_port=53),
+            flow(HOST, "198.51.100.1", protocol=17, dst_port=53),
+        ]
+    )
+    assert _host(agg.summary(), HOST).port_count == 2  # noqa: PLR2004 -- TCP 53 and UDP 53
+
+
+def test_top_peers_break_a_tie_in_bytes_by_flows_not_packets() -> None:
+    agg = asnf.FlowAggregator(local_networks=LOCAL, fan_out=True)
+    agg.add(
+        [
+            flow(HOST, "198.51.100.1", nbytes=300, packets=9),
+            flow(HOST, "198.51.100.2", nbytes=100, packets=1),
+            flow(HOST, "198.51.100.2", nbytes=200, packets=1),
+        ]
+    )
+    peers = agg.summary().top_peers(HOST, 2)
+    assert [peer.address for peer in peers] == ["198.51.100.2", "198.51.100.1"]

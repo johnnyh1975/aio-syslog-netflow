@@ -14,7 +14,7 @@ from hypothesis import strategies as st
 
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow._aggregate import MAX_ENTRIES, MIN_ENTRIES
-from aio_syslog_netflow._repeats import MAX_IGNORED, MAX_WINDOW, MIN_WINDOW
+from aio_syslog_netflow._repeats import CLOCK_STEP, MAX_IGNORED, MAX_WINDOW, MIN_WINDOW, _without
 from aio_syslog_netflow._syslog.message import decode_syslog
 
 S = asnf.Severity
@@ -294,3 +294,21 @@ def test_nothing_is_lost(steps: list[tuple[int, float]], window: float) -> None:
     assert rf.held == sum(r.count for r in repeats)
     assert all(r.count > 0 and r.last >= r.message.received_at for r in repeats)
     assert len(rf) == 0
+
+
+def test_the_defaults_are_30_seconds_and_1024_keys() -> None:
+    rf = asnf.RepeatFilter()
+    assert (rf.window, rf.max_keys) == (30.0, 1024)
+
+
+def test_exactly_clock_step_back_is_no_step() -> None:
+    rf = asnf.RepeatFilter(window=30)
+    rf.filter([msg(5000)])
+    assert rf.filter([msg(5000 - CLOCK_STEP)])[0] == []
+    assert rf.flush(5000 - CLOCK_STEP) == []
+
+
+def test_without_cuts_the_first_pair_that_stands_on_its_own() -> None:
+    assert _without("a=xk=v k=v y k=v", "k", "v") == "a=xk=v k y k=v"
+    assert _without('k="v" k="v"', "k", "v") == 'k k="v"'
+    assert _without("xk=v", "k", "v") == "xk=v"

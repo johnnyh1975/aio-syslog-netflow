@@ -312,3 +312,62 @@ edges. The 24 that survive are equivalent:
 | `_skip`, `_skip_line`, `_octets` → `None`, also at the reset in `finish` (6) | `None` is false as well, and only ever tested for truth. |
 | `find(b" ", 0, ...)` start → `None` or `1`; `head` one byte longer (3) | The first byte is a digit, never the space; six or seven bytes without a space are refused alike. |
 | `FramingError` texts (6) | `feed` catches the error and counts a resync; the text is never read. |
+
+## 0.6.0 (December 2026)
+
+The modules 0.6.0 added or changed, whole: `_events.py`, `_repeats.py`,
+`_distinct.py`, `_history.py`, `_syslog_aggregate.py`, `_aggregate.py`,
+`_sophos/presets.py`, `parsers.py`, `_syslog/rfc3164.py` and
+`_netflow/ipfix.py`; 3,769 mutants. `_listener.py` changed in one
+function (`_cut_off`), which `tests/test_hub_tcp.py` covers; it was left
+out, as its socket tests are slow under mutation.
+`tests/test_build_release_body.py` is ignored as for 0.5.0.
+
+The first run killed 3,411; 157 of the rest were "suspicious" (slow
+Hypothesis tests of `parse_rfc3164`), not survivors. Against the test
+files of their module, 171 more died, 187 survived. Tests were added
+for the real gaps (`tests/test_events.py`, `tests/test_repeat_filter.py`,
+`tests/test_fan_out.py`, `tests/test_aggregate.py`,
+`tests/test_flow_history.py`, `tests/test_syslog_aggregate.py`,
+`tests/test_syslog_rfc3164.py`, `tests/test_netflow_template_state.py`):
+the default `max_keys`, `window` and history sizes, a group evicted just
+as its cooldown ends not counted as cooling, a clock step of exactly
+`CLOCK_STEP` being none (rules and repeat filter), the rate limit's
+minute and future edges, `prune` at exactly the window and summed over
+rules, `_without` cutting the first stand-alone pair of several, the
+HyperLogLog estimates pinned for fixed inputs (small and large ints, the
+floor above the exact set, both sides of linear counting), one estimated
+count marking a host estimated, ports apart per protocol, `top_peers`
+ties by flows, folded pairs keeping their flows in the protocol totals,
+history flows of both directions and a name ignored for the total, a
+window of exactly `max_hosts`, `top` over windows without length and
+ties by name, syslog folding by count rather than name or order,
+senders ranked by messages, a rate for a window under a second, RFC 3339
+offsets in a legacy header, 29 February a year back past a year without
+it, exactly 366 days back and 31 days ahead, a year two off read as a
+host name, an impossible date with a fraction, the machine's own time
+zone playing no part, and a saved zero-length field refused by the
+store as on the wire. One finding in the code: `EventDetector._limit`
+took a rule it never read; it is gone.
+
+`SyslogAggregator.add` changed after the run (a regression found by the
+head-against-base benchmark): its module was mutated again, 330 mutants,
+10 survive, all `strict=` and the `time.monotonic` choice below.
+
+The 116 that survive are equivalent, or error texts that are left out
+of the reading (35):
+
+| Where | Why no test can tell |
+|---|---|
+| `zip(..., strict=True)` → `False`, `None` or left out (19) | Both sides always have the same length. |
+| `cast(...)` targets and the type string of `decode`'s cast (12) | A cast does nothing at run time. |
+| `_aggregate`: `_mask`, `limit_width`, the `_Ipv6Prefix` memo, `rate >= 1`, `_fold_pairs` (11) | As in the 0.5.0 table. |
+| `_aggregate.add`: `fan_out or out[6]` | Without `fan_out` the counters are filled but never read: memory, not results. |
+| `_distinct`: `_registers = None` at the start; `rank >=`; final `h >> 34`; `estimate <` 2.5 x 256 | Set before use; an equal rank stores the same; the shift only moves bits below the 31st, which a rank of 56 bits rarely reaches; a float estimate is never exactly 640. |
+| `_events`: `popitem(last=None)`, `_Group(None)`, `float("-INF")` (3), `count >= 1`, `key_of` with `None`, an unbounded `deque` for an unlimited rule | `None` is false as well; times are cleared on every event, so a deque never holds more than `count`; `-INF` is the same float; a count of 1 keeps one time; `_value(message, None)` is `None`; the deque is never read without a limit. |
+| `_history.top`: `rate >=`, `-2.0` | Equal rates store the same; rates are never negative. |
+| `_netflow/ipfix.py`: `_Store.now`, `seen` defaults, `popitem(last=None)`, uptime `out_of_range`, `1e-9 <`, saved zero-length fields and empty templates (10) | As in the review 3 table. |
+| `_repeats`: `find(..., start + 2)`, `popitem(last=None)`, `_Run.last = None` | A pair contains `=`, so it never recurs one character on; the last time is set by every repeat before a run can end with one. |
+| `_syslog/rfc3164.py`: the fast path's year, its sign and upper edge, `classic = None`, `astimezone(None)` (2), a seventh fraction digit (7) | The loop after the fast path finds the same year; the general header pattern reads a classic line too; `astimezone(None)` fails where `UTC` does (year 1 and 9999) and differences of aware times do not depend on it; `fromisoformat` drops digits past six. |
+| `_syslog_aggregate`: `time.monotonic` for the default clock | Only the source of the elapsed time changes. |
+| `parsers`: `log_id[7:13]`, `0 <= len`, default `"XXXX"` | A log id has exactly 12 digits; neither an empty nor a non-digit string is a count. |

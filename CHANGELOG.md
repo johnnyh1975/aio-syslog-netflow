@@ -18,9 +18,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   lies beside them.
 - `FlowAggregator(fan_out=True)` (with `local_networks`): per local host,
   how many different addresses (`HostTotals.peer_count`) and destination
-  ports (`HostTotals.port_count`) it sent to, exact up to 64 and estimated by
-  a 256-byte HyperLogLog sketch above (`fan_out_estimated`, within about
-  6.5 %); about 0.5 µs more per flow. `FlowSummary.top_peers(host,
+  ports (`HostTotals.port_count`) it sent to, exact up to 16 and estimated by
+  a 256-byte HyperLogLog sketch above (`fan_out_estimated`, about 6.5 %
+  off typically, 13 % in 95 % of cases; hashes keyed per process so no
+  one can steer it); about 1.3 µs more per flow, 2 µs once sketched,
+  about 0.8 to 0.9 KB per local host. `FlowSummary.top_peers(host,
   count)` (`PeerTotals`) sums a host's pairs per peer. A workload
   `flow_aggregate_fan_out` in `scripts/bench.py`.
 - `FlowHistory(windows=12, max_hosts=64)`: the last flow summaries in
@@ -28,7 +30,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `bits_per_second`), `change(kind, name)` (`FlowChange`: current rate
   against the mean of the windows before) and `top(count, by="current"
   | "peak")` (`HistoryRank`) for totals, hosts, named networks and protocols. A host
-  outside a window's largest counts as unknown, not zero.
+  outside a window's largest counts as unknown, not zero, and so does a
+  network in a window whose aggregator had no `networks`.
 - `parsers.SOPHOS_SFOS` carries presets: `fields` for
   `SyslogAggregator`, `repeat_ignore` for `RepeatFilter` and nine event
   `rules` (denied traffic, failed admin and user logins, IPS, ATP,
@@ -88,6 +91,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An RFC 3164 time without a year, read at the very ends of the datetime
+  range (year 1 or 9999 in a zone with an offset), could not be converted
+  to UTC; such a line is now delivered without a header, as one with a
+  stated year already was.
 - A TCP or TLS connection this side closed (giving way to a new sender,
   a revoked certificate, the listener's own limits) in the middle of a
   line no longer delivers the cut-off rest as a message: it counts as

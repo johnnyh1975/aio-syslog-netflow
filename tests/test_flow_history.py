@@ -86,6 +86,17 @@ def test_networks_and_protocols() -> None:
     assert history.series("protocol", 1)[0].bytes == 0
 
 
+def test_a_network_is_unknown_without_networks_and_idle_without_flows() -> None:
+    clock = Clock()
+    history = asnf.FlowHistory()
+    history.add(window(clock, [flow(A, R, nbytes=100)]))  # no networks: unknown
+    history.add(window(clock, [], networks={"192.0.2.0/24": "LAN"}))  # no flows: idle
+    history.add(window(clock, [flow(A, R, nbytes=100)], networks={"192.0.2.0/24": "LAN"}))
+    assert [point.bytes for point in history.series("network", "LAN")] == [None, 0, 100]
+    assert [point.bytes for point in history.series("network", "IoT")] == [None, 0, 0]
+    assert history.change("network", "LAN") is not None
+
+
 def test_change_needs_two_windows_and_a_known_before() -> None:
     clock = Clock()
     history = asnf.FlowHistory()

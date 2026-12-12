@@ -112,6 +112,26 @@ versions follow [Semantic Versioning](https://semver.org/).
   if no message follows it; at most 10 new connections per second and
   sender (`connections_rate_limited`); a TLS connection in its handshake
   when the client CA or CRL changes is checked at the next maintenance.
+- Review 3, FlowAggregator: `max_pairs` and `max_hosts` are at most
+  16,384 (were 100,000: a fold took 157 ms and a summary 677 ms there).
+  `detach()` closes a window at no cost and returns a `FlowWindow` whose
+  `summary()` may run in an executor thread. The settings are read-only
+  properties. The window's length is measured on the monotonic clock.
+  `local_networks` as one string is refused with a clear message, and
+  `top_pairs()`/`top_hosts()` take whole numbers only.
+- Review 3, NetFlow v9 and IPFIX: relative flow times (`flowStart/End
+  DeltaMicroseconds`) are held to the same 366-day bound as absolute ones
+  and counted in `flow_times_out_of_range`; one datagram decodes at most
+  16,384 field values, 256 template records and 1,024 sets
+  (`records_capped`); a template counts as used only once a record was
+  decoded with it, and among used ones the least recently used goes, so
+  forged addresses with empty data sets no longer push out a real
+  exporter's templates; a sampling rate or start time not said again for
+  a day is forgotten (`option_contexts_expired`), and rates above 2^24 are
+  no rate; NTP times after February 2036 are read; IPv6 addresses are
+  written with `inet_ntop` (about twelve times faster, same text);
+  `health()` counts gaps and missing templates of the subscription's own
+  exporters only. Vendored netflume patch 0008.
 - The tools' `--dump` and `--report` replace more (review 3): values of
   keys that hold a secret (`password`, `psk`, `wpa_passphrase`, `api_key`,
   `token`, `community`, `pin`, ...) and bearer tokens, JSON web tokens and

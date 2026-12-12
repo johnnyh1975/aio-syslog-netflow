@@ -91,6 +91,21 @@ MIN_OPTIONS_RECORD: Final = 4
 #: hold the event loop for up to 40 ms in one piece; real exporters fill
 #: datagrams of one MTU, a few hundred records at most.
 MAX_RECORDS: Final = 2048
+#: Field values one message may decode (2,048 records of eight fields): a
+#: record of many short fields costs per field, not per record.
+MAX_FIELDS_PER_MESSAGE: Final = 16_384
+#: Template records one message may hold (real exporters send under 50),
+#: and sets of any kind it may hold (each costs at least a lookup). Past
+#: either, the rest of the message is left (``records_capped``).
+MAX_TEMPLATE_RECORDS: Final = 256
+MAX_SETS: Final = 1024
+#: The widest sampling rate believed (one packet in 16 million); a larger
+#: one is taken as no rate rather than multiplying counts past any sense.
+MAX_SAMPLING_RATE: Final = 1 << 24
+#: Seconds after which what an options record said (sampling rate, start
+#: time) is forgotten if the exporting process has not said it again, as
+#: templates are.
+MAX_OPTIONS_AGE: Final = 86_400.0
 #: How far an absolute flow time may lie from the export time before it is
 #: taken as unset (``flow_times_out_of_range``): a year either way, far
 #: beyond any clock error, near enough that every consumer can convert it.
@@ -155,10 +170,11 @@ class TemplateExport:
     clock_off: bool
     #: Templates the message carried, learned or not: they cost a decode.
     templates_seen: int = 0
-    #: Whether the message held more records than MAX_RECORDS.
+    #: Whether the message held more than one of its bounds allow
+    #: (MAX_RECORDS, MAX_FIELDS_PER_MESSAGE, MAX_TEMPLATE_RECORDS, MAX_SETS).
     capped: bool = False
-    #: Data sets the message held, with records or without: each costs a
-    #: lookup, so they count towards the work budget too.
+    #: Sets the message held, of any kind, with records or without: each
+    #: costs a lookup, so they count towards the work budget too.
     data_sets: int = 0
     #: Absolute flow times too far from the export time, taken as unset.
     times_out_of_range: int = 0
@@ -174,6 +190,8 @@ class _Context:
     sampling_rate: int | None = None
     samplers: dict[int, int] = field(default_factory=dict)
     init_time_ms: int | None = None
+    #: When an options record last said something (MAX_OPTIONS_AGE).
+    seen_at: float = 0.0
 
 
 _NO_CONTEXT: Final = _Context()
@@ -265,7 +283,7 @@ class TemplateDecoder:
     """Decodes version 9 and IPFIX exports for one listener; keeps the
     templates and the exporters' options."""
 
-    __slots__ = ("_contexts", "contexts_evicted", "store")
+    __slots__ = ("_contexts", "contexts_evicted", "contexts_expired", "store")
 
     def __init__(self) -> None:
         self.store = _Store(
@@ -277,9 +295,14 @@ class TemplateDecoder:
             min_options_record=MIN_OPTIONS_RECORD,
             max_records=MAX_RECORDS,
             max_new_per_message=MAX_NEW_TEMPLATES_PER_MESSAGE,
+            max_fields_per_message=MAX_FIELDS_PER_MESSAGE,
+            max_template_records=MAX_TEMPLATE_RECORDS,
+            max_sets=MAX_SETS,
+            use_needs_records=True,
         )
         self._contexts: OrderedDict[tuple[str, int], _Context] = OrderedDict()
         self.contexts_evicted = 0
+        self.contexts_expired = 0
 
     def decode(self, data: bytes, *, exporter: str, received_at: float) -> TemplateExport:
         """The flows of one export. Raises :class:`ParseError`."""
@@ -295,7 +318,7 @@ class TemplateDecoder:
         # as in the template store.
         key = (exporter, domain | V9_DOMAIN if header.version == V9 else domain)
         for option in options:
-            self._learn(key, option)
+            self._learn(key, option, received_at)
         context = self._contexts.get(key, _NO_CONTEXT)
         if context is not _NO_CONTEXT and flows:
             # Data keeps an exporting process's options, as it keeps its
@@ -358,7 +381,7 @@ class TemplateDecoder:
             clock_off,
             stats["templates_seen"],
             bool(stats["capped"]),
-            stats["data_sets"],
+            stats["sets"],
             out_of_range[0],
             stats["records_truncated"],
         )
@@ -374,6 +397,13 @@ class TemplateDecoder:
         for key in stale:
             store._drop(key)  # noqa: SLF001 -- our own subclass
         store.expired += len(stale)
+        # What options said ages the same way: an exporter that stopped
+        # sampling usually stops sending its sampler's options too, and its
+        # flows must not be scaled by the old rate for ever.
+        oldest_options = now - MAX_OPTIONS_AGE
+        for process in [k for k, c in self._contexts.items() if c.seen_at < oldest_options]:
+            del self._contexts[process]
+            self.contexts_expired += 1
         return len(stale)
 
     def shift(self, seconds: float) -> None:
@@ -382,6 +412,8 @@ class TemplateDecoder:
         seen = self.store.seen
         for key in seen:
             seen[key] += seconds
+        for context in self._contexts.values():
+            context.seen_at += seconds
 
     def export_state(self, accepts: Callable[[str], str | None], now: float) -> dict[str, Any]:
         """The templates of the exporters that ``accepts`` takes, as data
@@ -440,7 +472,7 @@ class TemplateDecoder:
                 loaded += 1
         return loaded
 
-    def _learn(self, key: tuple[str, int], option: dict[str, object]) -> None:
+    def _learn(self, key: tuple[str, int], option: dict[str, object], now: float) -> None:
         """Keep what an options record says about the exporting process."""
         rate = _rate(option)
         start = _int(option.get("systemInitTimeMilliseconds"))
@@ -459,6 +491,7 @@ class TemplateDecoder:
             context = contexts[key] = _Context()
         else:
             self._contexts.move_to_end(key)
+        context.seen_at = now
         if start:
             context.init_time_ms = start
         if rate is not None:
@@ -553,26 +586,45 @@ def _take_time(  # noqa: PLR0913 -- the record, where to look, and three anchors
     anchor = header.export_time + shift
     micros = _int(flow.get(delta))
     if micros is not None:
-        del flow[delta]
-        return anchor - micros / 1_000_000
+        return _relative(flow, delta, anchor - micros / 1_000_000, anchor, out_of_range)
     stamp = _int(flow.get(uptime))
     if stamp is None:
         return None
     if header.sys_uptime is not None:
-        del flow[uptime]
-        return absolute_time(stamp, header.sys_uptime, anchor)
+        return _relative(
+            flow, uptime, absolute_time(stamp, header.sys_uptime, anchor), anchor, out_of_range
+        )
     started = _int(flow.get("systemInitTimeMilliseconds")) or context.init_time_ms
     if not started:
         return None
-    del flow[uptime]
     # Both are milliseconds of a 32-bit uptime that wraps after 49.7 days:
     # the exporter's uptime at the export, then the same rule as for v9.
     exported_ms = int(header.export_time * 1000) - started
-    return absolute_time(stamp, exported_ms % _UPTIME_WRAP, anchor)
+    seconds = absolute_time(stamp, exported_ms % _UPTIME_WRAP, anchor)
+    return _relative(flow, uptime, seconds, anchor, out_of_range)
+
+
+def _relative(
+    flow: dict[str, object], name: str, seconds: float, anchor: float, out_of_range: list[int]
+) -> float | None:
+    """A time worked out from ``flow[name]`` relative to the export, held
+    to the same bound as an absolute one: a delta of eight bytes can lie
+    hundreds of millennia back."""
+    if abs(seconds - anchor) > MAX_FLOW_TIME_OFFSET:
+        out_of_range[0] += 1
+        return None
+    del flow[name]
+    return seconds
 
 
 def _rate(record: dict[str, object]) -> int | None:
-    """The sampling rate (one packet in N) a record gives, if any."""
+    """The sampling rate (one packet in N) a record gives, if any; one
+    above MAX_SAMPLING_RATE is no rate."""
+    rate = _any_rate(record)
+    return rate if rate is None or rate <= MAX_SAMPLING_RATE else None
+
+
+def _any_rate(record: dict[str, object]) -> int | None:
     for name in ("samplingInterval", "samplerRandomInterval"):
         value = _int(record.get(name))
         if value:

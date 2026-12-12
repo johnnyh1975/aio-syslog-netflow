@@ -293,8 +293,11 @@ each, 0.9 KB while times are held); `prune()` walks them all on the
 loop, about 1 µs per group. A rule with `count=1` and no cooldown keeps no
 state at all. Times are the messages' `received_at`; a time more than 5
 seconds before what a group saw last is taken as the wall clock set
-back, and the group starts afresh instead of staying quiet. The regular
-expressions run on every message: keep them simple and anchored.
+back, and the group starts afresh instead of staying quiet. A detector
+costs about 1 µs per message for three rules and about 2.4 µs for the
+nine Sophos presets. The regular expressions run on every message: keep
+them simple and anchored. [limits.md](limits.md) lists what the largest
+settings cost.
 Baselines and notification policy stay with the integration.
 
 ## Syslog over TLS

@@ -78,7 +78,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   groups, so one rule cannot push out another's (`evicted`,
   `evicted_cooling`, `suppressed`, `prune()`); a wall clock set back
   resets a group instead of silencing it. Rules and detectors pickle
-  and deep-copy. About 0.5 µs per message for three rules.
+  and deep-copy. About 1 µs per message for three rules, about 2.4 µs
+  for the nine Sophos presets.
+- Threat model: D10, D11 and I7 to I9 for the helpers of this release
+  (bounded tables, the shared event limit, forged events, the keyed
+  fan-out sketch, forged repeats); limits.md lists their bounds and what
+  a call costs at the largest settings.
 
 ### Changed
 

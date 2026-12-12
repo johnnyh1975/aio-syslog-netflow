@@ -88,7 +88,7 @@ class TlsSettings:
         keyfile: StrPath | None = None,
         client_ca: StrPath | None = None,
         min_version: TlsVersion = TlsVersion.TLS_1_2,
-        client_fingerprints: Iterable[str] = (),
+        client_fingerprints: Iterable[str] | str = (),
         crl: StrPath | None = None,
     ) -> None:
         object.__setattr__(self, "certfile", _as_str(certfile))
@@ -147,13 +147,17 @@ class TlsSettings:
         return tuple(path for path in (self.client_ca, self.crl) if path is not None)
 
 
-def _fingerprints(pins: Iterable[str]) -> tuple[str, ...]:
+def _fingerprints(pins: object) -> tuple[Any, ...]:
     """The pins in one spelling; anything that is no text is kept for validate()."""
-    if isinstance(pins, str | bytes):
-        pins = (pins,)  # validate() says what is wrong
-    spelled = {
-        pin.strip().replace(":", "").lower() if isinstance(pin, str) else pin for pin in pins
-    }
+    if pins is None:  # a config entry without pins
+        return ()
+    if isinstance(pins, str | bytes) or not isinstance(pins, Iterable):
+        pins = (pins,)  # one pin, or something validate() names
+    spelled: list[Any] = []
+    for pin in pins:
+        value = pin.strip().replace(":", "").lower() if isinstance(pin, str) else pin
+        if value not in spelled:
+            spelled.append(value)
     if all(isinstance(pin, str) for pin in spelled):
         return tuple(sorted(spelled))
     return tuple(spelled)
@@ -307,6 +311,7 @@ def load_context(settings: TlsSettings) -> ssl.SSLContext:
 
 
 _CRL_BEGIN = b"-----BEGIN X509 CRL-----"
+_CERTIFICATE = b"CERTIFICATE-----"
 
 
 def _load_crl(context: ssl.SSLContext, path: str) -> None:
@@ -321,8 +326,18 @@ def _load_crl(context: ssl.SSLContext, path: str) -> None:
     # a word, and then refuse every sender for want of a list.
     if _CRL_BEGIN not in data:
         raise ConfigError("tls.crl", f"{path} holds no revocation list (PEM X509 CRL)")
+    # ... and would trust every CA certificate in it, beyond client_ca.
+    if _CERTIFICATE in data:
+        raise ConfigError(
+            "tls.crl", f"{path} holds certificates too; give only the revocation lists"
+        )
+    anchors = len(context.get_ca_certs())
     try:
         context.load_verify_locations(cafile=path)
     except (ssl.SSLError, OSError) as error:
         raise ConfigError("tls.crl", f"revocation list cannot be used: {error}") from None
+    if len(context.get_ca_certs()) != anchors:  # pragma: no cover - changed since it was read
+        raise ConfigError(
+            "tls.crl", f"{path} holds certificates too; give only the revocation lists"
+        )
     context.verify_flags |= ssl.VERIFY_CRL_CHECK_LEAF

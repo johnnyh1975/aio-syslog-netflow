@@ -881,3 +881,140 @@ def test_a_revocation_list_needs_a_client_ca() -> None:
     settings.validate()
     assert settings.files() == ("c.pem", "ca.pem", "crl.pem")
     assert settings.trust_files() == ("ca.pem", "crl.pem")
+
+
+# --- review fixes --------------------------------------------------------------
+
+
+async def test_a_revocation_list_file_must_hold_no_certificates(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int, tmp_path: Path
+) -> None:
+    # A "CA chain + CRL" bundle would make the stranger's CA a trust anchor.
+    bundle = tmp_path / "bundle.pem"
+    bundle.write_text(
+        make_crl(pki, tmp_path).read_text() + (pki.directory / "other-ca.pem").read_text()
+    )
+    settings = dataclasses.replace(tls_files, client_ca=str(pki.client_ca), crl=str(bundle))
+    with pytest.raises(asnf.ConfigError) as caught:
+        await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(Collector()))
+    assert str(caught.value) == (
+        f"tls.crl: {bundle} holds certificates too; give only the revocation lists"
+    )
+
+
+@pytest.mark.parametrize("pins", [5, [["ab"]], [None]])
+def test_pins_of_any_type_are_named_by_validate(pins: Any) -> None:
+    settings = asnf.TlsSettings("c.pem", client_ca="ca.pem", client_fingerprints=pins)
+    with pytest.raises(asnf.ConfigError) as caught:
+        settings.validate()
+    assert caught.value.field == "tls.client_fingerprints"
+
+
+def test_no_pins_from_a_config_entry() -> None:
+    settings = asnf.TlsSettings("c.pem", client_fingerprints=None)  # type: ignore[arg-type]
+    assert settings.client_fingerprints == ()
+    settings.validate()
+
+
+def _early_data(monkeypatch: pytest.MonkeyPatch, data: bytes) -> None:
+    """Deliver ``data`` to the connection right after the handshake, before
+    the handshake task resumes, as a sender's first flight can."""
+    real = asyncio.BaseEventLoop.start_tls
+
+    async def start_tls(loop: Any, transport: Any, protocol: Any, *args: Any, **kwargs: Any) -> Any:
+        upgraded = await real(loop, transport, protocol, *args, **kwargs)
+        protocol.data_received(data)
+        return upgraded
+
+    monkeypatch.setattr(asyncio.BaseEventLoop, "start_tls", start_tls)
+
+
+async def test_data_before_the_pin_check_is_dropped_for_an_unpinned_sender(
+    pki: Pki,
+    tls_files: asnf.TlsSettings,
+    tcp_port: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _early_data(monkeypatch, b"<14>early\n")
+    settings = dataclasses.replace(
+        tls_files,
+        client_ca=str(pki.client_ca),
+        client_fingerprints=(sha256_of(pki.client[0]),),
+    )
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(got))
+    try:
+        assert await refused(tcp_port, client_context(pki, pki.other_client))
+        await until(lambda: flat(handle)["tls_fingerprint_rejected"] == 1)
+        await asyncio.sleep(0.1)
+        assert got.messages == []
+        assert flat(handle)["rx_bytes"] >= len(b"<14>early\n")
+    finally:
+        await handle.close()
+
+
+async def test_data_before_the_pin_check_is_taken_for_a_pinned_sender(
+    pki: Pki,
+    tls_files: asnf.TlsSettings,
+    tcp_port: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _early_data(monkeypatch, b"<14>early\n")
+    settings = dataclasses.replace(
+        tls_files,
+        client_ca=str(pki.client_ca),
+        client_fingerprints=(sha256_of(pki.client[0]),),
+    )
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(got))
+    try:
+        _, writer = await connect_tls(tcp_port, client_context(pki, pki.client))
+        writer.write(b"<14>later\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 2)
+        # Held data keeps its order; the injected line may come after the
+        # sender's own, which can arrive during the handshake too.
+        assert sorted(m.msg for m in got.messages) == ["early", "later"]
+        assert {m.tls_peer.subject for m in got.messages if m.tls_peer} == {"client"}
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_a_trust_reload_during_a_handshake_keeps_that_connection(
+    pki: Pki,
+    tls_files: asnf.TlsSettings,
+    tcp_port: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client_ca = tmp_path / "client-ca.pem"
+    shutil.copy(pki.client_ca, client_ca)
+    settings = dataclasses.replace(tls_files, client_ca=str(client_ca))
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(got))
+    listener = handle._listener
+    real = asyncio.BaseEventLoop.start_tls
+    reloaded: list[bool] = []
+
+    async def start_tls(loop: Any, transport: Any, protocol: Any, *args: Any, **kwargs: Any) -> Any:
+        # The CA file changes while this sender is in its handshake.
+        client_ca.write_text(
+            pki.client_ca.read_text() + (pki.directory / "other-ca.pem").read_text()
+        )
+        reloaded.append(await listener.reload_tls())
+        return await real(loop, transport, protocol, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio.BaseEventLoop, "start_tls", start_tls)
+    try:
+        _, writer = await connect_tls(tcp_port, client_context(pki, pki.client))
+        writer.write(b"<14>kept\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 1)
+        assert reloaded == [True]
+        stats = flat(handle)
+        assert stats["tls_closed_for_new_client_ca"] == 0
+        assert stats["tls_handshake_failures"] == 0
+        writer.close()
+    finally:
+        await handle.close()

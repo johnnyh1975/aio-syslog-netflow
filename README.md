@@ -178,9 +178,10 @@ sender nobody wants costs no TLS work. With `client_ca`, a sender must
 present a certificate issued by one of those CAs. Any certificate of
 those CAs is accepted from any sender the subscriptions allow: it is not
 tied to the sender's address, so give `client_ca` a CA that issues only
-to your senders, list revoked ones with `crl="/ssl/sender-ca.crl"` (PEM;
-keep it current, since OpenSSL refuses every sender once the list is
-past its next update), or pin the
+to your senders, list revoked ones with `crl="/ssl/sender-ca.crl"` (PEM,
+only revocation lists, no certificates; keep it current, since OpenSSL
+refuses every sender once the list is past its next update; a sender
+revoked while connected keeps that connection until it ends), or pin the
 senders' certificates with `client_fingerprints=["AB:CD:...", ...]`
 (SHA-256, as `openssl x509 -noout -fingerprint -sha256 -in sender.pem`
 prints it; up to 64). A certificate of the CA that is not pinned is

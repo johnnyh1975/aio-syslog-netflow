@@ -31,6 +31,18 @@ versions follow [Semantic Versioning](https://semver.org/).
   `tls_on_plain_port` (a loss in `batch.losses`), logged with a hint, and
   that connection closed, instead of delivering binary "messages".
 
+### Fixed
+
+- A `crl` file that also holds certificates is refused: they would have
+  become trusted CAs next to `client_ca`.
+- A changed client CA or CRL no longer closes a connection still in its
+  TLS handshake.
+- Data a TLS sender sends before its certificate is read counts in
+  `rx_bytes`, and is not taken once the connection is closing.
+- `TlsSettings(client_fingerprints=None)` means no pins; other values
+  that are no fingerprints are named by `validate()` instead of raising
+  `TypeError`.
+
 ### Added
 
 - `TlsSettings(client_fingerprints=[...])` pins the senders'

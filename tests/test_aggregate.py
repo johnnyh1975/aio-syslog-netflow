@@ -23,10 +23,13 @@ def flow(
     protocol: int | None = 6,
     dst_port: int | None = 443,
     sampling_rate: int | None = None,
+    exporter: str = "192.0.2.254",
+    input_if: int | None = None,
+    output_if: int | None = None,
 ) -> asnf.FlowRecord:
     values: dict[str, Any] = {
         "received_at": 0.0,
-        "exporter": "192.0.2.254",
+        "exporter": exporter,
         "observation_domain": 0,
         "version": 5,
         "src": src,
@@ -38,8 +41,8 @@ def flow(
         "bytes": nbytes,
         "start": None,
         "end": None,
-        "input_if": None,
-        "output_if": None,
+        "input_if": input_if,
+        "output_if": output_if,
         "tcp_flags": None,
         "tos": None,
         "sampling_rate": sampling_rate,
@@ -684,3 +687,124 @@ def test_network_sums_add_up(items: list[tuple[int, int, int, bool]]) -> None:
     assert [n.bytes for n in summary.networks] == sorted(
         (n.bytes for n in summary.networks), reverse=True
     )
+
+
+# --- interfaces and losses --------------------------------------------------------
+
+
+def test_interfaces_sum_per_exporter_and_index() -> None:
+    agg = asnf.FlowAggregator(interfaces=True)
+    agg.add(
+        [
+            flow(nbytes=10, packets=1, input_if=1, output_if=2),
+            flow(nbytes=20, packets=2, input_if=2, output_if=1),
+            flow(nbytes=40, packets=4, input_if=1, output_if=2, exporter="192.0.2.253"),
+            flow(None, None, nbytes=80, packets=8, input_if=0),  # unaddressed counts too
+            flow(nbytes=160, packets=16),  # no index: not counted here
+        ]
+    )
+    summary = agg.rotate()
+    # Largest first; equal bytes by exporter and index.
+    assert summary.interfaces == (
+        asnf.InterfaceTotals("192.0.2.254", 0, 80, 8, 1, 0, 0, 0),
+        asnf.InterfaceTotals("192.0.2.253", 1, 40, 4, 1, 0, 0, 0),
+        asnf.InterfaceTotals("192.0.2.253", 2, 0, 0, 0, 40, 4, 1),
+        asnf.InterfaceTotals("192.0.2.254", 1, 10, 1, 1, 20, 2, 1),
+        asnf.InterfaceTotals("192.0.2.254", 2, 20, 2, 1, 10, 1, 1),
+    )
+    assert summary.interfaces[0].bytes == 80
+    assert summary.other_interfaces == asnf.FlowTotals(0, 0, 0)
+    assert agg.rotate().interfaces == ()
+
+
+def test_without_interfaces_there_are_no_interface_sums() -> None:
+    agg = asnf.FlowAggregator()
+    assert agg.interfaces is False
+    agg.add([flow(input_if=1, output_if=2)])
+    assert agg.rotate().interfaces == ()
+
+
+def test_interfaces_past_the_bound_count_as_other(monkeypatch: pytest.MonkeyPatch) -> None:
+    from aio_syslog_netflow import _aggregate
+
+    monkeypatch.setattr(_aggregate, "MAX_INTERFACES", 2)
+    agg = asnf.FlowAggregator(interfaces=True)
+    agg.add(
+        [
+            flow(nbytes=10, packets=1, input_if=1, output_if=2),
+            flow(nbytes=20, packets=2, input_if=3, output_if=1),  # 3 has no room
+            flow(nbytes=40, packets=4, input_if=4, output_if=5),  # neither has
+        ]
+    )
+    summary = agg.rotate()
+    assert {(i.index, i.bytes_in, i.bytes_out) for i in summary.interfaces} == {
+        (1, 10, 20),
+        (2, 0, 10),
+    }
+    assert summary.other_interfaces == asnf.FlowTotals(100, 10, 3)
+
+
+def test_interfaces_option_is_checked() -> None:
+    with pytest.raises(asnf.ConfigError) as raised:
+        asnf.FlowAggregator(interfaces=1)  # type: ignore[arg-type]
+    assert str(raised.value) == "interfaces: 1 is not True or False"
+
+
+def test_reported_losses_are_summed_per_window() -> None:
+    agg = asnf.FlowAggregator()
+    agg.add(asnf.FlowBatch((flow(),), losses={"queue_full": 2}, missing={"192.0.2.254": 30}))
+    agg.add(
+        asnf.FlowBatch(
+            (),
+            losses={"queue_full": 1, "rejected_acl": 4},
+            missing={"192.0.2.254": 5, "192.0.2.253": 1},
+            missing_exports={"192.0.2.252": 2},
+            recovered={"192.0.2.254": 3},
+            recovered_exports={"192.0.2.252": 1},
+        )
+    )
+    agg.add([flow()])  # plain records carry no counts
+    summary = agg.rotate()
+    assert dict(summary.losses) == {"queue_full": 3, "rejected_acl": 4}
+    assert dict(summary.missing) == {"192.0.2.254": 35, "192.0.2.253": 1}
+    assert dict(summary.missing_exports) == {"192.0.2.252": 2}
+    assert dict(summary.recovered) == {"192.0.2.254": 3}
+    assert dict(summary.recovered_exports) == {"192.0.2.252": 1}
+    assert summary.incomplete
+    assert summary.total.flows == 2
+    with pytest.raises(TypeError):
+        summary.missing["192.0.2.254"] = 0  # type: ignore[index]
+    again = agg.rotate()
+    assert (dict(again.losses), dict(again.missing), again.incomplete) == ({}, {}, False)
+
+
+@pytest.mark.parametrize(
+    ("counts", "incomplete"),
+    [
+        ({"losses": {"queue_full": 1}}, True),
+        ({"missing": {"192.0.2.254": 1}}, True),
+        ({"missing_exports": {"192.0.2.254": 1}}, True),
+        ({"recovered": {"192.0.2.254": 1}}, False),
+        ({"recovered_exports": {"192.0.2.254": 1}}, False),
+        ({"missing": {"192.0.2.254": 0}}, False),
+    ],
+)
+def test_a_window_is_incomplete_only_with_losses(
+    counts: dict[str, dict[str, int]], incomplete: bool
+) -> None:
+    agg = asnf.FlowAggregator()
+    agg.add(asnf.FlowBatch((), **counts))
+    assert agg.summary().incomplete is incomplete
+
+
+def test_summaries_with_losses_pickle_and_are_not_hashable() -> None:
+    agg = asnf.FlowAggregator(interfaces=True)
+    agg.add(asnf.FlowBatch((flow(input_if=1),), missing={"192.0.2.254": 3}))
+    summary = agg.rotate()
+    for again in (pickle.loads(pickle.dumps(summary)), copy.deepcopy(summary)):  # noqa: S301 -- our own bytes
+        assert again == summary
+        assert dict(again.missing) == {"192.0.2.254": 3}
+        with pytest.raises(TypeError):
+            again.missing["x"] = 1  # type: ignore[index]
+    with pytest.raises(TypeError):
+        hash(summary)

@@ -41,6 +41,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   come in, so folding never touches them.
 - `FlowAggregator(ipv6_prefix=64)` counts IPv6 addresses by their prefix
   (16 to 127), so a device with temporary addresses stays one host.
+- `FlowAggregator(interfaces=True)`: `summary.interfaces` sums the flows
+  per exporter and interface index (`input_if` in, `output_if` out),
+  for WAN and LAN totals; up to `MAX_INTERFACES` (1,024), the rest in
+  `other_interfaces`.
+- A `FlowSummary` carries what the window's batches reported lost
+  (`losses`, `missing`, `missing_exports`, `recovered`,
+  `recovered_exports`) and `incomplete`, so a view can mark a window
+  with gaps. `FlowSummary` is no longer hashable, as `FlowBatch` is not.
 - NetFlow v9 and IPFIX: a record without delta or total counts takes
   `postOctetDeltaCount`/`postPacketDeltaCount`, then a firewall's
   `initiatorOctets`/`initiatorPackets` (Cisco ASA NSEL) as `bytes` and

@@ -16,6 +16,8 @@ Named networks (``networks={"192.0.2.0/25": "IoT", ...}``) are summed per
 name and per pair of names as the flows come in, so folding never
 touches them. ``ipv6_prefix`` counts IPv6 addresses by their prefix, so a
 device that changes its temporary addresses stays one host.
+``interfaces=True`` sums the traffic per exporter interface, and a
+summary carries what the window's batches reported lost.
 """
 
 from __future__ import annotations
@@ -24,7 +26,8 @@ import socket
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from types import MappingProxyType
+from typing import Any, Final
 
 from ._allowlist import Allowlist, _normalise_network
 from ._batch import FlowBatch
@@ -46,6 +49,9 @@ MAX_NAME = 64
 #: Bounds of ``ipv6_prefix``.
 MIN_IPV6_PREFIX = 16
 MAX_IPV6_PREFIX = 127
+#: Most interfaces (exporter, index) summed per window.
+MAX_INTERFACES = 1024
+_NOTHING: Final[Mapping[str, int]] = MappingProxyType({})
 #: Addresses remembered per window with their IPv6 prefix, before the
 #: memo starts again (it only saves work).
 _GROUP_MEMO = 65_536
@@ -162,6 +168,29 @@ class Directions:
 
 
 @dataclass(frozen=True, slots=True)
+class InterfaceTotals:
+    """One interface of one exporter in a window, by its SNMP index:
+    ``in`` the flows that entered the exporter there (``input_if``),
+    ``out`` those that left it there (``output_if``)."""
+
+    exporter: str
+    index: int
+    bytes_in: int
+    packets_in: int
+    flows_in: int
+    bytes_out: int
+    packets_out: int
+    flows_out: int
+
+    __reduce__ = reduce_frozen
+
+    @property
+    def bytes(self) -> int:
+        """Bytes in both directions."""
+        return self.bytes_in + self.bytes_out
+
+
+@dataclass(frozen=True, slots=True)
 class FlowSummary:
     """The flows of one window, from ``start`` to ``end`` (seconds since
     the epoch, when the window opened and closed).
@@ -185,6 +214,17 @@ class FlowSummary:
     bytes and never folded: the ``out`` sides of ``networks`` and the
     sum of ``network_pairs`` each equal ``total`` less ``unaddressed``.
     Both are empty without ``networks``.
+
+    With ``interfaces=True``, ``interfaces`` sums every flow (addressed
+    or not) per exporter interface, on the ``in`` side of its
+    ``input_if`` and the ``out`` side of its ``output_if``; a flow
+    without an index is not counted there. Past ``MAX_INTERFACES``, new
+    interfaces count in ``other_interfaces``, once per end.
+
+    ``losses``, ``missing``, ``missing_exports``, ``recovered`` and
+    ``recovered_exports`` sum what the :class:`FlowBatch` objects added
+    in the window reported (see there); ``incomplete`` says whether
+    anything was lost, so a view can mark the window.
     """
 
     start: float
@@ -198,8 +238,26 @@ class FlowSummary:
     directions: Directions | None = None
     networks: tuple[NetworkTotals, ...] = ()
     network_pairs: tuple[NetworkPairTotals, ...] = ()
+    interfaces: tuple[InterfaceTotals, ...] = ()
+    other_interfaces: FlowTotals = FlowTotals(0, 0, 0)
+    losses: Mapping[str, int] = _NOTHING
+    missing: Mapping[str, int] = _NOTHING
+    missing_exports: Mapping[str, int] = _NOTHING
+    recovered: Mapping[str, int] = _NOTHING
+    recovered_exports: Mapping[str, int] = _NOTHING
 
+    # Comparable, but not hashable: the mappings inside are not.
+    __hash__ = None  # type: ignore[assignment]
     __reduce__ = reduce_frozen
+
+    @property
+    def incomplete(self) -> bool:
+        """Whether the batches of the window reported anything lost."""
+        return any(
+            value > 0
+            for counts in (self.losses, self.missing, self.missing_exports)
+            for value in counts.values()
+        )
 
     def top_pairs(self, count: int) -> tuple[PairTotals, ...]:
         """The ``count`` pairs with the most bytes."""
@@ -343,7 +401,7 @@ class FlowAggregator:
     per-network sums of the summary. ``ipv6_prefix`` (16 to 127, 64 for
     a home network) counts every IPv6 address as its prefix, in pairs,
     hosts and all lookups; IPv4 and IPv4-mapped addresses stay as they
-    are.
+    are. ``interfaces`` sums the flows per exporter interface.
 
     Not thread-safe; use it in the event loop, where callbacks run.
     """
@@ -357,6 +415,7 @@ class FlowAggregator:
         local_networks: Iterable[str] | None = None,
         networks: Mapping[str, str] | None = None,
         ipv6_prefix: int | None = None,
+        interfaces: bool = False,
         clock: Callable[[], float] = time.time,
     ) -> None:
         for name, value in (("max_pairs", max_pairs), ("max_hosts", max_hosts)):
@@ -368,6 +427,9 @@ class FlowAggregator:
                 raise ConfigError(name, f"{value!r} is not between {MIN_ENTRIES} and {MAX_ENTRIES}")
         if not isinstance(by_port, bool):
             raise ConfigError("by_port", f"{by_port!r} is not True or False")
+        if not isinstance(interfaces, bool):
+            raise ConfigError("interfaces", f"{interfaces!r} is not True or False")
+        self.interfaces = interfaces
         if ipv6_prefix is not None and (
             isinstance(ipv6_prefix, bool)
             or not isinstance(ipv6_prefix, int)
@@ -407,10 +469,31 @@ class FlowAggregator:
         self._networks: dict[str | None, list[int]] = {}
         # (source name, destination name) -> [bytes, packets, flows]
         self._network_pairs: dict[tuple[str | None, str | None], list[int]] = {}
+        # (exporter, index) -> [bytes_in, packets_in, flows_in, bytes_out, ...]
+        self._interfaces: dict[tuple[str, int], list[int]] = {}
+        self._other_interfaces = [0, 0, 0]
+        # losses, missing, missing_exports, recovered, recovered_exports
+        self._reported: tuple[dict[str, int], ...] = ({}, {}, {}, {}, {})
 
     def add(self, flows: FlowBatch | Iterable[FlowRecord]) -> None:
         """Add the flows of a batch (or any flow records)."""
-        records = flows.flows if isinstance(flows, FlowBatch) else flows
+        if isinstance(flows, FlowBatch):
+            records: Iterable[FlowRecord] = flows.flows
+            for sums, counts in zip(
+                self._reported,
+                (
+                    flows.losses,
+                    flows.missing,
+                    flows.missing_exports,
+                    flows.recovered,
+                    flows.recovered_exports,
+                ),
+                strict=True,
+            ):
+                for reported, value in counts.items():
+                    sums[reported] = sums.get(reported, 0) + value
+        else:
+            records = flows
         pairs = self._pairs
         hosts = self._hosts
         total = self._total
@@ -423,6 +506,7 @@ class FlowAggregator:
         group = self._group
         networks = self._networks
         network_pairs = self._network_pairs
+        interfaces = self._interfaces if self.interfaces else None
         added_bytes = added_packets = added_flows = 0
         try:
             for flow in records:
@@ -432,6 +516,8 @@ class FlowAggregator:
                 if rate is not None and rate > 1:
                     octets *= rate
                     packets *= rate
+                if interfaces is not None:
+                    self._count_interfaces(interfaces, flow, octets, packets)
                 src = flow.src
                 dst = flow.dst
                 # Counted in total only once the flow is in: a failure
@@ -513,6 +599,30 @@ class FlowAggregator:
             total[1] += added_packets
             total[2] += added_flows
 
+    def _count_interfaces(
+        self,
+        interfaces: dict[tuple[str, int], list[int]],
+        flow: FlowRecord,
+        octets: int,
+        packets: int,
+    ) -> None:
+        for index, side in ((flow.input_if, 0), (flow.output_if, 3)):
+            if index is None:
+                continue
+            key = (flow.exporter, index)
+            entry = interfaces.get(key)
+            if entry is None:
+                if len(interfaces) >= MAX_INTERFACES:
+                    other = self._other_interfaces
+                    other[0] += octets
+                    other[1] += packets
+                    other[2] += 1
+                    continue
+                entry = interfaces[key] = [0, 0, 0, 0, 0, 0]
+            entry[side] += octets
+            entry[side + 1] += packets
+            entry[side + 2] += 1
+
     def summary(self) -> FlowSummary:
         """The window so far, without closing it."""
         return self._summary(max(self._clock(), self._start))
@@ -576,6 +686,21 @@ class FlowAggregator:
                     key=lambda pair: (-pair.bytes, -pair.flows),
                 )
             ),
+            interfaces=tuple(
+                sorted(
+                    (
+                        InterfaceTotals(exporter, index, *values)
+                        for (exporter, index), values in self._interfaces.items()
+                    ),
+                    key=lambda interface: (-interface.bytes, interface.exporter, interface.index),
+                )
+            ),
+            other_interfaces=FlowTotals(*self._other_interfaces),
+            losses=MappingProxyType(dict(self._reported[0])),
+            missing=MappingProxyType(dict(self._reported[1])),
+            missing_exports=MappingProxyType(dict(self._reported[2])),
+            recovered=MappingProxyType(dict(self._reported[3])),
+            recovered_exports=MappingProxyType(dict(self._reported[4])),
         )
 
 

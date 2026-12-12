@@ -14,6 +14,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   when a table is full. `rotate()`, `detach()` and `SyslogSummary`
   (`per_second()`, `top_senders()`, `field()`) as for flows. A workload
   `syslog_aggregate` in `scripts/bench.py`.
+- `RepeatFilter` folds repeats of a syslog message into a count, as
+  rsyslog and syslog-ng do ("last message repeated N times"): the first
+  passes, the same message from the same sender within `window` seconds
+  is held back, and the run ends as a `Repeat` (message, count, last
+  arrival). Lines a parser read into fields compare by their fields,
+  less `ignore_fields` (a Sophos line's own time). Bounded by `max_keys`,
+  timed by `received_at`, nothing lost from the totals.
 
 ### Changed
 

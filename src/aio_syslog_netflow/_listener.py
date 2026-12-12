@@ -198,8 +198,11 @@ _COUNTERS = (
     "connections_evicted",
     "connections_gave_way",
     "connections_broken",
+    "connections_ended",
+    "connections_closed_acl",
     "paused_reading",
     "no_pri",
+    "pri_leading_zero",
     "rfc5424_invalid",
     "not_utf8",
     "unrouted",
@@ -289,6 +292,35 @@ def _seen(member: _Member, source: str, at: float) -> None:
         member.senders_not_tracked += 1
 
 
+#: Seconds over which the least of a sender's clock samples is taken.
+CLOCK_WINDOW = 60.0
+
+
+def _clock_sample(member: _Member, message: SyslogMessage, now: float) -> None:
+    """Note how far ``message``'s own time lies behind its arrival.
+
+    Delay in the network or a backlog sent after a reconnect only adds to
+    it, so the least sample of a window is the best estimate of the clock
+    offset; the last whole window's least is reported. Only tracked
+    senders (see :func:`_seen`) are kept.
+    """
+    stamp = message.timestamp
+    source = message.source
+    if stamp is None or source not in member.last_seen:
+        return
+    try:
+        sample = message.received_at - stamp.timestamp()
+    except (OverflowError, ValueError, OSError):  # pragma: no cover - parsers bound years
+        return
+    window = member.clock.get(source)
+    if window is None:
+        member.clock[source] = [now, sample, None]
+    elif now - window[0] >= CLOCK_WINDOW:
+        member.clock[source] = [now, sample, window[1]]
+    elif sample < window[1]:
+        window[1] = sample
+
+
 @dataclass(slots=True)
 class _Pending:
     data: bytes
@@ -337,6 +369,9 @@ class _Member:
     # MAX_SENDERS_SEEN senders, the messages of others only counted.
     last_seen: dict[str, float] = field(default_factory=dict)
     senders_not_tracked: int = 0
+    # Per tracked sender: [window start (listener clock), least sample of
+    # the window, least sample of the window before or None].
+    clock: dict[str, list[Any]] = field(default_factory=dict)
     # Any sender's last message, tracked or not (listener clock).
     heard_at: float | None = None
     # Counters at each maintenance turn of about the last HEALTH_WINDOW.
@@ -536,6 +571,7 @@ class Listener:
         # must not count as quiet.
         for source in [s for s in member.last_seen if allowlist.accepts(s) is None]:
             del member.last_seen[source]
+            member.clock.pop(source, None)
         self._rebuild_allowlist()
 
     def remove(self, member: _Member) -> None:
@@ -841,6 +877,7 @@ class Listener:
                 parsed[parser_key] = entry
             message, failed, duplicates, partial = entry
             _seen(member, message.source, now)
+            _clock_sample(member, message, now)
             member.parse_errors += failed
             member.duplicate_keys += duplicates
             member.parse_partial += partial
@@ -1319,6 +1356,15 @@ class Listener:
         offset = self._wall() - self._clock()
         return {source: at + offset for source, at in member.last_seen.items()}
 
+    def clock_offsets(self, member: _Member) -> dict[str, float]:
+        """Each tracked sender's clock offset estimate, in seconds."""
+        if self._netflow:
+            raise ConfigError("payload", "clock offsets are for syslog ports")
+        return {
+            source: round(window[1] if window[2] is None else window[2], 3)
+            for source, window in member.clock.items()
+        }
+
     def member_stats(self, member: _Member) -> dict[str, Any]:
         stats: dict[str, Any] = {
             "delivered": member.delivered,
@@ -1514,6 +1560,9 @@ class _TcpConnection(asyncio.Protocol):
         self._first = True
         self._first_bytes = b""
         self._reading = True
+        # This side closed or aborted the connection; the reason is
+        # counted where that happened.
+        self._closed_here = False
         # With mutual TLS, data that comes before the handshake task has
         # read the sender's certificate (and checked a pin) is held, and
         # taken only once it has: it is the sender's, and may be refused.
@@ -1529,10 +1578,12 @@ class _TcpConnection(asyncio.Protocol):
         source = self._listener.admit(peer[0]) if peer else None
         if source is None:
             self._listener.count("rejected_acl")
+            self._closed_here = True
             transport.abort()
             return
         self.source = source
         if not self._listener.connection_opened(self, source):
+            self._closed_here = True
             transport.abort()
             return
         sock = transport.get_extra_info("socket")
@@ -1563,6 +1614,7 @@ class _TcpConnection(asyncio.Protocol):
             )
         except asyncio.CancelledError:
             self._handshaking = False
+            self._closed_here = True
             transport.abort()
             listener.connection_closed(self)
             raise
@@ -1571,6 +1623,7 @@ class _TcpConnection(asyncio.Protocol):
             # handshake failed to this protocol in every case (a timeout
             # does not), so the slot is given back here.
             self._handshaking = False
+            self._closed_here = True
             transport.abort()
             if not listener.closed:
                 listener.handshake_failed(source, error)
@@ -1580,6 +1633,7 @@ class _TcpConnection(asyncio.Protocol):
         if upgraded is None:
             # The connection was closed while the handshake ran (the
             # listener closing, or the sender giving up): nothing to upgrade.
+            self._closed_here = True
             transport.abort()
             listener.connection_closed(self)
             return
@@ -1590,6 +1644,7 @@ class _TcpConnection(asyncio.Protocol):
         if pins and (self.peer is None or self.peer.fingerprint not in pins):
             self._held = None
             listener.fingerprint_rejected(source, self.peer)
+            self._closed_here = True
             upgraded.abort()
             return
         held, self._held = self._held, None
@@ -1614,6 +1669,7 @@ class _TcpConnection(asyncio.Protocol):
         if self.source is None or listener.admit(str(self.source)) is None:
             # The subscriptions that accepted this sender are gone.
             listener.count("rejected_acl")
+            listener.count("connections_closed_acl")
             self.close()
             return
         if self._first:
@@ -1704,6 +1760,9 @@ class _TcpConnection(asyncio.Protocol):
         if exc is not None and self.source is not None:
             # Reset by the peer, or keepalive found it gone.
             self._listener.count("connections_broken")
+        elif not self._closed_here and self.source is not None and not self._listener.closed:
+            # The sender closed it, as a sender that is done does.
+            self._listener.count("connections_ended")
         self._take_partial()
         if self._listener.closed:
             # Aborted after the listener cleared its queues.
@@ -1766,6 +1825,7 @@ class _TcpConnection(asyncio.Protocol):
                 self._transport.resume_reading()
 
     def close(self) -> None:
+        self._closed_here = True
         if self._transport is not None:
             self._transport.close()
 
@@ -1793,6 +1853,7 @@ class _TcpConnection(asyncio.Protocol):
             return None
 
     def abort(self) -> None:
+        self._closed_here = True
         if self._transport is not None:
             self._transport.abort()
 

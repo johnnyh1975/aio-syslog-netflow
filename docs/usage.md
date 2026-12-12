@@ -40,7 +40,11 @@ already in use raise `ListenerConflictError`; a port held by another
 process raises `PortInUseError`.
 
 `message.facility` and `message.severity` are `asnf.Facility` and
-`asnf.Severity` members (or None without PRI). Both are ints, so
+`asnf.Severity` members (or None without PRI). A PRI with a leading
+zero (`<013>`), which RFC 5424 forbids but some senders write, is read
+and counted in `pri_leading_zero`. A message without PRI that starts
+with a valid RFC 5424 header and a timestamp (some relays strip the PRI)
+is read as RFC 5424, still counted in `no_pri`. Both are ints, so
 `message.severity <= 4` and `max_severity=4` keep working, and
 `message.severity.name` gives `"WARNING"` for a label.
 
@@ -126,6 +130,14 @@ of others are counted in `stats()["subscription"]["senders_not_tracked"]`.
 it does not reconnect by itself after the receiver restarted
 ([sophos-tls.md](sophos-tls.md)).
 
+`handle.clock_offsets()` estimates, for the same senders, how far each
+sender's clock lags behind this host's: arrival time minus the time in
+the message, the least of a minute's messages, since network delay and a
+backlog sent after a reconnect only add to it. Negative means the sender
+is ahead. RFC 3164 times carry no zone and are read in the subscription's
+`timezone`, so a sender set to another zone shows up as whole hours; a
+Sophos line counts with its `timestamp` field. It holds addresses too.
+
 `handle.close()` delivers what was queued when it was called;
 `close(flush=False)`, or a close that is cancelled, counts it as
 `discarded_on_close` instead. Close every handle before the event loop
@@ -196,7 +208,12 @@ at most 4 per sender; `ListenerSpec(..., max_connections=...)` sets 1 to
 one that never sent a message, or, when all slots are taken, the one
 silent longest if that is over an hour (`connections_evicted`, the
 latter also `connections_gave_way`; see
-[limits.md](limits.md)).
+[limits.md](limits.md)). Other ends are counted by reason too:
+`connections_ended` (the sender closed it), `connections_broken` (reset,
+or keepalive found it gone), `connections_closed_acl` (no subscription
+wants the sender any more), `tls_on_plain_port`, `tls_handshake_failures`,
+`tls_fingerprint_rejected`, `tls_closed_for_new_client_ca` and
+`tls_closed_revoked`.
 
 For a Sophos Firewall, step by step (certificates, firewall settings,
 checking with `asnf-verify-syslog`): [sophos-tls.md](sophos-tls.md).

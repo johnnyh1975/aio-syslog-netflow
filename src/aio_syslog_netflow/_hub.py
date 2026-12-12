@@ -204,6 +204,21 @@ class SubscriptionHandle:
         """
         return self._listener.last_seen(self._member)
 
+    def clock_offsets(self) -> dict[str, float]:
+        """How far each sender's clock seems to lag behind this host's, in
+        seconds: arrival time minus the time the message carries, the least
+        of a minute's messages (delay and backlogs only add to it). Negative
+        means the sender's clock is ahead. Senders whose messages carry no
+        time are left out. RFC 3164 times carry no time zone and are read in
+        the subscription's ``timezone``, so a sender set to another zone
+        shows up as whole hours. The same 64 senders as :meth:`last_seen`;
+        holds addresses, so keep it out of diagnostics users share. Raises
+        :class:`ConfigError` on a NetFlow port (see :meth:`exporters`).
+        """
+        if self._closed:
+            raise ConfigError("subscription", "is closed")
+        return self._listener.clock_offsets(self._member)
+
     def health(self) -> Health:
         """How this subscription did over about the last five minutes.
 

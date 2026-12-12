@@ -1,0 +1,85 @@
+{
+ "flows": [
+  {
+   "src": "198.51.100.3",
+   "dst": "192.0.2.1",
+   "src_port": 443,
+   "dst_port": 55516,
+   "protocol": 6,
+   "bytes": 87477,
+   "packets": 78,
+   "src_mac": null
+  },
+  {
+   "src": "198.51.100.4",
+   "dst": "192.0.2.1",
+   "src_port": 443,
+   "dst_port": 36408,
+   "protocol": 6,
+   "bytes": 5009,
+   "packets": 21,
+   "src_mac": null
+  },
+  {
+   "src": "198.51.100.1",
+   "dst": "192.0.2.1",
+   "src_port": 443,
+   "dst_port": 39638,
+   "protocol": 6,
+   "bytes": 925,
+   "packets": 6,
+   "src_mac": null
+  },
+  {
+   "src": "198.51.100.2",
+   "dst": "192.0.2.1",
+   "src_port": 443,
+   "dst_port": 49398,
+   "protocol": 6,
+   "bytes": 250,
+   "packets": 2,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.1",
+   "dst": "198.51.100.3",
+   "src_port": 55516,
+   "dst_port": 443,
+   "protocol": 6,
+   "bytes": 4969,
+   "packets": 37,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.1",
+   "dst": "198.51.100.4",
+   "src_port": 36408,
+   "dst_port": 443,
+   "protocol": 6,
+   "bytes": 2736,
+   "packets": 21,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.1",
+   "dst": "198.51.100.1",
+   "src_port": 39638,
+   "dst_port": 443,
+   "protocol": 6,
+   "bytes": 1560,
+   "packets": 6,
+   "src_mac": null
+  },
+  {
+   "src": "192.0.2.1",
+   "dst": "198.51.100.2",
+   "src_port": 49398,
+   "dst_port": 443,
+   "protocol": 6,
+   "bytes": 697,
+   "packets": 4,
+   "src_mac": null
+  }
+ ],
+ "options": 0
+}

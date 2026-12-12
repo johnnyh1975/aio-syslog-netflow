@@ -171,8 +171,10 @@ NetFlow v9 or IPFIX. [All device reports](https://github.com/johnnyh1975/aio-sys
 - Sophos SFOS 22.0.3 connects over TLS only when its syslog server
   setting is saved, and does not reconnect after the receiver restarted
   ([docs/sophos-tls.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-tls.md)). UDP is not affected.
-- NetFlow v9 and IPFIX have been tested with generated exports only, not
-  with a real exporter.
+- NetFlow v9 and IPFIX have not run against a live exporter yet. Their
+  decoding is checked against recorded datagrams of real exporters
+  (Cisco, nProbe and others, from Telegraf's test captures), with the
+  same flows as Telegraf decodes from them.
 - No DTLS: Python's `ssl` module does not offer it.
 - The API may change until 1.0.
 

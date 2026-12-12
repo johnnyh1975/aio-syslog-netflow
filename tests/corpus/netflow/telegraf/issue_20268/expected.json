@@ -1,0 +1,15 @@
+{
+ "flows": [
+  {
+   "src": "192.0.2.2",
+   "dst": "192.0.2.1",
+   "src_port": 51234,
+   "dst_port": 443,
+   "protocol": 6,
+   "bytes": 1500,
+   "packets": 3,
+   "src_mac": null
+  }
+ ],
+ "options": 0
+}

@@ -247,8 +247,7 @@ def _judge(report: Report, name: str, unit: str, steps: list[Step], minimum: int
         limit = "the highest rate tried"
     elif last.stopped:
         limit = (
-            f"stopped at {last.rate:,}/s: the event loop was "
-            f"{last.worst_lateness_ms:.0f} ms late"
+            f"stopped at {last.rate:,}/s: the event loop was {last.worst_lateness_ms:.0f} ms late"
         )
     elif last.lost_share <= TOLERANCE:
         limit = f"the sender got out only {last.sent_rate:,.0f} of {last.rate:,}/s"

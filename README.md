@@ -177,14 +177,20 @@ Senders are checked against the subscriptions before the handshake, so a
 sender nobody wants costs no TLS work. With `client_ca`, a sender must
 present a certificate issued by one of those CAs. Any certificate of
 those CAs is accepted from any sender the subscriptions allow: it is not
-tied to the sender's address or to a fingerprint, and revocation lists
-are not checked, so give `client_ca` a CA that issues only to your
-senders. TLS 1.2 is the oldest
+tied to the sender's address, and revocation lists are not checked, so
+give `client_ca` a CA that issues only to your senders, or pin the
+senders' certificates with `client_fingerprints=["AB:CD:...", ...]`
+(SHA-256, as `openssl x509 -noout -fingerprint -sha256 -in sender.pem`
+prints it; up to 64). A certificate of the CA that is not pinned is
+refused right after the handshake, before anything it sent is read
+(`tls_fingerprint_rejected`, which counts for `handle.health()` like a
+failed handshake). TLS 1.2 is the oldest
 version accepted (`min_version=asnf.TlsVersion.TLS_1_3` raises it). A
 certificate or key that cannot be loaded, or a key with a password,
 raises `ConfigError` naming the field before the port is bound. A
 renewed certificate (for example from Let's Encrypt) is loaded within
-30 seconds without rebinding; connections already open keep theirs, and
+30 seconds without rebinding (a copy that keeps the modification time
+and size, such as `cp -p`, is noticed too); connections already open keep theirs, and
 a renewal that cannot be loaded keeps the old one (`tls_reload_failures`).
 Finished handshakes are counted as `tls_handshakes`, failed ones as
 `tls_handshake_failures`; every TCP or TLS connection let in as

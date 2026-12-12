@@ -63,7 +63,7 @@ from ._netflow.ipfix import TemplateDecoder
 from ._netflow.sequence import Numbering
 from ._syslog.framing import TcpFramer, strip_datagram
 from ._syslog.message import Format, SyslogMessage, decode_syslog
-from ._tls import HANDSHAKE_TIMEOUT, file_stamps, load_context
+from ._tls import HANDSHAKE_TIMEOUT, FileStamp, file_stamps, fingerprint, load_context
 from ._transport import Transport
 from .errors import ConfigError, ParseError
 
@@ -189,6 +189,7 @@ _COUNTERS = (
     "internal_errors",
     "tls_handshakes",
     "tls_handshake_failures",
+    "tls_fingerprint_rejected",
     "tls_reloads",
     "tls_reload_failures",
     "tls_closed_for_new_client_ca",
@@ -372,7 +373,7 @@ class Listener:
         # TLS ports: the context new connections get, and what its files
         # looked like when it was made.
         self.tls_context: ssl.SSLContext | None = None
-        self._tls_stamps: tuple[tuple[int, int, int] | None, ...] = ()
+        self._tls_stamps: tuple[FileStamp | None, ...] = ()
         self._tls_task: asyncio.Task[bool] | None = None
         self._handshakes: set[asyncio.Task[None]] = set()
         self._high_water = ring_bytes // 2
@@ -1101,6 +1102,18 @@ class Listener:
                 self.spec.port,
             )
 
+    def fingerprint_rejected(self, source: IPAddress, der: bytes | None) -> None:
+        """A sender's certificate is valid but not one of the pinned ones."""
+        self._counters["tls_fingerprint_rejected"] += 1
+        if self._throttle.allow("tls_fingerprint_rejected"):
+            _LOGGER.warning(
+                "%s on TLS port %s presented a certificate that is not pinned (SHA-256 %s); "
+                "add it to tls.client_fingerprints if it is yours",
+                source,
+                self.spec.port,
+                "none" if der is None else fingerprint(der),
+            )
+
     def handshake_failed(self, source: IPAddress, error: BaseException) -> None:
         self._counters["tls_handshake_failures"] += 1
         if self._throttle.allow("tls_handshake_failures"):
@@ -1185,7 +1198,9 @@ class Listener:
             callback_errors=member.callback_errors,
             paused_reading=get("paused_reading", 0),
             connections_rejected=get("connections_rejected", 0),
-            tls_handshake_failures=get("tls_handshake_failures", 0),
+            # A pinned port refusing a certificate is a failed handshake to the sender.
+            tls_handshake_failures=get("tls_handshake_failures", 0)
+            + get("tls_fingerprint_rejected", 0),
             tls_reload_failures=get("tls_reload_failures", 0),
             missing=missing,
             missing_template=get("missing_template", 0),
@@ -1380,6 +1395,9 @@ class _TcpConnection(asyncio.Protocol):
         self._resyncs = 0
         self._first = True
         self._reading = True
+        # With pinned certificates, data that comes before the handshake
+        # task has checked the pin is held, and taken only once it has.
+        self._held: list[bytes] | None = None
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         assert isinstance(transport, asyncio.Transport)  # noqa: S101 -- asyncio's contract
@@ -1412,6 +1430,8 @@ class _TcpConnection(asyncio.Protocol):
             # Nothing is read in clear; start_tls takes the stream over.
             transport.pause_reading()
             self._handshaking = True
+            if self._listener.spec.tls is not None and self._listener.spec.tls.client_fingerprints:
+                self._held = []
             task = self._listener._loop.create_task(self._handshake(transport, context, source))
             self._listener.handshake_started(task)
 
@@ -1451,11 +1471,26 @@ class _TcpConnection(asyncio.Protocol):
             return
         listener.count("tls_handshakes")
         self._transport = upgraded
+        pins = listener.spec.tls.client_fingerprints if listener.spec.tls is not None else ()
+        if pins:
+            tls = upgraded.get_extra_info("ssl_object")
+            der = tls.getpeercert(binary_form=True) if tls is not None else None
+            if der is None or fingerprint(der) not in pins:
+                self._held = None
+                listener.fingerprint_rejected(source, der)
+                upgraded.abort()
+                return
+        held, self._held = self._held, None
+        for data in held or ():
+            self.data_received(data)
         if not self._reading:
             # The listener paused reading while the handshake ran.
             upgraded.pause_reading()
 
     def data_received(self, data: bytes) -> None:
+        if self._held is not None:
+            self._held.append(data)
+            return
         listener = self._listener
         self.last_activity = listener._clock()
         listener.count("rx_bytes", len(data))

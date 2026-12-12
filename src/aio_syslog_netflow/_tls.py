@@ -8,8 +8,10 @@ them share the port. Loading reads files and is done off the event loop.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import ssl
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -20,6 +22,9 @@ type StrPath = str | os.PathLike[str]
 
 #: Seconds a sender has to finish the TLS handshake after connecting.
 HANDSHAKE_TIMEOUT = 10.0
+#: Most pinned sender certificates.
+MAX_FINGERPRINTS = 64
+_HEX = frozenset("0123456789abcdef")
 
 
 class TlsVersion(StrEnum):
@@ -51,6 +56,12 @@ class TlsSettings:
     subscriptions allow may connect. A renewed certificate is picked up
     without rebinding, within the listener's maintenance interval.
 
+    ``client_fingerprints`` pins the senders' certificates: with it, a
+    sender must also present one of these certificates, named by the
+    SHA-256 of its DER form (hex, with or without colons, as
+    ``openssl x509 -noout -fingerprint -sha256`` prints it). It needs
+    ``client_ca``, and narrows "any certificate this CA issued" to these.
+
     The files may be given as strings or path objects; they are kept as
     strings, so that settings compare equal and stay JSON-friendly.
     """
@@ -59,6 +70,9 @@ class TlsSettings:
     keyfile: str | None
     client_ca: str | None
     min_version: TlsVersion
+    #: Lower-case hex without colons, sorted, so that settings that pin
+    #: the same certificates compare equal.
+    client_fingerprints: tuple[str, ...]
 
     def __init__(
         self,
@@ -66,11 +80,13 @@ class TlsSettings:
         keyfile: StrPath | None = None,
         client_ca: StrPath | None = None,
         min_version: TlsVersion = TlsVersion.TLS_1_2,
+        client_fingerprints: Iterable[str] = (),
     ) -> None:
         object.__setattr__(self, "certfile", _as_str(certfile))
         object.__setattr__(self, "keyfile", _as_str(keyfile))
         object.__setattr__(self, "client_ca", _as_str(client_ca))
         object.__setattr__(self, "min_version", min_version)
+        object.__setattr__(self, "client_fingerprints", _fingerprints(client_fingerprints))
         # Config entries store strings: "1.3" is taken for TlsVersion.TLS_1_3.
         value: object = self.min_version
         if isinstance(value, str) and not isinstance(value, TlsVersion):
@@ -93,6 +109,18 @@ class TlsSettings:
                 raise ConfigError(f"tls.{name}", f"{value!r} is not a file path")
         if not isinstance(self.min_version, TlsVersion):
             raise ConfigError("tls.min_version", f"{self.min_version!r} is not one of 1.2, 1.3")
+        pins = self.client_fingerprints
+        if pins and self.client_ca is None:
+            raise ConfigError(
+                "tls.client_fingerprints", "pinning needs tls.client_ca, the CA that issued them"
+            )
+        if len(pins) > MAX_FINGERPRINTS:
+            raise ConfigError("tls.client_fingerprints", f"pin at most {MAX_FINGERPRINTS}")
+        for pin in pins:
+            if not isinstance(pin, str) or len(pin) != 64 or not _HEX.issuperset(pin):  # noqa: PLR2004 -- SHA-256 in hex
+                raise ConfigError(
+                    "tls.client_fingerprints", f"{pin!r} is not a SHA-256 fingerprint"
+                )
 
     def files(self) -> tuple[str, ...]:
         """The files the context is made from, for noticing a renewal."""
@@ -101,19 +129,44 @@ class TlsSettings:
         )
 
 
-def file_stamps(settings: TlsSettings) -> tuple[tuple[int, int, int] | None, ...]:
-    """Modification time, size and inode of each file; ``None`` if missing.
+def _fingerprints(pins: Iterable[str]) -> tuple[str, ...]:
+    """The pins in one spelling; anything that is no text is kept for validate()."""
+    if isinstance(pins, str | bytes):
+        pins = (pins,)  # validate() says what is wrong
+    spelled = {
+        pin.strip().replace(":", "").lower() if isinstance(pin, str) else pin for pin in pins
+    }
+    if all(isinstance(pin, str) for pin in spelled):
+        return tuple(sorted(spelled))
+    return tuple(spelled)
+
+
+def fingerprint(der: bytes) -> str:
+    """The SHA-256 of a DER certificate, as pins are spelled."""
+    return hashlib.sha256(der).hexdigest()
+
+
+#: A file's modification and change time, size, device and inode.
+type FileStamp = tuple[int, int, int, int, int]
+
+
+def file_stamps(settings: TlsSettings) -> tuple[FileStamp | None, ...]:
+    """A stamp of each file; ``None`` if missing. The change time and
+    the device count too, so that a copy that keeps the modification
+    time (``cp -p``) is noticed.
 
     Blocking (it stats files): call it off the event loop.
     """
-    stamps: list[tuple[int, int, int] | None] = []
+    stamps: list[FileStamp | None] = []
     for path in settings.files():
         try:
             stat = os.stat(path)
         except OSError:
             stamps.append(None)
         else:
-            stamps.append((stat.st_mtime_ns, stat.st_size, stat.st_ino))
+            stamps.append(
+                (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_dev, stat.st_ino)
+            )
     return tuple(stamps)
 
 

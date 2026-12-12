@@ -10,7 +10,12 @@ index are compared by SHA-256 with the ones this run built:
 - the version is not on the index: ``upload``;
 - it is, and every file built here is there with the same digest:
   ``skip``;
-- anything else: an error, and nothing is uploaded.
+- some files are there with the same digest and the others are missing
+  (an upload that broke off half way): ``upload``. The publish step runs
+  with ``skip-existing``, which is safe only because the files that are
+  there were just compared;
+- a file is there with another digest: an error, and nothing is
+  uploaded.
 
 Usage: python check_published.py {pypi,testpypi} DIR [OUTPUT_NAME]
 Writes ``OUTPUT_NAME=upload`` or ``=skip`` to $GITHUB_OUTPUT when set.
@@ -72,13 +77,22 @@ def decide(index: str, directory: Path, get: Fetch = fetch) -> str:
         return "upload"
     urls = cast("list[dict[str, Any]]", release.get("urls", []))
     remote = {entry["filename"]: entry["digests"]["sha256"] for entry in urls}
-    differing = [name for name, digest in digests.items() if remote.get(name) != digest]
+    differing = [
+        name for name, digest in digests.items() if name in remote and remote[name] != digest
+    ]
     if differing:
         raise SystemExit(
             f"::error::{project} {version} is on {index} already, but differs from this "
             f"build in {', '.join(differing)}. A run must publish what was built once; "
             "start a new version instead."
         )
+    missing = sorted(name for name in digests if name not in remote)
+    if missing:
+        print(
+            f"{project} {version} is on {index} in part, with the same files; "
+            f"uploading what is missing: {', '.join(missing)}"
+        )
+        return "upload"
     print(f"{project} {version} is on {index} with the same files: skip")
     return "skip"
 

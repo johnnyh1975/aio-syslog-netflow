@@ -64,3 +64,14 @@ def test_an_extra_or_a_marker_does_not_hide_the_pin() -> None:
     core, tools = _pair()
     tools["dependencies"] = ['aio-syslog-netflow[x]==1.2.0; python_version >= "3.13"']
     assert _script().problems(core, tools) == []
+
+
+def test_doc_pins_must_name_the_version() -> None:
+    texts = {
+        "README.md": "Pin `aio-syslog-netflow==1.2.0` and\n`aio-syslog-netflow[tools]==1.1.9`.",
+        "docs/guide.md": '["aio-syslog-netflow-tools==1.2.0"]\naio-syslog-netflow>=1.0',
+    }
+    assert _script().doc_problems("1.2.0", texts) == [
+        "README.md:2 pins aio-syslog-netflow[tools]==1.1.9, the library is 1.2.0"
+    ]
+    assert _script().doc_problems("1.2.0rc1", {"x.md": "aio-syslog-netflow==1.2.0rc1."}) == []

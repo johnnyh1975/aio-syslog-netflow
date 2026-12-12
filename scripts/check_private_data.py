@@ -58,6 +58,9 @@ from dataclasses import dataclass
 ALLOWED_PATHS: tuple[str, ...] = (
     "src/aio_syslog_netflow/_vendor/netflume/",
     "tests/vendor_netflume/",
+    # Versions and hashes only; actionlint-py's four-part version
+    # (four numbers with dots) reads as an IPv4 address.
+    "workflow-lint-requirements.txt",
 )
 
 #: Binary files are skipped; git reports them without lines anyway.

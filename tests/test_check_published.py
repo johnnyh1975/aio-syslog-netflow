@@ -66,9 +66,17 @@ def test_a_differing_build_is_refused(tmp_path: Path) -> None:
         check.decide("pypi", built(tmp_path), lambda _url: other)
 
 
-def test_a_file_missing_on_the_index_is_refused(tmp_path: Path) -> None:
+def test_a_broken_off_upload_is_completed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     partial = release(**{"aio_syslog_netflow-0.2.0.tar.gz": b"sdist"})
-    with pytest.raises(SystemExit, match="py3-none-any.whl"):
+    assert check.decide("pypi", built(tmp_path), lambda _url: partial) == "upload"
+    assert "missing: aio_syslog_netflow-0.2.0-py3-none-any.whl" in capsys.readouterr().out
+
+
+def test_a_differing_file_beside_a_missing_one_is_refused(tmp_path: Path) -> None:
+    partial = release(**{"aio_syslog_netflow-0.2.0.tar.gz": b"other sdist"})
+    with pytest.raises(SystemExit, match=r"differs from this build in .*0\.2\.0\.tar"):
         check.decide("pypi", built(tmp_path), lambda _url: partial)
 
 

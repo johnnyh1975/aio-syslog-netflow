@@ -14,6 +14,33 @@
   (pinned versions in `.github/workflows/ci.yml`).
 - Sample log lines and flow data must be anonymised: use the
   documentation address ranges and placeholder names. CI checks every
-  tracked file (`scripts/check_private_data.py --all`).
+  tracked file (`scripts/check_private_data.py --all`). That check reads
+  text, so NetFlow datagrams (`tests/corpus/netflow/**/*.bin`) are
+  decoded and checked by a test instead
+  (`test_binary_datagrams_hold_no_private_data`); a flow capture is
+  best contributed as the anonymised `asnf-verify-netflow --dump` file.
 - Comments and docstrings say what the code does now; history belongs in
   `CHANGELOG.md` (`scripts/check_history_markers.py`).
+
+## Checking a release
+
+A release is built reproducibly, so anyone can rebuild it and compare
+the SHA-256 of the files with those on PyPI and in the GitHub release:
+
+```sh
+git clone https://github.com/johnnyh1975/aio-syslog-netflow && cd aio-syslog-netflow
+git checkout vX.Y.Z
+python -m pip install --upgrade pip   # a current pip: pip 24 refuses the hashed constraint
+pip install --require-hashes -r build-requirements.txt
+umask 022
+export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+git ls-files -z | xargs -0 touch -h -d "@$SOURCE_DATE_EPOCH"
+PIP_CONSTRAINT="$PWD/build-requirements.txt" PIP_REQUIRE_HASHES=1 python -m build --outdir dist
+PIP_CONSTRAINT="$PWD/build-requirements.txt" PIP_REQUIRE_HASHES=1 python -m build ./tools --outdir dist-tools
+python scripts/normalize_sdist.py dist/*.tar.gz dist-tools/*.tar.gz
+sha256sum dist/* dist-tools/*
+```
+
+Use Python 3.13 on Linux, as the release does. The sdists are
+normalised whatever the umask; the wheels take the file modes from the
+checkout, so `umask 022` matters for them.

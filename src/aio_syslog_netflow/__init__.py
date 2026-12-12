@@ -40,11 +40,13 @@ from ._aggregate import (
 )
 from ._batch import Batch, FlowBatch
 from ._config import ListenerSpec, NetFlowFilter, Payload, Subscription
+from ._events import Event, EventDetector, EventRule
 from ._exporters import ExporterStats
 from ._health import Health, HealthProblem, HealthStatus
 from ._hub import Hub, SubscriptionHandle, get_hub
 from ._names import Facility, Severity, protocol_name
 from ._netflow.record import FlowRecord
+from ._repeats import Repeat, RepeatFilter
 from ._syslog.message import Format, SyslogMessage
 from ._syslog_aggregate import (
     FieldValues,
@@ -77,6 +79,9 @@ __all__ = [
     "ExporterStats",
     "Facility",
     "Directions",
+    "Event",
+    "EventDetector",
+    "EventRule",
     "FieldValues",
     "FlowAggregator",
     "FlowBatch",
@@ -104,6 +109,8 @@ __all__ = [
     "PortInUseError",
     "PortTotals",
     "ProtocolTotals",
+    "Repeat",
+    "RepeatFilter",
     "SenderTotals",
     "Severity",
     "SeverityCount",

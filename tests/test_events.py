@@ -1,0 +1,312 @@
+"""EventRule and EventDetector: "N matching messages within X s per key"."""
+
+from __future__ import annotations
+
+import pickle
+import re
+from dataclasses import replace
+from datetime import UTC
+from types import MappingProxyType
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+import aio_syslog_netflow as asnf
+from aio_syslog_netflow._aggregate import MAX_ENTRIES, MIN_ENTRIES
+from aio_syslog_netflow._events import (
+    MAX_CONDITIONS,
+    MAX_COUNT,
+    MAX_HELD_TIMES,
+    MAX_NAME,
+    MAX_RULES,
+    MAX_SECONDS,
+)
+from aio_syslog_netflow._syslog.message import decode_syslog
+
+S = asnf.Severity
+A, B = "192.0.2.1", "192.0.2.2"
+
+
+def _base() -> asnf.SyslogMessage:
+    message, _ = decode_syslog(
+        b"<14>1 2026-12-12T10:00:00Z fw app 42 ID7 - hi",
+        source=A,
+        transport=asnf.Transport.UDP,
+        received_at=1000.0,
+        zone=UTC,
+    )
+    return message
+
+
+BASE = _base()
+
+
+def msg(
+    at: float,
+    text: str = "hi",
+    *,
+    source: str = A,
+    severity: asnf.Severity | None = S.INFO,
+    **fields: str,
+) -> asnf.SyslogMessage:
+    return replace(
+        BASE,
+        received_at=at,
+        msg=text,
+        source=source,
+        severity=severity,
+        fields=MappingProxyType(fields),
+    )
+
+
+LOGIN = asnf.EventRule(
+    "failed_login",
+    match={"log_subtype": "Authentication", "status": re.compile(r"^Fail")},
+    key="src_ip",
+    count=3,
+    within=60,
+    cooldown=300,
+)
+
+
+def failed(at: float, src: str = "198.51.100.7") -> asnf.SyslogMessage:
+    return msg(at, log_subtype="Authentication", status="Failed", src_ip=src)
+
+
+def test_a_single_match_rule_fires_on_every_match() -> None:
+    rule = asnf.EventRule("err", max_severity=S.ERROR)
+    det = asnf.EventDetector([rule])
+    hit = msg(1000, severity=S.CRITICAL)
+    events = det.feed([msg(999), hit, msg(1001, severity=None)])
+    assert events == [asnf.Event("err", A, 1, 1000, 1000, hit)]
+
+
+def test_count_within_a_window_makes_one_event_then_the_cooldown() -> None:
+    det = asnf.EventDetector([LOGIN])
+    third = failed(1030)
+    assert det.feed([failed(1000), failed(1010)]) == []
+    assert det.feed([third]) == [asnf.Event("failed_login", "198.51.100.7", 3, 1000, 1030, third)]
+    # Cooling down: ignored and counted.
+    assert det.feed([failed(1040 + n) for n in range(5)]) == []
+    assert det.suppressed == 5
+    # After the cooldown it counts afresh.
+    later = [failed(1330), failed(1331), failed(1332)]
+    events = det.feed(later)
+    assert [(e.count, e.first, e.last) for e in events] == [(3, 1330, 1332)]
+
+
+def test_matches_outside_the_window_fall_out() -> None:
+    det = asnf.EventDetector([LOGIN])
+    assert det.feed([failed(1000), failed(1010), failed(1071), failed(1075)]) == []
+    events = det.feed([failed(1080)])
+    assert [(e.first, e.last) for e in events] == [(1071, 1080)]
+
+
+def test_keys_are_counted_apart_and_a_missing_key_groups_under_none() -> None:
+    det = asnf.EventDetector([LOGIN])
+    assert det.feed([failed(1000, "198.51.100.7"), failed(1001, "198.51.100.8")]) == []
+    keyless = msg(1002, log_subtype="Authentication", status="Failed")
+    assert det.feed([keyless, keyless, keyless])[0].key is None
+    assert len(det) == 3
+
+
+def test_a_rule_without_a_key_has_one_group() -> None:
+    rule = asnf.EventRule("any", key=None, count=2, within=10)
+    det = asnf.EventDetector([rule])
+    events = det.feed([msg(1000, source=A), msg(1001, source=B)])
+    assert [(e.key, e.count) for e in events] == [(None, 2)]
+
+
+@pytest.mark.parametrize(
+    ("condition", "message", "hit"),
+    [
+        ({"msg": "hi"}, msg(1), True),
+        ({"msg": "bye"}, msg(1), False),
+        ({"msg": re.compile("h")}, msg(1), True),
+        ({"msg": re.compile("^x")}, msg(1), False),
+        ({"hostname": "fw", "app_name": "app", "procid": "42", "msgid": "ID7"}, msg(1), True),
+        ({"source": B}, msg(1), False),
+        ({"status": "Failed"}, msg(1), False),  # no such field
+        ({"hostname": "fw"}, replace(msg(1), hostname=None), False),
+        ({"msg": "hi", "status": "x"}, msg(1, status="y"), False),
+    ],
+)
+def test_conditions(
+    condition: dict[str, str | re.Pattern[str]], message: asnf.SyslogMessage, hit: bool
+) -> None:
+    assert asnf.EventRule("r", match=condition).matches(message) is hit
+
+
+def test_a_message_without_severity_never_meets_max_severity() -> None:
+    rule = asnf.EventRule("r", max_severity=S.DEBUG)
+    assert not rule.matches(msg(1, severity=None))
+    assert rule.matches(msg(1, severity=S.DEBUG))
+    assert asnf.EventRule("r", max_severity=3).max_severity is S.ERROR  # type: ignore[arg-type]
+
+
+def test_every_rule_sees_every_message() -> None:
+    one = asnf.EventRule("one")
+    two = asnf.EventRule("two", key="msg")
+    det = asnf.EventDetector([one, two])
+    m = msg(1)
+    assert [(e.rule, e.key) for e in det.feed(asnf.Batch((m,)))] == [("one", A), ("two", "hi")]
+    assert det.rules == (one, two)
+
+
+def test_past_max_keys_the_group_touched_longest_ago_goes() -> None:
+    rule = asnf.EventRule("r", key="src_ip", count=2, within=100)
+    det = asnf.EventDetector([rule], max_keys=MIN_ENTRIES)
+    det.feed([msg(1000, src_ip="first")])
+    det.feed([msg(1001 + n, src_ip=str(n)) for n in range(MIN_ENTRIES - 1)])
+    det.feed([msg(1020, src_ip="first")])  # touched again: completes, stays
+    assert det.evicted == 0
+    det.feed([msg(1030, src_ip="new")])
+    assert (len(det), det.evicted) == (MIN_ENTRIES, 1)
+    # "0" was dropped: its count starts again.
+    assert det.feed([msg(1031, src_ip="0")]) == []
+    assert det.evicted == 2
+
+
+def test_prune_drops_groups_with_nothing_left() -> None:
+    det = asnf.EventDetector([LOGIN])
+    det.feed([failed(1000, "a"), failed(1001, "b"), failed(1002, "b"), failed(1003, "b")])
+    assert len(det) == 2
+    assert det.prune(1050) == 0
+    # "a" has its one time out of the window; "b" is cooling down to 1303.
+    assert det.prune(1100) == 1
+    assert det.prune(1302) == 0
+    assert det.prune(1303) == 1
+    assert len(det) == 0
+
+
+def test_prune_defaults_to_the_wall_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    det = asnf.EventDetector([asnf.EventRule("r")])
+    det.feed([msg(1000)])
+    monkeypatch.setattr("aio_syslog_netflow._events.time.time", lambda: 999.0)
+    assert det.prune() == 0
+    monkeypatch.setattr("aio_syslog_netflow._events.time.time", lambda: 1000.0)
+    assert det.prune() == 1
+
+
+def test_an_event_and_a_rule_are_frozen_and_picklable() -> None:
+    event = asnf.Event("r", A, 1, 1.0, 1.0, msg(1))
+    assert pickle.loads(pickle.dumps(event)) == event  # noqa: S301 -- our own object
+    assert pickle.loads(pickle.dumps(LOGIN.count)) == 3  # noqa: S301 -- our own object
+    with pytest.raises(AttributeError):
+        event.count = 2  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        LOGIN.match["x"] = "y"  # type: ignore[index]
+
+
+def test_match_is_copied() -> None:
+    conditions = {"msg": "hi"}
+    rule = asnf.EventRule("r", match=conditions)
+    conditions["msg"] = "bye"
+    assert rule.match == {"msg": "hi"}
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "field"),
+    [
+        ({"name": ""}, "name"),
+        ({"name": "x" * (MAX_NAME + 1)}, "name"),
+        ({"name": 1}, "name"),
+        ({"match": [("a", "b")]}, "match"),
+        ({"match": {str(n): "v" for n in range(MAX_CONDITIONS + 1)}}, "match"),
+        ({"match": {"": "v"}}, "match"),
+        ({"match": {"a": 1}}, "match"),
+        ({"match": {"a": re.compile(b"x")}}, "match"),
+        ({"key": ""}, "key"),
+        ({"count": 0}, "count"),
+        ({"count": MAX_COUNT + 1, "within": 1}, "count"),
+        ({"count": True}, "count"),
+        ({"count": 2.0, "within": 1}, "count"),
+        ({"count": 2}, "within"),
+        ({"within": -1}, "within"),
+        ({"within": MAX_SECONDS + 1}, "within"),
+        ({"within": True}, "within"),
+        ({"cooldown": "1"}, "cooldown"),
+        ({"cooldown": float("nan")}, "cooldown"),
+        ({"max_severity": 8}, "max_severity"),
+        ({"max_severity": "x"}, "max_severity"),
+    ],
+)
+def test_a_bad_rule_is_refused(kwargs: dict[str, object], field: str) -> None:
+    arguments: dict[str, object] = {"name": "r", **kwargs}
+    with pytest.raises(asnf.ConfigError) as err:
+        asnf.EventRule(**arguments)  # type: ignore[arg-type]
+    assert err.value.field == field
+
+
+def test_the_bounds_of_a_rule_are_accepted() -> None:
+    asnf.EventRule(
+        "x" * MAX_NAME,
+        match={str(n): "v" for n in range(MAX_CONDITIONS)},
+        count=MAX_COUNT,
+        within=MAX_SECONDS,
+        cooldown=MAX_SECONDS,
+    )
+
+
+@pytest.mark.parametrize(
+    ("rules", "max_keys", "field"),
+    [
+        ([], 1024, "rules"),
+        (LOGIN, 1024, "rules"),
+        (["r"], 1024, "rules"),
+        ([asnf.EventRule("r")] * (MAX_RULES + 1), 1024, "rules"),
+        ([asnf.EventRule("r"), asnf.EventRule("r", key=None)], 1024, "rules"),
+        ([LOGIN], MIN_ENTRIES - 1, "max_keys"),
+        ([LOGIN], MAX_ENTRIES + 1, "max_keys"),
+        ([LOGIN], True, "max_keys"),
+        ([LOGIN], 1024.0, "max_keys"),
+        ([asnf.EventRule("r", count=MAX_COUNT, within=1)], MAX_ENTRIES, "max_keys"),
+    ],
+)
+def test_a_bad_detector_is_refused(rules: object, max_keys: object, field: str) -> None:
+    with pytest.raises(asnf.ConfigError) as err:
+        asnf.EventDetector(rules, max_keys=max_keys)  # type: ignore[arg-type]
+    assert err.value.field == field
+
+
+def test_the_bounds_of_a_detector_are_accepted() -> None:
+    rules = [asnf.EventRule(str(n)) for n in range(MAX_RULES)]
+    det = asnf.EventDetector(rules, max_keys=MAX_ENTRIES)
+    assert det.max_keys == MAX_ENTRIES
+    count = MAX_HELD_TIMES // MAX_ENTRIES
+    asnf.EventDetector([asnf.EventRule("r", count=count, within=1)], max_keys=MAX_ENTRIES)
+
+
+@given(
+    st.lists(st.floats(0, 30, allow_nan=False), max_size=80),
+    st.integers(1, 5),
+    st.floats(1, 20),
+    st.floats(0, 50),
+)
+def test_events_match_a_plain_recount(
+    gaps: list[float], count: int, within: float, cooldown: float
+) -> None:
+    rule = asnf.EventRule("r", count=count, within=within if count > 1 else 0, cooldown=cooldown)
+    det = asnf.EventDetector([rule])
+    at, times = 1000.0, []
+    for gap in gaps:
+        at += gap
+        times.append(at)
+    events = det.feed([msg(t) for t in times])
+    # The same rule, worked out on a list.
+    expected: list[tuple[float, float]] = []
+    window: list[float] = []
+    quiet = float("-inf")
+    suppressed = 0
+    for t in times:
+        if t < quiet:
+            suppressed += 1
+            continue
+        window = [w for w in [*window, t] if count == 1 or w >= t - within]
+        if len(window) == count:
+            expected.append((window[0], t))
+            window, quiet = [], t + cooldown
+    assert [(e.first, e.last) for e in events] == expected
+    assert all(e.count == count for e in events)
+    assert det.suppressed == suppressed

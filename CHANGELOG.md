@@ -5,6 +5,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Tools: `asnf-validate --throughput` measures how many Sophos syslog
+  lines and NetFlow v5 flows a second this machine takes without loss,
+  sending only to itself on 127.0.0.1 at rising rates (about a minute).
+  It replaces the planned `asnf-load`, which would have sent to other
+  addresses. The device report form asks for the machine and its result.
+
 ## [0.6.0] - 2026-12-12
 
 ### Added

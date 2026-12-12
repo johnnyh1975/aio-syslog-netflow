@@ -109,14 +109,33 @@ def summary(outcome: Outcome) -> str:
         lines.extend(
             f"- {name}: {report.hide(_fact(value))}" for name, value in report.facts.items()
         )
-    # The frontend shows a straight apostrophe in a placeholder as &#39;.
-    return "\n".join(lines).replace("'", "\u2019")
+    return _displayable("\n".join(lines))
+
+
+#: The frontend shows these characters of a placeholder as entities
+#: (``&#39;``, ``&gt;``); their look-alikes read the same.
+_LOOK_ALIKES = str.maketrans({"'": "\u2019", "<": "\u2039", ">": "\u203a", "&": "+"})
+
+
+def _displayable(text: str) -> str:
+    return text.replace("->", "\u2192").translate(_LOOK_ALIKES)
 
 
 def _fact(value: object) -> str:
-    """A fact for the result page: a mapping as ``key (count)`` pairs."""
+    """A fact for the result page: a mapping as ``key (value)`` pairs, a
+    nested mapping inside as ``key value; key value``."""
     if isinstance(value, dict):
-        return ", ".join(f"{key} ({count})" for key, count in value.items()) or "-"
+        return ", ".join(f"{key} ({_inner(item)})" for key, item in value.items()) or "-"
+    return _inner(value)
+
+
+def _inner(value: object) -> str:
+    if isinstance(value, dict):
+        return "; ".join(f"{key} {_inner(item)}" for key, item in value.items()) or "-"
+    if isinstance(value, (list, tuple)):
+        return ", ".join(_inner(item) for item in value) or "-"
+    if value is None:
+        return "-"
     return str(value)
 
 

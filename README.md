@@ -189,6 +189,7 @@ NetFlow v9 or IPFIX. [All device reports](https://github.com/johnnyh1975/aio-sys
 | [Integration guide](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/integration-guide.md) | Building it into a Home Assistant integration |
 | [Sophos Firewall](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos.md) | The SFOS parser, its fields and presets |
 | [Sophos Firewall over TLS](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-tls.md) | Certificates and firewall settings, step by step |
+| [Sophos Firewall: which logs to send](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-log-settings.md) | Which rows of the log settings to tick, what each gives and costs |
 | [Limits](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/limits.md) | Every bound, and what happens when it is reached |
 | [Threat model](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/threat-model.md) | What the library defends against, and what it leaves to you |
 | [Performance](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/performance.md) | Measured throughput and how to measure it |

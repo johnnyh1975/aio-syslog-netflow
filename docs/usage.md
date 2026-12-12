@@ -218,6 +218,44 @@ run watched longest ends early and `evicted` counts it. Feed the
 `SyslogAggregator` the whole batch, before the filter, if its counts
 should include the repeats.
 
+## Events: EventRule and EventDetector
+
+"Five failed logins from one address within a minute" or "every
+critical message" are rules: what matches, what it is grouped by, how
+many it takes within how long, and how long to stay quiet afterwards.
+
+```python
+import re
+
+rules = [
+    asnf.EventRule(
+        "failed_login",
+        match={"log_subtype": "Authentication", "status": re.compile(r"^Fail")},
+        key="src_ip",  # a parsed field; default "source", the sender
+        count=5,
+        within=60,
+        cooldown=600,
+    ),
+    asnf.EventRule("critical", max_severity=asnf.Severity.CRITICAL),
+]
+detector = asnf.EventDetector(rules)
+
+def on_batch(batch: asnf.Batch) -> None:
+    for event in detector.feed(batch):
+        fire(event.rule, event.key, event.count, event.sample)
+```
+
+`match` names parsed fields, or `source`, `hostname`, `app_name`,
+`procid`, `msgid` and `msg`; a string must be equal, a compiled regular
+expression must be found (`search`). A message that lacks a value does
+not match. Each (rule, key) keeps the times of its last matches; at most
+`max_keys` groups are kept across all rules (default 1,024), the one
+touched longest ago gives way (`evicted`), and `prune()` drops groups
+with nothing left to count. Matches during a cooldown are counted in
+`suppressed`. Times are the messages' `received_at`. The regular
+expressions run on every message: keep them simple and anchored.
+Baselines and notification policy stay with the integration.
+
 ## Syslog over TLS
 
 A TLS port (RFC 5425, usually 6514) is a TCP port with a certificate:
@@ -523,6 +561,28 @@ also carries what the batches of the window reported lost (`missing`,
 `summary.incomplete` is true when anything was lost and did not come
 after all (`missing` beyond `recovered`, per exporter), so a view can mark
 that window instead of showing a dip in traffic.
+
+`fan_out=True` (needs `local_networks`) counts, for every local host,
+how many different addresses it sent flows to (`host.peers`) and how
+many different destination ports (`host.ports`, per protocol, without
+ICMP). A camera that suddenly talks to 3,000 addresses, or a host that
+tries 500 ports, stands out without keeping every pair: up to 64 values
+are counted exactly, above that a 256-byte HyperLogLog sketch estimates
+them within about 6.5 % (`host.fan_out_estimated`). It costs about
+0.5 µs per flow from a local host. `summary.top_peers(host, 5)` lists the
+addresses a host sent the most bytes to, from the pairs the summary
+kept:
+
+```python
+aggregator = asnf.FlowAggregator(local_networks=["192.0.2.0/24"], fan_out=True)
+...
+summary = aggregator.rotate()
+for host in summary.hosts:
+    if host.peers is not None and host.peers > 500:
+        warn(host.address, host.peers, summary.top_peers(host.address, 5))
+```
+
+What counts as unusual for a host stays with the integration.
 
 ### Now against before: FlowHistory
 

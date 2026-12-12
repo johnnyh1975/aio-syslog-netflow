@@ -7,6 +7,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `FlowAggregator(fan_out=True)` (with `local_networks`): per local host,
+  how many different addresses (`HostTotals.peers`) and destination
+  ports (`HostTotals.ports`) it sent to, exact up to 64 and estimated by
+  a 256-byte HyperLogLog sketch above (`fan_out_estimated`, within about
+  6.5 %); about 0.5 µs more per flow. `FlowSummary.top_peers(host,
+  count)` (`PeerTotals`) sums a host's pairs per peer. A workload
+  `flow_aggregate_fan_out` in `scripts/bench.py`.
 - `FlowHistory(windows=12, max_hosts=64)`: the last flow summaries in
   reduced form; `series(kind, name)` (`HistoryPoint` with
   `bits_per_second`), `change(kind, name)` (`FlowChange`: current rate
@@ -27,6 +34,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   arrival). Lines a parser read into fields compare by their fields,
   less `ignore_fields` (a Sophos line's own time). Bounded by `max_keys`,
   timed by `received_at`, nothing lost from the totals.
+- `EventRule` and `EventDetector`: events from syslog messages, as
+  syslog-ng's grouping-by does. A rule matches fields or message
+  attributes (exact strings or regular expressions) and a highest
+  severity, groups by a key (default the sender), and fires an `Event`
+  when `count` matches arrive within `within` seconds, then stays quiet
+  for `cooldown` seconds. Up to 64 rules, state bounded by `max_keys`
+  (`evicted`, `suppressed`, `prune()`); about 0.5 µs per message for
+  three rules.
 
 ### Changed
 

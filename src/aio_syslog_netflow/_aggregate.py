@@ -18,6 +18,9 @@ touches them. ``ipv6_prefix`` counts IPv6 addresses by their prefix, so a
 device that changes its temporary addresses stays one host.
 ``interfaces=True`` sums the traffic per exporter interface, and a
 summary carries what the window's batches reported lost.
+``fan_out=True`` counts, per local host, how many different addresses
+and destination ports it sent to: exactly up to 64, estimated after, in
+bounded memory.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ from typing import Any, Final, Protocol
 
 from ._allowlist import Allowlist, _normalise_network
 from ._batch import FlowBatch
+from ._distinct import Distinct
 from ._frozen import reduce_frozen
 from ._names import protocol_name
 from ._netflow.record import FlowRecord
@@ -71,7 +75,8 @@ _WAY = {(True, False): 0, (False, True): 1, (True, True): 2, (False, False): 3}
 # Per entry: [bytes, packets, flows], or for hosts
 # [bytes_out, packets_out, flows_out, bytes_in, packets_in, flows_in, local, name]
 # with local True, False or (without local networks) None, and name the
-# host's named network or None.
+# host's named network or None; with fan_out, a local host that sent
+# flows has two more: Distinct peers and Distinct (protocol, port).
 _Pair = tuple[str, str, int | None, int | None]
 
 
@@ -149,6 +154,13 @@ class HostTotals:
     #: The name of the most specific of ``networks`` the address is in;
     #: ``None`` in none of them, or without ``networks``.
     network: str | None = None
+    #: With ``fan_out=True``, for a local address: how many different
+    #: addresses it sent flows to, and how many different (protocol,
+    #: destination port); ``None`` otherwise. Exact up to 64, estimated
+    #: above (within about 6.5 %), as ``fan_out_estimated`` says.
+    peers: int | None = None
+    ports: int | None = None
+    fan_out_estimated: bool = False
 
     __reduce__ = reduce_frozen
 
@@ -156,6 +168,18 @@ class HostTotals:
     def bytes(self) -> int:
         """Bytes in both directions."""
         return self.bytes_out + self.bytes_in
+
+
+@dataclass(frozen=True, slots=True)
+class PeerTotals:
+    """What one host sent to one address in a window."""
+
+    address: str
+    bytes: int
+    packets: int
+    flows: int
+
+    __reduce__ = reduce_frozen
 
 
 @dataclass(frozen=True, slots=True)
@@ -351,6 +375,25 @@ class FlowSummary:
         """The ``count`` addresses with the most bytes, in and out."""
         return self.hosts[: max(operator.index(count), 0)]
 
+    def top_peers(self, host: str, count: int) -> tuple[PeerTotals, ...]:
+        """The ``count`` addresses ``host`` sent the most bytes to, summed
+        over protocols and ports from the pairs kept (what was folded
+        into ``other_pairs`` is not there). ``host`` as the summary names
+        it (with ``ipv6_prefix``, the prefix)."""
+        count = max(operator.index(count), 0)
+        peers: dict[str, list[int]] = {}
+        for pair in self.pairs:
+            if pair.src == host:
+                entry = peers.get(pair.dst)
+                if entry is None:
+                    peers[pair.dst] = [pair.bytes, pair.packets, pair.flows]
+                else:
+                    entry[0] += pair.bytes
+                    entry[1] += pair.packets
+                    entry[2] += pair.flows
+        ranked = sorted(peers.items(), key=lambda item: (-item[1][0], -item[1][2], item[0]))
+        return tuple(PeerTotals(address, *values) for address, values in ranked[:count])
+
 
 def _packed(address: str) -> bytes | None:
     """An address as text, packed: 4 bytes for IPv4 (also IPv4-mapped
@@ -512,6 +555,7 @@ class FlowAggregator:
         networks: Mapping[str, str] | None = None,
         ipv6_prefix: int | None = None,
         interfaces: bool = False,
+        fan_out: bool = False,
         clock: Callable[[], float] = time.time,
     ) -> None:
         for name, value in (("max_pairs", max_pairs), ("max_hosts", max_hosts)):
@@ -526,6 +570,11 @@ class FlowAggregator:
         if not isinstance(interfaces, bool):
             raise ConfigError("interfaces", f"{interfaces!r} is not True or False")
         self._with_interfaces = interfaces
+        if not isinstance(fan_out, bool):
+            raise ConfigError("fan_out", f"{fan_out!r} is not True or False")
+        if fan_out and local_networks is None:
+            raise ConfigError("fan_out", "needs local_networks, the hosts it counts for")
+        self._fan_out = fan_out
         if ipv6_prefix is not None and (
             isinstance(ipv6_prefix, bool)
             or not isinstance(ipv6_prefix, int)
@@ -588,6 +637,10 @@ class FlowAggregator:
     def interfaces(self) -> bool:
         return self._with_interfaces
 
+    @property
+    def fan_out(self) -> bool:
+        return self._fan_out
+
     def _reset(self, start: float) -> None:
         self._start = start
         self._started = self._elapsed()
@@ -647,6 +700,7 @@ class FlowAggregator:
         networks = self._networks
         network_pairs = self._network_pairs
         interfaces = self._interfaces if self._with_interfaces else None
+        fan_out = self._fan_out
         added_bytes = added_packets = added_flows = 0
         try:
             for flow in records:
@@ -697,6 +751,15 @@ class FlowAggregator:
                     out[0] += octets
                     out[1] += packets
                     out[2] += 1
+                    if fan_out and out[6]:
+                        if len(out) == 8:  # noqa: PLR2004 -- the entry without counters
+                            out.append(Distinct())
+                            out.append(Distinct())
+                        out[8].add(dst)
+                        port = flow.dst_port
+                        protocol = flow.protocol
+                        if port is not None and protocol not in _NO_PORTS:
+                            out[9].add((protocol, port))
                     into = hosts.get(dst)
                     if into is None:
                         if len(hosts) >= max_hosts:
@@ -850,6 +913,7 @@ class FlowAggregator:
                     values[5],
                     values[6],
                     values[7],
+                    *self._fan_out_of(values),
                 )
                 for address, values in self._hosts.items()
             ),
@@ -902,6 +966,15 @@ class FlowAggregator:
             ports=self._by_port(),
             other_ports=FlowTotals(*self._other_ports),
         )
+
+    def _fan_out_of(self, values: list[Any]) -> tuple[int | None, int | None, bool]:
+        if not self._fan_out or not values[6]:
+            return None, None, False
+        if len(values) == 8:  # noqa: PLR2004 -- a local host that sent nothing
+            return 0, 0, False
+        peers: Distinct = values[8]
+        ports: Distinct = values[9]
+        return peers.count(), ports.count(), peers.estimated or ports.estimated
 
 
 class FlowWindow:

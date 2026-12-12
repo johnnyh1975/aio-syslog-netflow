@@ -131,3 +131,58 @@ async def test_a_port_held_in_this_program_is_not_a_failure(udp_port: int) -> No
     assert report.results[-1].status == OK
     assert "asnf_diagnose;" in report.results[-1].detail
     assert "entry1" not in report.results[-1].detail
+
+
+async def test_console_lines_name_the_count_and_what_else_there_is(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("aio_syslog_netflow_tools._cli.PROGRESS_EVERY", 0.1)
+    report, out = _report()
+    began = time.monotonic()
+    await listen(0.25, lambda: 3, "messages", began, report, lambda: "2 connections")
+    took = time.monotonic() - began
+    assert 0.25 <= took < 0.6
+    lines = out.getvalue().splitlines()
+    assert len(lines) == 3
+    assert lines[0] == "      ... 3 messages after 0 s; 2 connections"
+    report, out = _report()
+    await listen(0.15, lambda: 1, "flows", time.monotonic(), report)
+    assert out.getvalue().splitlines()[0] == "      ... 1 flows after 0 s"
+
+
+async def test_a_callback_sees_the_elapsed_time() -> None:
+    report, _ = _report()
+    seen: list[Progress] = []
+    began = time.monotonic()
+    await listen(1.1, lambda: 0, "flows", began, report, progress=seen.append)
+    assert 0.9 < seen[0].elapsed < 1.1
+    assert time.monotonic() - began < 1.6  # the last wait is only what is left
+
+
+async def test_a_command_cancelled_twice_stops_at_once() -> None:
+    """Ctrl-C cancels once; anything that cancels again means it."""
+    report, _ = _report()
+    task = asyncio.create_task(listen(30, lambda: 0, "flows", time.monotonic(), report))
+    await asyncio.sleep(0.05)
+    task.cancel()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+async def test_without_an_end_it_calls_back_until_cancelled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Duration 0 listens until the caller ends it, at the usual pace."""
+    monkeypatch.setattr("aio_syslog_netflow_tools._cli.CALLBACK_EVERY", 0.05)
+    report, _ = _report()
+    seen: list[Progress] = []
+    task = asyncio.create_task(
+        listen(0, lambda: 0, "flows", time.monotonic(), report, progress=seen.append)
+    )
+    await asyncio.sleep(0.28)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert 3 <= len(seen) <= 6
+    assert seen[-1].fraction is None

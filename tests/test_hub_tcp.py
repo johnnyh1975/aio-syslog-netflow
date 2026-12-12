@@ -784,7 +784,10 @@ async def test_batches_come_while_a_stream_still_runs(tcp_port: int) -> None:
         await until(lambda: len(got.messages) == sent, 30.0)
         during = [at for at in got.times if at < done[0]]
         # Batches come at most ten times a second, also during the stream.
-        assert len(during) >= 3
+        # A fast runner may send all lines in well under a second; then
+        # fewer batches fit into the stream, but still more than one per
+        # 0.3 s of it.
+        assert len(during) >= min(3, max(1, int((done[0] - started) / 0.3)))
         assert during[0] - started < 0.5
         assert [m.msg for m in got.messages] == [f"line {i}" for i in range(sent)]
     finally:

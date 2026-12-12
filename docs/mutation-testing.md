@@ -193,3 +193,40 @@ bytes in both directions (hosts) and by bytes rather than packets
 | `_LocalNetworks` mask `(1 << bits) - 1` → `(1 >> bits) - 1` or `(2 << bits) - 1` | Both only change bits above the address width; an address has none. |
 | `limit_width=False` → `None` | Both are false. |
 | `rate > 1` → `rate >= 1` | Multiplying by a rate of 1 changes nothing. |
+
+## 0.5.0 (December 2026)
+
+1,210 mutants in `_aggregate.py`, `_exporters.py`, `_names.py` and
+`_syslog/pri.py`, the modules the 0.5.0 round changed most; everything
+else left out via `do_not_mutate` (with `also_copy = ["scripts/",
+"tools/"]`). Under mutmut, `tests/test_build_release_body.py` (it reads
+the release notes and git) has to be ignored, and
+`test_an_ipv6_network_narrower_than_the_prefix_is_refused` deselected:
+mutmut's wrapper consumes its one-shot iterator before the aggregator
+reads it. The mutants that only that test can kill were checked by
+applying each to a copy of the source and running it.
+
+The first run killed 1,131 (93 %). Of the 79 survivors, 6 died on a
+recheck against the full test files. Tests were added for the real gaps
+(`tests/test_aggregate.py`, `tests/test_exporters.py`): every exporter
+counter adding up over several exports and refusals, decode time and
+delay averaged and rounded, a refused exporter's first and last sighting,
+folded pairs and ports summed exactly (bytes, packets, flows, also of
+pairs with several flows), `other_ports` empty without `by_port`,
+interface sums with one index missing, ties in bytes broken by flows for
+protocols, pairs, networks and network pairs, the protocol of unaddressed
+flows, a window shorter than a second, the exact `ipv6_prefix` refusal
+text, and wide networks with `ipv6_prefix`. The 19 that survive are
+equivalent:
+
+| Where | Why no test can tell |
+|---|---|
+| `_mask`: `1 << bits` → `1 >> bits` or `2 << bits` | Only bits below `bits` are ever compared; the high part of the mask never meets an address bit. |
+| `limit_width=False` → `None` (3), `field` → `None` in `_refuse_narrower` | `None` is false as well; an invalid network is refused by `_NamedNetworks` or the allowlist before, with the right field. |
+| `_Ipv6Prefix` memo lookups and stores (3) | The memo only saves work; a miss computes the same prefix. |
+| `zip(..., strict=True)` → `False`, `None` or left out (3) | Both sides are the same five tuples. |
+| `rate > 1` → `rate >= 1` | Multiplying by a rate of 1 changes nothing. |
+| `_fold_pairs` with `by_port or True` | Without `by_port`, the key's port is always `None`, so nothing reaches `other_ports`. |
+| `popitem(last=False)` → `last=None` | `None` is false as well. |
+| `seconds * 1e6` → `* 1000001.0` | The difference vanishes in the rounding to one decimal. |
+| `find(b">", 1, 5)` start `1` → `None` or `2` | Byte 0 is `<`, and a PRI has at least one digit. |

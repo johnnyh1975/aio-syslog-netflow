@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import math
 import statistics
 import sys
 import time
@@ -526,8 +527,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     check_writable(parser, args.dump, args.report)
-    if args.duration < 0 or args.exports < 0:
-        parser.error("--duration and --exports cannot be negative")
+    if not math.isfinite(args.duration) or args.duration < 0 or args.exports < 0:
+        parser.error(
+            "--duration must be a finite number; --duration and --exports cannot be negative"
+        )
     if args.dump is not None and args.exports == 0:
         parser.error("--dump with --exports 0 would write nothing")
     spec = asnf.ListenerSpec(asnf.Transport.UDP, args.port, asnf.Payload.NETFLOW, bind=args.bind)
@@ -536,6 +539,7 @@ def main(argv: list[str] | None = None) -> int:
     except asnf.ConfigError as err:
         parser.error(str(err))
     report = Report("asnf-verify-netflow: what your device exports")
+    report.known_paths(args.dump, args.report)
 
     async def body() -> int:
         report.header()
@@ -545,7 +549,7 @@ def main(argv: list[str] | None = None) -> int:
         report.summary()
         if args.report:
             report.write_json(args.report)
-            print(f"Report written to {args.report}")
+            print(report.hide(f"Report written to {args.report}"))
         return report.exit_code()
 
     return run(body)

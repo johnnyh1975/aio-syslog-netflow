@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import re
 import statistics
 import sys
@@ -198,13 +199,20 @@ _TLS_ON_PLAIN_PORT = (
 )
 
 
-def assess(report: Report, capture: Capture, stats: dict[str, Any], seconds: float) -> None:
+def assess(
+    report: Report, capture: Capture, stats: dict[str, Any], seconds: float, *, udp: bool = False
+) -> None:
     """Turn what was received into the report's checks."""
     capture.finish()
     listener = stats["listener"]
     if capture.count == 0:
         hint = "check the device's syslog target (this machine's address, port, protocol)"
-        if listener.get("tls_on_plain_port"):
+        if udp and not listener.get("rejected_acl"):
+            hint = (
+                "no datagram arrived: check the device's syslog target (this machine's "
+                "address, UDP and this port) and this machine's firewall"
+            )
+        elif listener.get("tls_on_plain_port"):
             hint = _TLS_ON_PLAIN_PORT.format(listener["tls_on_plain_port"])
         elif listener.get("tls_handshake_failures"):
             hint = (
@@ -441,7 +449,7 @@ async def receive(
         await handle.close()
         await digesting
     seconds = max(time.monotonic() - started, 1e-3)
-    assess(report, capture, handle.stats(), seconds)
+    assess(report, capture, handle.stats(), seconds, udp=spec.transport is asnf.Transport.UDP)
     if dump is not None and capture.samples:
         written = write_dump(dump, capture.samples, report.anonymizer)
         report.fact("capture", f"{written} anonymised lines in {dump.name}; review before sharing")
@@ -509,8 +517,10 @@ def main(argv: list[str] | None = None) -> int:
             zone = ZoneInfo(args.timezone)
         except (ZoneInfoNotFoundError, ValueError):
             parser.error(f"unknown time zone {args.timezone!r}")
-    if args.duration < 0 or args.samples < 0:
-        parser.error("--duration and --samples cannot be negative")
+    if not math.isfinite(args.duration) or args.duration < 0 or args.samples < 0:
+        parser.error(
+            "--duration must be a finite number; --duration and --samples cannot be negative"
+        )
     if args.dump is not None and args.samples == 0:
         parser.error("--dump with --samples 0 would write nothing")
     tls = None
@@ -526,6 +536,7 @@ def main(argv: list[str] | None = None) -> int:
     except asnf.ConfigError as err:
         parser.error(str(err))
     report = Report("asnf-verify-syslog: what your device sends")
+    report.known_paths(args.dump, args.report, args.tls_cert, args.tls_key, args.tls_client_ca)
 
     async def body() -> int:
         report.header()
@@ -541,7 +552,7 @@ def main(argv: list[str] | None = None) -> int:
         report.summary()
         if args.report:
             report.write_json(args.report)
-            print(f"Report written to {args.report}")
+            print(report.hide(f"Report written to {args.report}"))
         return report.exit_code()
 
     return run(body)

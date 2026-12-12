@@ -16,10 +16,10 @@ body:
         tools only receive; nothing is sent to your device.
 
         **Before you paste anything, read it.** `--dump` and `--report`
-        replace addresses, MAC addresses, host and user names, but check
-        for anything that still identifies you (a domain, a serial number,
-        a site name) and replace it with a placeholder (192.0.2.x,
-        host.example).
+        replace addresses, MAC addresses, host and user names, passwords
+        and keys, but check for anything that still identifies you (a
+        domain, a serial number, a site name, a password or key) and
+        replace it with a placeholder (192.0.2.x, host.example).
   - type: input
     id: device
     attributes:

@@ -435,3 +435,90 @@ def test_scrub_leaves_category_fields_alone() -> None:
     scrubbed = anonymizer.scrub(line)
     assert 'log_component="API"' in scrubbed
     assert 'message="host1 call from host1"' in scrubbed
+
+
+# --- review 3: secrets, positions, device numbers, host names --------------
+
+# In pieces, as above: these look like real secrets to the private-data check.
+STRIPE = "sk" + "_live_" + "abcdef123456"
+JWT = "eyJ" + "hbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxMjM0NTY3ODkwIn0." + "c2lnbmF0dXJl"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "wpa_passphrase=Sm1thHome! ok",
+        'psk="MyWifiPass" ok',
+        f"api_key={STRIPE} ok",
+        "password=4711 ok",
+        "snmp_community=private ok",
+        "pin=1234 ok",
+        '{"token": "abcdefgh12345"} ok',
+    ],
+)
+def test_secrets_become_one_stand_in_numbers_too(line: str) -> None:
+    out = Anonymizer().text(line)
+    assert "[secret]" in out
+    for word in ("Sm1thHome", "MyWifiPass", STRIPE, "4711", "private", "1234", "abcdefgh12345"):
+        assert word not in out
+    assert out.endswith("ok")
+
+
+def test_tokens_in_free_text_are_secrets() -> None:
+    out = Anonymizer().text(f"Authorization: Bearer abcdefghijklmnop sent {JWT} and {STRIPE}")
+    assert out == "Authorization: [secret] sent [secret] and [secret]"
+
+
+def test_secret_keys() -> None:
+    from aio_syslog_netflow_tools._anonymize import is_secret_key
+
+    for key in ("password", "passwd", "user_pass", "PSK", "apiKey", "auth_token", "key"):
+        assert is_secret_key(key), key
+        assert is_sensitive_key(key), key
+    for key in ("passed", "keys_total", "log_type", "monkey"):
+        assert not is_secret_key(key), key
+
+
+def test_positions_are_replaced_in_pairs_json_and_free_text() -> None:
+    anonymizer = Anonymizer()
+    out = anonymizer.text(
+        "fix latitude=52.520008 longitude=13.404954 lat=-33.8 lon=151.2 "
+        '{"lat": 52.52, "lng": 13.4, "count": 5} at 52.520008, 13.404954'
+    )
+    for number in ("52.52", "13.40", "33.8", "151.2", "13.4,"):
+        assert number not in out
+    assert '"count": 5' in out
+    assert '"lat": "place' in out
+
+
+def test_device_and_phone_numbers_are_replaced_even_when_short() -> None:
+    out = Anonymizer().text(
+        "iccid=8949022212345678901 msisdn=491701234567 serial=123456 phone=030123 "
+        "IMEI 356938035643809 esn=12345"
+    )
+    for number in ("8949022212345678901", "491701234567", "123456", "030123", "35693803", "12345"):
+        assert number not in out
+    assert "IMEI device" in out
+
+
+def test_host_names_in_free_text_are_replaced_but_not_files_or_categories() -> None:
+    anonymizer = Anonymizer()
+    out = anonymizer.text(
+        "query[A] nas.smith-family.de from x reply api.smithcorp.com SAN=DNS:ha.smith.de "
+        'config /etc/dnsmasq.conf sshd.service nf_conntrack.ko app_name="Microsoft.Teams" '
+        "mail user1@example.com at www.example.org"
+    )
+    for name in ("smith-family", "smithcorp", "smith.de"):
+        assert name not in out
+    for kept in ("dnsmasq.conf", "sshd.service", "nf_conntrack.ko", "Microsoft.Teams"):
+        assert kept in out
+    assert "user1@example.com" in out
+    assert out.endswith(" at www.example.org")
+    # Learnt: the same name in a later line's free text is replaced the same way.
+    assert anonymizer.scrub("nas again") != "nas again"
+
+
+def test_a_bare_value_keeps_the_brackets_it_did_not_open() -> None:
+    out = Anonymizer().text("session opened for user jdoe(uid=1000) by (uid=0) f(x)=a[1]")
+    assert out.count("(") == out.count(")")
+    assert out.count("[") == out.count("]")

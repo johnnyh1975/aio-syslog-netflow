@@ -36,6 +36,7 @@ from ._aggregate import (
 )
 from ._batch import Batch, FlowBatch
 from ._config import ListenerSpec, NetFlowFilter, Payload, Subscription
+from ._exporters import ExporterStats
 from ._health import Health, HealthProblem, HealthStatus
 from ._hub import Hub, SubscriptionHandle, get_hub
 from ._netflow.record import FlowRecord
@@ -59,6 +60,7 @@ __all__ = [
     "Batch",
     "BindError",
     "ConfigError",
+    "ExporterStats",
     "Directions",
     "FlowAggregator",
     "FlowBatch",

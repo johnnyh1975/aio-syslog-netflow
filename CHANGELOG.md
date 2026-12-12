@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-12
+
 ### Added
 
 - Sophos parser: legacy lines also get the standard field names that

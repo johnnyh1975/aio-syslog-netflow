@@ -23,6 +23,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   sending only to itself on 127.0.0.1 at rising rates (about a minute).
   It replaces the planned `asnf-load`, which would have sent to other
   addresses. The device report form asks for the machine and its result.
+- Tools: `verify_syslog.receive` and `verify_netflow.receive` take an
+  optional `progress` callback (`aio_syslog_netflow_tools.Progress`:
+  elapsed, duration, count, unit, fraction), called about once a second
+  instead of writing progress lines. For a caller with its own display,
+  such as a Home Assistant config flow. The commands are unchanged.
 
 ## [0.6.0] - 2026-12-12
 

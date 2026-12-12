@@ -34,7 +34,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import aio_syslog_netflow as asnf
 
 from ._anonymize import Anonymizer
-from ._cli import check_writable, explain_bind_error, listen, run
+from ._cli import ProgressCallback, check_writable, explain_bind_error, listen, listening_for, run
 from ._report import FAILED, OK, SKIPPED, WARN, Report
 from ._sophos import SfosStats, control_characters
 
@@ -432,6 +432,7 @@ async def receive(
     zone: ZoneInfo | None,
     samples: int,
     dump: Path | None,
+    progress: ProgressCallback | None = None,
 ) -> None:
     capture = Capture(samples if dump else 0)
     subscription = asnf.Subscription(
@@ -460,7 +461,7 @@ async def receive(
             else ""
         )
         + f", accepting {', '.join(sources)}"
-        + (f" for {duration:.0f} s; Ctrl-C ends early" if duration else "; Ctrl-C ends"),
+        + listening_for(duration, progress),
     )
     started = time.monotonic()
     listening = True
@@ -471,7 +472,9 @@ async def receive(
             return connection_progress(handle.stats()["listener"])
 
         extra = None if spec.transport is asnf.Transport.UDP else connections
-        await listen(duration, lambda: capture.count, "messages", started, report, extra)
+        await listen(
+            duration, lambda: capture.count, "messages", started, report, extra, progress=progress
+        )
     finally:
         listening = False
         await handle.close()

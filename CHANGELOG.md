@@ -7,6 +7,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `SyslogAggregator`: messages of a window per severity, per sender
+  (with its severities) and per value of chosen fields (keys of
+  `SyslogMessage.fields` or `hostname`, `app_name`, `procid`, `msgid`),
+  within fixed bounds, folding the least frequent tenth into `other`
+  when a table is full. `rotate()`, `detach()` and `SyslogSummary`
+  (`per_second()`, `top_senders()`, `field()`) as for flows. A workload
+  `syslog_aggregate` in `scripts/bench.py`.
 - `EventRule` and `EventDetector`: events from syslog messages, as
   syslog-ng's grouping-by does. A rule matches fields or message
   attributes (exact strings or regular expressions) and a highest

@@ -29,6 +29,12 @@ KINDS = sorted(
 )
 
 
+def _same(planned: object, general: object) -> bool:
+    """Equal, or equal but for NaN (a float element of random bytes),
+    which is unequal to itself; the reprs then show the same text."""
+    return planned == general or repr(planned) == repr(general)
+
+
 def _general_path(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every template takes parse_data_record, as before patch 0009."""
     monkeypatch.setattr(parse, "record_plan", lambda fields: None)
@@ -36,7 +42,7 @@ def _general_path(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @given(kind=st.sampled_from(KINDS), raw=st.binary(min_size=0, max_size=20))
 def test_a_converter_gives_what_decode_value_gives(kind: str, raw: bytes) -> None:
-    assert parse.converter(kind, len(raw))(raw) == parse.decode_value(raw, kind)
+    assert _same(parse.converter(kind, len(raw))(raw), parse.decode_value(raw, kind))
 
 
 @pytest.mark.parametrize(
@@ -51,7 +57,7 @@ def test_a_converter_gives_what_decode_value_gives(kind: str, raw: bytes) -> Non
     ],
 )
 def test_converters_at_their_special_cases(kind: str, raw: bytes) -> None:
-    assert parse.converter(kind, len(raw))(raw) == parse.decode_value(raw, kind)
+    assert _same(parse.converter(kind, len(raw))(raw), parse.decode_value(raw, kind))
 
 
 def test_a_plan_only_for_fixed_lengths_that_take_bytes() -> None:
@@ -75,7 +81,7 @@ def test_the_corpus_decodes_the_same_on_both_paths(monkeypatch: pytest.MonkeyPat
     planned = [_decode_all(sorted(case.glob("*.bin"))) for case in cases]
     _general_path(monkeypatch)
     general = [_decode_all(sorted(case.glob("*.bin"))) for case in cases]
-    assert planned == general
+    assert _same(planned, general)
 
 
 #: Elements with their usual lengths, of every kind the table has.
@@ -113,4 +119,4 @@ def test_random_templates_decode_the_same_on_both_paths(
     with pytest.MonkeyPatch.context() as monkeypatch:
         _general_path(monkeypatch)
         general = NetflowDecoder().decode(data, exporter=EXPORTER, received_at=EXPORT_SECS + 0.25)
-    assert planned == general
+    assert _same(planned, general)

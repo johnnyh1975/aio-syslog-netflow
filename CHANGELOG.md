@@ -26,6 +26,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   switches compared across SFOS 19.0 to 23.0 (only ATP changes, in
   22.0), with the allowed facilities and severities and what the API
   cannot set (SD-WAN, content filtering SSL/TLS).
+- docs/references.md: the Sophos syslog guides and XML API references
+  for SFOS 19.0 to 23.0, the syslog RFCs and the NetFlow/IPFIX
+  documents, linked from the README and the Sophos pages.
 
 ## [0.7.1] - 2026-12-12
 

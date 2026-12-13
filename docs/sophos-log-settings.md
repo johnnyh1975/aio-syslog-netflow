@@ -72,7 +72,8 @@ Access"`) and ICMP error messages are logged without that switch.
 ## Every row
 
 The `log_type` column comes from real SFOS 22.0.3 lines where there
-are some, otherwise from Sophos' log documentation; it is empty where
+are some, otherwise from Sophos' syslog guide
+([references.md](references.md#sophos-firewall-sfos)); it is empty where
 neither says.
 
 | Section (API name) | Rows | `log_type` in the lines | Used by | Notes |
@@ -106,7 +107,7 @@ welcome in [issue #85](https://github.com/johnnyh1975/aio-syslog-netflow/issues/
 For a program that sets up the syslog server through the XML API
 (`<SyslogServers>`, operations Add and Update), from the API
 documentation of SFOS 19.0, 20.0, 21.0, 21.5, 22.0 and 23.0
-(docs.sophos.com, `/nsg/sophos-firewall/<version>/api/`; there is none
+([references.md](references.md#sophos-firewall-sfos); there is none
 for 19.5). The entity is the same in all of them, except for ATP:
 
 | `LogSettings` element | Sub-elements | Versions |

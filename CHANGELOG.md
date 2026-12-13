@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-13
+
 ### Fixed
 
 - Diagnose integration: the diagnostics download no longer fails with

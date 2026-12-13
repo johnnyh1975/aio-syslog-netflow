@@ -295,7 +295,7 @@ state at all. Times are the messages' `received_at`; a time more than 5
 seconds before what a group saw last is taken as the wall clock set
 back, and the group starts afresh instead of staying quiet. A detector
 costs about 1 µs per message for three rules and about 2.4 µs for the
-nine Sophos presets. The regular expressions run on every message: keep
+ten Sophos presets. The regular expressions run on every message: keep
 them simple and anchored. [limits.md](limits.md) lists what the largest
 settings cost.
 Baselines and notification policy stay with the integration.

@@ -218,7 +218,7 @@ NetFlow v9 or IPFIX. [All device reports](https://github.com/johnnyh1975/aio-sys
   decoding is checked against recorded datagrams of real exporters
   (Cisco, nProbe and others, from Telegraf's test captures), with the
   same flows as Telegraf decodes from them.
-- Of the nine Sophos event presets, only `denied_traffic` has matched
+- Of the ten Sophos event presets, only `denied_traffic` has matched
   real firewall lines; the others follow Sophos's documentation until a
   capture with a failover, VPN reconnect or failed login confirms them.
 - No run over days in a real installation has finished yet (the first

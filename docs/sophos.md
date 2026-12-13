@@ -170,16 +170,21 @@ detector = asnf.EventDetector(sfos.rules)
   between repeats of one event.
 - `rules`: `denied_traffic` (20 denied lines from one source within a
   minute), `admin_login_failed` (3 within 5 minutes), `user_login_failed`
-  (5 within 5 minutes), `ips_alert`, `atp_alert`, `gateway_status`,
-  `vpn_tunnel`, `ha_status` and `severe` (Critical or worse, by the
+  (5 within 5 minutes), `ips_alert`, `atp_alert`, `gateway_status`
+  (`log_component="Gateway"`), `sdwan_status` (SD-WAN health checks and
+  route changes), `vpn_tunnel` (IPsec, SSL VPN, L2TP, PPTP, RED and
+  WireGuard by their `status`), `ha_status` and `severe` (Critical or worse, by the
   line's own `severity` field: SFOS lines carry it there). Every rule
   gives at most 10 events a minute, and the rules keyed by the message
   text have a 30 to 60 second cooldown, so a flapping gateway is one
   event per change.
 
 `rules_checked` names the rules matched against real lines of SFOS
-22.0.3: `denied_traffic`. The others follow Sophos's syslog guide
-([references.md](references.md#sophos-firewall-sfos))
+22.0.3: `denied_traffic`. The others follow Sophos's syslog guides
+19.0 to 23.0 ([references.md](references.md#sophos-firewall-sfos)),
+whose log types, components and statuses for these messages are the
+same in every version; `tests/test_sfos_presets.py` holds a case per
+message ID
 and the naming the real lines show (`severe` reads a real field, but no
 real line has had Critical or worse yet); a capture with a gateway
 failover, a VPN reconnect, an HA switch and a failed login will check

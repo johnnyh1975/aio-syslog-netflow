@@ -84,21 +84,39 @@ RULES: Final = (
         "atp_alert", match={"log_type": "ATP"}, key="src_ip", cooldown=300, max_per_minute=10
     ),
     # A gateway going down or coming back (WAN failover), per message so
-    # that down and up both arrive. Not checked on a device.
+    # that down and up both arrive: log_component "Gateway", message ID
+    # 17814 in the SFOS syslog guides 19.0 to 23.0. Matching "gateway" in
+    # the message instead also caught IPsec errors about the remote
+    # gateway. Not checked on a device.
     EventRule(
         "gateway_status",
-        match={"log_type": "Event", "message": re.compile(r"(?i)\bgateway\b")},
+        match={"log_type": "Event", "log_component": "Gateway"},
         key="message",
         cooldown=30,
         max_per_minute=10,
     ),
-    # VPN tunnels coming up or going down, per message. Not checked.
+    # SD-WAN health checks (a gateway available or unavailable, SLA met
+    # or not, message IDs 19021 to 19024) and route changes (19026), per
+    # message; log_type "SD-WAN" in the syslog guides 19.0 to 23.0. Not
+    # checked on a device.
+    EventRule(
+        "sdwan_status",
+        match={"log_type": "SD-WAN", "log_component": re.compile(r"\A(?:Profile|Route)\Z")},
+        key="message",
+        cooldown=30,
+        max_per_minute=10,
+    ),
+    # VPN tunnels and connections coming up or going down, per message,
+    # by their status field: IPsec 17801/17802, SSL VPN 17824/17825,
+    # L2TP and PPTP 17803 to 17806, RED 18014/18015 in the syslog guides
+    # 19.0 to 23.0. WireGuard is not in the guides yet. Not checked on a
+    # device.
     EventRule(
         "vpn_tunnel",
         match={
             "log_type": "Event",
-            "log_component": re.compile(r"(?i)\A(?:IPSec|SSL VPN|WireGuard)"),
-            "message": re.compile(r"(?i)\b(?:established|terminated|disconnected|down|up)\b"),
+            "log_component": re.compile(r"\A(?:IPSec|SSL VPN|WireGuard|L2TP|PPTP|RED)\Z"),
+            "status": re.compile(r"\A(?:Established|Terminated|Connected|Disconnected)\Z"),
         },
         key="message",
         cooldown=60,

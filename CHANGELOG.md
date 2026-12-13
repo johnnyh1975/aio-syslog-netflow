@@ -5,6 +5,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A snapshot of the public API (`tests/api/public_api.txt`, written by
+  `scripts/api_snapshot.py`): signatures, dataclass fields, enum members,
+  methods and properties of every exported name. A test fails when it
+  changes without the snapshot being written again, so no API change
+  slips into a release unnoticed.
+
 ## [0.7.1] - 2026-12-12
 
 ### Added

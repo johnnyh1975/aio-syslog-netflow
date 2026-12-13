@@ -142,5 +142,4 @@ IDs are stable; reference them in issues and pull requests.
 
 ## Open items
 
-- A public API snapshot test, before 1.0.
 - An SBOM (S5), optional.

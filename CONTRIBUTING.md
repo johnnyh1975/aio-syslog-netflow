@@ -19,6 +19,12 @@
   decoded and checked by a test instead
   (`test_binary_datagrams_hold_no_private_data`); a flow capture is
   best contributed as the anonymised `asnf-verify-netflow --dump` file.
+- The public API (`__all__` of the package and of `parsers`) has a
+  committed snapshot, `tests/api/public_api.txt`. A change to a
+  signature, field, enum member or exported name fails
+  `tests/test_public_api.py`; if it is meant, run
+  `python scripts/api_snapshot.py --update` and name the change in
+  `CHANGELOG.md`, because a removal or renaming breaks callers.
 - Comments and docstrings say what the code does now; history belongs in
   `CHANGELOG.md` (`scripts/check_history_markers.py`).
 

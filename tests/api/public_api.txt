@@ -1,0 +1,520 @@
+class AddressNotAvailableError(BindError)
+class AioSyslogNetflowError(Exception)
+class Batch(object)
+  dataclass(frozen, eq, slots)
+  field messages: tuple[SyslogMessage, ...]
+  field losses: Mapping[str, int]
+  init(messages: 'tuple[SyslogMessage, ...]', losses: 'Mapping[str, int]' = mappingproxy({})) -> None
+class BindError(AioSyslogNetflowError)
+  init(message: 'str', *, port: 'int') -> 'None'
+class ConfigError(AioSyslogNetflowError, ValueError)
+  init(field: 'str', message: 'str') -> 'None'
+class Directions(object)
+  dataclass(frozen, eq, slots)
+  field outbound: FlowTotals
+  field inbound: FlowTotals
+  field internal: FlowTotals
+  field external: FlowTotals
+  init(outbound: 'FlowTotals', inbound: 'FlowTotals', internal: 'FlowTotals', external: 'FlowTotals') -> None
+class Event(object)
+  dataclass(frozen, eq, slots)
+  field rule: str
+  field key: str | None
+  field count: int
+  field first: float
+  field last: float
+  field sample: SyslogMessage
+  init(rule: 'str', key: 'str | None', count: 'int', first: 'float', last: 'float', sample: 'SyslogMessage') -> None
+class EventDetector(object)
+  init(rules: 'Iterable[EventRule]', *, max_keys: 'int' = 1024) -> 'None'
+  def feed(self, messages: 'Batch | Iterable[SyslogMessage]') -> 'list[Event]'
+  property max_keys
+  def prune(self, now: 'float | None' = None) -> 'int'
+  property rules
+class EventRule(object)
+  dataclass(frozen, eq, slots)
+  field name: str
+  field match: Mapping[str, Condition]
+  field key: str | None
+  field count: int
+  field within: float
+  field cooldown: float
+  field max_severity: Severity | None
+  field max_per_minute: int | None
+  init(name: 'str', match: 'Mapping[str, Condition]' = <factory>, key: 'str | None' = 'source', count: 'int' = 1, within: 'float' = 0.0, cooldown: 'float' = 0.0, max_severity: 'Severity | None' = None, max_per_minute: 'int | None' = None) -> None
+  def key_of(self, message: 'SyslogMessage') -> 'str | None'
+  def matches(self, message: 'SyslogMessage') -> 'bool'
+class ExporterStats(object)
+  dataclass(frozen, eq, slots)
+  field versions: frozenset[int]
+  field exports: int
+  field refused: int
+  field flows: int
+  field options: int
+  field missing: int
+  field recovered: int
+  field missing_exports: int
+  field recovered_exports: int
+  field numbering: str | None
+  field templates: int
+  field missing_template: int
+  field sampling_rate: int | None
+  field clock_off: int
+  field delay: float | None
+  field decode_us: float | None
+  field first_seen: float
+  field last_seen: float
+  init(versions: 'frozenset[int]', exports: 'int', refused: 'int', flows: 'int', options: 'int', missing: 'int', recovered: 'int', missing_exports: 'int', recovered_exports: 'int', numbering: 'str | None', templates: 'int', missing_template: 'int', sampling_rate: 'int | None', clock_off: 'int', delay: 'float | None', decode_us: 'float | None', first_seen: 'float', last_seen: 'float') -> None
+enum Facility(IntEnum)
+  KERN = 0
+  USER = 1
+  MAIL = 2
+  DAEMON = 3
+  AUTH = 4
+  SYSLOG = 5
+  LPR = 6
+  NEWS = 7
+  UUCP = 8
+  CRON = 9
+  AUTHPRIV = 10
+  FTP = 11
+  NTP = 12
+  AUDIT = 13
+  ALERT = 14
+  CLOCK = 15
+  LOCAL0 = 16
+  LOCAL1 = 17
+  LOCAL2 = 18
+  LOCAL3 = 19
+  LOCAL4 = 20
+  LOCAL5 = 21
+  LOCAL6 = 22
+  LOCAL7 = 23
+class FieldValues(object)
+  dataclass(frozen, eq, slots)
+  field field: str
+  field values: tuple[ValueCount, ...]
+  field other: int
+  field missing: int
+  init(field: 'str', values: 'tuple[ValueCount, ...]', other: 'int', missing: 'int') -> None
+  def top(self, count: 'int') -> 'tuple[ValueCount, ...]'
+class FlowAggregator(object)
+  init(*, max_pairs: 'int' = 4096, max_hosts: 'int' = 1024, by_port: 'bool' = False, local_networks: 'Iterable[str] | None' = None, networks: 'Mapping[str, str] | None' = None, ipv6_prefix: 'int | None' = None, interfaces: 'bool' = False, fan_out: 'bool' = False, clock: 'Callable[[], float]' = <built-in function time>) -> 'None'
+  def add(self, flows: 'FlowBatch | Iterable[FlowRecord]') -> 'None'
+  property by_port
+  def detach(self) -> 'FlowWindow'
+  property fan_out
+  property interfaces
+  property ipv6_prefix
+  property max_hosts
+  property max_pairs
+  def rotate(self) -> 'FlowSummary'
+  def summary(self) -> 'FlowSummary'
+class FlowBatch(object)
+  dataclass(frozen, eq, slots)
+  field flows: tuple[FlowRecord, ...]
+  field losses: Mapping[str, int]
+  field missing: Mapping[str, int]
+  field missing_exports: Mapping[str, int]
+  field recovered: Mapping[str, int]
+  field recovered_exports: Mapping[str, int]
+  init(flows: 'tuple[FlowRecord, ...]', losses: 'Mapping[str, int]' = mappingproxy({}), missing: 'Mapping[str, int]' = mappingproxy({}), missing_exports: 'Mapping[str, int]' = mappingproxy({}), recovered: 'Mapping[str, int]' = mappingproxy({}), recovered_exports: 'Mapping[str, int]' = mappingproxy({})) -> None
+class FlowChange(object)
+  dataclass(frozen, eq, slots)
+  field current: float
+  field before: float
+  field ratio: float | None
+  init(current: 'float', before: 'float', ratio: 'float | None') -> None
+class FlowHistory(object)
+  init(*, windows: 'int' = 12, max_hosts: 'int' = 64) -> 'None'
+  def add(self, summary: 'FlowSummary') -> 'None'
+  def change(self, kind: 'Kind', name: 'object' = None) -> 'FlowChange | None'
+  def clear(self) -> 'None'
+  property max_hosts
+  def series(self, kind: 'Kind', name: 'object' = None) -> 'tuple[HistoryPoint, ...]'
+  def top(self, count: 'int', *, kind: 'Kind' = 'host', by: "Literal['current', 'peak']" = 'current') -> 'tuple[HistoryRank, ...]'
+  property windows
+class FlowRecord(object)
+  dataclass(frozen, eq, slots)
+  field received_at: float
+  field exporter: str
+  field observation_domain: int
+  field version: int
+  field src: str | None
+  field dst: str | None
+  field src_port: int | None
+  field dst_port: int | None
+  field protocol: int | None
+  field packets: int | None
+  field bytes: int | None
+  field start: float | None
+  field end: float | None
+  field input_if: int | None
+  field output_if: int | None
+  field tcp_flags: int | None
+  field tos: int | None
+  field sampling_rate: int | None
+  field totals: bool
+  init(received_at: 'float', exporter: 'str', observation_domain: 'int', version: 'int', src: 'str | None', dst: 'str | None', src_port: 'int | None', dst_port: 'int | None', protocol: 'int | None', packets: 'int | None', bytes: 'int | None', start: 'float | None', end: 'float | None', input_if: 'int | None', output_if: 'int | None', tcp_flags: 'int | None', tos: 'int | None', sampling_rate: 'int | None', extra: 'Mapping[str, object]' = mappingproxy({}), *, totals: 'bool' = False, _extra: 'Mapping[str, object] | None' = None) -> 'None'
+  property extra
+class FlowSummary(object)
+  dataclass(frozen, eq, slots)
+  field start: float
+  field end: float
+  field total: FlowTotals
+  field pairs: tuple[PairTotals, ...]
+  field other_pairs: FlowTotals
+  field hosts: tuple[HostTotals, ...]
+  field other_hosts: FlowTotals
+  field unaddressed: FlowTotals
+  field directions: Directions | None
+  field networks: tuple[NetworkTotals, ...]
+  field network_pairs: tuple[NetworkPairTotals, ...]
+  field interfaces: tuple[InterfaceTotals, ...]
+  field other_interfaces: FlowTotals
+  field losses: Mapping[str, int]
+  field missing: Mapping[str, int]
+  field missing_exports: Mapping[str, int]
+  field recovered: Mapping[str, int]
+  field recovered_exports: Mapping[str, int]
+  field totals_skipped: int
+  field protocols: tuple[ProtocolTotals, ...]
+  field ports: tuple[PortTotals, ...]
+  field other_ports: FlowTotals
+  init(start: 'float', end: 'float', total: 'FlowTotals', pairs: 'tuple[PairTotals, ...]', other_pairs: 'FlowTotals', hosts: 'tuple[HostTotals, ...]', other_hosts: 'FlowTotals', unaddressed: 'FlowTotals', directions: 'Directions | None' = None, networks: 'tuple[NetworkTotals, ...]' = (), network_pairs: 'tuple[NetworkPairTotals, ...]' = (), interfaces: 'tuple[InterfaceTotals, ...]' = (), other_interfaces: 'FlowTotals' = FlowTotals(bytes=0, packets=0, flows=0), losses: 'Mapping[str, int]' = mappingproxy({}), missing: 'Mapping[str, int]' = mappingproxy({}), missing_exports: 'Mapping[str, int]' = mappingproxy({}), recovered: 'Mapping[str, int]' = mappingproxy({}), recovered_exports: 'Mapping[str, int]' = mappingproxy({}), totals_skipped: 'int' = 0, protocols: 'tuple[ProtocolTotals, ...]' = (), ports: 'tuple[PortTotals, ...]' = (), other_ports: 'FlowTotals' = FlowTotals(bytes=0, packets=0, flows=0)) -> None
+  def bits_per_second(self, totals: '_HasBytes | None' = None) -> 'float | None'
+  property incomplete
+  property seconds
+  def top_hosts(self, count: 'int') -> 'tuple[HostTotals, ...]'
+  def top_pairs(self, count: 'int') -> 'tuple[PairTotals, ...]'
+  def top_peers(self, host: 'str', count: 'int') -> 'tuple[PeerTotals, ...]'
+class FlowTotals(object)
+  dataclass(frozen, eq, slots)
+  field bytes: int
+  field packets: int
+  field flows: int
+  init(bytes: 'int', packets: 'int', flows: 'int') -> None
+class FlowWindow(object)
+  init(aggregator: 'FlowAggregator', end: 'float') -> 'None'
+  def summary(self) -> 'FlowSummary'
+enum Format(StrEnum)
+  RFC5424 = 'rfc5424'
+  RFC3164 = 'rfc3164'
+  NONE = 'none'
+class Health(object)
+  dataclass(frozen, eq, slots)
+  field status: HealthStatus
+  field problems: Mapping[HealthProblem, int]
+  field window: float
+  init(status: 'HealthStatus', problems: 'Mapping[HealthProblem, int]', window: 'float') -> None
+enum HealthProblem(StrEnum)
+  CLOSED = 'closed'
+  ALL_LOST = 'all_lost'
+  CALLBACK_FAILING = 'callback_failing'
+  LOSSES = 'losses'
+  CALLBACK_ERRORS = 'callback_errors'
+  BACKPRESSURE = 'backpressure'
+  CONNECTIONS_REJECTED = 'connections_rejected'
+  TLS_HANDSHAKE_FAILURES = 'tls_handshake_failures'
+  TLS_RELOAD_FAILED = 'tls_reload_failed'
+  FLOWS_MISSING = 'flows_missing'
+  MISSING_TEMPLATES = 'missing_templates'
+  EXPORTERS_SHARING = 'exporters_sharing'
+  SENDER_SILENT = 'sender_silent'
+  SILENT = 'silent'
+enum HealthStatus(StrEnum)
+  OK = 'ok'
+  DEGRADED = 'degraded'
+  FAILING = 'failing'
+class HistoryPoint(object)
+  dataclass(frozen, eq, slots)
+  field start: float
+  field end: float
+  field bytes: int | None
+  field flows: int | None
+  init(start: 'float', end: 'float', bytes: 'int | None', flows: 'int | None') -> None
+  property bits_per_second
+class HistoryRank(object)
+  dataclass(frozen, eq, slots)
+  field name: object
+  field bits_per_second: float
+  init(name: 'object', bits_per_second: 'float') -> None
+class HostTotals(object)
+  dataclass(frozen, eq, slots)
+  field address: str
+  field bytes_out: int
+  field packets_out: int
+  field flows_out: int
+  field bytes_in: int
+  field packets_in: int
+  field flows_in: int
+  field local: bool | None
+  field network: str | None
+  field peer_count: int | None
+  field port_count: int | None
+  field fan_out_estimated: bool
+  init(address: 'str', bytes_out: 'int', packets_out: 'int', flows_out: 'int', bytes_in: 'int', packets_in: 'int', flows_in: 'int', local: 'bool | None' = None, network: 'str | None' = None, peer_count: 'int | None' = None, port_count: 'int | None' = None, fan_out_estimated: 'bool' = False) -> None
+  property bytes
+class Hub(object)
+  init(*, _token: 'object' = None) -> 'None'
+  def listeners(self) -> 'list[dict[str, Any]]'
+  def subscribe(self, spec: 'ListenerSpec', subscription: 'Subscription') -> 'SubscriptionHandle'
+class InterfaceTotals(object)
+  dataclass(frozen, eq, slots)
+  field exporter: str
+  field index: int
+  field bytes_in: int
+  field packets_in: int
+  field flows_in: int
+  field bytes_out: int
+  field packets_out: int
+  field flows_out: int
+  init(exporter: 'str', index: 'int', bytes_in: 'int', packets_in: 'int', flows_in: 'int', bytes_out: 'int', packets_out: 'int', flows_out: 'int') -> None
+  property bytes
+class ListenerConflictError(AioSyslogNetflowError)
+  init(message: 'str', *, owners: 'tuple[str, ...]' = ()) -> 'None'
+class ListenerSpec(object)
+  dataclass(frozen, eq, slots)
+  field transport: Transport
+  field port: int
+  field payload: Payload
+  field bind: str | None
+  field tls: TlsSettings | None
+  field max_message: int | None
+  field max_connections: int | None
+  init(transport: 'Transport', port: 'int', payload: 'Payload' = <Payload.SYSLOG: 'syslog'>, bind: 'str | None' = None, tls: 'TlsSettings | None' = None, max_message: 'int | None' = None, max_connections: 'int | None' = None) -> None
+  property connection_limit
+  property message_limit
+  property privileged
+  def validate(self) -> 'None'
+class NetFlowFilter(object)
+  dataclass(frozen, eq, slots)
+  field versions: frozenset[int]
+  init(versions: 'Iterable[int]' = (5,)) -> 'None'
+  def validate(self) -> 'None'
+class NetworkPairTotals(object)
+  dataclass(frozen, eq, slots)
+  field src: str | None
+  field dst: str | None
+  field bytes: int
+  field packets: int
+  field flows: int
+  init(src: 'str | None', dst: 'str | None', bytes: 'int', packets: 'int', flows: 'int') -> None
+class NetworkTotals(object)
+  dataclass(frozen, eq, slots)
+  field name: str | None
+  field bytes_out: int
+  field packets_out: int
+  field flows_out: int
+  field bytes_in: int
+  field packets_in: int
+  field flows_in: int
+  init(name: 'str | None', bytes_out: 'int', packets_out: 'int', flows_out: 'int', bytes_in: 'int', packets_in: 'int', flows_in: 'int') -> None
+  property bytes
+class PairTotals(object)
+  dataclass(frozen, eq, slots)
+  field src: str
+  field dst: str
+  field protocol: int | None
+  field dst_port: int | None
+  field bytes: int
+  field packets: int
+  field flows: int
+  init(src: 'str', dst: 'str', protocol: 'int | None', dst_port: 'int | None', bytes: 'int', packets: 'int', flows: 'int') -> None
+class ParseError(AioSyslogNetflowError, ValueError)
+enum Payload(StrEnum)
+  SYSLOG = 'syslog'
+  NETFLOW = 'netflow'
+class PeerTotals(object)
+  dataclass(frozen, eq, slots)
+  field address: str
+  field bytes: int
+  field packets: int
+  field flows: int
+  init(address: 'str', bytes: 'int', packets: 'int', flows: 'int') -> None
+class PermissionDeniedError(BindError)
+class PortInUseError(BindError)
+class PortTotals(object)
+  dataclass(frozen, eq, slots)
+  field protocol: int | None
+  field port: int
+  field bytes: int
+  field packets: int
+  field flows: int
+  init(protocol: 'int | None', port: 'int', bytes: 'int', packets: 'int', flows: 'int') -> None
+class ProtocolTotals(object)
+  dataclass(frozen, eq, slots)
+  field protocol: int | None
+  field bytes: int
+  field packets: int
+  field flows: int
+  init(protocol: 'int | None', bytes: 'int', packets: 'int', flows: 'int') -> None
+  property name
+class Repeat(object)
+  dataclass(frozen, eq, slots)
+  field message: SyslogMessage
+  field count: int
+  field last: float
+  init(message: 'SyslogMessage', count: 'int', last: 'float') -> None
+class RepeatFilter(object)
+  init(*, window: 'float' = 30.0, max_keys: 'int' = 1024, ignore_fields: 'Iterable[str]' = ()) -> 'None'
+  def filter(self, messages: 'Batch | Iterable[SyslogMessage]') -> 'tuple[list[SyslogMessage], list[Repeat]]'
+  def flush(self, now: 'float | None' = None) -> 'list[Repeat]'
+  property ignore_fields
+  property max_keys
+  property window
+class SenderTotals(object)
+  dataclass(frozen, eq, slots)
+  field source: str
+  field messages: int
+  field severities: tuple[SeverityCount, ...]
+  init(source: 'str', messages: 'int', severities: 'tuple[SeverityCount, ...]') -> None
+  property worst
+enum Severity(IntEnum)
+  EMERGENCY = 0
+  ALERT = 1
+  CRITICAL = 2
+  ERROR = 3
+  WARNING = 4
+  NOTICE = 5
+  INFO = 6
+  DEBUG = 7
+class SeverityCount(object)
+  dataclass(frozen, eq, slots)
+  field severity: Severity | None
+  field messages: int
+  init(severity: 'Severity | None', messages: 'int') -> None
+class Subscription(object)
+  dataclass(frozen, eq, slots)
+  field owner: str
+  field sources: tuple[str, ...]
+  field on_batch: OnBatch
+  field max_severity: int | None
+  field include_no_pri: bool
+  field timezone: tzinfo | None
+  field keep_raw: bool
+  field legacy_encoding: str | None
+  field netflow: NetFlowFilter | None
+  field strip_control: bool
+  field parser: parsers.Parser | None
+  field silent_after: float | None
+  init(owner: 'str', sources: 'Iterable[str]', on_batch: 'OnBatch', *, max_severity: 'int | None' = None, include_no_pri: 'bool' = True, timezone: 'tzinfo | None' = None, keep_raw: 'bool' = False, legacy_encoding: 'str | None' = None, netflow: 'NetFlowFilter | None' = None, strip_control: 'bool' = False, parser: 'parsers.Parser | None' = None, silent_after: 'float | None' = None) -> 'None'
+  def check_payload(self, payload: 'Payload') -> 'None'
+  def validate(self) -> 'Allowlist'
+  property versions
+  def wants(self, severity: 'int | None') -> 'bool'
+class SubscriptionHandle(object)
+  init(hub: 'Hub', listener: 'Listener', member: '_Member') -> 'None'
+  def clock_offsets(self) -> 'dict[str, float]'
+  def close(self, *, flush: 'bool' = True) -> 'None'
+  property closed
+  def export_templates(self) -> 'dict[str, Any]'
+  def exporters(self) -> 'dict[str, ExporterStats]'
+  def health(self) -> 'Health'
+  def import_templates(self, state: 'Any') -> 'int'
+  def last_seen(self) -> 'dict[str, float]'
+  property port
+  property spec
+  def stats(self) -> 'dict[str, dict[str, Any]]'
+  property subscription
+  def update(self, subscription: 'Subscription') -> 'None'
+class SyslogAggregator(object)
+  init(*, fields: 'Iterable[str]' = (), max_senders: 'int' = 1024, max_values: 'int' = 1024, clock: 'Callable[[], float]' = <built-in function time>) -> 'None'
+  def add(self, messages: 'Batch | Iterable[SyslogMessage]') -> 'None'
+  def detach(self) -> 'SyslogWindow'
+  property fields
+  property max_senders
+  property max_values
+  def rotate(self) -> 'SyslogSummary'
+  def summary(self) -> 'SyslogSummary'
+class SyslogMessage(object)
+  dataclass(frozen, eq, slots)
+  field received_at: float
+  field source: str
+  field transport: Transport
+  field facility: Facility | None
+  field severity: Severity | None
+  field format: Format
+  field timestamp: datetime | None
+  field hostname: str | None
+  field app_name: str | None
+  field procid: str | None
+  field msgid: str | None
+  field structured_data: StructuredData
+  field msg: str
+  field fields: Mapping[str, str]
+  field parser: str | None
+  field raw: str | None
+  field fields_partial: bool
+  field tls_peer: TlsPeer | None
+  init(received_at: 'float', source: 'str', transport: 'Transport', facility: 'Facility | None', severity: 'Severity | None', format: 'Format', timestamp: 'datetime | None', hostname: 'str | None', app_name: 'str | None', procid: 'str | None', msgid: 'str | None', structured_data: 'StructuredData', msg: 'str', fields: 'Mapping[str, str]' = mappingproxy({}), parser: 'str | None' = None, raw: 'str | None' = None, fields_partial: 'bool' = False, tls_peer: 'TlsPeer | None' = None) -> None
+class SyslogSummary(object)
+  dataclass(frozen, eq, slots)
+  field start: float
+  field end: float
+  field messages: int
+  field severities: tuple[SeverityCount, ...]
+  field senders: tuple[SenderTotals, ...]
+  field other_senders: int
+  field fields: tuple[FieldValues, ...]
+  field losses: Mapping[str, int]
+  init(start: 'float', end: 'float', messages: 'int', severities: 'tuple[SeverityCount, ...]', senders: 'tuple[SenderTotals, ...]', other_senders: 'int', fields: 'tuple[FieldValues, ...]', losses: 'Mapping[str, int]' = mappingproxy({})) -> None
+  def field(self, name: 'str') -> 'FieldValues | None'
+  property incomplete
+  def per_second(self, count: 'int') -> 'float | None'
+  property seconds
+  def top_senders(self, count: 'int') -> 'tuple[SenderTotals, ...]'
+class SyslogWindow(object)
+  init(aggregator: 'SyslogAggregator', end: 'float') -> 'None'
+  def summary(self) -> 'SyslogSummary'
+class TlsPeer(object)
+  dataclass(frozen, eq, slots)
+  field subject: str | None
+  field names: tuple[str, ...]
+  field fingerprint: str
+  init(subject: 'str | None', names: 'tuple[str, ...]', fingerprint: 'str') -> None
+class TlsSettings(object)
+  dataclass(frozen, eq, slots)
+  field certfile: str
+  field keyfile: str | None
+  field client_ca: str | None
+  field min_version: TlsVersion
+  field client_fingerprints: tuple[str, ...]
+  field crl: str | None
+  init(certfile: 'StrPath', keyfile: 'StrPath | None' = None, client_ca: 'StrPath | None' = None, min_version: 'TlsVersion' = <TlsVersion.TLS_1_2: '1.2'>, client_fingerprints: 'Iterable[str] | str' = (), crl: 'StrPath | None' = None) -> 'None'
+  def files(self) -> 'tuple[str, ...]'
+  def trust_files(self) -> 'tuple[str, ...]'
+  def validate(self) -> 'None'
+enum TlsVersion(StrEnum)
+  TLS_1_2 = '1.2'
+  TLS_1_3 = '1.3'
+enum Transport(StrEnum)
+  UDP = 'udp'
+  TCP = 'tcp'
+  TLS = 'tls'
+class ValueCount(object)
+  dataclass(frozen, eq, slots)
+  field value: str
+  field messages: int
+  init(value: 'str', messages: 'int') -> None
+__version__: str
+def get_hub() -> 'Hub'
+module parsers
+def protocol_name(number: 'int | None') -> 'str | None'
+class parsers.Parser(object)
+  init(name: 'str', parse: 'Callable[[str, tzinfo], Parsed]', *, _key: 'object', fields: 'tuple[str, ...]' = (), repeat_ignore: 'tuple[str, ...]' = (), rules: 'tuple[EventRule, ...]' = (), rules_checked: 'frozenset[str]' = frozenset()) -> 'None'
+  fields: member_descriptor
+  name: member_descriptor
+  repeat_ignore: member_descriptor
+  rules: member_descriptor
+  rules_checked: member_descriptor
+parsers.SOPHOS_SFOS: Parser
+class parsers.SfosLogId(tuple)
+  log_component: _tuplegetter
+  log_subtype: _tuplegetter
+  log_type: _tuplegetter
+  message_id: _tuplegetter
+  severity: _tuplegetter
+def parsers.sfos_kind(fields: 'Mapping[str, str]') -> 'Kind | None'
+def parsers.sfos_log_id(fields: 'Mapping[str, str]') -> 'SfosLogId | None'
+def parsers.sfos_occurrence(fields: 'Mapping[str, str]') -> 'int'

@@ -7,6 +7,10 @@
   scripts/coverage_floors.json) keep 100 % of lines and branches. CI
   checks this for the library only; the tools aim for the same without
   a gate.
+- Behaviour that follows an outside format or device rests on the
+  documents in [docs/references.md](docs/references.md) (RFCs, the
+  Sophos syslog guide and API reference of the firmware version); name
+  the source in the test or doc. Agents: see [AGENTS.md](AGENTS.md).
 - A parser change comes with a property test (tests/test_properties.py)
   or a corpus case (tests/corpus/syslog/) whose expectation is written by
   hand from the format's documentation, never copied from the output.

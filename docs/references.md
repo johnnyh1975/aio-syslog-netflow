@@ -1,0 +1,43 @@
+# References
+
+The outside documents this library and its documentation rely on. Where
+a page here says "Sophos's documentation" or names an RFC, it means
+one of these.
+
+## Sophos Firewall (SFOS)
+
+| Document | Versions | Used for |
+|---|---|---|
+| Syslog guide (syslog reference guide from 21.5 on) | [19.0](https://docs.sophos.com/nsg/sophos-firewall/19.0/syslog/index.html), [20.0](https://docs.sophos.com/nsg/sophos-firewall/20.0/syslog/index.html), [21.0](https://docs.sophos.com/nsg/sophos-firewall/21.0/syslog/index.html), [21.5](https://docs.sophos.com/nsg/sophos-firewall/21.5/syslog/index.html), [22.0](https://docs.sophos.com/nsg/sophos-firewall/22.0/syslog/index.html), [23.0](https://docs.sophos.com/nsg/sophos-firewall/23.0/syslog/index.html) | `log_id` layout, log types, components, subtypes and message IDs; the source of the SFOS presets except `denied_traffic`, which real lines confirmed ([sophos.md](sophos.md#presets-summaries-repeats-and-events)) |
+| XML API reference | [19.0](https://docs.sophos.com/nsg/sophos-firewall/19.0/api/index.html), [20.0](https://docs.sophos.com/nsg/sophos-firewall/20.0/api/index.html), [21.0](https://docs.sophos.com/nsg/sophos-firewall/21.0/api/index.html), [21.5](https://docs.sophos.com/nsg/sophos-firewall/21.5/api/index.html), [22.0](https://docs.sophos.com/nsg/sophos-firewall/22.0/api/index.html), [23.0](https://docs.sophos.com/nsg/sophos-firewall/23.0/api/index.html) | The `SyslogServers` log switches by version ([sophos-log-settings.md](sophos-log-settings.md#the-xml-api-names-sfos-190-to-230)) |
+| XML API `NetFlowConfiguration` | [19.0](https://docs.sophos.com/nsg/sophos-firewall/19.0/api/SYSTEM/Administration/NetFlow/operations/ConfigureNetflow&ConfigureNetflow.html), [20.0](https://docs.sophos.com/nsg/sophos-firewall/20.0/api/SYSTEM/Administration/NetFlow/operations/ConfigureNetflow&ConfigureNetflow.html), [21.0](https://docs.sophos.com/nsg/sophos-firewall/21.0/api/SYSTEM/Administration/NetFlow/operations/ConfigureNetflow&ConfigureNetflow.html), [21.5](https://docs.sophos.com/nsg/sophos-firewall/21.5/api/SYSTEM/Administration/NetFlow/operations/ConfigureNetflow&ConfigureNetflow.html), [22.0](https://docs.sophos.com/nsg/sophos-firewall/22.0/api/SYSTEM/Administration/NetFlow/operations/ConfigureNetflow&ConfigureNetflow.html), [23.0](https://docs.sophos.com/nsg/sophos-firewall/23.0/api/SYSTEM/Administration/NetFlow/operations/ConfigureNetflow&ConfigureNetflow.html) | Same in every version: up to five collectors, each with name, address (IPv4, IPv6 or domain) and UDP port (default 2055). No setting for version, sampling or timeouts |
+| Help: [Log settings](https://docs.sophos.com/nsg/sophos-firewall/22.0/Help/en-us/webhelp/onlinehelp/AdministratorHelp/SystemServices/LogSettings/) and [NetFlow](https://docs.sophos.com/nsg/sophos-firewall/22.0/Help/en-us/webhelp/onlinehelp/AdministratorHelp/Administration/NetflowConfiguration/) | 22.0 | Setting up syslog servers and NetFlow collectors in the web admin |
+| [REST API](https://docs.sophos.com/nsg/sophos-firewall/rest-api/) | 23.0 and later | Not used here; the API a Home Assistant integration may use to set up syslog and NetFlow |
+| [Ansible collection](https://github.com/sophos/sophosfirewall-ansible) (`log_settings`) | | The plainer names of the log settings rows ([sophos-log-settings.md](sophos-log-settings.md)) |
+| [Community answer on missing firewall lines](https://community.sophos.com/sophos-xg-firewall/f/discussions/146708/no-syslog-forwarding) | | Severity Debug and facility Kernel |
+
+Sophos has no NetFlow reference like the syslog guide: what SFOS
+exports (NetFlow v5 only, IPv4 only, only for rules with
+"Log firewall traffic") comes from the export format itself and from real
+captures ([sophos-log-settings.md](sophos-log-settings.md#firewall-rules-need-their-own-switch)).
+There is no separate documentation for 19.5; use the 19.0 pages. Each
+guide also has a PDF under `/nsg/sophos-firewall/<version>/pdf/`.
+
+## Syslog
+
+| RFC | Title | Used for |
+|---|---|---|
+| [RFC 5424](https://www.rfc-editor.org/rfc/rfc5424) | The Syslog Protocol | The standard format and its structured data |
+| [RFC 3164](https://www.rfc-editor.org/rfc/rfc3164) | The BSD syslog Protocol | The older format many devices still send |
+| [RFC 5426](https://www.rfc-editor.org/rfc/rfc5426) | Transmission of Syslog Messages over UDP | UDP: one message per datagram |
+| [RFC 6587](https://www.rfc-editor.org/rfc/rfc6587) | Transmission of Syslog Messages over TCP | Octet counting and newline framing |
+| [RFC 5425](https://www.rfc-editor.org/rfc/rfc5425) | TLS Transport Mapping for Syslog | TLS ([sophos-tls.md](sophos-tls.md)) |
+
+## NetFlow and IPFIX
+
+| Document | Used for |
+|---|---|
+| Cisco NetFlow version 5 export format (Cisco documentation; no RFC) | NetFlow v5, the only version SFOS exports |
+| [RFC 3954](https://www.rfc-editor.org/rfc/rfc3954) Cisco Systems NetFlow Services Export Version 9 | NetFlow v9 |
+| [RFC 7011](https://www.rfc-editor.org/rfc/rfc7011) IPFIX Protocol Specification | IPFIX |
+| [IANA IPFIX Information Elements](https://www.iana.org/assignments/ipfix/ipfix.xhtml) | Names of the IPFIX and v9 fields |

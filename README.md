@@ -204,6 +204,7 @@ NetFlow v9 or IPFIX. [All device reports](https://github.com/johnnyh1975/aio-sys
 | [Comparison](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/comparison.md) | How it compares with other syslog and NetFlow libraries and collectors, and where they are better |
 | [Tools](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/tools/README.md) | The test commands in detail |
 | [Diagnose integration](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/diagnose-integration.md) | The checks inside Home Assistant, and listening entries with repair issues |
+| [References](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/references.md) | Sophos syslog guides and API references 19.0 to 23.0, the syslog RFCs, NetFlow and IPFIX |
 | [Changelog](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/CHANGELOG.md) | What changed in each release |
 
 ## Known gaps

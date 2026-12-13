@@ -178,7 +178,8 @@ detector = asnf.EventDetector(sfos.rules)
   event per change.
 
 `rules_checked` names the rules matched against real lines of SFOS
-22.0.3: `denied_traffic`. The others follow Sophos's log documentation
+22.0.3: `denied_traffic`. The others follow Sophos's syslog guide
+([references.md](references.md#sophos-firewall-sfos))
 and the naming the real lines show (`severe` reads a real field, but no
 real line has had Critical or worse yet); a capture with a gateway
 failover, a VPN reconnect, an HA switch and a failed login will check

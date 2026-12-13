@@ -28,11 +28,16 @@ from homeassistant.util import dt as dt_util
 import aio_syslog_netflow as asnf
 
 from .const import DOMAIN, EVENT, HEALTH_EVERY
+from .memory import sample
 
 _LOGGER = logging.getLogger(__name__)
 
 #: Recent messages kept for the diagnostics download (anonymised there).
 KEEP_RECENT = 20
+
+#: One memory sample an hour, kept for two weeks.
+MEMORY_EVERY = timedelta(hours=1)
+KEEP_MEMORY = 14 * 24
 
 
 @dataclass
@@ -53,6 +58,10 @@ class Listener:
     ports: collections.Counter[int | str] = field(default_factory=collections.Counter)
     #: When the entry started listening; its counters count from here.
     started: datetime = field(default_factory=dt_util.utcnow)
+    #: Hourly memory samples (memory.sample), oldest first.
+    memory_history: collections.deque[dict[str, Any]] = field(
+        default_factory=lambda: collections.deque(maxlen=KEEP_MEMORY)
+    )
 
 
 def spec_for(hass: HomeAssistant, data: dict[str, Any]) -> asnf.ListenerSpec:
@@ -150,6 +159,16 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
     entry.async_on_unload(
         async_track_time_interval(hass, check_health, timedelta(seconds=HEALTH_EVERY))
     )
+
+    async def take_sample(_: Any = None) -> None:
+        assert listener is not None  # noqa: S101 - set above
+        at = dt_util.utcnow().isoformat(timespec="seconds")
+        point = await hass.async_add_executor_job(sample, listener.received, at)
+        listener.memory_history.append(point)
+
+    entry.async_on_unload(async_track_time_interval(hass, take_sample, MEMORY_EVERY))
+    # The first point at the start, so the curve has its baseline.
+    entry.async_create_background_task(hass, take_sample(), f"{DOMAIN} memory sample")
     return listener
 
 

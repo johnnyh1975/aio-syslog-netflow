@@ -81,7 +81,10 @@ NetFlow*. Such an entry receives from the device all the time and
   shallow size; counting them holds the event loop for about 0.1 s per
   million objects in Home Assistant, once per download), so two
   downloads of a long test show whether memory grows and which type
-  keeps more;
+  keeps more; and `memory_history`, one sample an hour from the start
+  (time, messages or flows received, both memory figures, the library's
+  object count and size), kept for two weeks, so one download shows the
+  curve;
 - for Sophos Firewall lines, optionally fires the library's presets as
   `asnf_diagnose_event` on the event bus (`entry_id`, `rule`, `key`,
   `count`, `host`, `message`), for automations. The recorder stores

@@ -19,10 +19,12 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
 import aio_syslog_netflow as asnf
 from custom_components.asnf_diagnose import diagnostics, listener
+from custom_components.asnf_diagnose import memory as memory_module
 from custom_components.asnf_diagnose.listener import Listener
 
 DOMAIN = "asnf_diagnose"
@@ -238,6 +240,11 @@ async def test_diagnostics_hide_the_sources(hass: HomeAssistant, udp_port: int) 
     own = found["listener"]["library_objects"]
     assert own["objects"] >= sum(kind["count"] for kind in own["by_type"].values()) > 0
     assert any(name.startswith("aio_syslog_netflow.") for name in own["by_type"])
+    # The baseline sample taken at the start.
+    first = found["listener"]["memory_history"][0]
+    assert first["received"] <= 1
+    assert first["library_objects"] > 0
+    assert first["rss_mb"] is not None
     assert "127.0.0.1" not in str(found)
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -430,8 +437,33 @@ async def test_diagnostics_name_the_kind_of_sophos_lines_not_their_text(
 def test_without_proc_the_memory_is_the_peak_alone(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(diagnostics, "_STATUS", tmp_path / "missing")
-    memory = diagnostics.process_memory()
+    monkeypatch.setattr(memory_module, "_STATUS", tmp_path / "missing")
+    memory = memory_module.process_memory()
     assert memory["rss_mb"] is None
     assert memory["peak_rss_mb"] is not None
     assert memory["peak_rss_mb"] > 0
+
+
+async def test_memory_is_sampled_at_the_start_and_every_hour(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"])
+    await hass.async_block_till_done(wait_background_tasks=True)
+    history = probe(entry).memory_history
+    assert len(history) == 1
+    send(udp_port, LINE)
+    await until(lambda: probe(entry).received == 1)
+    async_fire_time_changed(hass, dt_util.utcnow() + listener.MEMORY_EVERY)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await until(lambda: len(history) == 2)  # noqa: PLR2004
+    assert history[1]["received"] == 1
+    assert set(history[1]) == {
+        "at",
+        "received",
+        "rss_mb",
+        "peak_rss_mb",
+        "library_objects",
+        "library_kib",
+    }
+    assert history[0]["at"] <= history[1]["at"]
+    assert await hass.config_entries.async_unload(entry.entry_id)

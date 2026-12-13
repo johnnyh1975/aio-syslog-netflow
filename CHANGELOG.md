@@ -11,7 +11,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   Assistant's memory (`process_memory`: resident now and at its peak,
   in MB) and the library's own live objects by type with their size
   (`library_objects`), so two downloads of a long test show whether
-  memory grows and which type keeps more.
+  memory grows and which type keeps more. `memory_history` holds one
+  sample of these an hour from the start, for two weeks, so a single
+  download shows the curve.
 - A snapshot of the public API (`tests/api/public_api.txt`, written by
   `scripts/api_snapshot.py`): signatures, dataclass fields, enum members,
   methods and properties of every exported name. A test fails when it

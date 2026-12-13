@@ -791,14 +791,23 @@ class _Timed(Collector):
 #: receiver under coverage by far, and the test would wait for the rest.
 _STREAM_LINES = 100_000
 
+#: The stream lasts at least this long, cap or not. Loopback socket
+#: buffers can take all _STREAM_LINES at once, so a fast sender could
+#: finish before the receiver's first batch is due, and the test would
+#: measure nothing.
+_STREAM_MIN_SECONDS = 0.6
+
 
 def _stream(port: int, seconds: float, done: list[float]) -> int:
-    """Send lines without pause for ``seconds`` (at most _STREAM_LINES);
-    note when the last went out."""
+    """Send lines without pause for ``seconds``, stopping early after
+    _STREAM_LINES but not before _STREAM_MIN_SECONDS; note when the last
+    went out."""
     sent = 0
     with socket.create_connection(("127.0.0.1", port)) as sock:
-        end = time.monotonic() + seconds
-        while time.monotonic() < end and sent < _STREAM_LINES:
+        start = time.monotonic()
+        end = start + seconds
+        least = start + _STREAM_MIN_SECONDS
+        while (now := time.monotonic()) < end and (sent < _STREAM_LINES or now < least):
             # No pause: the sender is held back by TCP alone.
             sock.sendall(b"".join(b"<14>line %d\n" % (sent + i) for i in range(50)))
             sent += 50
@@ -817,9 +826,8 @@ async def test_batches_come_while_a_stream_still_runs(tcp_port: int) -> None:
         await until(lambda: len(got.messages) == sent, 30.0)
         during = [at for at in got.times if at < done[0]]
         # Batches come at most ten times a second, also during the stream.
-        # A fast runner may send all lines in well under a second; then
-        # fewer batches fit into the stream, but still more than one per
-        # 0.3 s of it.
+        # A fast runner may reach the line cap early; the stream still
+        # lasts _STREAM_MIN_SECONDS, and gets one batch per 0.3 s of it.
         assert len(during) >= min(3, max(1, int((done[0] - started) / 0.3)))
         assert during[0] - started < 0.5
         assert [m.msg for m in got.messages] == [f"line {i}" for i in range(sent)]

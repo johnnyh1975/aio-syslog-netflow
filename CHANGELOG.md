@@ -5,6 +5,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Sophos presets, checked against the SFOS syslog guides 19.0 to 23.0
+  (same log types, components and statuses in every version):
+  `gateway_status` matches `log_component="Gateway"` instead of
+  "gateway" in the message, which also caught IPsec errors about a
+  remote gateway; `vpn_tunnel` matches the `status` (Established,
+  Terminated, Connected, Disconnected) instead of words in the message,
+  so SSL VPN users, L2TP, PPTP and RED connections count too.
+
 ### Added
 
 - Diagnose integration: a listening entry's diagnostics carry Home
@@ -14,6 +24,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   memory grows and which type keeps more. `memory_history` holds one
   sample of these an hour from the start, for two weeks, so a single
   download shows the curve.
+- Sophos preset `sdwan_status`: SD-WAN health checks (gateway available
+  or unavailable, SLA met or not) and route changes.
 - A snapshot of the public API (`tests/api/public_api.txt`, written by
   `scripts/api_snapshot.py`): signatures, dataclass fields, enum members,
   methods and properties of every exported name. A test fails when it

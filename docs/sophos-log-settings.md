@@ -86,12 +86,12 @@ neither says.
 | ATP (`atp`) | ATP events; in the XML API since SFOS 22.0 three switches, `ATRDestMatch`, `ATRSourceInboundMatch` and `ATRSourceOutboundMatch` (before: `ATPEvents`) | `ATP` | `atp_alert` | A host that contacts known malware servers; tick all three |
 | Events (`events`; XML API `AdminEvents`, `AuthenticationEvents`, `SystemEvents`) | Admin | `Event`, subtype `Admin` (component `API`, …) | `admin_login_failed` | Also every successful admin login, including integrations that log in by API (see below) |
 | | Authentication | `Event` / … `Authentication` | `user_login_failed` | Firewall, VPN, captive portal and user portal logins |
-| | System | `Event` / `Gateway`, `HA`, `IPSec`, `SSL VPN`, `WireGuard`, … | `gateway_status`, `vpn_tunnel`, `ha_status` | Few lines; the ones Home Assistant most likely wants |
+| | System | `Event` / `Gateway`, `HA`, `IPSec`, `SSL VPN`, `L2TP`, `PPTP`, `RED`, … | `gateway_status`, `vpn_tunnel`, `ha_status` | Few lines; the ones Home Assistant most likely wants |
 | System health (`system_health`) | Usage | `System Health` / `CPU`, `Memory`, `Disk`, `Interface`, `Live User`, `SSL` | | One set every few minutes; values like `5.30%` ([sophos.md](sophos.md#fields-seen-in-the-capture)) |
 | Content filtering (`content_filtering`) | Web filter, Application filter, SSL/TLS, Web content policy | `Content Filtering` / `HTTP`, `SSL`, … | | Many lines with URLs, domains and SNI: personal data |
 | Anti-virus, Anti-spam (`anti_virus`, `anti_spam`) | per protocol | | | Only if the firewall scans those protocols |
 | Zero-day protection (`zeroday_protection`) | Zero-day protection events | | | Optional; only if that service is licensed |
-| SD-WAN (`sdwan`) | Profile, Route, SLA | | | Possibly the earliest sign of a WAN switch; not yet checked with real lines. Not in the XML API (19.0 to 23.0): tick it in the web admin |
+| SD-WAN (`sdwan`) | Profile, Route, SLA | `SD-WAN` / `Profile`, `Route`, `SLA` | `sdwan_status` | Gateway available or unavailable, SLA met or not, route changes: possibly the earliest sign of a WAN switch; not yet checked with real lines. Not in the XML API (19.0 to 23.0): tick it in the web admin |
 | Web server protection (`web_server_protection`) | WAF events | `WAF` | | Only if the firewall publishes web servers |
 | Heartbeat (`heartbeat`) | Endpoint status | `Heartbeat` | | Only with Sophos Central endpoints |
 | Wireless (`wireless`) | Access points and SSID | | | Only with Sophos access points |

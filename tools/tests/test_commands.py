@@ -420,7 +420,7 @@ def test_verify_reports_which_sfos_rules_fired() -> None:
         return dataclasses.replace(_line(line), received_at=at, fields=fields, parser="sophos_sfos")
 
     denied = {"log_type": "Firewall", "log_subtype": "Denied", "src_ip": "192.0.2.7"}
-    gateway = {"log_type": "Event", "message": "Gateway WAN2 is Down"}
+    gateway = {"log_type": "Event", "log_component": "Gateway", "message": "Gateway WAN2 is Down"}
     lines = [parsed(1000.0 + n, **denied) for n in range(20)]
     lines.append(parsed(1030.0, **gateway))
     capture(asnf.Batch(tuple(lines), {}))

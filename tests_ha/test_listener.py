@@ -233,7 +233,10 @@ async def test_diagnostics_hide_the_sources(hass: HomeAssistant, udp_port: int) 
     started = datetime.fromisoformat(found["listener"]["started"])
     downloaded = datetime.fromisoformat(found["listener"]["downloaded"])
     assert started <= downloaded
-    assert found["listener"]["running_seconds"] == round((downloaded - started).total_seconds())
+    # Both times are cut to whole seconds, running_seconds is rounded
+    # from the exact ones: they agree to within a second.
+    whole = (downloaded - started).total_seconds()
+    assert abs(found["listener"]["running_seconds"] - whole) <= 1
     assert found["listener"]["recent"] == [{"format": "rfc5424", "severity": 6}]
     memory = found["listener"]["process_memory"]
     assert 0 < memory["rss_mb"] <= memory["peak_rss_mb"]

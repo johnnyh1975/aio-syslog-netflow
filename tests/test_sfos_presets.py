@@ -81,10 +81,96 @@ def test_the_unchecked_rules_match_what_the_documentation_describes() -> None:
     assert [rule for rule, _ in fired(ips, atp)] == ["ips_alert", "atp_alert"]
     down = line(base, log_component="Gateway", message="Gateway WAN2 is Down")
     assert fired(down) == [("gateway_status", "Gateway WAN2 is Down")]
-    vpn = line(base, log_component="IPSec", message="Connection site_b established")
+    vpn = line(
+        base, log_component="IPSec", status="Established", message="Connection site_b established"
+    )
     assert fired(vpn) == [("vpn_tunnel", "Connection site_b established")]
     ha = line(base, log_component="HA", message="Appliance became primary")
     assert fired(ha) == [("ha_status", "Appliance became primary")]
+
+
+# Lines shaped like the samples of the SFOS syslog guides 19.0 to 23.0
+# (docs/references.md): the same log_type, log_component, log_subtype
+# and status by message ID, the rest from a real line.
+GUIDE = {
+    "17814 gateway down": ("Event", "Gateway", "System", "", "Gateway WAN2 is Down"),
+    "18049 ipsec peer silent": (
+        "Event",
+        "IPSec",
+        "System",
+        "Deny Session",
+        "site_b - Remote gateway didn't respond",
+    ),
+    "19021 sdwan available": (
+        "SD-WAN",
+        "Profile",
+        "Health check",
+        "Available",
+        "Gateway gw1 available",
+    ),
+    "19022 sdwan unavailable": (
+        "SD-WAN",
+        "Profile",
+        "Health check",
+        "Unavailable",
+        "Gateway gw1 unavailable",
+    ),
+    "19026 sdwan route": ("SD-WAN", "Route", "Route change", "", "SD-WAN route changed to gw2"),
+    "19025 sdwan sla info": ("SD-WAN", "SLA", "Information", "", ""),
+    "17801 ipsec up": ("Event", "IPSec", "System", "Established", "site_b established"),
+    "17802 ipsec down": ("Event", "IPSec", "System", "Terminated", "site_b terminated"),
+    "17824 sslvpn up": ("Event", "SSL VPN", "System", "Established", "SSL VPN User 'u1' connected"),
+    "17825 sslvpn down": (
+        "Event",
+        "SSL VPN",
+        "System",
+        "Terminated",
+        "SSL VPN User 'u1' disconnected",
+    ),
+    "17803 l2tp up": ("Event", "L2TP", "System", "Established", "User u1 established through l2tp"),
+    "17806 pptp down": ("Event", "PPTP", "System", "Terminated", "User u1 terminated through pptp"),
+    "18014 red up": ("Event", "RED", "System", "Connected", "RED branch is now re-connected"),
+    "18015 red down": ("Event", "RED", "System", "Disconnected", "RED branch is now disconnected"),
+    "18016 red interim": ("Event", "RED", "System", "Interim", "RED branch transfered bytes"),
+}
+
+
+def guide(name: str) -> asnf.SyslogMessage:
+    log_type, component, subtype, status, message = GUIDE[name]
+    return line(
+        "event-api-admin",
+        log_type=log_type,
+        log_component=component,
+        log_subtype=subtype,
+        status=status,
+        message=message,
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "rule"),
+    [
+        ("17814 gateway down", "gateway_status"),
+        ("18049 ipsec peer silent", None),
+        ("19021 sdwan available", "sdwan_status"),
+        ("19022 sdwan unavailable", "sdwan_status"),
+        ("19026 sdwan route", "sdwan_status"),
+        ("19025 sdwan sla info", None),
+        ("17801 ipsec up", "vpn_tunnel"),
+        ("17802 ipsec down", "vpn_tunnel"),
+        ("17824 sslvpn up", "vpn_tunnel"),
+        ("17825 sslvpn down", "vpn_tunnel"),
+        ("17803 l2tp up", "vpn_tunnel"),
+        ("17806 pptp down", "vpn_tunnel"),
+        ("18014 red up", "vpn_tunnel"),
+        ("18015 red down", "vpn_tunnel"),
+        ("18016 red interim", None),
+    ],
+)
+def test_the_rules_follow_the_syslog_guides(name: str, rule: str | None) -> None:
+    sample = guide(name)
+    expected = [(rule, sample.fields["message"])] if rule else []
+    assert fired(sample) == expected
 
 
 def test_a_critical_line_is_severe() -> None:

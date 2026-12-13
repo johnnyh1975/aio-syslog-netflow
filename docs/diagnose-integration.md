@@ -74,7 +74,9 @@ NetFlow*. Such an entry receives from the device all the time and
   service ports, the lower port of a TCP or UDP flow, ports from 49152 on
   counted as `dynamic`, never addresses), with the time it started
   listening, the time of the download and the messages or flows per
-  second since the start;
+  second since the start, and Home Assistant's memory (`process_memory`:
+  resident now and at its peak, in MB; on Linux both, elsewhere the peak
+  only), so two downloads of a long test show whether it grows;
 - for Sophos Firewall lines, optionally fires the library's presets as
   `asnf_diagnose_event` on the event bus (`entry_id`, `rule`, `key`,
   `count`, `host`, `message`), for automations. The recorder stores

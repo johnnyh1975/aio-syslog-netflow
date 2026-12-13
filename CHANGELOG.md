@@ -7,6 +7,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Diagnose integration: a listening entry's diagnostics carry Home
+  Assistant's memory (`process_memory`: resident now and at its peak,
+  in MB), so two downloads of a long test show whether it grows.
 - A snapshot of the public API (`tests/api/public_api.txt`, written by
   `scripts/api_snapshot.py`): signatures, dataclass fields, enum members,
   methods and properties of every exported name. A test fails when it

@@ -4,6 +4,9 @@ replaced as in the tools' reports, so the file can go into an issue."""
 
 from __future__ import annotations
 
+import resource
+import sys
+from pathlib import Path
 from typing import Any
 
 from aio_syslog_netflow_tools import Report
@@ -54,6 +57,9 @@ async def async_get_config_entry_diagnostics(
         # gives reviewed sample lines.
         "recent": [_recent(m) for m in listener.recent],
     }
+    # Home Assistant's own process: two downloads of a long test show
+    # whether memory grows. Read in the executor (a file read).
+    data["listener"]["process_memory"] = await hass.async_add_executor_job(process_memory)
     if listener.payload == "netflow":
         data["listener"]["exporters"] = len(listener.handle.exporters())
         # What kind of traffic, never who: protocols and the ten most
@@ -63,6 +69,34 @@ async def async_get_config_entry_diagnostics(
             str(port): count for port, count in listener.ports.most_common(TOP_PORTS)
         }
     return data
+
+
+_STATUS = Path("/proc/self/status")
+
+
+def process_memory() -> dict[str, float | None]:
+    """The process's resident memory now and at its peak, in MB.
+
+    Linux reads both from /proc/self/status (VmRSS, VmHWM); elsewhere
+    only the peak is known, from getrusage (KB on Linux, bytes on macOS).
+    """
+    values: dict[str, float] = {}
+    try:
+        for row in _STATUS.read_text().splitlines():
+            name, _, rest = row.partition(":")
+            if name in ("VmRSS", "VmHWM"):
+                values[name] = int(rest.split()[0]) / 1024
+    except (OSError, ValueError, IndexError):
+        values = {}
+    peak = values.get("VmHWM")
+    if peak is None:
+        maxrss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        peak = maxrss / (1024 * 1024) if sys.platform == "darwin" else maxrss / 1024
+    rss = values.get("VmRSS")
+    return {
+        "rss_mb": round(rss, 1) if rss is not None else None,
+        "peak_rss_mb": round(peak, 1),
+    }
 
 
 #: Fields of a parsed line that name what kind of event it is, never who.

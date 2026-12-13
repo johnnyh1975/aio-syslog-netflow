@@ -10,8 +10,10 @@ import socket
 import struct
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
+import pytest
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import Event, HomeAssistant
@@ -231,6 +233,8 @@ async def test_diagnostics_hide_the_sources(hass: HomeAssistant, udp_port: int) 
     assert started <= downloaded
     assert found["listener"]["running_seconds"] == round((downloaded - started).total_seconds())
     assert found["listener"]["recent"] == [{"format": "rfc5424", "severity": 6}]
+    memory = found["listener"]["process_memory"]
+    assert 0 < memory["rss_mb"] <= memory["peak_rss_mb"]
     assert "127.0.0.1" not in str(found)
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -418,3 +422,13 @@ async def test_diagnostics_name_the_kind_of_sophos_lines_not_their_text(
     assert "associate" not in str(found)
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+
+
+def test_without_proc_the_memory_is_the_peak_alone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(diagnostics, "_STATUS", tmp_path / "missing")
+    memory = diagnostics.process_memory()
+    assert memory["rss_mb"] is None
+    assert memory["peak_rss_mb"] is not None
+    assert memory["peak_rss_mb"] > 0

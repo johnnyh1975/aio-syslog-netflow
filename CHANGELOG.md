@@ -29,6 +29,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - docs/references.md: the Sophos syslog guides and XML API references
   for SFOS 19.0 to 23.0, the syslog RFCs and the NetFlow/IPFIX
   documents, linked from the README and the Sophos pages.
+- AGENTS.md for coding agents (sources, private data, public API,
+  checks); CONTRIBUTING points to the references.
 
 ## [0.7.1] - 2026-12-12
 

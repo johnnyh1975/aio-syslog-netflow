@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import socket
+import struct
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
@@ -240,6 +241,57 @@ async def test_a_netflow_entry_counts_flows(hass: HomeAssistant, udp_port: int) 
     assert probe(entry).payload == "netflow"
     found = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
     assert found["listener"]["exporters"] == 0
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+def v5(*records: tuple[int, int, int]) -> bytes:
+    """A NetFlow v5 datagram with one record per (protocol, src port, dst
+    port), addresses from the documentation ranges."""
+    header = struct.pack("!HHIIIIBBH", 5, len(records), 10_000, 1_796_889_600, 0, 0, 0, 0, 0)
+    body = b"".join(
+        struct.pack(
+            "!4s4s4sHHIIIIHHBBBBHHBBH",
+            socket.inet_aton("192.0.2.10"),
+            socket.inet_aton("198.51.100.20"),
+            socket.inet_aton("203.0.113.1"),
+            1,
+            2,
+            10,
+            1500,
+            9_000,
+            9_500,
+            src,
+            dst,
+            0,
+            0,
+            protocol,
+            0,
+            0,
+            0,
+            24,
+            24,
+            0,
+        )
+        for protocol, src, dst in records
+    )
+    return header + body
+
+
+async def test_diagnostics_name_the_kind_of_flows_not_their_addresses(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"], payload="netflow")
+    send(
+        udp_port,
+        v5((6, 50_000, 443), (6, 443, 50_001), (17, 53, 60_000), (1, 0, 0), (17, 60_000, 60_001)),
+    )
+    await until(lambda: probe(entry).received == 5)
+    found = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    assert found["listener"]["protocols"] == {"TCP": 2, "UDP": 2, "ICMP": 1}
+    assert found["listener"]["service_ports"] == {"443": 2, "53": 1, "dynamic": 1}
+    assert "192.0.2.10" not in str(found)
+    assert "198.51.100.20" not in str(found)
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 

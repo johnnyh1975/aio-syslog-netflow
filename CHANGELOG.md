@@ -5,6 +5,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Diagnose integration: the diagnostics of a NetFlow listening entry
+  count the flows per protocol and name the ten most common service
+  ports (the lower port of a TCP or UDP flow; 49152 and above count as
+  `dynamic`), never addresses.
+
 ## [0.7.1] - 2026-12-12
 
 ### Added

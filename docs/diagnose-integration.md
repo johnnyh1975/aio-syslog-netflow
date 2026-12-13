@@ -70,8 +70,11 @@ NetFlow*. Such an entry receives from the device all the time and
   while it is not ok (see [Health](#health));
 - offers a diagnostics download with its counters and health (addresses
   replaced; formats, severities and Sophos log kinds of recent messages,
-  never their text), with the time it started listening, the time of the
-  download and the messages or flows per second since the start;
+  never their text; for NetFlow the protocols and the ten most common
+  service ports, the lower port of a TCP or UDP flow, ports from 49152 on
+  counted as `dynamic`, never addresses), with the time it started
+  listening, the time of the download and the messages or flows per
+  second since the start;
 - for Sophos Firewall lines, optionally fires the library's presets as
   `asnf_diagnose_event` on the event bus (`entry_id`, `rule`, `key`,
   `count`, `host`, `message`), for automations. The recorder stores

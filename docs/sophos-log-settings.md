@@ -8,8 +8,9 @@ itself (address, port, format, TLS) see [sophos-tls.md](sophos-tls.md)
 and [sophos.md](sophos.md).
 
 Row names below are the ones the log settings table shows; the names in
-brackets are the same settings in Sophos' API and Ansible module
-(`log_settings`), which name them more plainly.
+brackets are the same settings in the Ansible module (`log_settings`),
+which names them more plainly. The XML API's `SyslogServers` entity
+uses its own names again; where they differ, the table says so.
 
 ## Short version
 
@@ -20,7 +21,7 @@ and firewall state:
 |---|---|---|
 | Security policy | Firewall rules (`policy_rules`), Invalid traffic, Local ACLs, ICMP error message, DoS attack, IP spoof prevention | Denied and dropped traffic (`denied_traffic`), connection counts |
 | IPS | Anomaly, Signatures | `ips_alert` |
-| ATP | ATP events | `atp_alert` |
+| ATP | all ATP rows | `atp_alert` |
 | Events | Admin, Authentication, System | Failed admin and user logins, gateway changes, VPN tunnels, HA changes |
 | System health | Usage | CPU, memory, disk and interface figures every few minutes |
 
@@ -31,6 +32,21 @@ server names people visit. Nothing in `parsers.SOPHOS_SFOS` needs them.
 
 Keep **log suppression** on. SFOS then sums up repeats in one line with
 `log_occurrence`, which the parser reads (`parsers.sfos_occurrence`).
+
+## The syslog server itself
+
+The library reads every facility and severity, so these settings only
+decide what the firewall sends:
+
+- **Severity: Debug** (or Information at least). The level is the
+  lowest one sent; firewall rule and content filtering lines are
+  Information, ICMP error messages Notice. A higher level silently drops
+  most lines. Sophos support also advises Debug, with facility Kernel,
+  when firewall lines are missing
+  ([community answer](https://community.sophos.com/sophos-xg-firewall/f/discussions/146708/no-syslog-forwarding)).
+- **Facility:** any. The parser does not use it; Kernel is what Sophos
+  support suggests.
+- **Format:** see below.
 
 Use the **Standard syslog protocol** format. Legacy ("Device standard
 format") lines are read too, and get the standard names after their own
@@ -65,8 +81,8 @@ neither says.
 | | ICMP error message, DoS attack, IP spoof prevention, Dropped fragmented traffic, Dropped ICMP redirected packet, Dropped source routed packet | `Firewall` | `denied_traffic` when Denied | Few lines; signs of attacks or broken hosts |
 | | MAC filtering, IP-MAC pair filtering, Protected application server, SSL VPN tunnel, Bridge ACLs, Heartbeat | `Firewall` | | Only if you use those features |
 | IPS (`ips`) | Anomaly, Signatures | `IDP` | `ips_alert` | Only lines when IPS finds something |
-| ATP (`atp`) | ATP events | `ATP` | `atp_alert` | A host that contacts known malware servers |
-| Events (`events`) | Admin | `Event`, subtype `Admin` (component `API`, …) | `admin_login_failed` | Also every successful admin login, including integrations that log in by API (see below) |
+| ATP (`atp`) | ATP events; in the XML API since SFOS 22.0 three switches, `ATRDestMatch`, `ATRSourceInboundMatch` and `ATRSourceOutboundMatch` (before: `ATPEvents`) | `ATP` | `atp_alert` | A host that contacts known malware servers; tick all three |
+| Events (`events`; XML API `AdminEvents`, `AuthenticationEvents`, `SystemEvents`) | Admin | `Event`, subtype `Admin` (component `API`, …) | `admin_login_failed` | Also every successful admin login, including integrations that log in by API (see below) |
 | | Authentication | `Event` / … `Authentication` | `user_login_failed` | Firewall, VPN, captive portal and user portal logins |
 | | System | `Event` / `Gateway`, `HA`, `IPSec`, `SSL VPN`, `WireGuard`, … | `gateway_status`, `vpn_tunnel`, `ha_status` | Few lines; the ones Home Assistant most likely wants |
 | System health (`system_health`) | Usage | `System Health` / `CPU`, `Memory`, `Disk`, `Interface`, `Live User`, `SSL` | | One set every few minutes; values like `5.30%` ([sophos.md](sophos.md#fields-seen-in-the-capture)) |

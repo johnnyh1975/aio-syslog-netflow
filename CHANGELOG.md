@@ -12,6 +12,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   ports (the lower port of a TCP or UDP flow; 49152 and above count as
   `dynamic`), never addresses.
 
+### Documentation
+
+- docs/sophos-log-settings.md: the syslog server's severity (Debug, or
+  Information at least) and facility, and the XML API names of the ATP
+  switches since SFOS 22.0 and of the event switches.
+
 ## [0.7.1] - 2026-12-12
 
 ### Added

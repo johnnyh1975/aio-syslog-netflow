@@ -12,6 +12,16 @@ versions follow [Semantic Versioning](https://semver.org/).
   methods and properties of every exported name. A test fails when it
   changes without the snapshot being written again, so no API change
   slips into a release unnoticed.
+- Diagnose integration: the diagnostics of a NetFlow listening entry
+  count the flows per protocol and name the ten most common service
+  ports (the lower port of a TCP or UDP flow; 49152 and above count as
+  `dynamic`), never addresses.
+
+### Documentation
+
+- docs/sophos-log-settings.md: the syslog server's severity (Debug, or
+  Information at least) and facility, and the XML API names of the ATP
+  switches since SFOS 22.0 and of the event switches.
 
 ## [0.7.1] - 2026-12-12
 

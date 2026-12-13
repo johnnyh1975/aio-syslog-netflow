@@ -4,6 +4,8 @@ replaced as in the tools' reports, so the file can go into an issue."""
 
 from __future__ import annotations
 
+import collections
+import gc
 import resource
 import sys
 from pathlib import Path
@@ -60,6 +62,9 @@ async def async_get_config_entry_diagnostics(
     # Home Assistant's own process: two downloads of a long test show
     # whether memory grows. Read in the executor (a file read).
     data["listener"]["process_memory"] = await hass.async_add_executor_job(process_memory)
+    # The library's own share: its live objects by type. Walking every
+    # object takes about 0.1 s per million, once per download.
+    data["listener"]["library_objects"] = await hass.async_add_executor_job(library_objects)
     if listener.payload == "netflow":
         data["listener"]["exporters"] = len(listener.handle.exporters())
         # What kind of traffic, never who: protocols and the ten most
@@ -96,6 +101,37 @@ def process_memory() -> dict[str, float | None]:
     return {
         "rss_mb": round(rss, 1) if rss is not None else None,
         "peak_rss_mb": round(peak, 1),
+    }
+
+
+#: Modules whose objects count as the library's (the vendored NetFlow
+#: decoder lives under the first).
+_OWN = ("aio_syslog_netflow", "custom_components.asnf_diagnose")
+
+#: How many types the download names, largest first.
+TOP_TYPES = 15
+
+
+def library_objects() -> dict[str, Any]:
+    """Live objects of the library's and this integration's own classes:
+    how many, and their shallow size (sys.getsizeof, so the strings and
+    dicts they point to are not added). Growth between two downloads of
+    a long test points at the type that keeps more and more."""
+    counts: collections.Counter[str] = collections.Counter()
+    sizes: collections.Counter[str] = collections.Counter()
+    for obj in gc.get_objects():
+        kind = type(obj)
+        if kind.__module__.startswith(_OWN):
+            name = f"{kind.__module__}.{kind.__qualname__}"
+            counts[name] += 1
+            sizes[name] += sys.getsizeof(obj)
+    return {
+        "objects": sum(counts.values()),
+        "kib": round(sum(sizes.values()) / 1024, 1),
+        "by_type": {
+            name: {"count": counts[name], "kib": round(size / 1024, 1)}
+            for name, size in sizes.most_common(TOP_TYPES)
+        },
     }
 
 

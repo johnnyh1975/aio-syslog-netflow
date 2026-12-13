@@ -235,6 +235,9 @@ async def test_diagnostics_hide_the_sources(hass: HomeAssistant, udp_port: int) 
     assert found["listener"]["recent"] == [{"format": "rfc5424", "severity": 6}]
     memory = found["listener"]["process_memory"]
     assert 0 < memory["rss_mb"] <= memory["peak_rss_mb"]
+    own = found["listener"]["library_objects"]
+    assert own["objects"] >= sum(kind["count"] for kind in own["by_type"].values()) > 0
+    assert any(name.startswith("aio_syslog_netflow.") for name in own["by_type"])
     assert "127.0.0.1" not in str(found)
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

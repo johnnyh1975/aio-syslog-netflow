@@ -76,7 +76,12 @@ NetFlow*. Such an entry receives from the device all the time and
   listening, the time of the download and the messages or flows per
   second since the start, and Home Assistant's memory (`process_memory`:
   resident now and at its peak, in MB; on Linux both, elsewhere the peak
-  only), so two downloads of a long test show whether it grows;
+  only) and the library's own share (`library_objects`: live objects of
+  the library's and the integration's classes by type, with their
+  shallow size; counting them holds the event loop for about 0.1 s per
+  million objects in Home Assistant, once per download), so two
+  downloads of a long test show whether memory grows and which type
+  keeps more;
 - for Sophos Firewall lines, optionally fires the library's presets as
   `asnf_diagnose_event` on the event bus (`entry_id`, `rule`, `key`,
   `count`, `host`, `message`), for automations. The recorder stores

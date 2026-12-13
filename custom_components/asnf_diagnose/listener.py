@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import collections
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -46,6 +47,10 @@ class Listener:
         default_factory=lambda: collections.deque(maxlen=KEEP_RECENT)
     )
     health: asnf.Health | None = None
+    #: NetFlow only: flows per protocol name and per service port (the
+    #: lower of the two ports, ``dynamic`` from 49152 on), never addresses.
+    protocols: collections.Counter[str] = field(default_factory=collections.Counter)
+    ports: collections.Counter[int | str] = field(default_factory=collections.Counter)
     #: When the entry started listening; its counters count from here.
     started: datetime = field(default_factory=dt_util.utcnow)
 
@@ -81,6 +86,7 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
             return
         if isinstance(batch, asnf.FlowBatch):
             listener.received += len(batch.flows)
+            count_kinds(listener, batch.flows)
             return
         listener.received += len(batch.messages)
         listener.recent.extend(batch.messages)
@@ -145,6 +151,27 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
         async_track_time_interval(hass, check_health, timedelta(seconds=HEALTH_EVERY))
     )
     return listener
+
+
+#: IANA protocol numbers seen in practice; others are shown as numbers.
+PROTOCOL_NAMES = {1: "ICMP", 2: "IGMP", 6: "TCP", 17: "UDP", 47: "GRE", 50: "ESP", 58: "ICMPv6"}
+#: Ports from here on are dynamic (RFC 6335) and counted together.
+DYNAMIC_PORTS = 49152
+
+
+def count_kinds(listener: Listener, flows: Sequence[asnf.FlowRecord]) -> None:
+    """Count what kind of traffic the flows are, in the callback: no
+    address is kept, and both counters stay small (at most 256 protocols,
+    49,153 port keys)."""
+    for flow in flows:
+        protocol = flow.protocol
+        if protocol is None:
+            continue
+        listener.protocols[PROTOCOL_NAMES.get(protocol, str(protocol))] += 1
+        if flow.src_port is None or flow.dst_port is None or protocol not in (6, 17):
+            continue
+        port = min(flow.src_port, flow.dst_port)
+        listener.ports["dynamic" if port >= DYNAMIC_PORTS else port] += 1
 
 
 def issue_id(entry: ConfigEntry) -> str:

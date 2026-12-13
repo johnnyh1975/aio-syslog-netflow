@@ -16,6 +16,9 @@ import aio_syslog_netflow as asnf
 from . import DiagnoseConfigEntry
 from .const import DOMAIN
 
+#: How many service ports the download names.
+TOP_PORTS = 10
+
 TO_REDACT = {"sources", "tls_cert", "tls_key", "tls_client_ca"}
 
 
@@ -53,6 +56,12 @@ async def async_get_config_entry_diagnostics(
     }
     if listener.payload == "netflow":
         data["listener"]["exporters"] = len(listener.handle.exporters())
+        # What kind of traffic, never who: protocols and the ten most
+        # common service ports (the lower port of each TCP or UDP flow).
+        data["listener"]["protocols"] = dict(listener.protocols.most_common())
+        data["listener"]["service_ports"] = {
+            str(port): count for port, count in listener.ports.most_common(TOP_PORTS)
+        }
     return data
 
 

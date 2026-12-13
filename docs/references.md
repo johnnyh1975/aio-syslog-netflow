@@ -17,7 +17,7 @@ one of these.
 | [Community answer on missing firewall lines](https://community.sophos.com/sophos-xg-firewall/f/discussions/146708/no-syslog-forwarding) | | Severity Debug and facility Kernel |
 
 Sophos has no NetFlow reference like the syslog guide: what SFOS
-exports (NetFlow v5 only, one record per connection, only for rules with
+exports (NetFlow v5 only, IPv4 only, only for rules with
 "Log firewall traffic") comes from the export format itself and from real
 captures ([sophos-log-settings.md](sophos-log-settings.md#firewall-rules-need-their-own-switch)).
 There is no separate documentation for 19.5; use the 19.0 pages. Each

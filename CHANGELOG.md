@@ -22,6 +22,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - docs/sophos-log-settings.md: the syslog server's severity (Debug, or
   Information at least) and facility, and the XML API names of the ATP
   switches since SFOS 22.0 and of the event switches.
+- docs/sophos-log-settings.md: the XML API's `SyslogServers` log
+  switches compared across SFOS 19.0 to 23.0 (only ATP changes, in
+  22.0), with the allowed facilities and severities and what the API
+  cannot set (SD-WAN, content filtering SSL/TLS).
 
 ## [0.7.1] - 2026-12-12
 

@@ -10,7 +10,8 @@ and [sophos.md](sophos.md).
 Row names below are the ones the log settings table shows; the names in
 brackets are the same settings in the Ansible module (`log_settings`),
 which names them more plainly. The XML API's `SyslogServers` entity
-uses its own names again; where they differ, the table says so.
+uses its own names again; they are listed under
+[The XML API names, SFOS 19.0 to 23.0](#the-xml-api-names-sfos-190-to-230).
 
 ## Short version
 
@@ -89,7 +90,7 @@ neither says.
 | Content filtering (`content_filtering`) | Web filter, Application filter, SSL/TLS, Web content policy | `Content Filtering` / `HTTP`, `SSL`, … | | Many lines with URLs, domains and SNI: personal data |
 | Anti-virus, Anti-spam (`anti_virus`, `anti_spam`) | per protocol | | | Only if the firewall scans those protocols |
 | Zero-day protection (`zeroday_protection`) | Zero-day protection events | | | Optional; only if that service is licensed |
-| SD-WAN (`sdwan`) | Profile, Route, SLA | | | Possibly the earliest sign of a WAN switch; not yet checked with real lines |
+| SD-WAN (`sdwan`) | Profile, Route, SLA | | | Possibly the earliest sign of a WAN switch; not yet checked with real lines. Not in the XML API (19.0 to 23.0): tick it in the web admin |
 | Web server protection (`web_server_protection`) | WAF events | `WAF` | | Only if the firewall publishes web servers |
 | Heartbeat (`heartbeat`) | Endpoint status | `Heartbeat` | | Only with Sophos Central endpoints |
 | Wireless (`wireless`) | Access points and SSID | | | Only with Sophos access points |
@@ -99,6 +100,46 @@ Only the rule `denied_traffic` has been checked against real lines
 [sophos.md](sophos.md#presets-summaries-repeats-and-events). Lines from
 a gateway failover, a VPN reconnect, an HA switch or a failed login are
 welcome in [issue #85](https://github.com/johnnyh1975/aio-syslog-netflow/issues/85).
+
+## The XML API names, SFOS 19.0 to 23.0
+
+For a program that sets up the syslog server through the XML API
+(`<SyslogServers>`, operations Add and Update), from the API
+documentation of SFOS 19.0, 20.0, 21.0, 21.5, 22.0 and 23.0
+(docs.sophos.com, `/nsg/sophos-firewall/<version>/api/`; there is none
+for 19.5). The entity is the same in all of them, except for ATP:
+
+| `LogSettings` element | Sub-elements | Versions |
+|---|---|---|
+| `SecurityPolicy` | `PolicyRules`, `InvalidTraffic`, `LocalACLs`, `DoSAttack`, `DroppedICMPRedirectedPacket`, `DroppedSourceRoutedPacket`, `DroppedFragmentedTraffic`, `MACFiltering`, `IP-MACPairFiltering`, `IPSpoofPrevention`, `SSLVPNTunnel`, `ProtectedApplicationServer`, `Heartbeat`, `ICMPErrorMessage`, `BridgeACLs` | all |
+| `IPS` | `Anomaly`, `Signatures` | all |
+| `ATP` | `ATPEvents` | 19.0 to 21.5 |
+| `ATP` | `ATRDestMatch`, `ATRSourceInboundMatch`, `ATRSourceOutboundMatch` | 22.0 and 23.0 |
+| `Events` | `AdminEvents`, `AuthenticationEvents`, `SystemEvents` | all |
+| `SystemHealth` | `Usage` | all |
+| `ContentFiltering` | `WebFilter`, `ApplicationFilter`, `WebContentPolicy` | all (no SSL/TLS element) |
+| `AntiVirus` | `HTTP`, `FTP`, `SMTP`, `POP3`, `IMAP`, `IM`, `HTTPS`, `SMTPS`, `POPS`, `IMAPS` | all |
+| `AntiSpam` | `SMTP`, `POP3`, `IMAP`, `SMTPS`, `POPS`, `IMAPS` | all |
+| `ZeroDayProtection` | `ZeroDayProtectionEvents` | all |
+| `WebServerProtection` | `WAFEvents` | all |
+| `Heartbeat` | `EndpointStatus` | all |
+| `Wireless` | `AccessPoints_SSID` | all |
+
+Every element takes `Enable` or `Disable`. Each section also has
+`SendLogs`, the switch for the whole section (the documentation says to
+leave it out when every sub-element is given), and its own
+`Log_suppress`, so log suppression is set per section.
+
+On the server itself the API allows `Facility` `DAEMON`, `KERNEL`,
+`USER` and `LOCAL0` to `LOCAL7` only, and calls the severity
+`Notification` where syslog says Notice. The documentation shows
+`DeviceStandardFormat` as the only `Format` value and does not name the
+value for the standard syslog format; read it from a server set up in
+the web admin before writing one. A program that writes this entity
+should check the firewall's version first: a 22.0 or later firewall does
+not know `ATPEvents`, an older one not the three `ATR` elements. SD-WAN
+and the content filtering SSL/TLS row have no element in any of these
+versions.
 
 ## How many lines to expect
 

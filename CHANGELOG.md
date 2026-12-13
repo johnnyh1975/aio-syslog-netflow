@@ -17,6 +17,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Diagnose integration: a listening entry's diagnostics carry Home
+  Assistant's memory (`process_memory`: resident now and at its peak,
+  in MB) and the library's own live objects by type with their size
+  (`library_objects`), so two downloads of a long test show whether
+  memory grows and which type keeps more. `memory_history` holds one
+  sample of these an hour from the start, for two weeks, so a single
+  download shows the curve.
 - Sophos preset `sdwan_status`: SD-WAN health checks (gateway available
   or unavailable, SLA met or not) and route changes.
 - A snapshot of the public API (`tests/api/public_api.txt`, written by

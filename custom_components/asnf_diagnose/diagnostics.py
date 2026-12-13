@@ -15,6 +15,7 @@ import aio_syslog_netflow as asnf
 
 from . import DiagnoseConfigEntry
 from .const import DOMAIN
+from .memory import library_objects, process_memory
 
 #: How many service ports the download names.
 TOP_PORTS = 10
@@ -54,6 +55,15 @@ async def async_get_config_entry_diagnostics(
         # gives reviewed sample lines.
         "recent": [_recent(m) for m in listener.recent],
     }
+    # Home Assistant's own process: two downloads of a long test show
+    # whether memory grows. Read in the executor (a file read).
+    data["listener"]["process_memory"] = await hass.async_add_executor_job(process_memory)
+    # The library's own share: its live objects by type. Walking every
+    # object takes about 0.1 s per million, once per download.
+    data["listener"]["library_objects"] = await hass.async_add_executor_job(library_objects)
+    # One sample an hour since "started", the curve of a long test in
+    # one download.
+    data["listener"]["memory_history"] = list(listener.memory_history)
     if listener.payload == "netflow":
         data["listener"]["exporters"] = len(listener.handle.exporters())
         # What kind of traffic, never who: protocols and the ten most

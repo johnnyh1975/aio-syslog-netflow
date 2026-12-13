@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-13
+
 ### Changed
 
 - Sophos presets, checked against the SFOS syslog guides 19.0 to 23.0

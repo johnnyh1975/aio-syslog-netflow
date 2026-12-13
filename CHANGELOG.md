@@ -5,6 +5,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Diagnose integration: the diagnostics download no longer fails with
+  500 on Home Assistant, and the memory history fills again. The walk
+  over live objects broke on Cython's internal types, whose
+  `__module__` is not a string.
+
 ## [0.7.2] - 2026-12-13
 
 ### Changed

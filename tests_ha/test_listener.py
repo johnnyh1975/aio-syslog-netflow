@@ -470,3 +470,14 @@ async def test_memory_is_sampled_at_the_start_and_every_hour(
     }
     assert history[0]["at"] <= history[1]["at"]
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+class _NoModule:
+    """Like Cython's internal metatypes: __module__ is not a string."""
+
+    __module__ = None  # type: ignore[assignment]
+
+
+def test_types_without_a_module_name_are_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("gc.get_objects", lambda: [_NoModule(), object()])
+    assert memory_module.library_objects() == {"objects": 0, "kib": 0.0, "by_type": {}}

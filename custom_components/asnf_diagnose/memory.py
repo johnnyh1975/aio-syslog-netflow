@@ -56,8 +56,12 @@ def library_objects() -> dict[str, Any]:
     sizes: collections.Counter[str] = collections.Counter()
     for obj in gc.get_objects():
         kind = type(obj)
-        if kind.__module__.startswith(_OWN):
-            name = f"{kind.__module__}.{kind.__qualname__}"
+        # Not every type's __module__ is a string: Cython's internal
+        # metatypes return a descriptor there (Home Assistant loads
+        # several Cython modules).
+        module = getattr(kind, "__module__", None)
+        if isinstance(module, str) and module.startswith(_OWN):
+            name = f"{module}.{kind.__qualname__}"
             counts[name] += 1
             sizes[name] += sys.getsizeof(obj)
     return {

@@ -1,0 +1,60 @@
+name: Soak
+
+# An hour of every kind of port at once (scripts/soak.py): syslog over
+# UDP, TCP, TLS and mutual TLS, NetFlow v5 and IPFIX, three
+# subscriptions on each port, senders reconnecting every minute and the
+# collector restarting every ten. Fails on any lost message, any error
+# counter, a health other than ok, growing library objects or memory
+# growing faster than 5 MB per hour. The JSON report, with a memory
+# sample every minute, is kept as an artifact.
+
+on:
+  schedule:
+    - cron: "47 3 * * *"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Minutes to run"
+        default: "60"
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    name: Soak (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      # No install: the script runs the library from src, which has no
+      # runtime dependencies.
+      - name: Run
+        env:
+          MINUTES: ${{ inputs.minutes || '60' }}
+        run: |
+          python scripts/soak.py --minutes "$MINUTES" --report soak.json > summary.txt
+          status=$?
+          { echo '```'; cat summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+        shell: bash {0}
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: soak-python-${{ matrix.python-version }}
+          path: soak.json
+          if-no-files-found: ignore

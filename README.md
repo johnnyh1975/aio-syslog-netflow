@@ -268,6 +268,12 @@ base on the same runner (`scripts/bench.py ab`) and fails if a workload
 got more than 20 % slower. `python scripts/bench_listener.py` measures
 the whole UDP path; see [docs/performance.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/performance.md).
 
+`python scripts/soak.py --minutes 60` runs every kind of port at once
+for an hour: syslog over UDP, TCP, TLS and mutual TLS, NetFlow v5 and
+IPFIX, three subscriptions on each port, reconnecting senders and
+collector restarts. It fails on any lost message, error counter or
+memory growth, and runs every night (`.github/workflows/soak.yml`).
+
 ### The embedded netflume
 
 NetFlow v9 and IPFIX are decoded by

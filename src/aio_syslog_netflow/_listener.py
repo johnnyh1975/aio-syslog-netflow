@@ -456,7 +456,7 @@ class Listener:
         self._closed = False
         self._throttle = _Throttle(LOG_INTERVAL, clock)
         self._udp: asyncio.DatagramTransport | None = None
-        self._udp_protocol: _UdpProtocol
+        self._udp_protocol: _UdpProtocol | None = None
         self._server: asyncio.Server | None = None
         self._connections: set[_TcpConnection] = set()
         # Per sender: tokens left and when they were counted (CONNECT_RATE).
@@ -560,7 +560,7 @@ class Listener:
             self._tls_task.cancel()
         if self._delivery_timer is not None:
             self._delivery_timer.cancel()
-        if self._udp is not None:
+        if self._udp is not None and self._udp_protocol is not None:
             self._udp.close()
             # The socket is closed one loop turn later; the port is free
             # only once it is.
@@ -579,6 +579,13 @@ class Listener:
             discarded += connection.discard()
         self._backlogged.clear()
         self._counters["discarded_on_close"] += discarded
+        # The transport points back here through its protocol, the server
+        # through its protocol factory: without these references a closed
+        # listener is freed at once instead of at the next full garbage
+        # collection, which a busy process runs rarely.
+        self._udp = None
+        self._udp_protocol = None
+        self._server = None
         _LOGGER.info(
             "Stopped listening for %s on %s port %s",
             self._kind,

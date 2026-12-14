@@ -26,6 +26,16 @@ def test_framing_is_a_parse_error() -> None:
     assert issubclass(asnf.ListenerConflictError, asnf.AioSyslogNetflowError)
 
 
+def test_errors_say_what_kind_of_mistake_they_are() -> None:
+    # Files that may be renewed: worth trying again, still a settings error.
+    assert issubclass(asnf.TlsError, asnf.ConfigError)
+    # A mistake in the calling code, not in the settings.
+    assert issubclass(asnf.PayloadError, TypeError)
+    assert not issubclass(asnf.PayloadError, asnf.ConfigError)
+    assert issubclass(asnf.SubscriptionClosedError, RuntimeError)
+    assert not issubclass(asnf.SubscriptionClosedError, asnf.ConfigError)
+
+
 def test_errors_survive_pickle_and_copy() -> None:
     import copy
     import pickle
@@ -35,6 +45,9 @@ def test_errors_survive_pickle_and_copy() -> None:
         asnf.PortInUseError("in use", port=514),
         asnf.PermissionDeniedError("denied", port=514),
         FramingError("broken"),
+        asnf.TlsError("tls.certfile", "gone"),
+        asnf.SubscriptionClosedError("closed"),
+        asnf.PayloadError("syslog"),
     ]
     for error in errors:
         for clone in (pickle.loads(pickle.dumps(error)), copy.copy(error)):  # noqa: S301

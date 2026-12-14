@@ -131,8 +131,8 @@ async def test_handle_exporters_through_the_hub(udp_port: int) -> None:
         assert "127.0.0.1" not in str(handle.stats())
     finally:
         await handle.close()
-    with pytest.raises(asnf.ConfigError, match="closed"):
-        handle.exporters()
+    # Read-only calls keep giving the last state after closing.
+    assert handle.exporters().keys() == {"127.0.0.1"}
 
 
 async def test_exporters_needs_a_netflow_port(udp_port: int) -> None:
@@ -141,7 +141,7 @@ async def test_exporters_needs_a_netflow_port(udp_port: int) -> None:
         asnf.Subscription("test", ["127.0.0.1"], lambda batch: None),
     )
     try:
-        with pytest.raises(asnf.ConfigError, match="NetFlow"):
+        with pytest.raises(asnf.PayloadError, match="NetFlow"):
             handle.exporters()
     finally:
         await handle.close()

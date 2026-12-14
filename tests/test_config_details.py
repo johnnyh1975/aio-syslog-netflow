@@ -202,9 +202,8 @@ async def test_updating_a_handle_names_the_problem(udp_port: int) -> None:
         )
     finally:
         await handle.close()
-    with pytest.raises(asnf.ConfigError) as caught:
+    with pytest.raises(asnf.SubscriptionClosedError, match="closed"):
         handle.update(sub(got))
-    assert (caught.value.field, caught.value.message) == ("subscription", "is closed")
 
 
 # --- binding -----------------------------------------------------------------

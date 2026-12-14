@@ -93,10 +93,19 @@ Building `ListenerSpec` and `Subscription` checks every value, and
 | Error | Meaning | Show it as |
 |---|---|---|
 | `ConfigError` | A value is invalid; `field` names it | An error on that field |
+| `TlsError` (a `ConfigError`) | A certificate, key, CA or CRL file cannot be read or used; `field` names the setting | An error on that field; at startup retry later (`ConfigEntryNotReady`), the file may still be on its way |
 | `PortInUseError` | Another program holds the port, for example rsyslog or another syslog integration that does not use this library | "Port in use", with the port |
 | `PermissionDeniedError` | The port needs root | Suggest a port above 1023 |
 | `AddressNotAvailableError` | The bind address is not one of this host's | An error on the bind address |
 | `ListenerConflictError` | An integration in this process uses the port with other settings; `owners` names it | "Used by …", with the owners |
+
+Two more say the calling code is wrong, not the settings:
+`PayloadError` (a `TypeError`) for a call that does not fit the port,
+such as `exporters()` on a syslog port, and `SubscriptionClosedError`
+(a `RuntimeError`) for `update()` or `import_templates()` on a closed
+handle. Reading `stats()`, `health()`, `last_seen()`, `clock_offsets()`,
+`exporters()` and `export_templates()` still works after closing and
+gives the last state.
 
 All derive from `AioSyslogNetflowError`, so one `except` catches the rest.
 To test a configuration before saving it, subscribe, then close at once.

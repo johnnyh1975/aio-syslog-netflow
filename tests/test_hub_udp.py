@@ -210,7 +210,7 @@ async def test_update_changes_sources_without_rebinding(udp_port: int) -> None:
             handle.update(sub(got, owner="someone else"))
     finally:
         await handle.close()
-    with pytest.raises(asnf.ConfigError, match="closed"):
+    with pytest.raises(asnf.SubscriptionClosedError, match="closed"):
         handle.update(sub(got))
 
 

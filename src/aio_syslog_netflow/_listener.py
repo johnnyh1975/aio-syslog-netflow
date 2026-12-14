@@ -77,7 +77,7 @@ from ._tls import (
     read_revoked,
 )
 from ._transport import Transport
-from .errors import ConfigError, ParseError
+from .errors import ConfigError, ParseError, PayloadError
 
 _LOGGER = logging.getLogger("aio_syslog_netflow")
 
@@ -1497,7 +1497,7 @@ class Listener:
 
     def _templates(self) -> TemplateDecoder:
         if self._decoder is None:
-            raise ConfigError("payload", "templates exist on NetFlow ports only")
+            raise PayloadError("templates exist on NetFlow ports only")
         return self._decoder.templates
 
     def export_templates(self, member: _Member) -> dict[str, Any]:
@@ -1505,7 +1505,7 @@ class Listener:
 
     def exporters(self, member: _Member) -> dict[str, ExporterStats]:
         if not self._netflow:
-            raise ConfigError("payload", "exporters exist on NetFlow ports only")
+            raise PayloadError("exporters exist on NetFlow ports only")
         templates: dict[str, int] = {}
         for exporter, _domain, _tid in self._templates().store.templates:
             templates[exporter] = templates.get(exporter, 0) + 1
@@ -1576,7 +1576,7 @@ class Listener:
     def clock_offsets(self, member: _Member) -> dict[str, float]:
         """Each tracked sender's clock offset estimate, in seconds."""
         if self._netflow:
-            raise ConfigError("payload", "clock offsets are for syslog ports")
+            raise PayloadError("clock offsets are for syslog ports")
         return {
             source: round(window[1] if window[2] is None else window[2], 3)
             for source, window in member.clock.items()

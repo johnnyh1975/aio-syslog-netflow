@@ -19,7 +19,7 @@ from ._exporters import ExporterStats
 from ._health import Health
 from ._listener import Listener, _Member
 from ._transport import Transport
-from .errors import ConfigError, ListenerConflictError
+from .errors import ConfigError, ListenerConflictError, SubscriptionClosedError
 
 _HUBS: WeakKeyDictionary[asyncio.AbstractEventLoop, Hub] = WeakKeyDictionary()
 
@@ -183,7 +183,7 @@ class SubscriptionHandle:
         subscription and waiting for their batch keep the old ones.
         """
         if self._closed:
-            raise ConfigError("subscription", "is closed")
+            raise SubscriptionClosedError("the subscription is closed")
         allowlist: Allowlist = subscription._allowlist()
         subscription._check_payload(self._listener.spec.payload)
         if subscription.owner != self._member.subscription.owner:
@@ -217,10 +217,8 @@ class SubscriptionHandle:
         the subscription's ``timezone``, so a sender set to another zone
         shows up as whole hours. The same 64 senders as :meth:`last_seen`;
         holds addresses, so keep it out of diagnostics users share. Raises
-        :class:`ConfigError` on a NetFlow port (see :meth:`exporters`).
+        :class:`PayloadError` on a NetFlow port (see :meth:`exporters`).
         """
-        if self._closed:
-            raise ConfigError("subscription", "is closed")
         return self._listener.clock_offsets(self._member)
 
     def health(self) -> Health:
@@ -242,10 +240,8 @@ class SubscriptionHandle:
         Keep it (Home Assistant: in a ``Store``) and give it to
         :meth:`import_templates` after a restart, so that flows can be read
         before every exporter has sent its templates again. Raises
-        :class:`ConfigError` on a syslog port.
+        :class:`PayloadError` on a syslog port.
         """
-        if self._closed:
-            raise ConfigError("subscription", "is closed")
         return self._listener.export_templates(self._member)
 
     def exporters(self) -> dict[str, ExporterStats]:
@@ -257,10 +253,8 @@ class SubscriptionHandle:
         It holds addresses, unlike :meth:`stats`, so keep it out of
         diagnostics users share. Up to 256 exporters are kept per port;
         the one heard from longest ago gives way. Raises
-        :class:`ConfigError` on a syslog port.
+        :class:`PayloadError` on a syslog port.
         """
-        if self._closed:
-            raise ConfigError("subscription", "is closed")
         return self._listener.exporters(self._member)
 
     def import_templates(self, state: Any) -> int:
@@ -269,10 +263,11 @@ class SubscriptionHandle:
         Left out: templates of exporters this subscription does not accept,
         not sent for a day, already learned anew, or past the port's bounds.
         A loaded template is replaced by the exporter's next copy. Raises
-        :class:`ConfigError` if ``state`` is not such data, or on a syslog port.
+        :class:`ConfigError` if ``state`` is not such data, :class:`PayloadError`
+        on a syslog port and :class:`SubscriptionClosedError` once closed.
         """
         if self._closed:
-            raise ConfigError("subscription", "is closed")
+            raise SubscriptionClosedError("the subscription is closed")
         return self._listener.import_templates(self._member, state)
 
     async def close(self, *, flush: bool = True) -> None:

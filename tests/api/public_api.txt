@@ -324,6 +324,7 @@ class PairTotals(object)
 enum Payload(StrEnum)
   SYSLOG = 'syslog'
   NETFLOW = 'netflow'
+class PayloadError(AioSyslogNetflowError, TypeError)
 class PeerTotals(object)
   dataclass(frozen, eq, slots)
   field address: str
@@ -400,6 +401,7 @@ class Subscription(object)
   init(owner: 'str', sources: 'Iterable[str]', on_batch: 'OnBatch', *, max_severity: 'Severity | int | None' = None, include_no_pri: 'bool' = True, timezone: 'tzinfo | None' = None, keep_raw: 'bool' = False, legacy_encoding: 'str | None' = None, netflow: 'NetFlowFilter | None' = None, strip_control: 'bool' = False, parser: 'parsers.Parser | None' = None, silent_after: 'float | None' = None) -> 'None'
   def validate(self) -> 'None'
   property versions
+class SubscriptionClosedError(AioSyslogNetflowError, RuntimeError)
 class SubscriptionHandle(object)
   init(hub: 'Hub', listener: 'Listener', member: '_Member', *, _token: 'object' = None) -> 'None'
   def clock_offsets(self) -> 'dict[str, float]'
@@ -464,6 +466,7 @@ class SyslogSummary(object)
 class SyslogWindow(object)
   init(aggregator: 'SyslogAggregator', end: 'float', *, _token: 'object' = None) -> 'None'
   def summary(self) -> 'SyslogSummary'
+class TlsError(ConfigError)
 class TlsPeer(object)
   dataclass(frozen, eq, slots)
   field subject: str | None

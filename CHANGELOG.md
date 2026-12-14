@@ -42,6 +42,15 @@ Breaking, to settle the API before 1.0 (from an independent review):
   always a parsed field, so the `app_name` field of Sophos firewall
   lines is reachable; before, the syslog header's APP-NAME hid it. The
   default `EventRule.key` is `"@source"`; an unknown `@` name is refused.
+- Errors say what kind of mistake they are. `TlsError`, a subclass of
+  `ConfigError`, for certificate, key, CA or CRL files that cannot be
+  loaded (worth retrying); `PayloadError` (a `TypeError`) for calls that
+  do not fit the port's payload; `SubscriptionClosedError` (a
+  `RuntimeError`) for `update()` and `import_templates()` on a closed
+  handle. Before, all three were `ConfigError`. Read-only calls
+  (`clock_offsets()`, `exporters()`, `export_templates()`, like
+  `stats()`, `health()` and `last_seen()` before) keep giving the last
+  state after closing instead of raising.
 - `Subscription(max_severity=...)` stores a plain int from 0 to 7 as a
   `Severity`, as `EventRule` already did; it still compares like an
   int. The field is typed `Severity | None`, the argument

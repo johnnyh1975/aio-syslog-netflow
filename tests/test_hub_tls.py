@@ -455,33 +455,33 @@ async def test_a_certificate_that_cannot_be_loaded_is_a_config_error_and_binds_n
 ) -> None:
     hub = asnf.get_hub()
     missing = asnf.TlsSettings(certfile=str(tmp_path / "missing.pem"))
-    with pytest.raises(asnf.ConfigError, match="does not exist") as caught:
+    with pytest.raises(asnf.TlsError, match="does not exist") as caught:
         await hub.subscribe(tls(tcp_port, missing), sub(Collector()))
     assert caught.value.field == "tls.certfile"
     mismatched = asnf.TlsSettings(certfile=str(pki.server[0]), keyfile=str(pki.client[1]))
-    with pytest.raises(asnf.ConfigError, match="does not belong") as caught:
+    with pytest.raises(asnf.TlsError, match="does not belong") as caught:
         await hub.subscribe(tls(tcp_port, mismatched), sub(Collector()))
     assert caught.value.field == "tls.keyfile"
     no_key = asnf.TlsSettings(certfile=str(pki.server[0]), keyfile=str(tmp_path / "no.key"))
-    with pytest.raises(asnf.ConfigError, match="no.key does not exist") as caught:
+    with pytest.raises(asnf.TlsError, match="no.key does not exist") as caught:
         await hub.subscribe(tls(tcp_port, no_key), sub(Collector()))
     assert caught.value.field == "tls.keyfile"
     unreadable_key = dataclasses.replace(no_key, keyfile=str(tmp_path))
-    with pytest.raises(asnf.ConfigError, match="cannot read") as caught:
+    with pytest.raises(asnf.TlsError, match="cannot read") as caught:
         await hub.subscribe(tls(tcp_port, unreadable_key), sub(Collector()))
     assert caught.value.field == "tls.keyfile"
     key_elsewhere = asnf.TlsSettings(certfile=str(pki.server[0]))
-    with pytest.raises(asnf.ConfigError, match="goes in tls.keyfile") as caught:
+    with pytest.raises(asnf.TlsError, match="goes in tls.keyfile") as caught:
         await hub.subscribe(tls(tcp_port, key_elsewhere), sub(Collector()))
     assert caught.value.field == "tls.certfile"
     not_a_key = dataclasses.replace(mismatched, keyfile=str(pki.server[0]))
-    with pytest.raises(asnf.ConfigError, match="cannot be used: ") as caught:
+    with pytest.raises(asnf.TlsError, match="cannot be used: ") as caught:
         await hub.subscribe(tls(tcp_port, not_a_key), sub(Collector()))
     assert caught.value.field == "tls.certfile"
     no_ca = asnf.TlsSettings(
         certfile=str(pki.server[0]), keyfile=str(pki.server[1]), client_ca=str(tmp_path / "no")
     )
-    with pytest.raises(asnf.ConfigError, match="does not exist") as caught:
+    with pytest.raises(asnf.TlsError, match="does not exist") as caught:
         await hub.subscribe(tls(tcp_port, no_ca), sub(Collector()))
     assert caught.value.field == "tls.client_ca"
     bad_ca = dataclasses.replace(no_ca, client_ca=str(pki.server[1]))

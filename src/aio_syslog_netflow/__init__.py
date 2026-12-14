@@ -66,8 +66,11 @@ from .errors import (
     BindError,
     ConfigError,
     ListenerConflictError,
+    PayloadError,
     PermissionDeniedError,
     PortInUseError,
+    SubscriptionClosedError,
+    TlsError,
 )
 
 __all__ = [
@@ -107,6 +110,7 @@ __all__ = [
     "NetworkTotals",
     "PairTotals",
     "Payload",
+    "PayloadError",
     "PeerTotals",
     "PermissionDeniedError",
     "PortInUseError",
@@ -118,6 +122,7 @@ __all__ = [
     "Severity",
     "SeverityCount",
     "Subscription",
+    "SubscriptionClosedError",
     "SubscriptionHandle",
     "SyslogAggregator",
     "SyslogMessage",
@@ -125,6 +130,7 @@ __all__ = [
     "SyslogWindow",
     "TlsPeer",
     "TlsSettings",
+    "TlsError",
     "TlsVersion",
     "Transport",
     "ValueCount",

@@ -582,9 +582,8 @@ async def test_templates_are_kept_across_a_restart(udp_port: int) -> None:
             handle.import_templates({"version": 0})
     finally:
         await handle.close()
-    with pytest.raises(asnf.ConfigError, match="is closed"):
-        handle.export_templates()
-    with pytest.raises(asnf.ConfigError, match="is closed"):
+    assert handle.export_templates()["templates"]
+    with pytest.raises(asnf.SubscriptionClosedError, match="is closed"):
         handle.import_templates(state)
 
 
@@ -594,9 +593,9 @@ async def test_a_syslog_port_has_no_templates(udp_port: int) -> None:
         syslog, asnf.Subscription("test", ["127.0.0.1"], Collector())
     )
     try:
-        with pytest.raises(asnf.ConfigError, match="NetFlow ports only"):
+        with pytest.raises(asnf.PayloadError, match="NetFlow ports only"):
             handle.export_templates()
-        with pytest.raises(asnf.ConfigError, match="NetFlow ports only"):
+        with pytest.raises(asnf.PayloadError, match="NetFlow ports only"):
             handle.import_templates({"version": 1, "templates": []})
     finally:
         await handle.close()
@@ -719,7 +718,7 @@ async def test_exporters_are_refused_on_a_syslog_port(udp_port: int) -> None:
         asnf.Subscription("test", ["127.0.0.1"], Flows()),
     )
     try:
-        with pytest.raises(asnf.ConfigError, match="exporters exist on NetFlow ports only"):
+        with pytest.raises(asnf.PayloadError, match="exporters exist on NetFlow ports only"):
             handle.exporters()
     finally:
         await handle.close()

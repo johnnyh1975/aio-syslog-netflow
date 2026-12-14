@@ -344,7 +344,7 @@ common name; `names`, its DNS and IP subject alternative names;
 address it came from. TLS 1.2 is the oldest
 version accepted (`min_version=asnf.TlsVersion.TLS_1_3` raises it). A
 certificate or key that cannot be loaded, or a key with a password,
-raises `ConfigError` naming the field before the port is bound. A
+raises `TlsError` (a `ConfigError`) naming the field before the port is bound. A
 renewed certificate (for example from Let's Encrypt) is loaded within
 30 seconds without rebinding (a copy that keeps the modification time
 and size, such as `cp -p`, is noticed too); connections already open keep theirs, and

@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from .errors import ConfigError
+from .errors import ConfigError, TlsError
 
 #: A file name: a string or a path object. Stored as the string.
 type StrPath = str | os.PathLike[str]
@@ -245,19 +245,19 @@ def file_stamps(settings: TlsSettings) -> tuple[FileStamp | None, ...]:
 
 
 def _readable(field: str, path: str) -> None:
-    """Raise ConfigError against ``field`` unless ``path`` can be read:
+    """Raise TlsError against ``field`` unless ``path`` can be read:
     OpenSSL's own error does not say which of the files it failed on."""
     try:
         with open(path, "rb"):
             pass
     except FileNotFoundError:
-        raise ConfigError(field, f"{path} does not exist") from None
+        raise TlsError(field, f"{path} does not exist") from None
     except OSError as error:
-        raise ConfigError(field, f"cannot read {path}: {error.strerror or error}") from None
+        raise TlsError(field, f"cannot read {path}: {error.strerror or error}") from None
 
 
 def load_context(settings: TlsSettings) -> ssl.SSLContext:
-    """The server context for ``settings``. Raises :class:`ConfigError`.
+    """The server context for ``settings``. Raises :class:`TlsError`.
 
     Blocking (it reads files): call it off the event loop.
     """
@@ -285,27 +285,27 @@ def load_context(settings: TlsSettings) -> ssl.SSLContext:
     except ssl.SSLError as error:
         reason = error.reason or str(error)
         if asked:
-            raise ConfigError(
+            raise TlsError(
                 "tls.keyfile", "the key is encrypted; give it without a password"
             ) from None
         if reason == "KEY_VALUES_MISMATCH":
-            raise ConfigError("tls.keyfile", "the key does not belong to the certificate") from None
+            raise TlsError("tls.keyfile", "the key does not belong to the certificate") from None
         if settings.keyfile is None:
-            raise ConfigError(
+            raise TlsError(
                 "tls.certfile",
                 f"certificate or key cannot be used ({reason}); a key in a file of its own "
                 "goes in tls.keyfile",
             ) from None
-        raise ConfigError("tls.certfile", f"certificate or key cannot be used: {reason}") from None
+        raise TlsError("tls.certfile", f"certificate or key cannot be used: {reason}") from None
     except OSError as error:  # the file changed between the check and the load
-        raise ConfigError("tls.certfile", f"cannot read the certificate: {error}") from None
+        raise TlsError("tls.certfile", f"cannot read the certificate: {error}") from None
     if settings.client_ca is not None:
         try:
             context.load_verify_locations(cafile=settings.client_ca)
         except FileNotFoundError:
-            raise ConfigError("tls.client_ca", f"{settings.client_ca} does not exist") from None
+            raise TlsError("tls.client_ca", f"{settings.client_ca} does not exist") from None
         except (ssl.SSLError, OSError) as error:
-            raise ConfigError("tls.client_ca", f"CA file cannot be used: {error}") from None
+            raise TlsError("tls.client_ca", f"CA file cannot be used: {error}") from None
         context.verify_mode = ssl.CERT_REQUIRED
     if settings.crl is not None:
         _load_crl(context, settings.crl)
@@ -323,25 +323,21 @@ def _load_crl(context: ssl.SSLContext, path: str) -> None:
         with open(path, "rb") as file:
             data = file.read()
     except OSError as error:  # pragma: no cover - the file changed since _readable
-        raise ConfigError("tls.crl", f"cannot read {path}: {error}") from None
+        raise TlsError("tls.crl", f"cannot read {path}: {error}") from None
     # load_verify_locations would take a file of only certificates without
     # a word, and then refuse every sender for want of a list.
     if _CRL_BEGIN not in data:
-        raise ConfigError("tls.crl", f"{path} holds no revocation list (PEM X509 CRL)")
+        raise TlsError("tls.crl", f"{path} holds no revocation list (PEM X509 CRL)")
     # ... and would trust every CA certificate in it, beyond client_ca.
     if _CERTIFICATE in data:
-        raise ConfigError(
-            "tls.crl", f"{path} holds certificates too; give only the revocation lists"
-        )
+        raise TlsError("tls.crl", f"{path} holds certificates too; give only the revocation lists")
     anchors = len(context.get_ca_certs())
     try:
         context.load_verify_locations(cafile=path)
     except (ssl.SSLError, OSError) as error:
-        raise ConfigError("tls.crl", f"revocation list cannot be used: {error}") from None
+        raise TlsError("tls.crl", f"revocation list cannot be used: {error}") from None
     if len(context.get_ca_certs()) != anchors:  # pragma: no cover - changed since it was read
-        raise ConfigError(
-            "tls.crl", f"{path} holds certificates too; give only the revocation lists"
-        )
+        raise TlsError("tls.crl", f"{path} holds certificates too; give only the revocation lists")
     context.verify_flags |= ssl.VERIFY_CRL_CHECK_LEAF
 
 

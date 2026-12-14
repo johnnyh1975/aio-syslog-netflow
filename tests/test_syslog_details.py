@@ -84,18 +84,17 @@ async def test_handle_clock_offsets(udp_port: int) -> None:
         assert offset > 20 * 365 * 86400
     finally:
         await handle.close()
-    with pytest.raises(asnf.ConfigError):
-        handle.clock_offsets()
+    assert handle.clock_offsets() == {"127.0.0.1": offset}
 
 
 async def test_clock_offsets_refused_on_a_netflow_port(udp_port: int) -> None:
     hub = asnf.get_hub()
     handle = await hub.subscribe(
         asnf.ListenerSpec(UDP, udp_port, payload=asnf.Payload.NETFLOW),
-        asnf.Subscription("test", ["127.0.0.1"], Collector()),
+        asnf.Subscription("test", ["127.0.0.1"], on_flows=lambda flows: None),
     )
     try:
-        with pytest.raises(asnf.ConfigError, match="syslog ports"):
+        with pytest.raises(asnf.PayloadError, match="syslog ports"):
             handle.clock_offsets()
     finally:
         await handle.close()

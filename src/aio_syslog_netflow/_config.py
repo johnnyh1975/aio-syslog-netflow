@@ -17,7 +17,7 @@ import codecs
 import inspect
 import re
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import KW_ONLY, dataclass
 from datetime import tzinfo
 from enum import StrEnum
 from ipaddress import ip_address
@@ -25,16 +25,18 @@ from ipaddress import ip_address
 from . import parsers
 from ._allowlist import Allowlist
 from ._batch import Batch, FlowBatch
+from ._names import Severity
 from ._netflow.decoder import SUPPORTED_VERSIONS
 from ._syslog.framing import MAX_MESSAGE
 from ._tls import TlsSettings
 from ._transport import Transport
 from .errors import ConfigError
-from .parsers import PARSERS
+from .parsers import _PARSERS
 
-#: The callback of a syslog or of a NetFlow subscription. Defined at
-#: run time, so that typing.get_type_hints(Subscription) works.
-type OnBatch = Callable[[Batch], object] | Callable[[FlowBatch], object]
+#: The callback of a syslog subscription, and of a NetFlow one. Defined
+#: at run time, so that typing.get_type_hints(Subscription) works.
+type OnBatch = Callable[[Batch], object]
+type OnFlows = Callable[[FlowBatch], object]
 
 #: Ports below this need privileges on most systems.
 _PRIVILEGED_BELOW = 1024
@@ -82,6 +84,7 @@ class ListenerSpec:
     transport: Transport
     port: int
     payload: Payload = Payload.SYSLOG
+    _: KW_ONLY
     bind: str | None = None
     tls: TlsSettings | None = None
     max_message: int | None = None
@@ -249,7 +252,8 @@ class Subscription:
     sender no subscription accepts.
 
     ``max_severity`` delivers only messages at least that severe (0 is
-    emergency, 7 debug); ``None`` delivers all. A message without PRI has
+    emergency, 7 debug), given as a :class:`Severity` or a plain int,
+    which is stored as a :class:`Severity`; ``None`` delivers all. A message without PRI has
     no severity and is delivered only if ``include_no_pri`` is set.
 
     ``timezone`` is the zone RFC 3164 timestamps are read in, which carry
@@ -280,15 +284,20 @@ class Subscription:
 
     The options above, but ``silent_after``, are for syslog. A subscription to a NetFlow port
     leaves them as they are and may pass ``netflow``, a
-    :class:`NetFlowFilter`; its callback then receives a
-    :class:`~aio_syslog_netflow.FlowBatch` instead of a
-    :class:`~aio_syslog_netflow.Batch`.
+    :class:`NetFlowFilter`.
+
+    The callback depends on the port: ``on_batch`` receives each
+    :class:`~aio_syslog_netflow.Batch` of a syslog port, ``on_flows``
+    each :class:`~aio_syslog_netflow.FlowBatch` of a NetFlow port. Give
+    the one that fits the port; the other is refused when subscribing,
+    and type checkers see which batch a function gets.
     """
 
     owner: str
     sources: tuple[str, ...]
-    on_batch: OnBatch
-    max_severity: int | None = None
+    on_batch: OnBatch | None
+    on_flows: OnFlows | None
+    max_severity: Severity | None = None
     include_no_pri: bool = True
     timezone: tzinfo | None = None
     keep_raw: bool = False
@@ -302,9 +311,10 @@ class Subscription:
         self,
         owner: str,
         sources: Iterable[str],
-        on_batch: OnBatch,
+        on_batch: OnBatch | None = None,
         *,
-        max_severity: int | None = None,
+        on_flows: OnFlows | None = None,
+        max_severity: Severity | int | None = None,
         include_no_pri: bool = True,
         timezone: tzinfo | None = None,
         keep_raw: bool = False,
@@ -319,7 +329,15 @@ class Subscription:
         object.__setattr__(self, "owner", owner)
         object.__setattr__(self, "sources", tuple(sources))
         object.__setattr__(self, "on_batch", on_batch)
+        object.__setattr__(self, "on_flows", on_flows)
         object.__setattr__(self, "max_severity", max_severity)
+        # A plain 0 to 7 becomes a Severity, as in EventRule; anything
+        # else stays as given and validate() names the field.
+        if isinstance(max_severity, int) and not isinstance(max_severity, bool | Severity):
+            try:
+                object.__setattr__(self, "max_severity", Severity(max_severity))
+            except ValueError:
+                pass
         object.__setattr__(self, "include_no_pri", include_no_pri)
         object.__setattr__(self, "timezone", timezone)
         object.__setattr__(self, "keep_raw", keep_raw)
@@ -329,28 +347,39 @@ class Subscription:
         object.__setattr__(self, "parser", parser)
         object.__setattr__(self, "silent_after", silent_after)
 
-    def validate(self) -> Allowlist:
-        """Raise :class:`ConfigError` naming the first invalid field.
+    def validate(self) -> None:
+        """Raise :class:`ConfigError` naming the first invalid field."""
+        self._allowlist()
 
-        Returns the allowlist built from ``sources``.
+    def _allowlist(self) -> Allowlist:
+        """Validate, as :meth:`validate`, and return the allowlist built
+        from ``sources``.
         """
         if not isinstance(self.owner, str) or not self.owner.strip():
             raise ConfigError("owner", "a non-empty name is required")
         allowlist = Allowlist(self.sources, field="sources")
-        if not callable(self.on_batch):
-            raise ConfigError("on_batch", "a callable is required")
-        if inspect.iscoroutinefunction(self.on_batch) or inspect.iscoroutinefunction(
-            getattr(self.on_batch, "__call__", None)  # noqa: B004 -- a class with async __call__
+        if self.on_batch is None and self.on_flows is None:
+            raise ConfigError(
+                "on_batch", "a callback is required: on_batch for syslog, on_flows for NetFlow"
+            )
+        if self.on_batch is not None and self.on_flows is not None:
+            raise ConfigError("on_flows", "give on_batch or on_flows, not both")
+        name, callback = (
+            ("on_batch", self.on_batch)
+            if self.on_batch is not None
+            else ("on_flows", self.on_flows)
+        )
+        if not callable(callback):
+            raise ConfigError(name, "a callable is required")
+        if inspect.iscoroutinefunction(callback) or inspect.iscoroutinefunction(
+            getattr(callback, "__call__", None)  # noqa: B004 -- a class with async __call__
         ):
             raise ConfigError(
-                "on_batch",
+                name,
                 "must be a plain function: it runs in the event loop and is never awaited",
             )
-        if self.max_severity is not None and (
-            isinstance(self.max_severity, bool)
-            or not isinstance(self.max_severity, int)
-            or not 0 <= self.max_severity <= 7
-        ):
+        # __init__ made every int from 0 to 7 a Severity; what is left is wrong.
+        if self.max_severity is not None and not isinstance(self.max_severity, Severity):
             raise ConfigError("max_severity", f"{self.max_severity!r} is not between 0 and 7")
         for name in ("include_no_pri", "keep_raw", "strip_control"):
             # A truthy string such as "false" would quietly mean True.
@@ -360,7 +389,7 @@ class Subscription:
             raise ConfigError("timezone", f"{self.timezone!r} is not a tzinfo")
         if self.legacy_encoding is not None:
             _check_encoding(self.legacy_encoding)
-        if self.parser is not None and not any(self.parser is known for known in PARSERS):
+        if self.parser is not None and not any(self.parser is known for known in _PARSERS):
             raise ConfigError("parser", f"{self.parser!r} is not one of aio_syslog_netflow.parsers")
         if self.silent_after is not None and (
             isinstance(self.silent_after, bool)
@@ -378,16 +407,20 @@ class Subscription:
             self.netflow.validate()
         return allowlist
 
-    def check_payload(self, payload: Payload) -> None:
+    def _check_payload(self, payload: Payload) -> None:
         """Raise :class:`ConfigError` for an option the port's payload has no use for.
 
         A setting that would be ignored silently is a mistake the
         consumer should hear about.
         """
         if payload is Payload.SYSLOG:
+            if self.on_batch is None:
+                raise ConfigError("on_flows", "is for NetFlow ports; a syslog port calls on_batch")
             if self.netflow is not None:
                 raise ConfigError("netflow", "applies to NetFlow ports only")
             return
+        if self.on_flows is None:
+            raise ConfigError("on_batch", "is for syslog ports; a NetFlow port calls on_flows")
         for name, default in (
             ("max_severity", None),
             ("include_no_pri", True),
@@ -405,7 +438,7 @@ class Subscription:
         """The NetFlow versions this subscription wants."""
         return (self.netflow or DEFAULT_NETFLOW).versions
 
-    def wants(self, severity: int | None) -> bool:
+    def _wants(self, severity: int | None) -> bool:
         """Whether the severity filter lets a message of ``severity`` through."""
         if severity is None:
             return self.include_no_pri

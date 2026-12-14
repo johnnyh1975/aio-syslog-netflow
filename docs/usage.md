@@ -120,7 +120,7 @@ port) and `subscription` (`delivered`, `filtered`, `pending`, `batches`,
 gets through) or `failing` (nothing gets through, every batch raised in
 the callback, or the handle is closed), and `problems` says why, with
 stable names (`losses`, `all_lost`, `callback_failing`, `backpressure`,
-`connections_rejected`, `tls_handshake_failures`, `tls_reload_failed`,
+`connections_rejected`, `tls_handshake_failures`, `tls_reload_failures`,
 `flows_missing`, `missing_templates`, `exporters_sharing`, ...) that a Home Assistant
 integration can use as repair-issue keys. A problem that stops drops out
 by itself after the window, so wait for it to persist across a few
@@ -188,9 +188,11 @@ summary.field("src_ip").top(10)    # ValueCount("192.0.2.10", 42), ...
 ```
 
 `fields` names keys of `SyslogMessage.fields` (what a parser such as
-`parsers.SOPHOS_SFOS` read) or one of `source`, `hostname`, `app_name`,
-`procid`, `msgid` and `msg`, the message's own attributes, the same
-names `EventRule` reads; at most 16. Values are cut to 256 characters.
+`parsers.SOPHOS_SFOS` read) or, starting with `@`, the message's own
+attributes `@source`, `@hostname`, `@app_name`, `@procid`, `@msgid` and
+`@msg`, the same names `EventRule` reads; at most 16. The prefix keeps
+the two apart: a Sophos line's `app_name` field is `"app_name"`, the
+syslog header's APP-NAME is `"@app_name"`. Values are cut to 256 characters.
 The tables hold `max_senders` senders and `max_values` values per field
 (16 to 16,384, default 1,024); when one is full, its least frequent
 tenth is folded into `other_senders` or the field's `other`, so the
@@ -218,11 +220,11 @@ def on_batch(batch: asnf.Batch) -> None:
     for message in passed:
         show(message)
     for repeat in ended:
-        show_count(repeat.message, repeat.count, repeat.last)
+        show_count(repeat.message, repeat.repeats, repeat.last)
 
 # Once in a while, for runs that ended without the message coming again:
 for repeat in repeats.flush():
-    show_count(repeat.message, repeat.count, repeat.last)
+    show_count(repeat.message, repeat.repeats, repeat.last)
 ```
 
 The same message means the same sender, host name, app name, process
@@ -258,7 +260,7 @@ rules = [
     asnf.EventRule(
         "failed_login",
         match={"log_subtype": "Authentication", "status": re.compile(r"^Fail")},
-        key="src_ip",  # a parsed field; default "source", the sender
+        key="src_ip",  # a parsed field; default "@source", the sender
         count=5,
         within=60,
         cooldown=600,
@@ -272,8 +274,9 @@ def on_batch(batch: asnf.Batch) -> None:
         fire(event.rule, event.key, event.count, event.sample)
 ```
 
-`match` names parsed fields, or `source`, `hostname`, `app_name`,
-`procid`, `msgid` and `msg`; a string must be equal, a compiled regular
+`match` names parsed fields, or with `@` the message's own attributes
+(`@source`, `@hostname`, `@app_name`, `@procid`, `@msgid`, `@msg`); any
+other name starting with `@` is refused. A string must be equal, a compiled regular
 expression must be found (`search`). A message that lacks a value, or
 whose value is not text, does not match. A key is cut to 256
 characters. Each (rule, key) keeps the times of its last matches; each
@@ -335,13 +338,13 @@ prints it; up to 64). A certificate of the CA that is not pinned is
 refused right after the handshake, before anything it sent is read
 (`tls_fingerprint_rejected`, which counts for `handle.health()` like a
 failed handshake). With `client_ca`, every message carries the
-sender's verified certificate as `message.tls_peer` (`subject`, the
-common name; `names`, its DNS and IP subject alternative names;
+sender's verified certificate as `message.tls_peer` (`common_name`, the
+subject's common name; `names`, its DNS and IP subject alternative names;
 `fingerprint`), so a consumer can tell which device sent it whatever
 address it came from. TLS 1.2 is the oldest
 version accepted (`min_version=asnf.TlsVersion.TLS_1_3` raises it). A
 certificate or key that cannot be loaded, or a key with a password,
-raises `ConfigError` naming the field before the port is bound. A
+raises `TlsError` (a `ConfigError`) naming the field before the port is bound. A
 renewed certificate (for example from Let's Encrypt) is loaded within
 30 seconds without rebinding (a copy that keeps the modification time
 and size, such as `cp -p`, is noticed too); connections already open keep theirs, and
@@ -404,9 +407,14 @@ def on_flows(batch: asnf.FlowBatch) -> None:
 
 handle = await hub.subscribe(
     asnf.ListenerSpec(asnf.Transport.UDP, 2055, asnf.Payload.NETFLOW),
-    asnf.Subscription("my_integration", ["192.0.2.1"], on_flows),
+    asnf.Subscription("my_integration", ["192.0.2.1"], on_flows=on_flows),
 )
 ```
+
+A NetFlow port calls `on_flows` with a `FlowBatch`, a syslog port
+`on_batch` with a `Batch`; the other one is refused with `ConfigError`
+when subscribing. Two names, so that a type checker sees which batch a
+function gets.
 
 A NetFlow datagram is accepted whole or refused whole and counted
 (`malformed`, `unsupported_version`, in `batch.losses` with

@@ -10,16 +10,17 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any
 from weakref import WeakKeyDictionary
 
 from ._allowlist import Allowlist
-from ._config import ListenerSpec, Subscription
+from ._config import ListenerSpec, Payload, Subscription
 from ._exporters import ExporterStats
 from ._health import Health
 from ._listener import Listener, _Member
 from ._transport import Transport
-from .errors import ConfigError, ListenerConflictError
+from .errors import ConfigError, ListenerConflictError, SubscriptionClosedError
 
 _HUBS: WeakKeyDictionary[asyncio.AbstractEventLoop, Hub] = WeakKeyDictionary()
 
@@ -88,8 +89,8 @@ class Hub:
         if it cannot be bound.
         """
         spec.validate()
-        allowlist = subscription.validate()
-        subscription.check_payload(spec.payload)
+        allowlist = subscription._allowlist()
+        subscription._check_payload(spec.payload)
         key = _key(spec)
         async with self._locked(key):
             listener = self._listeners.get(key)
@@ -111,7 +112,7 @@ class Hub:
                 await listener.start()
                 self._listeners[key] = listener
             member = listener.add(subscription, allowlist)
-        return SubscriptionHandle(self, listener, member)
+        return SubscriptionHandle(self, listener, member, _token=_TOKEN)
 
     async def _release(self, listener: Listener, member: _Member) -> None:
         """Take ``member`` off ``listener`` now, and close the listener if
@@ -130,17 +131,27 @@ class Hub:
                 del self._listeners[key]
                 await listener.close()
 
-    def listeners(self) -> list[dict[str, Any]]:
+    def listeners(self) -> tuple[ListenerInfo, ...]:
         """The bound ports and who uses them, for diagnostics."""
-        return [
-            {
-                "transport": str(listener.spec.transport),
-                "port": listener.spec.port,
-                "payload": str(listener.spec.payload),
-                "owners": list(listener.owners),
-            }
+        return tuple(
+            ListenerInfo(
+                transport=listener.spec.transport,
+                port=listener.spec.port,
+                payload=listener.spec.payload,
+                owners=tuple(listener.owners),
+            )
             for listener in self._listeners.values()
-        ]
+        )
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ListenerInfo:
+    """A bound port: how, and the owners of the subscriptions on it."""
+
+    transport: Transport
+    port: int
+    payload: Payload
+    owners: tuple[str, ...]
 
 
 class SubscriptionHandle:
@@ -148,7 +159,11 @@ class SubscriptionHandle:
 
     __slots__ = ("_closed", "_closing", "_hub", "_listener", "_member")
 
-    def __init__(self, hub: Hub, listener: Listener, member: _Member) -> None:
+    def __init__(
+        self, hub: Hub, listener: Listener, member: _Member, *, _token: object = None
+    ) -> None:
+        if _token is not _TOKEN:
+            raise TypeError("use Hub.subscribe(): a handle belongs to a subscription")
         self._hub = hub
         self._listener = listener
         self._member = member
@@ -179,9 +194,9 @@ class SubscriptionHandle:
         subscription and waiting for their batch keep the old ones.
         """
         if self._closed:
-            raise ConfigError("subscription", "is closed")
-        allowlist: Allowlist = subscription.validate()
-        subscription.check_payload(self._listener.spec.payload)
+            raise SubscriptionClosedError("the subscription is closed")
+        allowlist: Allowlist = subscription._allowlist()
+        subscription._check_payload(self._listener.spec.payload)
         if subscription.owner != self._member.subscription.owner:
             raise ConfigError("owner", "cannot change; close and subscribe again")
         self._listener.replace(self._member, subscription, allowlist)
@@ -213,10 +228,8 @@ class SubscriptionHandle:
         the subscription's ``timezone``, so a sender set to another zone
         shows up as whole hours. The same 64 senders as :meth:`last_seen`;
         holds addresses, so keep it out of diagnostics users share. Raises
-        :class:`ConfigError` on a NetFlow port (see :meth:`exporters`).
+        :class:`PayloadError` on a NetFlow port (see :meth:`exporters`).
         """
-        if self._closed:
-            raise ConfigError("subscription", "is closed")
         return self._listener.clock_offsets(self._member)
 
     def health(self) -> Health:
@@ -238,10 +251,8 @@ class SubscriptionHandle:
         Keep it (Home Assistant: in a ``Store``) and give it to
         :meth:`import_templates` after a restart, so that flows can be read
         before every exporter has sent its templates again. Raises
-        :class:`ConfigError` on a syslog port.
+        :class:`PayloadError` on a syslog port.
         """
-        if self._closed:
-            raise ConfigError("subscription", "is closed")
         return self._listener.export_templates(self._member)
 
     def exporters(self) -> dict[str, ExporterStats]:
@@ -253,10 +264,8 @@ class SubscriptionHandle:
         It holds addresses, unlike :meth:`stats`, so keep it out of
         diagnostics users share. Up to 256 exporters are kept per port;
         the one heard from longest ago gives way. Raises
-        :class:`ConfigError` on a syslog port.
+        :class:`PayloadError` on a syslog port.
         """
-        if self._closed:
-            raise ConfigError("subscription", "is closed")
         return self._listener.exporters(self._member)
 
     def import_templates(self, state: Any) -> int:
@@ -265,10 +274,11 @@ class SubscriptionHandle:
         Left out: templates of exporters this subscription does not accept,
         not sent for a day, already learned anew, or past the port's bounds.
         A loaded template is replaced by the exporter's next copy. Raises
-        :class:`ConfigError` if ``state`` is not such data, or on a syslog port.
+        :class:`ConfigError` if ``state`` is not such data, :class:`PayloadError`
+        on a syslog port and :class:`SubscriptionClosedError` once closed.
         """
         if self._closed:
-            raise ConfigError("subscription", "is closed")
+            raise SubscriptionClosedError("the subscription is closed")
         return self._listener.import_templates(self._member, state)
 
     async def close(self, *, flush: bool = True) -> None:

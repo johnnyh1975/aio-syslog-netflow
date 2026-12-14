@@ -219,8 +219,8 @@ async def test_another_subscriptions_exporter_gaps_are_not_this_ones(udp_port: i
     got: list[object] = []
     quiet = asnf.Subscription("quiet", ("127.0.0.2",), got.append)
     noisy = asnf.Subscription("noisy", ("127.0.0.1",), got.append)
-    quiet_member = listener.add(quiet, quiet.validate())
-    noisy_member = listener.add(noisy, noisy.validate())
+    quiet_member = listener.add(quiet, quiet._allowlist())
+    noisy_member = listener.add(noisy, noisy._allowlist())
     try:
         exports, sequence = teaching_exports()
         # Ten flows go missing after the exporter's numbering is learned.

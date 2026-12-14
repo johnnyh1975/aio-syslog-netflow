@@ -70,7 +70,7 @@ def sub(
     owner: str = "test",
     **options: Any,
 ) -> asnf.Subscription:
-    return asnf.Subscription(owner, sources, collector, **options)
+    return asnf.Subscription(owner, sources, on_flows=collector, **options)
 
 
 def stats(handle: asnf.SubscriptionHandle) -> dict[str, Any]:
@@ -249,7 +249,7 @@ async def test_a_full_ring_is_logged_as_netflow(
     await listener.start()
     try:
         subscription = sub(Flows())
-        listener.add(subscription, subscription.validate())
+        listener.add(subscription, subscription._allowlist())
         source = listener.admit("127.0.0.1")
         assert source is not None
         for _ in range(3):
@@ -273,7 +273,7 @@ async def test_budget_units_are_flows(udp_port: int) -> None:
     await listener.start()
     try:
         subscription = sub(got)
-        listener.add(subscription, subscription.validate())
+        listener.add(subscription, subscription._allowlist())
         source = listener.admit("127.0.0.1")
         assert source is not None
         for sequence in range(0, 120, 30):
@@ -304,7 +304,7 @@ async def test_a_templated_export_costs_a_unit_per_record(udp_port: int) -> None
     await listener.start()
     try:
         subscription = sub(got, netflow=asnf.NetFlowFilter([10]))
-        listener.add(subscription, subscription.validate())
+        listener.add(subscription, subscription._allowlist())
         source = listener.admit("127.0.0.1")
         assert source is not None
         pair = bytes([192, 0, 2, 1, 198, 51, 100, 2])
@@ -328,7 +328,7 @@ async def test_templates_cost_units_and_capped_messages_are_counted(udp_port: in
     await listener.start()
     try:
         subscription = sub(got, netflow=asnf.NetFlowFilter([10]))
-        listener.add(subscription, subscription.validate())
+        listener.add(subscription, subscription._allowlist())
         source = listener.admit("127.0.0.1")
         assert source is not None
         for first in (256, 276, 296):
@@ -353,7 +353,7 @@ async def test_exports_from_a_sender_nobody_accepts_any_more_are_unrouted(
     await listener.start()
     try:
         subscription = sub(got)
-        member = listener.add(subscription, subscription.validate())
+        member = listener.add(subscription, subscription._allowlist())
         source = listener.admit("127.0.0.1")
         assert source is not None
         listener.remove(member)
@@ -517,7 +517,7 @@ def test_invalid_netflow_filters_name_the_field(netflow_filter: object, message:
     subscription = asnf.Subscription(
         "test",
         ["192.0.2.1"],
-        Flows(),
+        on_flows=Flows(),
         netflow=netflow_filter,  # type: ignore[arg-type]
     )
     with pytest.raises(asnf.ConfigError) as caught:
@@ -527,7 +527,7 @@ def test_invalid_netflow_filters_name_the_field(netflow_filter: object, message:
 
 def test_the_default_filter_is_version_5() -> None:
     assert asnf.NetFlowFilter().versions == frozenset({5})
-    assert asnf.Subscription("test", ["192.0.2.1"], Flows()).versions == frozenset({5})
+    assert asnf.Subscription("test", ["192.0.2.1"], on_flows=Flows()).versions == frozenset({5})
 
 
 def test_a_filter_needs_a_list_of_versions() -> None:
@@ -543,7 +543,7 @@ async def test_flows_waiting_for_a_leaving_subscription_are_counted_as_flows(
     await listener.start()
     try:
         subscription = sub(Flows())
-        member = listener.add(subscription, subscription.validate())
+        member = listener.add(subscription, subscription._allowlist())
         source = listener.admit("127.0.0.1")
         assert source is not None
         listener.enqueue(v5_export([v5_record()] * 3), source, asnf.Transport.UDP)
@@ -582,9 +582,8 @@ async def test_templates_are_kept_across_a_restart(udp_port: int) -> None:
             handle.import_templates({"version": 0})
     finally:
         await handle.close()
-    with pytest.raises(asnf.ConfigError, match="is closed"):
-        handle.export_templates()
-    with pytest.raises(asnf.ConfigError, match="is closed"):
+    assert handle.export_templates()["templates"]
+    with pytest.raises(asnf.SubscriptionClosedError, match="is closed"):
         handle.import_templates(state)
 
 
@@ -594,9 +593,9 @@ async def test_a_syslog_port_has_no_templates(udp_port: int) -> None:
         syslog, asnf.Subscription("test", ["127.0.0.1"], Collector())
     )
     try:
-        with pytest.raises(asnf.ConfigError, match="NetFlow ports only"):
+        with pytest.raises(asnf.PayloadError, match="NetFlow ports only"):
             handle.export_templates()
-        with pytest.raises(asnf.ConfigError, match="NetFlow ports only"):
+        with pytest.raises(asnf.PayloadError, match="NetFlow ports only"):
             handle.import_templates({"version": 1, "templates": []})
     finally:
         await handle.close()
@@ -611,7 +610,7 @@ async def test_no_batch_holds_more_than_max_batch_flows(
     try:
         got = Flows()
         subscription = sub(got)
-        listener.add(subscription, subscription.validate())
+        listener.add(subscription, subscription._allowlist())
         source = listener.admit("127.0.0.1")
         assert source is not None
         listener.enqueue(v5_export([v5_record()] * 3), source, asnf.Transport.UDP)
@@ -634,7 +633,7 @@ async def test_a_callback_that_closes_its_subscription_discards_the_rest_counted
     try:
         got = Flows()
         subscription = sub(got)
-        member = listener.add(subscription, subscription.validate())
+        member = listener.add(subscription, subscription._allowlist())
 
         def leave(batch: asnf.FlowBatch) -> None:
             got(batch)
@@ -716,10 +715,10 @@ async def test_a_wall_clock_step_does_not_age_templates(udp_port: int) -> None:
 async def test_exporters_are_refused_on_a_syslog_port(udp_port: int) -> None:
     handle = await asnf.get_hub().subscribe(
         asnf.ListenerSpec(asnf.Transport.UDP, udp_port),
-        asnf.Subscription("test", ["127.0.0.1"], Flows()),
+        asnf.Subscription("test", ["127.0.0.1"], Collector()),
     )
     try:
-        with pytest.raises(asnf.ConfigError, match="exporters exist on NetFlow ports only"):
+        with pytest.raises(asnf.PayloadError, match="exporters exist on NetFlow ports only"):
             handle.exporters()
     finally:
         await handle.close()

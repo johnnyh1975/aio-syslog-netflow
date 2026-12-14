@@ -53,6 +53,8 @@ class Export:
     #: The exporter's numbering rule is still not known after
     #: ``sequence.UNLEARNED_AFTER`` exports.
     unlearned: bool = False
+    #: The exporting process: :func:`sequence.stream` of version and domain.
+    stream: int = 0
 
 
 class NetflowDecoder:
@@ -83,9 +85,8 @@ class NetflowDecoder:
             header, records = parse_v5(data, exporter=exporter, received_at=received_at)
         except ParseError:
             return Refusal.MALFORMED
-        gap = self._tracker.observe(
-            exporter, stream(5, header.observation_domain), header.flow_sequence, header.count
-        )
+        process = stream(5, header.observation_domain)
+        gap = self._tracker.observe(exporter, process, header.flow_sequence, header.count)
         return Export(
             version,
             records,
@@ -97,6 +98,7 @@ class NetflowDecoder:
             header.trailing_bytes,
             clock_is_off(header, received_at),
             unlearned=gap.unlearned,
+            stream=process,
         )
 
     def _decode_templated(self, data: bytes, exporter: str, received_at: float) -> Export | Refusal:
@@ -107,9 +109,10 @@ class NetflowDecoder:
         header = export.header
         # A data set whose template is unknown, or records past the cap,
         # cannot be counted: the next export's number is taken as it comes.
+        process = stream(header.version, header.observation_domain)
         gap = self._tracker.observe(
             exporter,
-            stream(header.version, header.observation_domain),
+            process,
             header.sequence,
             len(export.records) + export.options,
             complete=not (export.missing_template or export.capped),
@@ -134,4 +137,5 @@ class NetflowDecoder:
             export.records_truncated,
             export.templates_churned,
             gap.unlearned,
+            process,
         )

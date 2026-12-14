@@ -7,6 +7,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- docs/api-stability.md: what stays stable from 1.0 under Semantic
+  Versioning (names, signatures, field order, type rules, growing enums,
+  errors per call, a documented subset of `stats()`, loss reasons,
+  health meaning, `FlowRecord.extra`, stored templates) and what is not
+  promised (internal parts, objects the library constructs, preset
+  matching, delivery timing, pickled form, texts), the deprecation
+  rule, and that from 1.0 consumers ask for a range (`>=1.N,<2`)
+  instead of an exact version, also in the integration guide.
 - `scripts/soak.py`, a long run without hardware: syslog over UDP, TCP,
   TLS and mutual TLS, NetFlow v5 and IPFIX at once, each port with a
   second subscription that must receive the same and a third whose
@@ -15,6 +23,74 @@ versions follow [Semantic Versioning](https://semver.org/).
   samples memory, the library's own objects, loop lateness and health
   every minute. Runs every night for an hour on Python 3.13 and 3.14
   (`.github/workflows/soak.yml`).
+- The API snapshot (`tests/api/public_api.txt`) also lists the
+  attributes of the errors (`field`, `message`, `owners`, `port`) and
+  the special methods a class offers (`__len__`, `__iter__`,
+  `__match_args__`, not hashable), so a change there shows in review.
+
+### Changed
+
+Breaking, to settle the API before 1.0 (from an independent review):
+
+- Optional settings are keyword-only: `ListenerSpec` from `bind` on,
+  `EventRule` from `match` on, `TlsSettings` from `min_version` on, so
+  that 1.x can add settings without a fixed order.
+- Internal helpers left the public API: `Subscription.check_payload()`
+  and `wants()`, `TlsSettings.files()` and `trust_files()` now start
+  with an underscore; `Subscription.validate()` returns None like the
+  other `validate()` methods; `parsers.PARSERS` is private.
+  `ParseError` is no longer exported: the library catches it itself and
+  counts the line (it stays in `aio_syslog_netflow.errors`).
+- `SubscriptionHandle`, `FlowWindow` and `SyslogWindow` can only be
+  made by the library (`Hub.subscribe()`, `detach()`); constructing one
+  raises `TypeError`.
+- Names in `EventRule` (`match`, `key`) and `SyslogAggregator(fields=)`
+  that mean the message's own attributes start with `@`: `@source`,
+  `@hostname`, `@app_name`, `@procid`, `@msgid`, `@msg`. A plain name is
+  always a parsed field, so the `app_name` field of Sophos firewall
+  lines is reachable; before, the syslog header's APP-NAME hid it. The
+  default `EventRule.key` is `"@source"`; an unknown `@` name is refused.
+- Errors say what kind of mistake they are. `TlsError`, a subclass of
+  `ConfigError`, for certificate, key, CA or CRL files that cannot be
+  loaded (worth retrying); `PayloadError` (a `TypeError`) for calls that
+  do not fit the port's payload; `SubscriptionClosedError` (a
+  `RuntimeError`) for `update()` and `import_templates()` on a closed
+  handle. Before, all three were `ConfigError`. Read-only calls
+  (`clock_offsets()`, `exporters()`, `export_templates()`, like
+  `stats()`, `health()` and `last_seen()` before) keep giving the last
+  state after closing instead of raising.
+- A NetFlow subscription gives its callback as `on_flows=` (a
+  `FlowBatch`), a syslog one as `on_batch` (a `Batch`), so type checkers
+  see which batch a function gets. The one that does not fit the port is
+  refused when subscribing. `OnBatch` and `OnFlows` are exported for
+  annotations.
+- Types a consumer meets are exported and precise: `LossReason` (the
+  keys of `losses`), `Numbering` (now the type of
+  `ExporterStats.numbering`, None when the exporting processes of one
+  address count differently), `ListenerInfo` (what `Hub.listeners()`
+  returns, a tuple instead of a list of dicts), `Condition`,
+  `StructuredData`, `HistoryKind`, `HasBytes`, `ExtraValue` (values of
+  `FlowRecord.extra`: int, float or str) and `parsers.SfosFormat`.
+  `FlowHistory` names and `HistoryRank.name` are `str | int | None`
+  instead of `object`.
+- Names settled: `HealthProblem.TLS_RELOAD_FAILURES`
+  (`"tls_reload_failures"`, like its counter), `Parser.summary_fields`
+  (was `fields`, easily taken for `SyslogMessage.fields`),
+  `TlsPeer.common_name` (was `subject`, which held only the common
+  name), `Repeat.repeats` (was `count`; unlike `Event.count` it leaves
+  out the first message).
+- The counters of `EventDetector` (`suppressed`, `evicted`,
+  `evicted_cooling`, `limited`) and `RepeatFilter` (`held`, `evicted`)
+  are read-only.
+- `Health` is no longer true or false by its status (`if
+  handle.health():` read like a None check); use `health.ok`.
+- `import_templates()` loads nothing, without raising, from state a
+  newer release saved (after a downgrade); only data that is not saved
+  templates at all raises.
+- `Subscription(max_severity=...)` stores a plain int from 0 to 7 as a
+  `Severity`, as `EventRule` already did; it still compares like an
+  int. The field is typed `Severity | None`, the argument
+  `Severity | int | None`.
 
 ### Fixed
 

@@ -85,7 +85,8 @@ UNLEARNED_AFTER = 32
 
 
 class Numbering(StrEnum):
-    """What an exporter's sequence number counts."""
+    """What an exporter's sequence numbers count: flows, or export
+    datagrams. A string, so ``numbering == "flows"`` works."""
 
     FLOWS = "flows"
     EXPORTS = "exports"

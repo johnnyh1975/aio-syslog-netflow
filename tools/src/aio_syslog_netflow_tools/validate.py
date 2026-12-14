@@ -340,7 +340,7 @@ async def check_netflow(report: Report) -> None:
     got = FlowCollector()
     handle = await asnf.get_hub().subscribe(
         asnf.ListenerSpec(asnf.Transport.UDP, port, asnf.Payload.NETFLOW, bind="127.0.0.1"),
-        asnf.Subscription(OWNER, ("127.0.0.1",), got),
+        asnf.Subscription(OWNER, ("127.0.0.1",), on_flows=got),
     )
     try:
         # Four exports of 2 and 3 flows teach the listener that this
@@ -379,7 +379,7 @@ async def check_netflow_templates(report: Report) -> None:
     every = asnf.NetFlowFilter([5, 9, 10])
     got = FlowCollector()
     handle = await asnf.get_hub().subscribe(
-        spec, asnf.Subscription(OWNER, ("127.0.0.1",), got, netflow=every)
+        spec, asnf.Subscription(OWNER, ("127.0.0.1",), on_flows=got, netflow=every)
     )
     try:
         # Data before its template is counted, not decoded; then an IPFIX
@@ -415,7 +415,7 @@ async def check_netflow_templates(report: Report) -> None:
     ]
     again = FlowCollector()
     handle = await asnf.get_hub().subscribe(
-        spec, asnf.Subscription(OWNER, ("127.0.0.1",), again, netflow=every)
+        spec, asnf.Subscription(OWNER, ("127.0.0.1",), on_flows=again, netflow=every)
     )
     try:
         loaded = handle.import_templates(state)

@@ -29,6 +29,7 @@ from ._aggregate import (
     FlowSummary,
     FlowTotals,
     FlowWindow,
+    HasBytes,
     HostTotals,
     InterfaceTotals,
     NetworkPairTotals,
@@ -39,16 +40,19 @@ from ._aggregate import (
     ProtocolTotals,
 )
 from ._batch import Batch, FlowBatch
-from ._config import ListenerSpec, NetFlowFilter, Payload, Subscription
-from ._events import Event, EventDetector, EventRule
+from ._config import ListenerSpec, NetFlowFilter, OnBatch, OnFlows, Payload, Subscription
+from ._events import Condition, Event, EventDetector, EventRule
 from ._exporters import ExporterStats
 from ._health import Health, HealthProblem, HealthStatus
-from ._history import FlowChange, FlowHistory, HistoryPoint, HistoryRank
-from ._hub import Hub, SubscriptionHandle, get_hub
+from ._history import FlowChange, FlowHistory, HistoryKind, HistoryPoint, HistoryRank
+from ._hub import Hub, ListenerInfo, SubscriptionHandle, get_hub
+from ._losses import LossReason
 from ._names import Facility, Severity, protocol_name
-from ._netflow.record import FlowRecord
+from ._netflow.record import ExtraValue, FlowRecord
+from ._netflow.sequence import Numbering
 from ._repeats import Repeat, RepeatFilter
 from ._syslog.message import Format, SyslogMessage
+from ._syslog.rfc5424 import StructuredData
 from ._syslog_aggregate import (
     FieldValues,
     SenderTotals,
@@ -66,9 +70,11 @@ from .errors import (
     BindError,
     ConfigError,
     ListenerConflictError,
-    ParseError,
+    PayloadError,
     PermissionDeniedError,
     PortInUseError,
+    SubscriptionClosedError,
+    TlsError,
 )
 
 __all__ = [
@@ -76,8 +82,10 @@ __all__ = [
     "AioSyslogNetflowError",
     "Batch",
     "BindError",
+    "Condition",
     "ConfigError",
     "ExporterStats",
+    "ExtraValue",
     "Facility",
     "Directions",
     "Event",
@@ -93,22 +101,29 @@ __all__ = [
     "FlowTotals",
     "FlowWindow",
     "Format",
+    "HasBytes",
     "Health",
     "HealthProblem",
     "HealthStatus",
+    "HistoryKind",
     "HistoryPoint",
     "HistoryRank",
     "HostTotals",
     "Hub",
     "InterfaceTotals",
     "ListenerConflictError",
+    "ListenerInfo",
     "ListenerSpec",
+    "LossReason",
     "NetFlowFilter",
     "NetworkPairTotals",
     "NetworkTotals",
+    "Numbering",
+    "OnBatch",
+    "OnFlows",
     "PairTotals",
-    "ParseError",
     "Payload",
+    "PayloadError",
     "PeerTotals",
     "PermissionDeniedError",
     "PortInUseError",
@@ -120,6 +135,8 @@ __all__ = [
     "Severity",
     "SeverityCount",
     "Subscription",
+    "SubscriptionClosedError",
+    "StructuredData",
     "SubscriptionHandle",
     "SyslogAggregator",
     "SyslogMessage",
@@ -127,6 +144,7 @@ __all__ = [
     "SyslogWindow",
     "TlsPeer",
     "TlsSettings",
+    "TlsError",
     "TlsVersion",
     "Transport",
     "ValueCount",

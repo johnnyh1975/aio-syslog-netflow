@@ -87,3 +87,23 @@ def vars_of(obj: object) -> list[object]:
     values = [getattr(obj, f.name) for f in dataclasses.fields(obj)]  # type: ignore[arg-type]
     nested = [v for value in values if isinstance(value, typing.Mapping) for v in value.values()]
     return values + nested
+
+
+def test_objects_the_library_makes_cannot_be_made_directly() -> None:
+    with pytest.raises(TypeError, match="detach"):
+        asnf.FlowWindow(asnf.FlowAggregator(), 0.0)
+    with pytest.raises(TypeError, match="detach"):
+        asnf.SyslogWindow(asnf.SyslogAggregator(), 0.0)
+    with pytest.raises(TypeError, match="subscribe"):
+        asnf.SubscriptionHandle(None, None, None)  # type: ignore[arg-type]
+
+
+def test_validate_returns_nothing() -> None:
+    subscription = asnf.Subscription("test", ["192.0.2.1"], lambda batch: None)
+    assert subscription.validate() is None  # type: ignore[func-returns-value]
+
+
+def test_every_loss_reported_is_a_loss_reason() -> None:
+    from aio_syslog_netflow._listener import LOSS_COUNTERS, NETFLOW_LOSS_COUNTERS  # noqa: PLC0415
+
+    assert {*LOSS_COUNTERS, *NETFLOW_LOSS_COUNTERS} == set(asnf.LossReason)

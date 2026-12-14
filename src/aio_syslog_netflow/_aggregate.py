@@ -256,7 +256,9 @@ class InterfaceTotals:
         return self.bytes_in + self.bytes_out
 
 
-class _HasBytes(Protocol):
+class HasBytes(Protocol):
+    """Any of the totals: what :meth:`FlowSummary.bits_per_second` reads."""
+
     @property
     def bytes(self) -> int: ...
 
@@ -289,7 +291,7 @@ class FlowSummary:
     With ``interfaces=True``, ``interfaces`` sums every flow (addressed
     or not) per exporter interface, on the ``in`` side of its
     ``input_if`` and the ``out`` side of its ``output_if``; a flow
-    without an index is not counted there. Past ``MAX_INTERFACES``, new
+    without an index is not counted there. Past 1024 interfaces, new
     interfaces count in ``other_interfaces``, once per end.
 
     ``losses``, ``missing``, ``missing_exports``, ``recovered`` and
@@ -365,7 +367,7 @@ class FlowSummary:
         """How long the window ran."""
         return self.end - self.start
 
-    def bits_per_second(self, totals: _HasBytes | None = None) -> float | None:
+    def bits_per_second(self, totals: HasBytes | None = None) -> float | None:
         """The average rate of ``totals`` (any of this summary's totals,
         ``total`` if None) over the window, in bits per second; None for a
         window of no length."""
@@ -875,7 +877,7 @@ class FlowAggregator:
         window = object.__new__(FlowAggregator)
         window.__dict__.update(self.__dict__)
         self._reset(end)
-        return FlowWindow(window, end)
+        return FlowWindow(window, end, _token=_WINDOW)
 
     def _by_protocol(self) -> tuple[ProtocolTotals, ...]:
         sums: dict[int | None, list[int]] = {
@@ -989,12 +991,18 @@ class FlowAggregator:
         return peers.count(), ports.count(), peers.estimated or ports.estimated
 
 
+#: Only detach() makes windows; the type is public for annotations.
+_WINDOW = object()
+
+
 class FlowWindow:
     """A closed window from :meth:`FlowAggregator.detach`."""
 
     __slots__ = ("_aggregator", "_end", "_summary")
 
-    def __init__(self, aggregator: FlowAggregator, end: float) -> None:
+    def __init__(self, aggregator: FlowAggregator, end: float, *, _token: object = None) -> None:
+        if _token is not _WINDOW:
+            raise TypeError("use FlowAggregator.detach(): it copies the live tables")
         self._aggregator = aggregator
         self._end = end
         self._summary: FlowSummary | None = None

@@ -131,8 +131,8 @@ async def test_handle_exporters_through_the_hub(udp_port: int) -> None:
         assert "127.0.0.1" not in str(handle.stats())
     finally:
         await handle.close()
-    with pytest.raises(asnf.ConfigError, match="closed"):
-        handle.exporters()
+    # Read-only calls keep giving the last state after closing.
+    assert handle.exporters().keys() == {"127.0.0.1"}
 
 
 async def test_exporters_needs_a_netflow_port(udp_port: int) -> None:
@@ -141,7 +141,7 @@ async def test_exporters_needs_a_netflow_port(udp_port: int) -> None:
         asnf.Subscription("test", ["127.0.0.1"], lambda batch: None),
     )
     try:
-        with pytest.raises(asnf.ConfigError, match="NetFlow"):
+        with pytest.raises(asnf.PayloadError, match="NetFlow"):
             handle.exporters()
     finally:
         await handle.close()
@@ -182,3 +182,15 @@ def test_a_refused_exporter_is_seen_once_at_its_time() -> None:
     table.refused("192.0.2.1", 5.0)
     stats = table.snapshot(_everyone, {})["192.0.2.1"]
     assert (stats.first_seen, stats.last_seen, stats.refused) == (5.0, 5.0, 1)
+
+
+def test_numbering_is_none_when_the_processes_of_an_address_disagree() -> None:
+    table = ExporterTable()
+    flows = Export(5, [], numbering=Numbering.FLOWS, stream=1)
+    table.observe("192.0.2.1", flows, 100.0, 0.0)
+    assert table.snapshot(lambda _: "ok", {})["192.0.2.1"].numbering is asnf.Numbering.FLOWS
+    table.observe("192.0.2.1", Export(9, [], numbering=Numbering.EXPORTS, stream=2), 101.0, 0.0)
+    assert table.snapshot(lambda _: "ok", {})["192.0.2.1"].numbering is None
+    # The same process learning again replaces its own entry only.
+    table.observe("192.0.2.1", Export(9, [], numbering=Numbering.FLOWS, stream=2), 102.0, 0.0)
+    assert table.snapshot(lambda _: "ok", {})["192.0.2.1"].numbering == "flows"

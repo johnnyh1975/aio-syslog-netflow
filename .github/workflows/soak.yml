@@ -48,6 +48,7 @@ jobs:
           python scripts/soak.py --minutes "$MINUTES" --report soak.json > summary.txt
           status=$?
           { echo '```'; cat summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          cat summary.txt  # also in the log, which the API serves where artifacts are out of reach
           exit $status
         shell: bash {0}
 

@@ -464,7 +464,7 @@ async def receive(
     capture = Capture(exports if dump else 0)
     # Every version the library decodes: the device's choice is not known.
     subscription = asnf.Subscription(
-        OWNER, sources, capture, netflow=asnf.NetFlowFilter([5, 9, 10])
+        OWNER, sources, on_flows=capture, netflow=asnf.NetFlowFilter([5, 9, 10])
     )
     try:
         handle = await asnf.get_hub().subscribe(spec, subscription)

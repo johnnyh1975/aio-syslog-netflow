@@ -172,7 +172,7 @@ def test_at_most_four_times_the_store_is_read() -> None:
 
 @pytest.mark.parametrize(
     "state",
-    [None, [], {"templates": []}, {"version": 2, "templates": []}, {"version": 1}],
+    [None, [], {"templates": []}, {"version": 1}],
 )
 def test_data_that_is_not_saved_templates_is_refused(state: object) -> None:
     with pytest.raises(ValueError, match="not templates saved by export_templates"):

@@ -102,7 +102,7 @@ async def test_the_listener_reports_exporters_sharing(udp_port: int) -> None:
     subscription = asnf.Subscription(
         "test", ("127.0.0.1",), got.append, netflow=asnf.NetFlowFilter([10])
     )
-    member = listener.add(subscription, subscription.validate())
+    member = listener.add(subscription, subscription._allowlist())
     try:
         v4 = template(256, V4)  # type: ignore[arg-type]
         v6 = template(256, V6)  # type: ignore[arg-type]

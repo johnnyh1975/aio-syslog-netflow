@@ -287,6 +287,10 @@ class Port:
     levels: dict[str, Any] = field(default_factory=dict)
     events: int = 0
 
+    @property
+    def _callback(self) -> str:
+        return "on_flows" if self.spec.payload is asnf.Payload.NETFLOW else "on_batch"
+
     async def open(self) -> None:
         detector = None
         if self.options.get("parser") is asnf.parsers.SOPHOS_SFOS:
@@ -297,7 +301,12 @@ class Port:
             self.handles.append(
                 await asnf.get_hub().subscribe(
                     self.spec,
-                    asnf.Subscription(owner, sources, self._counter(owner, detector), **options),
+                    asnf.Subscription(
+                        owner,
+                        sources,
+                        **{self._callback: self._counter(owner, detector)},
+                        **options,
+                    ),
                 )
             )
 

@@ -28,7 +28,9 @@
   signature, field, enum member or exported name fails
   `tests/test_public_api.py`; if it is meant, run
   `python scripts/api_snapshot.py --update` and name the change in
-  `CHANGELOG.md`, because a removal or renaming breaks callers.
+  `CHANGELOG.md`, because a removal or renaming breaks callers. From
+  1.0 on, [docs/api-stability.md](docs/api-stability.md) says what a
+  minor version may change.
 - Comments and docstrings say what the code does now; history belongs in
   `CHANGELOG.md` (`scripts/check_history_markers.py`).
 

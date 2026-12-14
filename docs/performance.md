@@ -272,3 +272,27 @@ rose by about 50 with every restart of the collector (580 to 988). A
 closed listener stayed reachable through its transport and server until
 the next full garbage collection; fixed after this run (closing now drops
 those references). The nightly soak run checks this from now on.
+
+## Soak on GitHub after the fix: 120 minutes on 3.13 and 3.14
+
+The same script on GitHub's runners (`soak.yml`, dispatched for 120
+minutes; run 49358131504), with the fix for closed listeners: 120
+cycles, 11 collector restarts, on both Pythons.
+
+| stream | sent and delivered, 3.13 | 3.14 |
+| --- | ---: | ---: |
+| syslog UDP, SFOS lines | 1,319,872 | 1,319,866 |
+| syslog UDP, RFC 5424/3164 | 330,000 | 330,000 |
+| syslog TCP (240 connections) | 1,319,920 | 1,319,928 |
+| syslog TLS (120 handshakes) | 1,319,821 | 1,319,787 |
+| syslog mutual TLS (120 handshakes) | 1,319,817 | 1,319,780 |
+| NetFlow v5 flows | 19,799,130 | 19,798,650 |
+| IPFIX flows (12 templates learned) | 3,960,000 | 3,960,000 |
+
+Every stream delivered everything it sent to the main and the shared
+subscription, the stranger got nothing. The library's own objects
+stayed at 529 from the first quarter to the last on both. The process
+grew 0.46 MB an hour over the second half on 3.13 and 1.7 MB on 3.14;
+the loop was at most 8 and 8.5 ms late. Callbacks took about 1.7 times
+as long on 3.14 (8,382 ms against 4,760 ms in total on the UDP port),
+with the same library code on both.

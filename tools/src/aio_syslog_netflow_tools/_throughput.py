@@ -144,7 +144,7 @@ async def _one_rate(kind: str, rate: int, seconds: float) -> Step:
         bind="127.0.0.1",
     )
     subscription = (
-        asnf.Subscription("asnf-validate", ["127.0.0.1"], on_batch)
+        asnf.Subscription("asnf-validate", ["127.0.0.1"], on_flows=on_batch)
         if netflow
         else asnf.Subscription(
             "asnf-validate",

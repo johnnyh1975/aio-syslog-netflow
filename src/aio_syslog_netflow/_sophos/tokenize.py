@@ -74,7 +74,7 @@ class Tokens:
 def tokenize(text: str) -> Tokens:
     """The key=value pairs of ``text``.
 
-    Raises :class:`~aio_syslog_netflow.ParseError` for a line that does
+    Raises :class:`~aio_syslog_netflow.errors.ParseError` for a line that does
     not start with a pair; a line that breaks a rule later on gives the
     pairs read, marked ``partial``.
     """

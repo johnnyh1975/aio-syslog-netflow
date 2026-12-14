@@ -66,7 +66,7 @@ from .._vendor.netflume.parse import V9_DOMAIN, TemplateStore, parse_v9_or_ipfix
 from ..errors import ParseError
 from .clock import absolute_time
 from .elements import ELEMENTS, IDS
-from .record import FlowRecord, make_record
+from .record import ExtraValue, FlowRecord, make_record
 from .v5 import CLOCK_TOLERANCE
 
 V9: Final = 9
@@ -387,7 +387,8 @@ class TemplateDecoder:
                 _take_int(flow, "ipClassOfService"),
                 _sampling_rate(flow, context),
                 counts[2],
-                flow,
+                # The element table decodes to int, float or text only.
+                cast("dict[str, ExtraValue]", flow),
             )
             for flow in flows
             for counts in (_take_counts(flow),)
@@ -464,12 +465,17 @@ class TemplateDecoder:
         Entries that are not well formed, of exporters ``accepts`` does not
         take, not sent for :data:`MAX_TEMPLATE_AGE`, already known, outside
         the store's bounds, or that would push out a template learned since
-        the start are left out. Raises :class:`ValueError`
-        if ``state`` is not such data at all.
+        the start are left out. State of a newer format (saved by a later
+        release, before a downgrade) loads nothing: the exporters send
+        their templates again soon. Raises :class:`ValueError` if
+        ``state`` is not such data at all.
         """
+        version = state.get("version") if isinstance(state, dict) else None
+        if isinstance(version, int) and not isinstance(version, bool) and version > STATE_VERSION:
+            return 0
         if not (
             isinstance(state, dict)
-            and state.get("version") == STATE_VERSION
+            and version == STATE_VERSION
             and isinstance(state.get("templates"), list)
         ):
             raise ValueError(f"not templates saved by export_templates (version {STATE_VERSION})")

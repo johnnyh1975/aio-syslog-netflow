@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final
 
+from . import _fieldnames
 from ._aggregate import FOLD_SHARE, MAX_ENTRIES, MIN_ENTRIES
 from ._batch import Batch
 from ._frozen import reduce_frozen
@@ -34,10 +35,6 @@ MAX_FIELDS: Final = 16
 MAX_VALUE: Final = 256
 #: Longest field name.
 MAX_FIELD_NAME: Final = 64
-#: Names read from the message itself rather than from ``fields``: the
-#: same as :class:`EventRule` reads (``msg`` cut to ``MAX_VALUE`` like
-#: any value).
-MESSAGE_FIELDS: Final = frozenset(("source", "hostname", "app_name", "procid", "msgid", "msg"))
 _NO_LOSSES: Final[Mapping[str, int]] = MappingProxyType({})
 
 #: Index of messages without a severity in a sender's counts.
@@ -152,10 +149,10 @@ class SyslogAggregator:
 
     ``fields`` names the fields whose values are counted: keys of
     ``SyslogMessage.fields`` (what a parser such as ``parsers.SOPHOS_SFOS``
-    read), or one of ``source``, ``hostname``, ``app_name``, ``procid``,
-    ``msgid`` and ``msg``, which name the message's own attributes (as in
-    :class:`EventRule`; a parsed field of one of those names is not
-    reachable). A value that is not text counts as missing.
+    read), or, starting with ``@``, the message's own attributes
+    ``@source``, ``@hostname``, ``@app_name``, ``@procid``, ``@msgid``
+    and ``@msg``, as in :class:`EventRule`. A value that is not text
+    counts as missing.
     ``max_senders`` and ``max_values`` bound the tables (per field).
 
     Not thread-safe; use it in the event loop, where callbacks run.
@@ -189,6 +186,8 @@ class SyslogAggregator:
                 )
         if len(set(names)) != len(names):
             raise ConfigError("fields", "names a field twice")
+        for name in names:
+            _fieldnames.check(name, "fields")
         self._fields = names
         self._max_senders = max_senders
         self._max_values = max_values
@@ -230,7 +229,7 @@ class SyslogAggregator:
         senders = self._senders
         max_senders = self._max_senders
         lookups = [
-            (index, name, name in MESSAGE_FIELDS, table)
+            (index, name, _fieldnames.ATTRIBUTES.get(name), table)
             for index, (name, table) in enumerate(zip(self._fields, self._values, strict=True))
         ]
         added = 0
@@ -250,8 +249,12 @@ class SyslogAggregator:
                 entry[0] += 1
                 entry[slot + 1] += 1
                 severities[slot] += 1
-                for index, name, own, table in lookups:
-                    value = getattr(message, name) if own else message.fields.get(name)
+                for index, name, attribute, table in lookups:
+                    value = (
+                        message.fields.get(name)
+                        if attribute is None
+                        else getattr(message, attribute)
+                    )
                     # Not text (an integration's own message, say): missing,
                     # so nothing below can fail halfway through a message.
                     if value.__class__ is not str:
@@ -288,7 +291,7 @@ class SyslogAggregator:
         window = object.__new__(SyslogAggregator)
         window.__dict__.update(self.__dict__)
         self._reset(end)
-        return SyslogWindow(window, end)
+        return SyslogWindow(window, end, _token=_WINDOW)
 
     def _summary(self, end: float) -> SyslogSummary:
         senders = sorted(self._senders.items(), key=lambda item: (-item[1][0], item[0]))
@@ -316,12 +319,18 @@ class SyslogAggregator:
         )
 
 
+#: Only detach() makes windows; the type is public for annotations.
+_WINDOW = object()
+
+
 class SyslogWindow:
     """A closed window from :meth:`SyslogAggregator.detach`."""
 
     __slots__ = ("_aggregator", "_end", "_summary")
 
-    def __init__(self, aggregator: SyslogAggregator, end: float) -> None:
+    def __init__(self, aggregator: SyslogAggregator, end: float, *, _token: object = None) -> None:
+        if _token is not _WINDOW:
+            raise TypeError("use SyslogAggregator.detach(): it copies the live tables")
         self._aggregator = aggregator
         self._end = end
         self._summary: SyslogSummary | None = None

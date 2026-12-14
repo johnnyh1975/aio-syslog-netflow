@@ -77,7 +77,7 @@ from ._tls import (
     read_revoked,
 )
 from ._transport import Transport
-from .errors import ConfigError, ParseError
+from .errors import ConfigError, ParseError, PayloadError
 
 _LOGGER = logging.getLogger("aio_syslog_netflow")
 
@@ -1005,7 +1005,7 @@ class Listener:
             member.parse_errors += failed
             member.duplicate_keys += duplicates
             member.parse_partial += partial
-            if subscription.wants(message.severity):
+            if subscription._wants(message.severity):
                 member.pending.append(message)
                 member.pending_bytes += len(item.data)
             else:
@@ -1041,7 +1041,7 @@ class Listener:
         _seen(member, source, now)
         if message.timestamp is not None:
             _clock_sample(member, source, _offset_of(message), now)
-        if subscription.wants(message.severity):
+        if subscription._wants(message.severity):
             member.pending.append(message)
             member.pending_bytes += len(item.data)
         else:
@@ -1120,15 +1120,19 @@ class Listener:
                 self._delivery_timer = self._loop.call_at(at, self._delivery_due)
 
     def _call(self, member: _Member, batch: Batch | FlowBatch) -> None:
-        on_batch = cast(Callable[[Batch | FlowBatch], object], member.subscription.on_batch)
+        subscription = member.subscription
+        callback = cast(
+            Callable[[Batch | FlowBatch], object],
+            subscription.on_flows if self._netflow else subscription.on_batch,
+        )
         started = self._clock()
         try:
-            result = on_batch(batch)
+            result = callback(batch)
             if inspect.iscoroutine(result):
                 # validate() refuses coroutine functions; an object
                 # whose __call__ hides one is caught here.
                 result.close()
-                raise TypeError("on_batch returned a coroutine; it must be synchronous")
+                raise TypeError("the callback returned a coroutine; it must be synchronous")
         except (KeyboardInterrupt, SystemExit):
             raise
         except BaseException:  # a consumer's bug must not stop the listener;
@@ -1360,7 +1364,7 @@ class Listener:
             return False
         # Taken only once loaded, so a failed attempt is tried again at the
         # next maintenance, when the renewal may be complete.
-        trust = len(settings.trust_files())
+        trust = len(settings._trust_files())
         new_trust = trust > 0 and stamps[-trust:] != self._tls_stamps[-trust:]
         self._tls_stamps = stamps
         self.tls_context = context
@@ -1497,7 +1501,7 @@ class Listener:
 
     def _templates(self) -> TemplateDecoder:
         if self._decoder is None:
-            raise ConfigError("payload", "templates exist on NetFlow ports only")
+            raise PayloadError("templates exist on NetFlow ports only")
         return self._decoder.templates
 
     def export_templates(self, member: _Member) -> dict[str, Any]:
@@ -1505,7 +1509,7 @@ class Listener:
 
     def exporters(self, member: _Member) -> dict[str, ExporterStats]:
         if not self._netflow:
-            raise ConfigError("payload", "exporters exist on NetFlow ports only")
+            raise PayloadError("exporters exist on NetFlow ports only")
         templates: dict[str, int] = {}
         for exporter, _domain, _tid in self._templates().store.templates:
             templates[exporter] = templates.get(exporter, 0) + 1
@@ -1576,7 +1580,7 @@ class Listener:
     def clock_offsets(self, member: _Member) -> dict[str, float]:
         """Each tracked sender's clock offset estimate, in seconds."""
         if self._netflow:
-            raise ConfigError("payload", "clock offsets are for syslog ports")
+            raise PayloadError("clock offsets are for syslog ports")
         return {
             source: round(window[1] if window[2] is None else window[2], 3)
             for source, window in member.clock.items()

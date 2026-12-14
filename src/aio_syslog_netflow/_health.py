@@ -60,7 +60,7 @@ class HealthProblem(StrEnum):
     #: a TLS version that does not fit.
     TLS_HANDSHAKE_FAILURES = "tls_handshake_failures"
     #: A renewed certificate could not be loaded; the old one is still used.
-    TLS_RELOAD_FAILED = "tls_reload_failed"
+    TLS_RELOAD_FAILURES = "tls_reload_failures"
     #: Exporters' sequence numbers say exports or flows went missing on
     #: the way, and they did not arrive late.
     FLOWS_MISSING = "flows_missing"
@@ -92,7 +92,7 @@ _FAILING = frozenset(
 
 @dataclass(frozen=True, slots=True)
 class Health:
-    """A subscription's health over about the last :data:`HEALTH_WINDOW` seconds.
+    """A subscription's health over about the last five minutes.
 
     ``problems`` maps each problem to how often it happened in the window
     (``1`` for ``closed``), worst first.
@@ -104,8 +104,9 @@ class Health:
 
     __reduce__ = reduce_frozen
 
-    def __bool__(self) -> bool:
-        """``True`` only when the status is ``ok``."""
+    @property
+    def ok(self) -> bool:
+        """Whether the status is ``ok``."""
         return self.status is HealthStatus.OK
 
 
@@ -171,7 +172,7 @@ def assess(
             HealthProblem.TLS_HANDSHAKE_FAILURES,
             now.tls_handshake_failures - then.tls_handshake_failures,
         ),
-        (HealthProblem.TLS_RELOAD_FAILED, now.tls_reload_failures - then.tls_reload_failures),
+        (HealthProblem.TLS_RELOAD_FAILURES, now.tls_reload_failures - then.tls_reload_failures),
         (HealthProblem.FLOWS_MISSING, now.missing - then.missing),
     ):
         if amount > 0:

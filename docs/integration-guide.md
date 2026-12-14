@@ -25,6 +25,12 @@ releases:
 "requirements": ["aio-syslog-netflow==0.7.3"]
 ```
 
+From 1.0 ask for a range instead (`"aio-syslog-netflow>=1.0,<2"`, with
+the lower bound at the first release that has what you use). Several
+integrations in one Home Assistant share the library and its ports, and
+exact pins that differ cannot be installed together; see
+[API stability](api-stability.md#depending-on-it).
+
 Do not list `aio-syslog-netflow-tools`: the commands are for people
 testing their device, not for Home Assistant. The library has no runtime
 dependencies, so it cannot clash with another integration's.
@@ -93,13 +99,31 @@ Building `ListenerSpec` and `Subscription` checks every value, and
 | Error | Meaning | Show it as |
 |---|---|---|
 | `ConfigError` | A value is invalid; `field` names it | An error on that field |
+| `TlsError` (a `ConfigError`) | A certificate, key, CA or CRL file cannot be read or used; `field` names the setting | An error on that field; at startup retry later (`ConfigEntryNotReady`), the file may still be on its way |
 | `PortInUseError` | Another program holds the port, for example rsyslog or another syslog integration that does not use this library | "Port in use", with the port |
 | `PermissionDeniedError` | The port needs root | Suggest a port above 1023 |
 | `AddressNotAvailableError` | The bind address is not one of this host's | An error on the bind address |
 | `ListenerConflictError` | An integration in this process uses the port with other settings; `owners` names it | "Used by …", with the owners |
 
+Two more say the calling code is wrong, not the settings:
+`PayloadError` (a `TypeError`) for a call that does not fit the port,
+such as `exporters()` on a syslog port, and `SubscriptionClosedError`
+(a `RuntimeError`) for `update()` or `import_templates()` on a closed
+handle. Reading `stats()`, `health()`, `last_seen()`, `clock_offsets()`,
+`exporters()` and `export_templates()` still works after closing and
+gives the last state.
+
 All derive from `AioSyslogNetflowError`, so one `except` catches the rest.
-To test a configuration before saving it, subscribe, then close at once.
+
+Building `ListenerSpec` and `Subscription` already checks the values
+without touching a port or a file. Whether the certificate files can be
+used (`TlsError`) and whether the port can be bound shows only by
+subscribing. If you test that from the configuration
+flow, subscribe and close at once, and keep in mind that it binds the
+real port: while your own entry is running on it (reconfiguring), the
+test shares that listener, or raises `ListenerConflictError` naming your
+own integration when the settings differ. Skip the bind test in that
+case, or treat your own name in `owners` as "in use by this entry".
 
 ## 4. Sharing a port with other integrations
 
@@ -115,8 +139,8 @@ not a fixed one in your code.
 ## 5. The callback
 
 The callback is a plain function, never awaited, run in the event loop.
-It gets a `Batch` (syslog) or `FlowBatch` (NetFlow) at most ten times a
-second. Count, buffer and return: no I/O, no waiting, no entity update
+`on_batch` gets a `Batch` (syslog), `on_flows` a `FlowBatch` (NetFlow),
+at most ten times a second. Count, buffer and return: no I/O, no waiting, no entity update
 per message.
 
 ```python
@@ -183,7 +207,7 @@ thread-safe, fed in the callback:
 
 ```python
 sfos = asnf.parsers.SOPHOS_SFOS
-self._summary = asnf.SyslogAggregator(fields=sfos.fields)
+self._summary = asnf.SyslogAggregator(fields=sfos.summary_fields)
 self._repeats = asnf.RepeatFilter(ignore_fields=sfos.repeat_ignore)
 self._events = asnf.EventDetector(sfos.rules)
 

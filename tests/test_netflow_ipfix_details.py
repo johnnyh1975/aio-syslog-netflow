@@ -227,6 +227,15 @@ def test_an_entry_left_out_does_not_stop_the_ones_after_it() -> None:
     assert (loaded, len(decoder.store.templates)) == (1, 2)
 
 
+def test_state_of_a_newer_format_loads_nothing_and_raises_nothing() -> None:
+    newer = state(entry()) | {"version": STATE_VERSION + 1}
+    assert TemplateDecoder().import_state(newer, everyone, NOW) == 0
+    wrong: object
+    for wrong in ({"version": 0}, {"version": True}, [], None):
+        with pytest.raises(ValueError, match="not templates saved"):
+            TemplateDecoder().import_state(wrong, everyone, NOW)
+
+
 def test_a_template_exactly_a_day_old_is_loaded() -> None:
     saved = state(entry(seen_at=NOW - MAX_TEMPLATE_AGE))
     assert TemplateDecoder().import_state(saved, everyone, NOW) == 1

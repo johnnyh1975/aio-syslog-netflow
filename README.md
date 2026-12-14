@@ -101,7 +101,8 @@ A second consumer that subscribes to the same `ListenerSpec` shares the
 port and receives only its own senders. TLS, NetFlow and device parsers
 are one argument each: `ListenerSpec(asnf.Transport.TLS, 6514,
 tls=asnf.TlsSettings(...))`, `ListenerSpec(asnf.Transport.UDP, 2055,
-asnf.Payload.NETFLOW)`, `Subscription(..., parser=asnf.parsers.SOPHOS_SFOS)`.
+asnf.Payload.NETFLOW)` with `Subscription(..., on_flows=...)`,
+`Subscription(..., parser=asnf.parsers.SOPHOS_SFOS)`.
 Everything else is in [docs/usage.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/usage.md).
 
 ## For integration builders
@@ -198,6 +199,7 @@ NetFlow v9 or IPFIX. [All device reports](https://github.com/johnnyh1975/aio-sys
 | [Sophos Firewall](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos.md) | The SFOS parser, both formats, its fields and presets |
 | [Sophos Firewall over TLS](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-tls.md) | Certificates and firewall settings, step by step |
 | [Sophos Firewall: which logs to send](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-log-settings.md) | Which rows of the log settings to tick, what each gives and costs |
+| [API stability](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/api-stability.md) | What stays stable from 1.0, and what is not promised |
 | [Limits](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/limits.md) | Every bound, and what happens when it is reached |
 | [Threat model](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/threat-model.md) | What the library defends against, and what it leaves to you |
 | [Performance](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/performance.md) | Measured throughput and how to measure it |

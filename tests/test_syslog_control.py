@@ -75,9 +75,10 @@ def test_the_option_is_checked_and_syslog_only() -> None:
         asnf.Subscription("x", ("192.0.2.1",), ignore, strip_control="yes").validate()  # type: ignore[arg-type]
     subscription = asnf.Subscription("x", ("192.0.2.1",), ignore, strip_control=True)
     subscription.validate()
-    subscription.check_payload(asnf.Payload.SYSLOG)
+    subscription._check_payload(asnf.Payload.SYSLOG)
+    flows = asnf.Subscription("x", ("192.0.2.1",), on_flows=ignore, strip_control=True)
     with pytest.raises(asnf.ConfigError, match="strip_control"):
-        subscription.check_payload(asnf.Payload.NETFLOW)
+        flows._check_payload(asnf.Payload.NETFLOW)
 
 
 async def test_two_subscriptions_on_one_port_get_their_own_text(udp_port: int) -> None:
@@ -97,7 +98,7 @@ async def test_two_subscriptions_on_one_port_get_their_own_text(udp_port: int) -
             subscription = asnf.Subscription(
                 owner, ("127.0.0.1",), collector, timezone=UTC, strip_control=strip
             )
-            listener.add(subscription, subscription.validate())
+            listener.add(subscription, subscription._allowlist())
         source = listener.admit("127.0.0.1")
         assert source is not None
         listener.enqueue(b"<14>\x1b[31malarm\x1b[0m", source, asnf.Transport.UDP)

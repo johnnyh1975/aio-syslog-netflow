@@ -36,7 +36,7 @@ async def _listener(port: int, collector: Collector, **options: object) -> Liste
     listener = Listener(udp(port), loop=asyncio.get_running_loop(), **options)  # type: ignore[arg-type]
     await listener.start()
     subscription = sub(collector)
-    listener.add(subscription, subscription.validate())
+    listener.add(subscription, subscription._allowlist())
     return listener
 
 
@@ -361,7 +361,7 @@ async def test_a_callback_may_update_and_close_its_own_subscription(udp_port: in
 
     handles.append(await asnf.get_hub().subscribe(udp(udp_port), sub(callback)))  # type: ignore[arg-type]
     send_udp(udp_port, b"<14>only")
-    await until(lambda: handles[0].closed and asnf.get_hub().listeners() == [])
+    await until(lambda: handles[0].closed and asnf.get_hub().listeners() == ())
     assert seen == ["only"]
 
 
@@ -451,7 +451,7 @@ async def test_a_flooding_sender_cannot_take_the_ring_from_a_quiet_one(udp_port:
     await listener.start()
     try:
         subscription = sub(got, ("127.0.0.1", "127.0.0.2"))
-        listener.add(subscription, subscription.validate())
+        listener.add(subscription, subscription._allowlist())
         flood = listener.admit("127.0.0.1")
         quiet = listener.admit("127.0.0.2")
         assert flood is not None

@@ -455,33 +455,33 @@ async def test_a_certificate_that_cannot_be_loaded_is_a_config_error_and_binds_n
 ) -> None:
     hub = asnf.get_hub()
     missing = asnf.TlsSettings(certfile=str(tmp_path / "missing.pem"))
-    with pytest.raises(asnf.ConfigError, match="does not exist") as caught:
+    with pytest.raises(asnf.TlsError, match="does not exist") as caught:
         await hub.subscribe(tls(tcp_port, missing), sub(Collector()))
     assert caught.value.field == "tls.certfile"
     mismatched = asnf.TlsSettings(certfile=str(pki.server[0]), keyfile=str(pki.client[1]))
-    with pytest.raises(asnf.ConfigError, match="does not belong") as caught:
+    with pytest.raises(asnf.TlsError, match="does not belong") as caught:
         await hub.subscribe(tls(tcp_port, mismatched), sub(Collector()))
     assert caught.value.field == "tls.keyfile"
     no_key = asnf.TlsSettings(certfile=str(pki.server[0]), keyfile=str(tmp_path / "no.key"))
-    with pytest.raises(asnf.ConfigError, match="no.key does not exist") as caught:
+    with pytest.raises(asnf.TlsError, match="no.key does not exist") as caught:
         await hub.subscribe(tls(tcp_port, no_key), sub(Collector()))
     assert caught.value.field == "tls.keyfile"
     unreadable_key = dataclasses.replace(no_key, keyfile=str(tmp_path))
-    with pytest.raises(asnf.ConfigError, match="cannot read") as caught:
+    with pytest.raises(asnf.TlsError, match="cannot read") as caught:
         await hub.subscribe(tls(tcp_port, unreadable_key), sub(Collector()))
     assert caught.value.field == "tls.keyfile"
     key_elsewhere = asnf.TlsSettings(certfile=str(pki.server[0]))
-    with pytest.raises(asnf.ConfigError, match="goes in tls.keyfile") as caught:
+    with pytest.raises(asnf.TlsError, match="goes in tls.keyfile") as caught:
         await hub.subscribe(tls(tcp_port, key_elsewhere), sub(Collector()))
     assert caught.value.field == "tls.certfile"
     not_a_key = dataclasses.replace(mismatched, keyfile=str(pki.server[0]))
-    with pytest.raises(asnf.ConfigError, match="cannot be used: ") as caught:
+    with pytest.raises(asnf.TlsError, match="cannot be used: ") as caught:
         await hub.subscribe(tls(tcp_port, not_a_key), sub(Collector()))
     assert caught.value.field == "tls.certfile"
     no_ca = asnf.TlsSettings(
         certfile=str(pki.server[0]), keyfile=str(pki.server[1]), client_ca=str(tmp_path / "no")
     )
-    with pytest.raises(asnf.ConfigError, match="does not exist") as caught:
+    with pytest.raises(asnf.TlsError, match="does not exist") as caught:
         await hub.subscribe(tls(tcp_port, no_ca), sub(Collector()))
     assert caught.value.field == "tls.client_ca"
     bad_ca = dataclasses.replace(no_ca, client_ca=str(pki.server[1]))
@@ -490,7 +490,7 @@ async def test_a_certificate_that_cannot_be_loaded_is_a_config_error_and_binds_n
     unreadable = asnf.TlsSettings(certfile=str(tmp_path))
     with pytest.raises(asnf.ConfigError, match="cannot read"):
         await hub.subscribe(tls(tcp_port, unreadable), sub(Collector()))
-    assert hub.listeners() == []
+    assert hub.listeners() == ()
 
 
 async def test_an_encrypted_key_is_refused_without_asking_for_a_password(
@@ -751,7 +751,7 @@ def test_peer_details_are_bounded() -> None:
     }
     peer = peer_of(FakeTls(b"der", details))
     assert peer is not None
-    assert peer.subject == "first"
+    assert peer.common_name == "first"
     assert peer.names == ("192.0.2.1", *(f"host{i}.example.org" for i in range(15)))
     assert len(peer.names) == MAX_PEER_NAMES
     assert peer.fingerprint == hashlib.sha256(b"der").hexdigest()
@@ -770,7 +770,7 @@ def test_peer_details_may_be_missing() -> None:
     edge = {"subject": ((("commonName", "y" * 253),),), "subjectAltName": (("DNS", "z" * 253),)}
     peer = peer_of(FakeTls(b"der", edge))
     assert peer is not None
-    assert (peer.subject, peer.names) == ("y" * 253, ("z" * 253,))
+    assert (peer.common_name, peer.names) == ("y" * 253, ("z" * 253,))
 
 
 def make_crl(
@@ -891,8 +891,8 @@ def test_a_revocation_list_needs_a_client_ca() -> None:
     assert caught.value.field == "tls.crl"
     settings = asnf.TlsSettings("c.pem", client_ca=Path("ca.pem"), crl=Path("crl.pem"))
     settings.validate()
-    assert settings.files() == ("c.pem", "ca.pem", "crl.pem")
-    assert settings.trust_files() == ("ca.pem", "crl.pem")
+    assert settings._files() == ("c.pem", "ca.pem", "crl.pem")
+    assert settings._trust_files() == ("ca.pem", "crl.pem")
 
 
 # --- review fixes --------------------------------------------------------------
@@ -987,7 +987,7 @@ async def test_data_before_the_pin_check_is_taken_for_a_pinned_sender(
         # Held data keeps its order; the injected line may come after the
         # sender's own, which can arrive during the handshake too.
         assert sorted(m.msg for m in got.messages) == ["early", "later"]
-        assert {m.tls_peer.subject for m in got.messages if m.tls_peer} == {"client"}
+        assert {m.tls_peer.common_name for m in got.messages if m.tls_peer} == {"client"}
         writer.close()
     finally:
         await handle.close()

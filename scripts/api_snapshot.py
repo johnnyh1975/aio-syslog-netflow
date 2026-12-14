@@ -1,7 +1,8 @@
 """Write or check the snapshot of the library's public API.
 
-The public API is what ``aio_syslog_netflow.__all__`` and
-``aio_syslog_netflow.parsers.__all__`` list. For each name the snapshot
+The public API is what ``aio_syslog_netflow.__all__``,
+``aio_syslog_netflow.parsers.__all__`` and
+``aio_syslog_netflow.testing.__all__`` list. For each name the snapshot
 holds what a caller can rely on: signatures, enum members, dataclass
 fields and the public methods and properties of classes. A change to any
 of it changes the text, so ``tests/test_public_api.py`` fails until the
@@ -166,9 +167,13 @@ def _render(prefix: str, module: ModuleType) -> list[str]:
 def render() -> str:
     """The public API as text, one line per item."""
     import aio_syslog_netflow
-    from aio_syslog_netflow import parsers
+    from aio_syslog_netflow import parsers, testing
 
-    lines = _render("", aio_syslog_netflow) + _render("parsers.", parsers)
+    lines = (
+        _render("", aio_syslog_netflow)
+        + _render("parsers.", parsers)
+        + _render("testing.", testing)
+    )
     return "\n".join(lines) + "\n"
 
 

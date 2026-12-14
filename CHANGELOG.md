@@ -7,6 +7,25 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `EventRule(state=...)`: a rule that follows a state per key. Every
+  change of state is an event at once, whatever the cooldown; repeats of
+  the same state are quiet for the cooldown. `Event.state` carries it.
+  `key` and `state` may be functions of the message (`ValueOf`). Found
+  by a prototype integration: with a cooldown per message text, down,
+  up, down within 30 seconds gave two events and a state built from
+  them ended on "up".
+- `parsers.sfos_gateway(fields)` and `parsers.SfosGateway`: the gateway
+  and its state (`Up`, `Down`) of an SFOS gateway line, from its text.
+- `Parser.rule(name)`: one preset rule by name.
+- `aio_syslog_netflow.testing`: `message()` turns a line into the
+  message a subscription receives, parsed the same way, without a
+  socket; `advance_clock(handle, seconds)` moves the clock health and
+  silence are measured with, so `silent_after` can be tested without
+  waiting or reaching into internals.
+- Integration guide: ask for the senders separately from the device's
+  host name, `silent` and `sender_silent` with one sender, testing
+  without `freezer`; Sophos page: the presets need `parser=`.
+
 - docs/api-stability.md: what stays stable from 1.0 under Semantic
   Versioning (names, signatures, field order, type rules, growing enums,
   errors per call, a documented subset of `stats()`, loss reasons,
@@ -31,6 +50,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Changed
 
 Breaking, to settle the API before 1.0 (from an independent review):
+
+- Sophos `gateway_status` events are keyed by the gateway's name and
+  carry its state (was: keyed by the message text). `vpn_tunnel` and
+  `ha_status` have no cooldown: every line is an event, at most 10 a
+  minute, so a change back is never swallowed.
 
 - Optional settings are keyword-only: `ListenerSpec` from `bind` on,
   `EventRule` from `match` on, `TlsSettings` from `min_version` on, so

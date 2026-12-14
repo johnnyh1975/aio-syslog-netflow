@@ -80,7 +80,7 @@ def test_the_unchecked_rules_match_what_the_documentation_describes() -> None:
     atp = line(base, log_type="ATP")
     assert [rule for rule, _ in fired(ips, atp)] == ["ips_alert", "atp_alert"]
     down = line(base, log_component="Gateway", message="Gateway WAN2 is Down")
-    assert fired(down) == [("gateway_status", "Gateway WAN2 is Down")]
+    assert fired(down) == [("gateway_status", "WAN2")]
     vpn = line(
         base, log_component="IPSec", status="Established", message="Connection site_b established"
     )
@@ -169,7 +169,8 @@ def guide(name: str) -> asnf.SyslogMessage:
 )
 def test_the_rules_follow_the_syslog_guides(name: str, rule: str | None) -> None:
     sample = guide(name)
-    expected = [(rule, sample.fields["message"])] if rule else []
+    key = "WAN2" if rule == "gateway_status" else sample.fields["message"]
+    expected = [(rule, key)] if rule else []
     assert fired(sample) == expected
 
 
@@ -201,21 +202,88 @@ def test_the_shared_parser_is_read_only() -> None:
 
 
 def test_every_preset_rule_is_bounded() -> None:
+    # Every line of vpn_tunnel and ha_status is an event (a cooldown on
+    # their text would swallow a change back), bounded by the limit alone.
+    every_line = {"vpn_tunnel", "ha_status"}
     for rule in SFOS.rules:
         assert rule.max_per_minute is not None, rule.name
-        assert rule.count > 1 or rule.cooldown > 0, rule.name
+        assert rule.count > 1 or rule.cooldown > 0 or rule.name in every_line, rule.name
+
+
+def gateway(at: float, name: str, state: str) -> asnf.SyslogMessage:
+    return line(
+        "event-api-admin", at, log_component="Gateway", message=f"Gateway {name} is {state}"
+    )
+
+
+def states(*messages: asnf.SyslogMessage) -> list[tuple[str | None, str | None]]:
+    events = asnf.EventDetector(SFOS.rules).feed(messages)
+    return [(event.key, event.state) for event in events if event.rule == "gateway_status"]
 
 
 def test_a_flapping_gateway_is_one_event_per_change() -> None:
-    base = "event-api-admin"
     lines = [
-        line(base, 1000.0 + n, log_component="Gateway", message=f"Gateway WAN2 is {state}")
-        for n, state in enumerate(["Down"] * 10 + ["Up"] * 10)
+        gateway(1000.0 + n, "WAN2", state) for n, state in enumerate(["Down"] * 10 + ["Up"] * 10)
     ]
-    assert fired(*lines) == [
-        ("gateway_status", "Gateway WAN2 is Down"),
-        ("gateway_status", "Gateway WAN2 is Up"),
+    assert states(*lines) == [("WAN2", "Down"), ("WAN2", "Up")]
+
+
+def test_the_last_gateway_event_says_how_the_gateway_is() -> None:
+    # Down, up, down within the cooldown: three events, the last one down
+    # (found by building a prototype integration against the presets).
+    lines = [gateway(1000.0 + n, "WAN2", state) for n, state in enumerate(["Down", "Up", "Down"])]
+    assert states(*lines) == [("WAN2", "Down"), ("WAN2", "Up"), ("WAN2", "Down")]
+
+
+def test_gateways_keep_their_own_state() -> None:
+    lines = [
+        gateway(1000.0, "WAN1", "Down"),
+        gateway(1001.0, "WAN2", "Down"),
+        gateway(1002.0, "WAN1", "Down"),
+        gateway(1003.0, "WAN2", "Up"),
     ]
+    assert states(*lines) == [("WAN1", "Down"), ("WAN2", "Down"), ("WAN2", "Up")]
+
+
+def test_a_gateway_line_of_another_form_arrives_one_per_text() -> None:
+    odd = line("event-api-admin", log_component="Gateway", message="Gateway WAN2 changed")
+    assert states(odd) == [("Gateway WAN2 changed", None)]
+
+
+def test_a_tunnel_going_down_and_up_again_is_reported_every_time() -> None:
+    def tunnel(at: float, status: str, text: str) -> asnf.SyslogMessage:
+        return line("event-api-admin", at, log_component="IPSec", status=status, message=text)
+
+    lines = [
+        tunnel(1000.0, "Established", "site_b established"),
+        tunnel(1001.0, "Terminated", "site_b terminated"),
+        tunnel(1002.0, "Established", "site_b established"),
+    ]
+    assert [event.key for event in asnf.EventDetector(SFOS.rules).feed(lines)] == [
+        "site_b established",
+        "site_b terminated",
+        "site_b established",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Gateway WAN2 is Down", ("WAN2", "Down")),
+        ("Gateway WAN2 is Up", ("WAN2", "Up")),
+        ("Gateway ISP Backup is Up", ("ISP Backup", "Up")),
+        ("Gateway WAN2 is down", None),
+        ("Gateway  is Up", None),
+        ("Gateway WAN2 is Up now", None),
+        ("gateway WAN2 is Up", None),
+    ],
+)
+def test_sfos_gateway_reads_the_documented_text(
+    text: str, expected: tuple[str, str] | None
+) -> None:
+    fields = {"log_component": "Gateway", "message": text}
+    assert asnf.parsers.sfos_gateway(fields) == expected
+    assert asnf.parsers.sfos_gateway({**fields, "log_component": "IPSec"}) is None
 
 
 def test_twenty_real_legacy_denied_lines_make_one_event() -> None:

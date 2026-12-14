@@ -41,7 +41,7 @@ from ._aggregate import (
 )
 from ._batch import Batch, FlowBatch
 from ._config import ListenerSpec, NetFlowFilter, OnBatch, OnFlows, Payload, Subscription
-from ._events import Condition, Event, EventDetector, EventRule
+from ._events import Condition, Event, EventDetector, EventRule, ValueOf
 from ._exporters import ExporterStats
 from ._health import Health, HealthProblem, HealthStatus
 from ._history import FlowChange, FlowHistory, HistoryKind, HistoryPoint, HistoryRank
@@ -148,6 +148,7 @@ __all__ = [
     "TlsVersion",
     "Transport",
     "ValueCount",
+    "ValueOf",
     "__version__",
     "get_hub",
     "parsers",

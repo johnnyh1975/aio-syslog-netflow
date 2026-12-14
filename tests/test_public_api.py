@@ -17,7 +17,7 @@ from types import ModuleType
 import pytest
 
 import aio_syslog_netflow
-from aio_syslog_netflow import parsers
+from aio_syslog_netflow import parsers, testing
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "api_snapshot.py"
 
@@ -54,7 +54,11 @@ def test_public_api_matches_the_snapshot() -> None:
 
 def test_every_exported_name_is_in_the_snapshot() -> None:
     text = SNAPSHOT.render()
-    names = [*aio_syslog_netflow.__all__, *(f"parsers.{name}" for name in parsers.__all__)]
+    names = [
+        *aio_syslog_netflow.__all__,
+        *(f"parsers.{name}" for name in parsers.__all__),
+        *(f"testing.{name}" for name in testing.__all__),
+    ]
     for name in names:
         assert re.search(rf"^(?:\w+ )?{re.escape(name)}\b", text, re.MULTILINE), name
 

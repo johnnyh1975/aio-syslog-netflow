@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 import time
 from collections import OrderedDict, deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import KW_ONLY, dataclass, field
 from types import MappingProxyType
 from typing import Final
@@ -55,13 +55,19 @@ CLOCK_STEP: Final = 5.0
 #: regular expression found in it.
 type Condition = str | re.Pattern[str]
 
+#: What an :class:`EventRule` reads a group's key or state from: a name
+#: (a parsed field, or ``@`` and an attribute), or a function of the
+#: message that returns the text, or None if the message has none.
+type ValueOf = str | Callable[[SyslogMessage], str | None]
+
 
 @dataclass(frozen=True, slots=True)
 class Event:
     """Rule ``rule`` saw ``count`` matching messages for ``key`` between
     ``first`` and ``last`` (their ``received_at``); ``sample`` is the last
     of them. ``key`` is ``None`` for a rule without a key and for a
-    message that lacks the key's value."""
+    message that lacks the key's value. ``state`` is the state the
+    message reports, for a rule with ``state``; otherwise ``None``."""
 
     rule: str
     key: str | None
@@ -69,6 +75,7 @@ class Event:
     first: float
     last: float
     sample: SyslogMessage
+    state: str | None = None
 
 
 def _name(value: object, what: str) -> str:
@@ -100,7 +107,8 @@ class EventRule:
     only messages at least that severe, as in :class:`Subscription`.
 
     ``key`` names what groups are kept by, in the same way (default
-    ``@source``, the sender; ``None``: one group). ``count`` matching messages (1 to
+    ``@source``, the sender; ``None``: one group), or is a function that
+    reads it from the message. ``count`` matching messages (1 to
     1,000) within ``within`` seconds (needed when ``count`` is above 1)
     make an event; the group then ignores its matches for ``cooldown``
     seconds (both at most a day). ``max_per_minute`` (1 to 1,000,
@@ -109,12 +117,23 @@ class EventRule:
     sources would otherwise give as many events. Events over the limit
     are counted in :attr:`EventDetector.limited`. The regular expressions
     run on every message, so keep them simple and anchored.
+
+    ``state`` (a name or a function, as ``key``) makes the rule follow a
+    state per key, such as a gateway being up or down: each message
+    whose state differs from the last one the key reported is an event at
+    once, whatever the cooldown; the cooldown only quiets repeats of the
+    same state. So down, up, down within the cooldown are three events
+    and the last says down. A message without a state value counts as
+    without ``state``. A state rule takes one message per event
+    (``count`` 1). ``max_per_minute`` still applies: a change it holds
+    back is reported with the next message of that state.
     """
 
     name: str
     _: KW_ONLY
     match: Mapping[str, Condition] = field(default_factory=dict)
-    key: str | None = "@source"
+    key: ValueOf | None = "@source"
+    state: ValueOf | None = None
     count: int = 1
     within: float = 0.0
     cooldown: float = 0.0
@@ -138,9 +157,11 @@ class EventRule:
             ):
                 raise ConfigError("match", f"{name}: {condition!r} is not a string or a str regex")
         object.__setattr__(self, "match", MappingProxyType(dict(self.match)))
-        if self.key is not None:
-            _name(self.key, "key")
-            _fieldnames.check(self.key, "key")
+        for what in ("key", "state"):
+            value = getattr(self, what)
+            if value is not None and not callable(value):
+                _name(value, what)
+                _fieldnames.check(value, what)
         if (
             isinstance(self.count, bool)
             or not isinstance(self.count, int)
@@ -151,6 +172,8 @@ class EventRule:
         object.__setattr__(self, "cooldown", _seconds(self.cooldown, "cooldown"))
         if self.count > 1 and not self.within:
             raise ConfigError("within", "a count above 1 needs a window")
+        if self.state is not None and self.count != 1:
+            raise ConfigError("state", "a state rule takes one message per event (count 1)")
         if self.max_severity is not None:
             try:
                 object.__setattr__(self, "max_severity", Severity(self.max_severity))
@@ -185,10 +208,24 @@ class EventRule:
 
     def key_of(self, message: SyslogMessage) -> str | None:
         """The group ``message`` counts in."""
-        if self.key is None:
-            return None
-        value = _value(message, self.key)
-        return value if value is None or len(value) <= MAX_KEY else value[:MAX_KEY]
+        return _cut(_read(message, self.key))
+
+    def state_of(self, message: SyslogMessage) -> str | None:
+        """The state ``message`` reports, for a rule with ``state``."""
+        return _cut(_read(message, self.state))
+
+
+def _cut(value: str | None) -> str | None:
+    return value if value is None or len(value) <= MAX_KEY else value[:MAX_KEY]
+
+
+def _read(message: SyslogMessage, what: ValueOf | None) -> str | None:
+    if what is None:
+        return None
+    if isinstance(what, str):
+        return _value(message, what)
+    value = what(message)
+    return value if value.__class__ is str else None
 
 
 def _value(message: SyslogMessage, name: str) -> str | None:
@@ -199,7 +236,7 @@ def _value(message: SyslogMessage, name: str) -> str | None:
 
 
 class _Group:
-    __slots__ = ("fired", "quiet_until", "times")
+    __slots__ = ("fired", "quiet_until", "state", "times")
 
     def __init__(self, count: int) -> None:
         # A rule of one message needs no times: only its cooldown.
@@ -207,6 +244,8 @@ class _Group:
         self.quiet_until = float("-inf")
         #: When the group's last event was.
         self.fired = float("-inf")
+        #: The state the group's last event reported (state rules).
+        self.state: str | None = None
 
 
 class _RuleState:
@@ -335,9 +374,10 @@ class EventDetector:
     def _count(self, rule: EventRule, state: _RuleState, message: SyslogMessage) -> Event | None:
         key = rule.key_of(message)
         now = message.received_at
+        reported = rule.state_of(message) if rule.state is not None else None
         if rule.count == 1 and not rule.cooldown:
             # Nothing to remember: every match is an event.
-            return self._limit(state, Event(rule.name, key, 1, now, now, message))
+            return self._limit(state, Event(rule.name, key, 1, now, now, message, reported))
         groups = state.groups
         group = groups.get(key)
         if group is None:
@@ -357,12 +397,15 @@ class EventDetector:
                 if times is not None:
                     times.clear()
                 group.quiet_until = group.fired = float("-inf")
+        if reported is not None and reported != group.state:
+            # A change of state is news whatever the cooldown.
+            group.quiet_until = float("-inf")
         if now < group.quiet_until:
             self._suppressed += 1
             return None
         times = group.times
         if times is None:
-            event = Event(rule.name, key, 1, now, now, message)
+            event = Event(rule.name, key, 1, now, now, message, reported)
         else:
             times.append(now)
             oldest = now - rule.within
@@ -381,6 +424,8 @@ class EventDetector:
             times.clear()
         group.quiet_until = now + rule.cooldown
         group.fired = now
+        if reported is not None:
+            group.state = reported
         return event
 
     def _limit(self, state: _RuleState, event: Event) -> Event | None:

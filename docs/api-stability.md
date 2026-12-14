@@ -28,8 +28,8 @@ break.
 
 ## What is public
 
-The public API is every name in `__all__` of `aio_syslog_netflow` and of
-`aio_syslog_netflow.parsers`, with their documented fields, methods,
+The public API is every name in `__all__` of `aio_syslog_netflow`, of
+`aio_syslog_netflow.parsers` and of `aio_syslog_netflow.testing`, with their documented fields, methods,
 properties and parameters. Most of it is recorded in
 [tests/api/public_api.txt](../tests/api/public_api.txt): names,
 signatures, data class fields with types and defaults, enum members,
@@ -50,7 +50,7 @@ there, not in the package's `__all__`.
 
 | Area | Stable |
 | --- | --- |
-| Names | Every name in `__all__` of the package and of `parsers` |
+| Names | Every name in `__all__` of the package, of `parsers` and of `testing` |
 | Signatures | Parameters keep their names, kinds and defaults. Optional settings are keyword-only (`ListenerSpec` from `bind`, `EventRule` from `match`, `TlsSettings` from `min_version`, `Subscription` from `on_flows`), so new ones can be added anywhere |
 | Data classes | Field names and types. A minor version may add fields, always last and with a default, so positional construction of the result types (`SyslogMessage`, `FlowRecord`, `Batch`, ...) keeps working; build them with keywords to be safe |
 | Types | A parameter type may only widen (accept more), a return or field type may only narrow (give less). Making a field `None`-able, or a return a union, is breaking |
@@ -62,7 +62,7 @@ there, not in the package's `__all__`.
 | Flow records | The fields of `FlowRecord`. `extra` holds what a NetFlow v9 or IPFIX template carried beyond them, keyed by IANA element name (`ie<id>` for an element the library has no name for, `e<enterprise number>.<id>` for an enterprise element); its values are `ExtraValue` (int, float or str). The IANA names stay. Not promised: an element that later becomes a `FlowRecord` field leaves `extra` (it is then in the field), and an `ie<id>` key turns into the IANA name once the library knows it; both are named in the changelog. Read `extra` with `.get()` |
 | Field names | In `EventRule` and `SyslogAggregator`, a plain name means a parsed field (`message.fields`), a name with `@` the message's own attribute (`@source`, `@hostname`, `@app_name`, `@procid`, `@msgid`, `@msg`). Both rules stay |
 | Stored data | The format `export_templates()` writes carries a version. `import_templates()` reads every format an earlier 1.x wrote; a format from a newer version than its own is skipped (it returns 0), never misread. Malformed data raises `ValueError` |
-| Sophos | The attributes of `parsers.SOPHOS_SFOS` (`summary_fields`, `repeat_ignore`, `rules`, `rules_checked`), the names of its event rules (see [Sophos](sophos.md#presets-summaries-repeats-and-events)) and the fields of `SfosLogId`. Legacy lines keep being renamed to the standard field names |
+| Sophos | The attributes of `parsers.SOPHOS_SFOS` (`summary_fields`, `repeat_ignore`, `rules`, `rules_checked`, `rule()`), the names of its event rules, which of them follow a state (`gateway_status`) (see [Sophos](sophos.md#presets-summaries-repeats-and-events)) and the fields of `SfosLogId`. Legacy lines keep being renamed to the standard field names |
 | Limits | Limits (see [limits](limits.md)) are only raised, never lowered. Defaults of `Subscription`, `ListenerSpec`, `TlsSettings` and the rest change only with a major version |
 
 ## What is not promised

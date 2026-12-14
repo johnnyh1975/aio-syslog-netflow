@@ -31,7 +31,8 @@ class Event(object)
   field first: float
   field last: float
   field sample: SyslogMessage
-  init(rule: 'str', key: 'str | None', count: 'int', first: 'float', last: 'float', sample: 'SyslogMessage') -> None
+  field state: str | None
+  init(rule: 'str', key: 'str | None', count: 'int', first: 'float', last: 'float', sample: 'SyslogMessage', state: 'str | None' = None) -> None
 class EventDetector(object)
   init(rules: 'Iterable[EventRule]', *, max_keys: 'int' = 1024) -> 'None'
   property evicted
@@ -47,15 +48,17 @@ class EventRule(object)
   dataclass(frozen, eq, slots)
   field name: str
   field match: Mapping[str, Condition]
-  field key: str | None
+  field key: ValueOf | None
+  field state: ValueOf | None
   field count: int
   field within: float
   field cooldown: float
   field max_severity: Severity | None
   field max_per_minute: int | None
-  init(name: 'str', *, match: 'Mapping[str, Condition]' = <factory>, key: 'str | None' = '@source', count: 'int' = 1, within: 'float' = 0.0, cooldown: 'float' = 0.0, max_severity: 'Severity | None' = None, max_per_minute: 'int | None' = None) -> None
+  init(name: 'str', *, match: 'Mapping[str, Condition]' = <factory>, key: 'ValueOf | None' = '@source', state: 'ValueOf | None' = None, count: 'int' = 1, within: 'float' = 0.0, cooldown: 'float' = 0.0, max_severity: 'Severity | None' = None, max_per_minute: 'int | None' = None) -> None
   def key_of(self, message: 'SyslogMessage') -> 'str | None'
   def matches(self, message: 'SyslogMessage') -> 'bool'
+  def state_of(self, message: 'SyslogMessage') -> 'str | None'
   __hash__ = None (not hashable)
 class ExporterStats(object)
   dataclass(frozen, eq, slots)
@@ -550,6 +553,7 @@ class ValueCount(object)
   field value: str
   field messages: int
   init(value: 'str', messages: 'int') -> None
+type ValueOf = str | collections.abc.Callable[[aio_syslog_netflow._syslog.message.SyslogMessage], str | None]
 __version__: str
 def get_hub() -> 'Hub'
 module parsers
@@ -563,11 +567,18 @@ class parsers.Parser(object)
   attribute rules_checked: frozenset[str]
   name: member_descriptor
   repeat_ignore: member_descriptor
+  def rule(self, name: 'str') -> 'EventRule'
   rules: member_descriptor
   rules_checked: member_descriptor
   summary_fields: member_descriptor
 parsers.SOPHOS_SFOS: Parser
 type parsers.SfosFormat = typing.Literal['standard', 'legacy']
+class parsers.SfosGateway(tuple)
+  attribute name: str
+  attribute state: str
+  name: _tuplegetter
+  state: _tuplegetter
+  __match_args__ = ('name', 'state')
 class parsers.SfosLogId(tuple)
   attribute log_type: str
   attribute log_component: str
@@ -580,6 +591,9 @@ class parsers.SfosLogId(tuple)
   message_id: _tuplegetter
   severity: _tuplegetter
   __match_args__ = ('log_type', 'log_component', 'log_subtype', 'severity', 'message_id')
+def parsers.sfos_gateway(fields: 'Mapping[str, str]') -> 'SfosGateway | None'
 def parsers.sfos_kind(fields: 'Mapping[str, str]') -> 'SfosFormat | None'
 def parsers.sfos_log_id(fields: 'Mapping[str, str]') -> 'SfosLogId | None'
 def parsers.sfos_occurrence(fields: 'Mapping[str, str]') -> 'int'
+def testing.advance_clock(handle: 'SubscriptionHandle', seconds: 'float') -> 'None'
+def testing.message(data: 'str | bytes', *, source: 'str' = '192.0.2.1', parser: 'parsers.Parser | None' = None, transport: 'Transport' = <Transport.UDP: 'udp'>, received_at: 'float | None' = None, timezone: 'tzinfo | None' = None, keep_raw: 'bool' = False) -> 'SyslogMessage'

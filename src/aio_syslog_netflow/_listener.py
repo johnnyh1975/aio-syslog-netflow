@@ -1303,6 +1303,16 @@ class Listener:
         if not self._closed:
             self._maintenance = self._loop.call_later(MAINTENANCE_INTERVAL, self._maintain)
 
+    def _advance_clock(self, seconds: float) -> None:
+        """Move this listener's monotonic clock ``seconds`` ahead (tests,
+        through :func:`aio_syslog_netflow.testing.advance_clock`)."""
+        clock = self._clock
+
+        def advanced() -> float:
+            return clock() + seconds
+
+        self._clock = advanced
+
     def _maintain(self) -> None:
         # The next turn is scheduled whatever happens: a bug in one step
         # must not end health samples, idle checks and reloads for good.

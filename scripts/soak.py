@@ -155,6 +155,7 @@ def _open(spec: dict[str, Any], target: tuple[str, int], *, abrupt: bool) -> tup
     sock: Any = raw
     if kind == "tls":
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2  # as SFOS and RFC 9325
         context.load_verify_locations(spec["server_ca"])
         if spec.get("client_cert"):
             context.load_cert_chain(spec["client_cert"], spec["client_key"])

@@ -241,3 +241,34 @@ about 27,000 messages a second, with no kernel drops.
 
 A Sophos firewall at home sends tens to a few hundred lines a second,
 so this leaves room by a factor of about a hundred.
+
+## Soak: every kind of port for 110 minutes (December 2026)
+
+`scripts/soak.py --minutes 110` on a 4-core Linux container, Python
+3.13, at its default rates: 200 syslog lines a second on each syslog
+port (TCP split over two senders), 100 NetFlow v5 exports a second
+(3,000 flows), 20 IPFIX messages a second (600 flows). Each port had
+three subscriptions; senders reconnected every minute; the collector
+closed and reopened every listener ten times.
+
+| stream | sent | delivered, main and shared | stranger |
+| --- | ---: | ---: | ---: |
+| syslog UDP, SFOS lines | 1,209,878 | all | 0 |
+| syslog UDP, RFC 5424/3164 | 302,500 | all | 0 |
+| syslog TCP, LF and octet-counted | 1,209,941 | all | 0 |
+| syslog TLS (every 5th close without close_notify) | 1,209,820 | all | 0 |
+| syslog mutual TLS | 1,209,814 | all | 0 |
+| NetFlow v5 flows | 18,148,860 | all | 0 |
+| IPFIX flows | 3,630,000 | all | 0 |
+
+No error counter rose: no kernel drops, ring overflows, framing
+errors, handshake failures or missing flows over 220 TCP and 220 TLS
+connections. Every port stayed "ok". The event loop was at most 99 ms
+late, usually 10 to 20 ms. The process grew from 46 MB after warm-up
+to 56 MB, 2.6 MB an hour over the second half.
+
+The run failed one check, and rightly: the library's own live objects
+rose by about 50 with every restart of the collector (580 to 988). A
+closed listener stayed reachable through its transport and server until
+the next full garbage collection; fixed after this run (closing now drops
+those references). The nightly soak run checks this from now on.

@@ -70,7 +70,7 @@ def _attributes(cls: type) -> list[str]:
     """Instance attributes a non-dataclass declares, such as an error's ``field``."""
     if dataclasses.is_dataclass(cls) or not _own(cls):
         return []
-    hints = vars(cls).get("__annotations__", {})
+    hints = inspect.get_annotations(cls)
     return [
         f"  attribute {name}: {getattr(kind, '__forward_arg__', kind)}"
         for name, kind in hints.items()

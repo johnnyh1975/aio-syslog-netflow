@@ -495,7 +495,7 @@ async def test_an_update_must_fit_the_payload(udp_port: int) -> None:
         with pytest.raises(asnf.ConfigError, match="syslog ports only"):
             handle.update(sub(got, max_severity=3))
         handle.update(sub(got, netflow=asnf.NetFlowFilter([5])))
-        assert handle.subscription.versions == frozenset({5})
+        assert handle.subscription._versions == frozenset({5})
     finally:
         await handle.close()
 
@@ -527,7 +527,7 @@ def test_invalid_netflow_filters_name_the_field(netflow_filter: object, message:
 
 def test_the_default_filter_is_version_5() -> None:
     assert asnf.NetFlowFilter().versions == frozenset({5})
-    assert asnf.Subscription("test", ["192.0.2.1"], on_flows=Flows()).versions == frozenset({5})
+    assert asnf.Subscription("test", ["192.0.2.1"], on_flows=Flows())._versions == frozenset({5})
 
 
 def test_a_filter_needs_a_list_of_versions() -> None:

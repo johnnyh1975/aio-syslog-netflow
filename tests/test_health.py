@@ -52,7 +52,7 @@ def test_quiet_is_ok() -> None:
     health = check(replace(ZERO, at=10.0))
     assert health.status is S.OK
     assert dict(health.problems) == {}
-    assert health
+    assert health.ok
     assert health.window == 10.0
 
 
@@ -66,6 +66,12 @@ def test_closed_is_failing() -> None:
     assert dict(health.problems) == {P.CLOSED: 1}
     assert not health.ok
     assert check(ZERO).ok
+
+
+def test_a_health_has_no_truth_value() -> None:
+    # ``if not handle.health():`` must not pass silently: it would never fire.
+    with pytest.raises(TypeError, match="health.ok"):
+        bool(check(ZERO))
 
 
 def test_losses_with_data_through_are_degraded() -> None:

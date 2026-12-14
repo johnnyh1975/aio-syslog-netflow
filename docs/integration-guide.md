@@ -93,8 +93,10 @@ for syslog over UDP or TCP (514 needs root), 6514 for syslog over TLS,
 2055 for NetFlow. `ListenerSpec(...).privileged` tells you before binding
 whether a port usually needs root.
 
-Building `ListenerSpec` and `Subscription` checks every value, and
-`subscribe()` binds the port. The errors map to the form:
+`validate()` of `ListenerSpec` and `Subscription` checks every value
+without touching a port or a file; `subscribe()` checks them again,
+reads the certificate files and binds the port. Building them alone
+checks nothing. The errors map to the form:
 
 | Error | Meaning | Show it as |
 |---|---|---|
@@ -115,10 +117,9 @@ gives the last state.
 
 All derive from `AioSyslogNetflowError`, so one `except` catches the rest.
 
-Building `ListenerSpec` and `Subscription` already checks the values
-without touching a port or a file. Whether the certificate files can be
-used (`TlsError`) and whether the port can be bound shows only by
-subscribing. If you test that from the configuration
+Call `validate()` on both to check the values. Whether the certificate
+files can be used (`TlsError`) and whether the port can be bound shows
+only by subscribing. If you test that from the configuration
 flow, subscribe and close at once, and keep in mind that it binds the
 real port: while your own entry is running on it (reconfiguring), the
 test shares that listener, or raises `ListenerConflictError` naming your

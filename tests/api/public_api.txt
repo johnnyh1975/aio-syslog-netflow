@@ -215,7 +215,7 @@ class FlowTotals(object)
   field flows: int
   init(bytes: 'int', packets: 'int', flows: 'int') -> None
 class FlowWindow(object)
-  init(aggregator: 'FlowAggregator', end: 'float', *, _token: 'object' = None) -> 'None'
+  init: made by the library, not by callers
   def summary(self) -> 'FlowSummary'
 enum Format(StrEnum)
   RFC5424 = 'rfc5424'
@@ -231,6 +231,7 @@ class Health(object)
   field window: float
   init(status: 'HealthStatus', problems: 'Mapping[HealthProblem, int]', window: 'float') -> None
   property ok
+  __bool__
 enum HealthProblem(StrEnum)
   CLOSED = 'closed'
   ALL_LOST = 'all_lost'
@@ -281,7 +282,7 @@ class HostTotals(object)
   init(address: 'str', bytes_out: 'int', packets_out: 'int', flows_out: 'int', bytes_in: 'int', packets_in: 'int', flows_in: 'int', local: 'bool | None' = None, network: 'str | None' = None, peer_count: 'int | None' = None, port_count: 'int | None' = None, fan_out_estimated: 'bool' = False) -> None
   property bytes
 class Hub(object)
-  init(*, _token: 'object' = None) -> 'None'
+  init: made by the library, not by callers
   def listeners(self) -> 'tuple[ListenerInfo, ...]'
   async def subscribe(self, spec: 'ListenerSpec', subscription: 'Subscription') -> 'SubscriptionHandle'
 class InterfaceTotals(object)
@@ -453,10 +454,9 @@ class Subscription(object)
   field silent_after: float | None
   init(owner: 'str', sources: 'Iterable[str]', on_batch: 'OnBatch | None' = None, *, on_flows: 'OnFlows | None' = None, max_severity: 'Severity | int | None' = None, include_no_pri: 'bool' = True, timezone: 'tzinfo | None' = None, keep_raw: 'bool' = False, legacy_encoding: 'str | None' = None, netflow: 'NetFlowFilter | None' = None, strip_control: 'bool' = False, parser: 'parsers.Parser | None' = None, silent_after: 'float | None' = None) -> 'None'
   def validate(self) -> 'None'
-  property versions
 class SubscriptionClosedError(AioSyslogNetflowError, RuntimeError)
 class SubscriptionHandle(object)
-  init(hub: 'Hub', listener: 'Listener', member: '_Member', *, _token: 'object' = None) -> 'None'
+  init: made by the library, not by callers
   def clock_offsets(self) -> 'dict[str, float]'
   async def close(self, *, flush: 'bool' = True) -> 'None'
   property closed
@@ -519,7 +519,7 @@ class SyslogSummary(object)
   def top_senders(self, count: 'int') -> 'tuple[SenderTotals, ...]'
   __hash__ = None (not hashable)
 class SyslogWindow(object)
-  init(aggregator: 'SyslogAggregator', end: 'float', *, _token: 'object' = None) -> 'None'
+  init: made by the library, not by callers
   def summary(self) -> 'SyslogSummary'
 class TlsError(ConfigError)
 class TlsPeer(object)

@@ -111,7 +111,7 @@ def test_ties_are_broken_by_name() -> None:
 
 
 def test_field_values_are_counted_and_missing_ones_too() -> None:
-    agg = asnf.SyslogAggregator(fields=["log_type", "src_ip", "app_name", "msgid"])
+    agg = asnf.SyslogAggregator(fields=["log_type", "src_ip", "@app_name", "@msgid"])
     agg.add(
         [
             msg(log_type="Firewall", src_ip="192.0.2.10"),
@@ -129,10 +129,10 @@ def test_field_values_are_counted_and_missing_ones_too() -> None:
         "src_ip", (asnf.ValueCount("192.0.2.10", 1),), 0, 2
     )
     # Read from the message itself, not from its fields.
-    assert summary.field("app_name") == asnf.FieldValues(
-        "app_name", (asnf.ValueCount("app", 3),), 0, 0
+    assert summary.field("@app_name") == asnf.FieldValues(
+        "@app_name", (asnf.ValueCount("app", 3),), 0, 0
     )
-    assert summary.field("msgid") == asnf.FieldValues("msgid", (asnf.ValueCount("ID7", 3),), 0, 0)
+    assert summary.field("@msgid") == asnf.FieldValues("@msgid", (asnf.ValueCount("ID7", 3),), 0, 0)
     assert summary.field("nope") is None
 
 
@@ -194,11 +194,11 @@ def test_a_window_of_no_length_has_no_rate() -> None:
 
 
 def test_source_and_msg_are_the_messages_own() -> None:
-    agg = asnf.SyslogAggregator(fields=("source", "msg"))
+    agg = asnf.SyslogAggregator(fields=("@source", "@msg"))
     agg.add([msg(A), msg(B), replace(msg(A), msg="x" * 300)])
     summary = agg.summary()
-    source = summary.field("source")
-    text = summary.field("msg")
+    source = summary.field("@source")
+    text = summary.field("@msg")
     assert source is not None
     assert text is not None
     assert [(v.value, v.messages) for v in source.top(5)] == [(A, 2), (B, 1)]
@@ -361,3 +361,18 @@ def test_a_severity_outside_0_to_7_counts_as_none_and_sums_hold(severity: int) -
     assert summary.messages == sum(s.messages for s in summary.senders) == 2  # noqa: PLR2004
     assert sum(s.messages for s in summary.severities) == 2  # noqa: PLR2004
     assert [s.severity for s in summary.severities] == [S.INFO, None]
+
+
+def test_a_field_named_like_an_attribute_is_counted_as_the_field() -> None:
+    agg = asnf.SyslogAggregator(fields=("app_name", "@app_name"))
+    agg.add([msg(app_name="DNS")])
+    summary = agg.summary()
+    field = summary.field("app_name")
+    assert field is not None
+    assert [(v.value, v.messages) for v in field.top(1)] == [("DNS", 1)]
+
+
+def test_an_unknown_at_name_is_refused() -> None:
+    with pytest.raises(asnf.ConfigError) as caught:
+        asnf.SyslogAggregator(fields=("@nope",))
+    assert caught.value.field == "fields"

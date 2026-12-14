@@ -21,6 +21,7 @@ from dataclasses import KW_ONLY, dataclass, field
 from types import MappingProxyType
 from typing import Final
 
+from . import _fieldnames
 from ._aggregate import MAX_ENTRIES, MIN_ENTRIES
 from ._batch import Batch
 from ._frozen import reduce_frozen
@@ -28,8 +29,6 @@ from ._names import Severity
 from ._syslog.message import SyslogMessage
 from .errors import ConfigError
 
-#: Names that mean the message's own attribute, not a parsed field.
-ATTRIBUTES: Final = frozenset({"source", "hostname", "app_name", "procid", "msgid", "msg"})
 #: Rules per detector, conditions per rule, characters of a name.
 MAX_RULES: Final = 64
 MAX_CONDITIONS: Final = 16
@@ -91,14 +90,15 @@ class EventRule:
     """Which messages make an event.
 
     ``match`` maps names to what their value must be: a string (equal) or
-    a compiled regular expression (``search``). A name is a field the
-    parser read (``fields``), or one of ``source``, ``hostname``,
-    ``app_name``, ``procid``, ``msgid`` and ``msg``; a message without
-    the value does not match. ``max_severity`` (``None``: any) keeps
+    a compiled regular expression (``search``). A plain name is a field
+    the parser read (``fields``); a name starting with ``@`` is the
+    message's own attribute: ``@source``, ``@hostname``, ``@app_name``,
+    ``@procid``, ``@msgid`` or ``@msg``. A message without the value does
+    not match. ``max_severity`` (``None``: any) keeps
     only messages at least that severe, as in :class:`Subscription`.
 
-    ``key`` names what groups are kept by (default ``source``, the
-    sender; ``None``: one group). ``count`` matching messages (1 to
+    ``key`` names what groups are kept by, in the same way (default
+    ``@source``, the sender; ``None``: one group). ``count`` matching messages (1 to
     1,000) within ``within`` seconds (needed when ``count`` is above 1)
     make an event; the group then ignores its matches for ``cooldown``
     seconds (both at most a day). ``max_per_minute`` (1 to 1,000,
@@ -112,7 +112,7 @@ class EventRule:
     name: str
     _: KW_ONLY
     match: Mapping[str, Condition] = field(default_factory=dict)
-    key: str | None = "source"
+    key: str | None = "@source"
     count: int = 1
     within: float = 0.0
     cooldown: float = 0.0
@@ -130,6 +130,7 @@ class EventRule:
             raise ConfigError("match", f"is not a mapping of at most {MAX_CONDITIONS} names")
         for name, condition in self.match.items():
             _name(name, "match")
+            _fieldnames.check(name, "match")
             if not isinstance(condition, str | re.Pattern) or (
                 isinstance(condition, re.Pattern) and not isinstance(condition.pattern, str)
             ):
@@ -137,6 +138,7 @@ class EventRule:
         object.__setattr__(self, "match", MappingProxyType(dict(self.match)))
         if self.key is not None:
             _name(self.key, "key")
+            _fieldnames.check(self.key, "key")
         if (
             isinstance(self.count, bool)
             or not isinstance(self.count, int)
@@ -190,7 +192,7 @@ class EventRule:
 def _value(message: SyslogMessage, name: str) -> str | None:
     """The text ``name`` names; None if absent or not text (an
     integration's own message), as :class:`SyslogAggregator` reads it."""
-    value = getattr(message, name) if name in ATTRIBUTES else message.fields.get(name)
+    value = _fieldnames.read(message, name, _fieldnames.ATTRIBUTES.get(name))
     return value if value.__class__ is str else None
 
 

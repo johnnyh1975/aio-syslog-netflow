@@ -41,7 +41,7 @@ class EventRule(object)
   field cooldown: float
   field max_severity: Severity | None
   field max_per_minute: int | None
-  init(name: 'str', *, match: 'Mapping[str, Condition]' = <factory>, key: 'str | None' = 'source', count: 'int' = 1, within: 'float' = 0.0, cooldown: 'float' = 0.0, max_severity: 'Severity | None' = None, max_per_minute: 'int | None' = None) -> None
+  init(name: 'str', *, match: 'Mapping[str, Condition]' = <factory>, key: 'str | None' = '@source', count: 'int' = 1, within: 'float' = 0.0, cooldown: 'float' = 0.0, max_severity: 'Severity | None' = None, max_per_minute: 'int | None' = None) -> None
   def key_of(self, message: 'SyslogMessage') -> 'str | None'
   def matches(self, message: 'SyslogMessage') -> 'bool'
 class ExporterStats(object)

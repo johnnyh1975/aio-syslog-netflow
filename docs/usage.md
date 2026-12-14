@@ -188,9 +188,11 @@ summary.field("src_ip").top(10)    # ValueCount("192.0.2.10", 42), ...
 ```
 
 `fields` names keys of `SyslogMessage.fields` (what a parser such as
-`parsers.SOPHOS_SFOS` read) or one of `source`, `hostname`, `app_name`,
-`procid`, `msgid` and `msg`, the message's own attributes, the same
-names `EventRule` reads; at most 16. Values are cut to 256 characters.
+`parsers.SOPHOS_SFOS` read) or, starting with `@`, the message's own
+attributes `@source`, `@hostname`, `@app_name`, `@procid`, `@msgid` and
+`@msg`, the same names `EventRule` reads; at most 16. The prefix keeps
+the two apart: a Sophos line's `app_name` field is `"app_name"`, the
+syslog header's APP-NAME is `"@app_name"`. Values are cut to 256 characters.
 The tables hold `max_senders` senders and `max_values` values per field
 (16 to 16,384, default 1,024); when one is full, its least frequent
 tenth is folded into `other_senders` or the field's `other`, so the
@@ -258,7 +260,7 @@ rules = [
     asnf.EventRule(
         "failed_login",
         match={"log_subtype": "Authentication", "status": re.compile(r"^Fail")},
-        key="src_ip",  # a parsed field; default "source", the sender
+        key="src_ip",  # a parsed field; default "@source", the sender
         count=5,
         within=60,
         cooldown=600,
@@ -272,8 +274,9 @@ def on_batch(batch: asnf.Batch) -> None:
         fire(event.rule, event.key, event.count, event.sample)
 ```
 
-`match` names parsed fields, or `source`, `hostname`, `app_name`,
-`procid`, `msgid` and `msg`; a string must be equal, a compiled regular
+`match` names parsed fields, or with `@` the message's own attributes
+(`@source`, `@hostname`, `@app_name`, `@procid`, `@msgid`, `@msg`); any
+other name starting with `@` is refused. A string must be equal, a compiled regular
 expression must be found (`search`). A message that lacks a value, or
 whose value is not text, does not match. A key is cut to 256
 characters. Each (rule, key) keeps the times of its last matches; each

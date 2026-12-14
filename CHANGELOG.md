@@ -36,6 +36,12 @@ Breaking, to settle the API before 1.0 (from an independent review):
 - `SubscriptionHandle`, `FlowWindow` and `SyslogWindow` can only be
   made by the library (`Hub.subscribe()`, `detach()`); constructing one
   raises `TypeError`.
+- Names in `EventRule` (`match`, `key`) and `SyslogAggregator(fields=)`
+  that mean the message's own attributes start with `@`: `@source`,
+  `@hostname`, `@app_name`, `@procid`, `@msgid`, `@msg`. A plain name is
+  always a parsed field, so the `app_name` field of Sophos firewall
+  lines is reachable; before, the syslog header's APP-NAME hid it. The
+  default `EventRule.key` is `"@source"`; an unknown `@` name is refused.
 - `Subscription(max_severity=...)` stores a plain int from 0 to 7 as a
   `Severity`, as `EventRule` already did; it still compares like an
   int. The field is typed `Severity | None`, the argument

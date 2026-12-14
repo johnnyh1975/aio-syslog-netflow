@@ -126,15 +126,15 @@ def test_a_rule_without_a_key_has_one_group() -> None:
 @pytest.mark.parametrize(
     ("condition", "message", "hit"),
     [
-        ({"msg": "hi"}, msg(1), True),
-        ({"msg": "bye"}, msg(1), False),
-        ({"msg": re.compile("h")}, msg(1), True),
-        ({"msg": re.compile("^x")}, msg(1), False),
-        ({"hostname": "fw", "app_name": "app", "procid": "42", "msgid": "ID7"}, msg(1), True),
-        ({"source": B}, msg(1), False),
+        ({"@msg": "hi"}, msg(1), True),
+        ({"@msg": "bye"}, msg(1), False),
+        ({"@msg": re.compile("h")}, msg(1), True),
+        ({"@msg": re.compile("^x")}, msg(1), False),
+        ({"@hostname": "fw", "@app_name": "app", "@procid": "42", "@msgid": "ID7"}, msg(1), True),
+        ({"@source": B}, msg(1), False),
         ({"status": "Failed"}, msg(1), False),  # no such field
-        ({"hostname": "fw"}, replace(msg(1), hostname=None), False),
-        ({"msg": "hi", "status": "x"}, msg(1, status="y"), False),
+        ({"@hostname": "fw"}, replace(msg(1), hostname=None), False),
+        ({"@msg": "hi", "status": "x"}, msg(1, status="y"), False),
     ],
 )
 def test_conditions(
@@ -152,7 +152,7 @@ def test_a_message_without_severity_never_meets_max_severity() -> None:
 
 def test_every_rule_sees_every_message() -> None:
     one = asnf.EventRule("one")
-    two = asnf.EventRule("two", key="msg")
+    two = asnf.EventRule("two", key="@msg")
     det = asnf.EventDetector([one, two])
     m = msg(1)
     assert [(e.rule, e.key) for e in det.feed(asnf.Batch((m,)))] == [("one", A), ("two", "hi")]
@@ -210,7 +210,7 @@ def test_max_per_minute_bounds_a_rules_events_over_all_keys() -> None:
 
 
 def test_a_rule_without_count_or_cooldown_keeps_no_groups() -> None:
-    det = asnf.EventDetector([asnf.EventRule("r", key="msg")])
+    det = asnf.EventDetector([asnf.EventRule("r", key="@msg")])
     assert len(det.feed([msg(1000, str(n)) for n in range(100)])) == 100
     assert len(det) == 0
 
@@ -284,10 +284,10 @@ def test_an_event_and_a_rule_are_frozen_and_picklable() -> None:
 
 
 def test_match_is_copied() -> None:
-    conditions = {"msg": "hi"}
+    conditions = {"@msg": "hi"}
     rule = asnf.EventRule("r", match=conditions)
-    conditions["msg"] = "bye"
-    assert rule.match == {"msg": "hi"}
+    conditions["@msg"] = "bye"
+    assert rule.match == {"@msg": "hi"}
 
 
 @pytest.mark.parametrize(
@@ -469,7 +469,7 @@ def test_a_value_that_is_not_text_never_matches_and_keys_none() -> None:
 
 
 def test_a_long_key_is_cut() -> None:
-    rule = asnf.EventRule("r", key="msg", cooldown=10)
+    rule = asnf.EventRule("r", key="@msg", cooldown=10)
     det = asnf.EventDetector([rule])
     (event,) = det.feed([msg(1000, "x" * 10_000)])
     assert event.key == "x" * MAX_KEY
@@ -483,3 +483,20 @@ def test_the_groups_of_all_rules_are_bounded() -> None:
     asnf.EventDetector(rules[:-1], max_keys=MAX_ENTRIES)
     # Rules that keep no groups do not count.
     asnf.EventDetector([*rules[:-1], asnf.EventRule("free")], max_keys=MAX_ENTRIES)
+
+
+def test_a_field_named_like_an_attribute_is_the_field() -> None:
+    # Sophos firewall lines carry app_name=, unrelated to the syslog header's.
+    line = msg(1, app_name="DNS")
+    assert asnf.EventRule("r", match={"app_name": "DNS"}).matches(line)
+    assert not asnf.EventRule("r", match={"@app_name": "DNS"}).matches(line)
+
+
+@pytest.mark.parametrize("name", ["@nope", "@sd:origin.ip", "@"])
+def test_an_unknown_at_name_is_refused(name: str) -> None:
+    with pytest.raises(asnf.ConfigError) as caught:
+        asnf.EventRule("r", match={name: "x"})
+    assert caught.value.field == "match"
+    with pytest.raises(asnf.ConfigError) as caught:
+        asnf.EventRule("r", key=name)
+    assert caught.value.field == "key"

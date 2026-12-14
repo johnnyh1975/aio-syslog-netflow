@@ -5,6 +5,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A closed listener is freed at once. Its transport (through the
+  protocol) and its server (through the protocol factory) pointed back
+  at it, so its ring and tables stayed in memory until the next full
+  garbage collection, which a busy process such as Home Assistant runs
+  rarely. Found by the new soak run: about 50 objects more after each
+  restart of the collector.
+
 ## [0.7.3] - 2026-12-13
 
 ### Fixed

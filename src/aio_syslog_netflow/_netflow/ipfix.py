@@ -465,12 +465,17 @@ class TemplateDecoder:
         Entries that are not well formed, of exporters ``accepts`` does not
         take, not sent for :data:`MAX_TEMPLATE_AGE`, already known, outside
         the store's bounds, or that would push out a template learned since
-        the start are left out. Raises :class:`ValueError`
-        if ``state`` is not such data at all.
+        the start are left out. State of a newer format (saved by a later
+        release, before a downgrade) loads nothing: the exporters send
+        their templates again soon. Raises :class:`ValueError` if
+        ``state`` is not such data at all.
         """
+        version = state.get("version") if isinstance(state, dict) else None
+        if isinstance(version, int) and not isinstance(version, bool) and version > STATE_VERSION:
+            return 0
         if not (
             isinstance(state, dict)
-            and state.get("version") == STATE_VERSION
+            and version == STATE_VERSION
             and isinstance(state.get("templates"), list)
         ):
             raise ValueError(f"not templates saved by export_templates (version {STATE_VERSION})")

@@ -44,11 +44,12 @@ _LONG: Final = 256
 
 @dataclass(frozen=True, slots=True)
 class Repeat:
-    """``message`` came ``count`` more times after it passed, the last at
-    ``last`` (its ``received_at``); those were held back."""
+    """``message`` came ``repeats`` more times after it passed, the last at
+    ``last`` (its ``received_at``); those were held back. Unlike
+    :attr:`Event.count`, the first message is not counted."""
 
     message: SyslogMessage
-    count: int
+    repeats: int
     last: float
 
 
@@ -124,9 +125,19 @@ class RepeatFilter:
         self._ignored = ignored
         self._runs: OrderedDict[_Key, _Run] = OrderedDict()
         #: Messages held back so far.
-        self.held = 0
+        self._held = 0
         #: Runs ended early because ``max_keys`` were watched.
-        self.evicted = 0
+        self._evicted = 0
+
+    @property
+    def held(self) -> int:
+        """Messages held back so far."""
+        return self._held
+
+    @property
+    def evicted(self) -> int:
+        """Runs ended early because ``max_keys`` were watched."""
+        return self._evicted
 
     @property
     def window(self) -> float:
@@ -191,7 +202,7 @@ class RepeatFilter:
             if run is not None and run.start - CLOCK_STEP <= now < run.until:
                 run.count += 1
                 run.last = now
-                self.held += 1
+                self._held += 1
                 continue
             if run is not None:
                 del runs[key]
@@ -199,7 +210,7 @@ class RepeatFilter:
                     ended.append(Repeat(run.message, run.count, run.last))
             elif len(runs) >= self._max_keys:
                 _, oldest = runs.popitem(last=False)
-                self.evicted += 1
+                self._evicted += 1
                 if oldest.count:
                     ended.append(Repeat(oldest.message, oldest.count, oldest.last))
             runs[key] = _Run(message, now + self._window)

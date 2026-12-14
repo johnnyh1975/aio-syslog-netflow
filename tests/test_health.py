@@ -64,7 +64,8 @@ def test_closed_is_failing() -> None:
     health = check(ZERO, closed=True)
     assert health.status is S.FAILING
     assert dict(health.problems) == {P.CLOSED: 1}
-    assert not health
+    assert not health.ok
+    assert check(ZERO).ok
 
 
 def test_losses_with_data_through_are_degraded() -> None:
@@ -103,7 +104,7 @@ def test_some_batches_raising_is_degraded() -> None:
         ("paused_reading", P.BACKPRESSURE),
         ("connections_rejected", P.CONNECTIONS_REJECTED),
         ("tls_handshake_failures", P.TLS_HANDSHAKE_FAILURES),
-        ("tls_reload_failures", P.TLS_RELOAD_FAILED),
+        ("tls_reload_failures", P.TLS_RELOAD_FAILURES),
         ("missing", P.FLOWS_MISSING),
     ],
 )
@@ -151,7 +152,7 @@ def test_the_values_are_stable() -> None:
         "backpressure",
         "connections_rejected",
         "tls_handshake_failures",
-        "tls_reload_failed",
+        "tls_reload_failures",
         "flows_missing",
         "missing_templates",
         "exporters_sharing",
@@ -387,7 +388,7 @@ def test_problems_count_what_happened_in_the_window() -> None:
         P.BACKPRESSURE: 1,
         P.CONNECTIONS_REJECTED: 1,
         P.TLS_HANDSHAKE_FAILURES: 1,
-        P.TLS_RELOAD_FAILED: 1,
+        P.TLS_RELOAD_FAILURES: 1,
         P.FLOWS_MISSING: 1,
         P.MISSING_TEMPLATES: 1,
     }

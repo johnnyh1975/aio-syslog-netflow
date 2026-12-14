@@ -28,10 +28,14 @@ class Event(object)
   init(rule: 'str', key: 'str | None', count: 'int', first: 'float', last: 'float', sample: 'SyslogMessage') -> None
 class EventDetector(object)
   init(rules: 'Iterable[EventRule]', *, max_keys: 'int' = 1024) -> 'None'
+  property evicted
+  property evicted_cooling
   def feed(self, messages: 'Batch | Iterable[SyslogMessage]') -> 'list[Event]'
+  property limited
   property max_keys
   def prune(self, now: 'float | None' = None) -> 'int'
   property rules
+  property suppressed
 class EventRule(object)
   dataclass(frozen, eq, slots)
   field name: str
@@ -212,6 +216,7 @@ class Health(object)
   field problems: Mapping[HealthProblem, int]
   field window: float
   init(status: 'HealthStatus', problems: 'Mapping[HealthProblem, int]', window: 'float') -> None
+  property ok
 enum HealthProblem(StrEnum)
   CLOSED = 'closed'
   ALL_LOST = 'all_lost'
@@ -221,7 +226,7 @@ enum HealthProblem(StrEnum)
   BACKPRESSURE = 'backpressure'
   CONNECTIONS_REJECTED = 'connections_rejected'
   TLS_HANDSHAKE_FAILURES = 'tls_handshake_failures'
-  TLS_RELOAD_FAILED = 'tls_reload_failed'
+  TLS_RELOAD_FAILURES = 'tls_reload_failures'
   FLOWS_MISSING = 'flows_missing'
   MISSING_TEMPLATES = 'missing_templates'
   EXPORTERS_SHARING = 'exporters_sharing'
@@ -381,13 +386,15 @@ class ProtocolTotals(object)
 class Repeat(object)
   dataclass(frozen, eq, slots)
   field message: SyslogMessage
-  field count: int
+  field repeats: int
   field last: float
-  init(message: 'SyslogMessage', count: 'int', last: 'float') -> None
+  init(message: 'SyslogMessage', repeats: 'int', last: 'float') -> None
 class RepeatFilter(object)
   init(*, window: 'float' = 30.0, max_keys: 'int' = 1024, ignore_fields: 'Iterable[str]' = ()) -> 'None'
+  property evicted
   def filter(self, messages: 'Batch | Iterable[SyslogMessage]') -> 'tuple[list[SyslogMessage], list[Repeat]]'
   def flush(self, now: 'float | None' = None) -> 'list[Repeat]'
+  property held
   property ignore_fields
   property max_keys
   property window
@@ -499,10 +506,10 @@ class SyslogWindow(object)
 class TlsError(ConfigError)
 class TlsPeer(object)
   dataclass(frozen, eq, slots)
-  field subject: str | None
+  field common_name: str | None
   field names: tuple[str, ...]
   field fingerprint: str
-  init(subject: 'str | None', names: 'tuple[str, ...]', fingerprint: 'str') -> None
+  init(common_name: 'str | None', names: 'tuple[str, ...]', fingerprint: 'str') -> None
 class TlsSettings(object)
   dataclass(frozen, eq, slots)
   field certfile: str
@@ -530,12 +537,12 @@ def get_hub() -> 'Hub'
 module parsers
 def protocol_name(number: 'int | None') -> 'str | None'
 class parsers.Parser(object)
-  init(name: 'str', parse: 'Callable[[str, tzinfo], Parsed]', *, _key: 'object', fields: 'tuple[str, ...]' = (), repeat_ignore: 'tuple[str, ...]' = (), rules: 'tuple[EventRule, ...]' = (), rules_checked: 'frozenset[str]' = frozenset()) -> 'None'
-  fields: member_descriptor
+  init(name: 'str', parse: 'Callable[[str, tzinfo], Parsed]', *, _key: 'object', summary_fields: 'tuple[str, ...]' = (), repeat_ignore: 'tuple[str, ...]' = (), rules: 'tuple[EventRule, ...]' = (), rules_checked: 'frozenset[str]' = frozenset()) -> 'None'
   name: member_descriptor
   repeat_ignore: member_descriptor
   rules: member_descriptor
   rules_checked: member_descriptor
+  summary_fields: member_descriptor
 parsers.SOPHOS_SFOS: Parser
 type parsers.SfosFormat = typing.Literal['standard', 'legacy']
 class parsers.SfosLogId(tuple)

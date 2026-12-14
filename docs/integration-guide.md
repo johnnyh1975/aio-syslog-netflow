@@ -192,7 +192,7 @@ thread-safe, fed in the callback:
 
 ```python
 sfos = asnf.parsers.SOPHOS_SFOS
-self._summary = asnf.SyslogAggregator(fields=sfos.fields)
+self._summary = asnf.SyslogAggregator(fields=sfos.summary_fields)
 self._repeats = asnf.RepeatFilter(ignore_fields=sfos.repeat_ignore)
 self._events = asnf.EventDetector(sfos.rules)
 

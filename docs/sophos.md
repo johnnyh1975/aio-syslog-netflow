@@ -159,12 +159,12 @@ does not have to know SFOS's field names:
 
 ```python
 sfos = asnf.parsers.SOPHOS_SFOS
-aggregator = asnf.SyslogAggregator(fields=sfos.fields)
+aggregator = asnf.SyslogAggregator(fields=sfos.summary_fields)
 repeats = asnf.RepeatFilter(ignore_fields=sfos.repeat_ignore)
 detector = asnf.EventDetector(sfos.rules)
 ```
 
-- `fields`: `log_type`, `log_component`, `log_subtype`, `severity`,
+- `summary_fields`: `log_type`, `log_component`, `log_subtype`, `severity`,
   `fw_rule_id`, `src_zone`, `dst_zone`, what a window of lines was about.
 - `repeat_ignore`: `timestamp` and `log_occurrence`, which differ
   between repeats of one event.

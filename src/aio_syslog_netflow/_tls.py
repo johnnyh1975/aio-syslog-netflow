@@ -180,14 +180,14 @@ MAX_PEER_NAME = 253
 class TlsPeer:
     """The verified certificate a TLS sender presented (mutual TLS only).
 
-    ``subject`` is its common name, ``names`` its subject alternative
+    ``common_name`` is its subject's common name, ``names`` its subject alternative
     names (DNS names and IP addresses, at most 16), ``fingerprint`` the
     SHA-256 of its DER form, as ``client_fingerprints`` spells it. A
     consumer can tell by them which device sent, whatever address it
     came from.
     """
 
-    subject: str | None
+    common_name: str | None
     names: tuple[str, ...]
     fingerprint: str
 

@@ -41,17 +41,17 @@ class Parser:
     Not to be made elsewhere; a subscription refuses any other. Two
     parsers are equal only if they are the same object.
 
-    Each carries ready-made settings for the device's lines: ``fields``
-    for :class:`SyslogAggregator`, ``repeat_ignore`` for
+    Each carries ready-made settings for the device's lines:
+    ``summary_fields`` for :class:`SyslogAggregator`, ``repeat_ignore`` for
     :class:`RepeatFilter` and ``rules`` for :class:`EventDetector`
     (``rules_checked`` names those matched against real lines).
     """
 
-    __slots__ = ("_parse", "fields", "name", "repeat_ignore", "rules", "rules_checked")
+    __slots__ = ("_parse", "name", "repeat_ignore", "rules", "rules_checked", "summary_fields")
 
     name: str
     _parse: Callable[[str, tzinfo], Parsed]
-    fields: tuple[str, ...]
+    summary_fields: tuple[str, ...]
     repeat_ignore: tuple[str, ...]
     rules: tuple[EventRule, ...]
     rules_checked: frozenset[str]
@@ -62,7 +62,7 @@ class Parser:
         parse: Callable[[str, tzinfo], Parsed],
         *,
         _key: object,
-        fields: tuple[str, ...] = (),
+        summary_fields: tuple[str, ...] = (),
         repeat_ignore: tuple[str, ...] = (),
         rules: tuple[EventRule, ...] = (),
         rules_checked: frozenset[str] = frozenset(),
@@ -73,7 +73,7 @@ class Parser:
         for slot, value in (
             ("name", name),
             ("_parse", parse),
-            ("fields", fields),
+            ("summary_fields", summary_fields),
             ("repeat_ignore", repeat_ignore),
             ("rules", rules),
             ("rules_checked", rules_checked),
@@ -111,7 +111,7 @@ SOPHOS_SFOS = Parser(
     "sophos_sfos",
     parse_sfos,
     _key=_BUILTIN,
-    fields=_sfos_presets.FIELDS,
+    summary_fields=_sfos_presets.FIELDS,
     repeat_ignore=_sfos_presets.REPEAT_IGNORE,
     rules=_sfos_presets.RULES,
     rules_checked=_sfos_presets.CHECKED,

@@ -751,7 +751,7 @@ def test_peer_details_are_bounded() -> None:
     }
     peer = peer_of(FakeTls(b"der", details))
     assert peer is not None
-    assert peer.subject == "first"
+    assert peer.common_name == "first"
     assert peer.names == ("192.0.2.1", *(f"host{i}.example.org" for i in range(15)))
     assert len(peer.names) == MAX_PEER_NAMES
     assert peer.fingerprint == hashlib.sha256(b"der").hexdigest()
@@ -770,7 +770,7 @@ def test_peer_details_may_be_missing() -> None:
     edge = {"subject": ((("commonName", "y" * 253),),), "subjectAltName": (("DNS", "z" * 253),)}
     peer = peer_of(FakeTls(b"der", edge))
     assert peer is not None
-    assert (peer.subject, peer.names) == ("y" * 253, ("z" * 253,))
+    assert (peer.common_name, peer.names) == ("y" * 253, ("z" * 253,))
 
 
 def make_crl(
@@ -987,7 +987,7 @@ async def test_data_before_the_pin_check_is_taken_for_a_pinned_sender(
         # Held data keeps its order; the injected line may come after the
         # sender's own, which can arrive during the handshake too.
         assert sorted(m.msg for m in got.messages) == ["early", "later"]
-        assert {m.tls_peer.subject for m in got.messages if m.tls_peer} == {"client"}
+        assert {m.tls_peer.common_name for m in got.messages if m.tls_peer} == {"client"}
         writer.close()
     finally:
         await handle.close()

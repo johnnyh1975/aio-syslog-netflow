@@ -120,7 +120,7 @@ port) and `subscription` (`delivered`, `filtered`, `pending`, `batches`,
 gets through) or `failing` (nothing gets through, every batch raised in
 the callback, or the handle is closed), and `problems` says why, with
 stable names (`losses`, `all_lost`, `callback_failing`, `backpressure`,
-`connections_rejected`, `tls_handshake_failures`, `tls_reload_failed`,
+`connections_rejected`, `tls_handshake_failures`, `tls_reload_failures`,
 `flows_missing`, `missing_templates`, `exporters_sharing`, ...) that a Home Assistant
 integration can use as repair-issue keys. A problem that stops drops out
 by itself after the window, so wait for it to persist across a few
@@ -220,11 +220,11 @@ def on_batch(batch: asnf.Batch) -> None:
     for message in passed:
         show(message)
     for repeat in ended:
-        show_count(repeat.message, repeat.count, repeat.last)
+        show_count(repeat.message, repeat.repeats, repeat.last)
 
 # Once in a while, for runs that ended without the message coming again:
 for repeat in repeats.flush():
-    show_count(repeat.message, repeat.count, repeat.last)
+    show_count(repeat.message, repeat.repeats, repeat.last)
 ```
 
 The same message means the same sender, host name, app name, process
@@ -338,8 +338,8 @@ prints it; up to 64). A certificate of the CA that is not pinned is
 refused right after the handshake, before anything it sent is read
 (`tls_fingerprint_rejected`, which counts for `handle.health()` like a
 failed handshake). With `client_ca`, every message carries the
-sender's verified certificate as `message.tls_peer` (`subject`, the
-common name; `names`, its DNS and IP subject alternative names;
+sender's verified certificate as `message.tls_peer` (`common_name`, the
+subject's common name; `names`, its DNS and IP subject alternative names;
 `fingerprint`), so a consumer can tell which device sent it whatever
 address it came from. TLS 1.2 is the oldest
 version accepted (`min_version=asnf.TlsVersion.TLS_1_3` raises it). A

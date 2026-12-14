@@ -65,6 +65,20 @@ Breaking, to settle the API before 1.0 (from an independent review):
   `FlowRecord.extra`: int, float or str) and `parsers.SfosFormat`.
   `FlowHistory` names and `HistoryRank.name` are `str | int | None`
   instead of `object`.
+- Names settled: `HealthProblem.TLS_RELOAD_FAILURES`
+  (`"tls_reload_failures"`, like its counter), `Parser.summary_fields`
+  (was `fields`, easily taken for `SyslogMessage.fields`),
+  `TlsPeer.common_name` (was `subject`, which held only the common
+  name), `Repeat.repeats` (was `count`; unlike `Event.count` it leaves
+  out the first message).
+- The counters of `EventDetector` (`suppressed`, `evicted`,
+  `evicted_cooling`, `limited`) and `RepeatFilter` (`held`, `evicted`)
+  are read-only.
+- `Health` is no longer true or false by its status (`if
+  handle.health():` read like a None check); use `health.ok`.
+- `import_templates()` loads nothing, without raising, from state a
+  newer release saved (after a downgrade); only data that is not saved
+  templates at all raises.
 - `Subscription(max_severity=...)` stores a plain int from 0 to 7 as a
   `Severity`, as `EventRule` already did; it still compares like an
   int. The field is typed `Severity | None`, the argument

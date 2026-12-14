@@ -278,13 +278,33 @@ class EventDetector:
         self._max_keys = max_keys
         self._states = tuple(_RuleState(rule) for rule in rules)
         #: Matches ignored because their group was in its cooldown.
-        self.suppressed = 0
+        self._suppressed = 0
         #: Groups dropped because their rule kept ``max_keys``.
-        self.evicted = 0
+        self._evicted = 0
         #: Of those, groups still in their cooldown.
-        self.evicted_cooling = 0
+        self._evicted_cooling = 0
         #: Events not given because their rule reached ``max_per_minute``.
-        self.limited = 0
+        self._limited = 0
+
+    @property
+    def suppressed(self) -> int:
+        """Matches ignored because their group was in its cooldown."""
+        return self._suppressed
+
+    @property
+    def evicted_cooling(self) -> int:
+        """Of the groups dropped, those still in their cooldown."""
+        return self._evicted_cooling
+
+    @property
+    def evicted(self) -> int:
+        """Groups dropped because their rule kept ``max_keys``."""
+        return self._evicted
+
+    @property
+    def limited(self) -> int:
+        """Events not given because their rule reached ``max_per_minute``."""
+        return self._limited
 
     @property
     def rules(self) -> tuple[EventRule, ...]:
@@ -323,9 +343,9 @@ class EventDetector:
         if group is None:
             if len(groups) >= self._max_keys:
                 _, gone = groups.popitem(last=False)
-                self.evicted += 1
+                self._evicted += 1
                 if gone.quiet_until > now:
-                    self.evicted_cooling += 1
+                    self._evicted_cooling += 1
             group = groups[key] = _Group(rule.count)
         else:
             groups.move_to_end(key)
@@ -338,7 +358,7 @@ class EventDetector:
                     times.clear()
                 group.quiet_until = group.fired = float("-inf")
         if now < group.quiet_until:
-            self.suppressed += 1
+            self._suppressed += 1
             return None
         times = group.times
         if times is None:
@@ -373,7 +393,7 @@ class EventDetector:
         while recent and (recent[0] <= now - 60.0 or recent[0] > now + CLOCK_STEP):
             recent.popleft()
         if len(recent) == recent.maxlen:
-            self.limited += 1
+            self._limited += 1
             return None
         recent.append(now)
         return event

@@ -267,7 +267,7 @@ def test_a_repeat_is_frozen_and_picklable() -> None:
     repeat = asnf.Repeat(msg(1000), 3, 1002.0)
     assert pickle.loads(pickle.dumps(repeat)) == repeat  # noqa: S301 -- our own object
     with pytest.raises(AttributeError):
-        repeat.count = 4  # type: ignore[misc]
+        repeat.repeats = 4  # type: ignore[misc]
 
 
 @given(
@@ -290,9 +290,9 @@ def test_nothing_is_lost(steps: list[tuple[int, float]], window: float) -> None:
         passed += p
         repeats += r
     repeats += rf.flush(float("inf"))
-    assert len(passed) + sum(r.count for r in repeats) == len(messages)
-    assert rf.held == sum(r.count for r in repeats)
-    assert all(r.count > 0 and r.last >= r.message.received_at for r in repeats)
+    assert len(passed) + sum(r.repeats for r in repeats) == len(messages)
+    assert rf.held == sum(r.repeats for r in repeats)
+    assert all(r.repeats > 0 and r.last >= r.message.received_at for r in repeats)
     assert len(rf) == 0
 
 

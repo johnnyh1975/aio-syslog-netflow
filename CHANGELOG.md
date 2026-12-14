@@ -19,6 +19,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   samples memory, the library's own objects, loop lateness and health
   every minute. Runs every night for an hour on Python 3.13 and 3.14
   (`.github/workflows/soak.yml`).
+- The API snapshot (`tests/api/public_api.txt`) also lists the
+  attributes of the errors (`field`, `message`, `owners`, `port`) and
+  the special methods a class offers (`__len__`, `__iter__`,
+  `__match_args__`, not hashable), so a change there shows in review.
 
 ### Changed
 

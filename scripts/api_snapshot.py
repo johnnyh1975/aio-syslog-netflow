@@ -62,6 +62,41 @@ def _dataclass_flags(cls: type) -> str:
     return ", ".join(flags)
 
 
+#: Behaviour a caller relies on without calling a method by name.
+_DUNDERS = ("__bool__", "__len__", "__iter__", "__contains__", "__getitem__", "__match_args__")
+
+
+def _attributes(cls: type) -> list[str]:
+    """Instance attributes a non-dataclass declares, such as an error's ``field``."""
+    if dataclasses.is_dataclass(cls) or not _own(cls):
+        return []
+    hints = vars(cls).get("__annotations__", {})
+    return [
+        f"  attribute {name}: {getattr(kind, '__forward_arg__', kind)}"
+        for name, kind in hints.items()
+        if not name.startswith("_")
+    ]
+
+
+def _dunders(cls: type) -> list[str]:
+    lines = []
+    for klass in cls.__mro__:
+        if not _own(klass):
+            continue
+        for name in _DUNDERS:
+            if name not in vars(klass):
+                continue
+            if name == "__match_args__":
+                # A dataclass's follows its fields, shown above.
+                if not dataclasses.is_dataclass(cls):
+                    lines.append(f"  __match_args__ = {vars(klass)[name]!r}")
+            else:
+                lines.append(f"  {name}")
+        if "__hash__" in vars(klass) and vars(klass)["__hash__"] is None:
+            lines.append("  __hash__ = None (not hashable)")
+    return sorted(set(lines))
+
+
 def _members(cls: type) -> list[str]:
     """Public methods, properties and class attributes, own classes only."""
     seen: dict[str, str] = {}
@@ -98,7 +133,7 @@ def _render_class(name: str, cls: type) -> list[str]:
         lines += [f"  field {f.name}: {f.type}" for f in public]
     if dataclasses.is_dataclass(cls) or (_own(cls) and "__init__" in vars(cls)):
         lines.append(f"  init{_signature(cls)}")
-    return lines + _members(cls)
+    return lines + _attributes(cls) + _members(cls) + _dunders(cls)
 
 
 def _render(prefix: str, module: ModuleType) -> list[str]:

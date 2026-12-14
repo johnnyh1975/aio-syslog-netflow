@@ -16,6 +16,9 @@ class AioSyslogNetflowError(Exception):
 class ConfigError(AioSyslogNetflowError, ValueError):
     """A setting is invalid. ``field`` names it, for a config flow to show."""
 
+    field: str
+    message: str
+
     def __init__(self, field: str, message: str) -> None:
         super().__init__(f"{field}: {message}")
         self.field = field
@@ -33,6 +36,8 @@ class ListenerConflictError(AioSyslogNetflowError):
     message to show.
     """
 
+    owners: tuple[str, ...]
+
     def __init__(self, message: str, *, owners: tuple[str, ...] = ()) -> None:
         super().__init__(message)
         self.owners = owners
@@ -42,7 +47,9 @@ class ListenerConflictError(AioSyslogNetflowError):
 
 
 class BindError(AioSyslogNetflowError):
-    """A port could not be bound."""
+    """A port could not be bound. ``port`` is the port."""
+
+    port: int
 
     def __init__(self, message: str, *, port: int) -> None:
         super().__init__(message)

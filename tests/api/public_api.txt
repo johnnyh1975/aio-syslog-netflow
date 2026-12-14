@@ -5,11 +5,17 @@ class Batch(object)
   field messages: tuple[SyslogMessage, ...]
   field losses: Mapping[str, int]
   init(messages: 'tuple[SyslogMessage, ...]', losses: 'Mapping[str, int]' = mappingproxy({})) -> None
+  __bool__
+  __hash__ = None (not hashable)
+  __len__
 class BindError(AioSyslogNetflowError)
   init(message: 'str', *, port: 'int') -> 'None'
+  attribute port: int
 type Condition = str | re.Pattern[str]
 class ConfigError(AioSyslogNetflowError, ValueError)
   init(field: 'str', message: 'str') -> 'None'
+  attribute field: str
+  attribute message: str
 class Directions(object)
   dataclass(frozen, eq, slots)
   field outbound: FlowTotals
@@ -36,6 +42,7 @@ class EventDetector(object)
   def prune(self, now: 'float | None' = None) -> 'int'
   property rules
   property suppressed
+  __len__
 class EventRule(object)
   dataclass(frozen, eq, slots)
   field name: str
@@ -49,6 +56,7 @@ class EventRule(object)
   init(name: 'str', *, match: 'Mapping[str, Condition]' = <factory>, key: 'str | None' = '@source', count: 'int' = 1, within: 'float' = 0.0, cooldown: 'float' = 0.0, max_severity: 'Severity | None' = None, max_per_minute: 'int | None' = None) -> None
   def key_of(self, message: 'SyslogMessage') -> 'str | None'
   def matches(self, message: 'SyslogMessage') -> 'bool'
+  __hash__ = None (not hashable)
 class ExporterStats(object)
   dataclass(frozen, eq, slots)
   field versions: frozenset[int]
@@ -125,6 +133,9 @@ class FlowBatch(object)
   field recovered: Mapping[str, int]
   field recovered_exports: Mapping[str, int]
   init(flows: 'tuple[FlowRecord, ...]', losses: 'Mapping[str, int]' = mappingproxy({}), missing: 'Mapping[str, int]' = mappingproxy({}), missing_exports: 'Mapping[str, int]' = mappingproxy({}), recovered: 'Mapping[str, int]' = mappingproxy({}), recovered_exports: 'Mapping[str, int]' = mappingproxy({})) -> None
+  __bool__
+  __hash__ = None (not hashable)
+  __len__
 class FlowChange(object)
   dataclass(frozen, eq, slots)
   field current: float
@@ -140,6 +151,7 @@ class FlowHistory(object)
   def series(self, kind: 'HistoryKind', name: 'str | int | None' = None) -> 'tuple[HistoryPoint, ...]'
   def top(self, count: 'int', *, kind: 'HistoryKind' = 'host', by: "Literal['current', 'peak']" = 'current') -> 'tuple[HistoryRank, ...]'
   property windows
+  __len__
 class FlowRecord(object)
   dataclass(frozen, eq, slots)
   field received_at: float
@@ -163,6 +175,7 @@ class FlowRecord(object)
   field totals: bool
   init(received_at: 'float', exporter: 'str', observation_domain: 'int', version: 'int', src: 'str | None', dst: 'str | None', src_port: 'int | None', dst_port: 'int | None', protocol: 'int | None', packets: 'int | None', bytes: 'int | None', start: 'float | None', end: 'float | None', input_if: 'int | None', output_if: 'int | None', tcp_flags: 'int | None', tos: 'int | None', sampling_rate: 'int | None', extra: 'Mapping[str, ExtraValue]' = mappingproxy({}), *, totals: 'bool' = False, _extra: 'Mapping[str, ExtraValue] | None' = None) -> 'None'
   property extra
+  __hash__ = None (not hashable)
 class FlowSummary(object)
   dataclass(frozen, eq, slots)
   field start: float
@@ -194,6 +207,7 @@ class FlowSummary(object)
   def top_hosts(self, count: 'int') -> 'tuple[HostTotals, ...]'
   def top_pairs(self, count: 'int') -> 'tuple[PairTotals, ...]'
   def top_peers(self, host: 'str', count: 'int') -> 'tuple[PeerTotals, ...]'
+  __hash__ = None (not hashable)
 class FlowTotals(object)
   dataclass(frozen, eq, slots)
   field bytes: int
@@ -284,6 +298,7 @@ class InterfaceTotals(object)
   property bytes
 class ListenerConflictError(AioSyslogNetflowError)
   init(message: 'str', *, owners: 'tuple[str, ...]' = ()) -> 'None'
+  attribute owners: tuple[str, ...]
 class ListenerInfo(object)
   dataclass(frozen, eq, slots)
   field transport: Transport
@@ -398,6 +413,7 @@ class RepeatFilter(object)
   property ignore_fields
   property max_keys
   property window
+  __len__
 class SenderTotals(object)
   dataclass(frozen, eq, slots)
   field source: str
@@ -484,6 +500,7 @@ class SyslogMessage(object)
   field fields_partial: bool
   field tls_peer: TlsPeer | None
   init(received_at: 'float', source: 'str', transport: 'Transport', facility: 'Facility | None', severity: 'Severity | None', format: 'Format', timestamp: 'datetime | None', hostname: 'str | None', app_name: 'str | None', procid: 'str | None', msgid: 'str | None', structured_data: 'StructuredData', msg: 'str', fields: 'Mapping[str, str]' = mappingproxy({}), parser: 'str | None' = None, raw: 'str | None' = None, fields_partial: 'bool' = False, tls_peer: 'TlsPeer | None' = None) -> None
+  __hash__ = None (not hashable)
 class SyslogSummary(object)
   dataclass(frozen, eq, slots)
   field start: float
@@ -500,6 +517,7 @@ class SyslogSummary(object)
   def per_second(self, count: 'int') -> 'float | None'
   property seconds
   def top_senders(self, count: 'int') -> 'tuple[SenderTotals, ...]'
+  __hash__ = None (not hashable)
 class SyslogWindow(object)
   init(aggregator: 'SyslogAggregator', end: 'float', *, _token: 'object' = None) -> 'None'
   def summary(self) -> 'SyslogSummary'
@@ -538,6 +556,11 @@ module parsers
 def protocol_name(number: 'int | None') -> 'str | None'
 class parsers.Parser(object)
   init(name: 'str', parse: 'Callable[[str, tzinfo], Parsed]', *, _key: 'object', summary_fields: 'tuple[str, ...]' = (), repeat_ignore: 'tuple[str, ...]' = (), rules: 'tuple[EventRule, ...]' = (), rules_checked: 'frozenset[str]' = frozenset()) -> 'None'
+  attribute name: str
+  attribute summary_fields: tuple[str, ...]
+  attribute repeat_ignore: tuple[str, ...]
+  attribute rules: tuple[EventRule, ...]
+  attribute rules_checked: frozenset[str]
   name: member_descriptor
   repeat_ignore: member_descriptor
   rules: member_descriptor
@@ -546,11 +569,17 @@ class parsers.Parser(object)
 parsers.SOPHOS_SFOS: Parser
 type parsers.SfosFormat = typing.Literal['standard', 'legacy']
 class parsers.SfosLogId(tuple)
+  attribute log_type: str
+  attribute log_component: str
+  attribute log_subtype: str
+  attribute severity: str
+  attribute message_id: str
   log_component: _tuplegetter
   log_subtype: _tuplegetter
   log_type: _tuplegetter
   message_id: _tuplegetter
   severity: _tuplegetter
+  __match_args__ = ('log_type', 'log_component', 'log_subtype', 'severity', 'message_id')
 def parsers.sfos_kind(fields: 'Mapping[str, str]') -> 'SfosFormat | None'
 def parsers.sfos_log_id(fields: 'Mapping[str, str]') -> 'SfosLogId | None'
 def parsers.sfos_occurrence(fields: 'Mapping[str, str]') -> 'int'

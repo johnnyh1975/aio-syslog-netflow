@@ -25,6 +25,7 @@ from ipaddress import ip_address
 from . import parsers
 from ._allowlist import Allowlist
 from ._batch import Batch, FlowBatch
+from ._names import Severity
 from ._netflow.decoder import SUPPORTED_VERSIONS
 from ._syslog.framing import MAX_MESSAGE
 from ._tls import TlsSettings
@@ -249,7 +250,8 @@ class Subscription:
     sender no subscription accepts.
 
     ``max_severity`` delivers only messages at least that severe (0 is
-    emergency, 7 debug); ``None`` delivers all. A message without PRI has
+    emergency, 7 debug), given as a :class:`Severity` or a plain int,
+    which is stored as a :class:`Severity`; ``None`` delivers all. A message without PRI has
     no severity and is delivered only if ``include_no_pri`` is set.
 
     ``timezone`` is the zone RFC 3164 timestamps are read in, which carry
@@ -288,7 +290,7 @@ class Subscription:
     owner: str
     sources: tuple[str, ...]
     on_batch: OnBatch
-    max_severity: int | None = None
+    max_severity: Severity | None = None
     include_no_pri: bool = True
     timezone: tzinfo | None = None
     keep_raw: bool = False
@@ -304,7 +306,7 @@ class Subscription:
         sources: Iterable[str],
         on_batch: OnBatch,
         *,
-        max_severity: int | None = None,
+        max_severity: Severity | int | None = None,
         include_no_pri: bool = True,
         timezone: tzinfo | None = None,
         keep_raw: bool = False,
@@ -320,6 +322,13 @@ class Subscription:
         object.__setattr__(self, "sources", tuple(sources))
         object.__setattr__(self, "on_batch", on_batch)
         object.__setattr__(self, "max_severity", max_severity)
+        # A plain 0 to 7 becomes a Severity, as in EventRule; anything
+        # else stays as given and validate() names the field.
+        if isinstance(max_severity, int) and not isinstance(max_severity, bool | Severity):
+            try:
+                object.__setattr__(self, "max_severity", Severity(max_severity))
+            except ValueError:
+                pass
         object.__setattr__(self, "include_no_pri", include_no_pri)
         object.__setattr__(self, "timezone", timezone)
         object.__setattr__(self, "keep_raw", keep_raw)
@@ -346,11 +355,8 @@ class Subscription:
                 "on_batch",
                 "must be a plain function: it runs in the event loop and is never awaited",
             )
-        if self.max_severity is not None and (
-            isinstance(self.max_severity, bool)
-            or not isinstance(self.max_severity, int)
-            or not 0 <= self.max_severity <= 7
-        ):
+        # __init__ made every int from 0 to 7 a Severity; what is left is wrong.
+        if self.max_severity is not None and not isinstance(self.max_severity, Severity):
             raise ConfigError("max_severity", f"{self.max_severity!r} is not between 0 and 7")
         for name in ("include_no_pri", "keep_raw", "strip_control"):
             # A truthy string such as "false" would quietly mean True.
@@ -381,6 +387,8 @@ class Subscription:
     def check_payload(self, payload: Payload) -> None:
         """Raise :class:`ConfigError` for an option the port's payload has no use for.
 
+        For the library's own use: the hub calls it when subscribing.
+
         A setting that would be ignored silently is a mistake the
         consumer should hear about.
         """
@@ -406,7 +414,10 @@ class Subscription:
         return (self.netflow or DEFAULT_NETFLOW).versions
 
     def wants(self, severity: int | None) -> bool:
-        """Whether the severity filter lets a message of ``severity`` through."""
+        """Whether the severity filter lets a message of ``severity`` through.
+
+        For the library's own use: the listener calls it per message.
+        """
         if severity is None:
             return self.include_no_pri
         return self.max_severity is None or severity <= self.max_severity

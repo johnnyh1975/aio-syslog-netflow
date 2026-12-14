@@ -182,6 +182,14 @@ def test_severity_filter(
     assert subscription.wants(severity) is wanted
 
 
+def test_a_plain_int_severity_is_stored_as_a_severity() -> None:
+    subscription = asnf.Subscription("test", ["192.0.2.1"], _noop, max_severity=4)
+    assert subscription.max_severity is asnf.Severity.WARNING
+    assert subscription == asnf.Subscription(
+        "test", ["192.0.2.1"], _noop, max_severity=asnf.Severity.WARNING
+    )
+
+
 @pytest.mark.parametrize(
     ("code", "error"),
     [

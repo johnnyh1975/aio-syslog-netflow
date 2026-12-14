@@ -136,7 +136,10 @@ class TlsSettings:
                 )
 
     def files(self) -> tuple[str, ...]:
-        """The files the context is made from, for noticing a renewal."""
+        """The files the context is made from, for noticing a renewal.
+
+        For the library's own use: the listener watches them.
+        """
         return tuple(
             path
             for path in (self.certfile, self.keyfile, self.client_ca, self.crl)
@@ -144,7 +147,10 @@ class TlsSettings:
         )
 
     def trust_files(self) -> tuple[str, ...]:
-        """The files that say which senders are trusted (client CA, CRL)."""
+        """The files that say which senders are trusted (client CA, CRL).
+
+        For the library's own use: the listener watches them.
+        """
         return tuple(path for path in (self.client_ca, self.crl) if path is not None)
 
 

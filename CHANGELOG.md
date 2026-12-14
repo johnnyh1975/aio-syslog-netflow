@@ -7,6 +7,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- docs/api-stability.md: what stays stable from 1.0 under Semantic
+  Versioning, and what is not promised (internal modules, objects the
+  library constructs, `Hub.listeners()`, which lines a Sophos preset
+  matches, error and log texts).
 - `scripts/soak.py`, a long run without hardware: syslog over UDP, TCP,
   TLS and mutual TLS, NetFlow v5 and IPFIX at once, each port with a
   second subscription that must receive the same and a third whose
@@ -15,6 +19,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   samples memory, the library's own objects, loop lateness and health
   every minute. Runs every night for an hour on Python 3.13 and 3.14
   (`.github/workflows/soak.yml`).
+
+### Changed
+
+- `Subscription(max_severity=...)` stores a plain int from 0 to 7 as a
+  `Severity`, as `EventRule` already did; it still compares like an
+  int. The field is typed `Severity | None`, the argument
+  `Severity | int | None`.
 
 ### Fixed
 

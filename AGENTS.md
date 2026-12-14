@@ -16,7 +16,8 @@ as to people. In short:
 - **Public API.** `__all__` of the package and of `parsers` is the
   public API, guarded by `tests/api/public_api.txt`. Change it on
   purpose only: `python scripts/api_snapshot.py --update`, plus a
-  CHANGELOG entry.
+  CHANGELOG entry. What may change within a major version is in
+  [docs/api-stability.md](docs/api-stability.md).
 - **History.** Comments and docstrings describe the code as it is; what
   changed goes in `CHANGELOG.md` under `[Unreleased]`.
 - **Vendored code.** `src/aio_syslog_netflow/_vendor/netflume` is

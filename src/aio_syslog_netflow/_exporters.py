@@ -26,8 +26,10 @@ class ExporterStats:
     ``options`` count the records in them; ``missing`` and ``recovered``
     are the flows (``missing_exports``, ``recovered_exports``: datagrams)
     the sequence numbers say were lost or came late. ``numbering`` is what
-    the exporter's sequence number counts, ``"flows"`` or ``"exports"``,
-    or None while it is being learned. ``templates`` is how many version 9
+    the exporter's sequence number counts: ``"flows"`` (NetFlow v5 and
+    IPFIX by the standard; Sophos firewalls) or ``"exports"`` (version 9
+    by the standard, and some v5 exporters), or None while it is being
+    learned. No other value is ever set. ``templates`` is how many version 9
     or IPFIX templates of it the port holds; ``missing_template`` counts
     data sets that arrived before their template. ``sampling_rate`` is the
     newest flow's (one packet in N), ``clock_off`` counts exports whose

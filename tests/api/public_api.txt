@@ -389,7 +389,7 @@ class Subscription(object)
   field owner: str
   field sources: tuple[str, ...]
   field on_batch: OnBatch
-  field max_severity: int | None
+  field max_severity: Severity | None
   field include_no_pri: bool
   field timezone: tzinfo | None
   field keep_raw: bool
@@ -398,7 +398,7 @@ class Subscription(object)
   field strip_control: bool
   field parser: parsers.Parser | None
   field silent_after: float | None
-  init(owner: 'str', sources: 'Iterable[str]', on_batch: 'OnBatch', *, max_severity: 'int | None' = None, include_no_pri: 'bool' = True, timezone: 'tzinfo | None' = None, keep_raw: 'bool' = False, legacy_encoding: 'str | None' = None, netflow: 'NetFlowFilter | None' = None, strip_control: 'bool' = False, parser: 'parsers.Parser | None' = None, silent_after: 'float | None' = None) -> 'None'
+  init(owner: 'str', sources: 'Iterable[str]', on_batch: 'OnBatch', *, max_severity: 'Severity | int | None' = None, include_no_pri: 'bool' = True, timezone: 'tzinfo | None' = None, keep_raw: 'bool' = False, legacy_encoding: 'str | None' = None, netflow: 'NetFlowFilter | None' = None, strip_control: 'bool' = False, parser: 'parsers.Parser | None' = None, silent_after: 'float | None' = None) -> 'None'
   def check_payload(self, payload: 'Payload') -> 'None'
   def validate(self) -> 'Allowlist'
   property versions

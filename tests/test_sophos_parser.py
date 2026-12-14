@@ -223,7 +223,7 @@ def test_the_parser_must_be_one_of_ours() -> None:
 def test_a_parser_on_a_netflow_port_is_refused() -> None:
     subscription = asnf.Subscription("t", ["192.0.2.1"], print, parser=parsers.SOPHOS_SFOS)
     with pytest.raises(asnf.ConfigError, match="parser: applies to syslog ports only"):
-        subscription.check_payload(asnf.Payload.NETFLOW)
+        subscription._check_payload(asnf.Payload.NETFLOW)
 
 
 async def test_subscriptions_with_and_without_the_parser_on_one_port(udp_port: int) -> None:
@@ -357,7 +357,7 @@ def test_parsers_are_ours_alone_and_equal_only_to_themselves() -> None:
         parsers.Parser("sophos_sfos", parse_sfos, _key=object())
     assert parsers.SOPHOS_SFOS == parsers.SOPHOS_SFOS
     assert repr(parsers.SOPHOS_SFOS) == "<Parser sophos_sfos>"
-    assert parsers.PARSERS == (parsers.SOPHOS_SFOS,)
+    assert parsers._PARSERS == (parsers.SOPHOS_SFOS,)
 
 
 def test_a_parser_and_a_parsed_message_survive_pickling() -> None:

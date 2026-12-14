@@ -249,7 +249,7 @@ async def test_a_full_ring_is_logged_as_netflow(
     await listener.start()
     try:
         subscription = sub(Flows())
-        listener.add(subscription, subscription.validate())
+        listener.add(subscription, subscription._allowlist())
         source = listener.admit("127.0.0.1")
         assert source is not None
         for _ in range(3):
@@ -273,7 +273,7 @@ async def test_budget_units_are_flows(udp_port: int) -> None:
     await listener.start()
     try:
         subscription = sub(got)
-        listener.add(subscription, subscription.validate())
+        listener.add(subscription, subscription._allowlist())
         source = listener.admit("127.0.0.1")
         assert source is not None
         for sequence in range(0, 120, 30):
@@ -304,7 +304,7 @@ async def test_a_templated_export_costs_a_unit_per_record(udp_port: int) -> None
     await listener.start()
     try:
         subscription = sub(got, netflow=asnf.NetFlowFilter([10]))
-        listener.add(subscription, subscription.validate())
+        listener.add(subscription, subscription._allowlist())
         source = listener.admit("127.0.0.1")
         assert source is not None
         pair = bytes([192, 0, 2, 1, 198, 51, 100, 2])
@@ -328,7 +328,7 @@ async def test_templates_cost_units_and_capped_messages_are_counted(udp_port: in
     await listener.start()
     try:
         subscription = sub(got, netflow=asnf.NetFlowFilter([10]))
-        listener.add(subscription, subscription.validate())
+        listener.add(subscription, subscription._allowlist())
         source = listener.admit("127.0.0.1")
         assert source is not None
         for first in (256, 276, 296):
@@ -353,7 +353,7 @@ async def test_exports_from_a_sender_nobody_accepts_any_more_are_unrouted(
     await listener.start()
     try:
         subscription = sub(got)
-        member = listener.add(subscription, subscription.validate())
+        member = listener.add(subscription, subscription._allowlist())
         source = listener.admit("127.0.0.1")
         assert source is not None
         listener.remove(member)
@@ -543,7 +543,7 @@ async def test_flows_waiting_for_a_leaving_subscription_are_counted_as_flows(
     await listener.start()
     try:
         subscription = sub(Flows())
-        member = listener.add(subscription, subscription.validate())
+        member = listener.add(subscription, subscription._allowlist())
         source = listener.admit("127.0.0.1")
         assert source is not None
         listener.enqueue(v5_export([v5_record()] * 3), source, asnf.Transport.UDP)
@@ -611,7 +611,7 @@ async def test_no_batch_holds_more_than_max_batch_flows(
     try:
         got = Flows()
         subscription = sub(got)
-        listener.add(subscription, subscription.validate())
+        listener.add(subscription, subscription._allowlist())
         source = listener.admit("127.0.0.1")
         assert source is not None
         listener.enqueue(v5_export([v5_record()] * 3), source, asnf.Transport.UDP)
@@ -634,7 +634,7 @@ async def test_a_callback_that_closes_its_subscription_discards_the_rest_counted
     try:
         got = Flows()
         subscription = sub(got)
-        member = listener.add(subscription, subscription.validate())
+        member = listener.add(subscription, subscription._allowlist())
 
         def leave(batch: asnf.FlowBatch) -> None:
             got(batch)

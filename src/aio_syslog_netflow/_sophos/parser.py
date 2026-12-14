@@ -99,7 +99,7 @@ class Parsed:
 def parse_sfos(text: str, zone: tzinfo) -> Parsed:
     """The fields of one SFOS line; ``zone`` dates legacy lines.
 
-    Raises :class:`~aio_syslog_netflow.ParseError` for text that is not
+    Raises :class:`~aio_syslog_netflow.errors.ParseError` for text that is not
     an SFOS line.
     """
     tokens = tokenize(text)

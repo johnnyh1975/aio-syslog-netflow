@@ -875,7 +875,7 @@ class FlowAggregator:
         window = object.__new__(FlowAggregator)
         window.__dict__.update(self.__dict__)
         self._reset(end)
-        return FlowWindow(window, end)
+        return FlowWindow(window, end, _token=_WINDOW)
 
     def _by_protocol(self) -> tuple[ProtocolTotals, ...]:
         sums: dict[int | None, list[int]] = {
@@ -989,12 +989,18 @@ class FlowAggregator:
         return peers.count(), ports.count(), peers.estimated or ports.estimated
 
 
+#: Only detach() makes windows; the type is public for annotations.
+_WINDOW = object()
+
+
 class FlowWindow:
     """A closed window from :meth:`FlowAggregator.detach`."""
 
     __slots__ = ("_aggregator", "_end", "_summary")
 
-    def __init__(self, aggregator: FlowAggregator, end: float) -> None:
+    def __init__(self, aggregator: FlowAggregator, end: float, *, _token: object = None) -> None:
+        if _token is not _WINDOW:
+            raise TypeError("use FlowAggregator.detach(): it copies the live tables")
         self._aggregator = aggregator
         self._end = end
         self._summary: FlowSummary | None = None

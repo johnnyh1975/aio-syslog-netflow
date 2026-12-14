@@ -50,9 +50,9 @@ def _ignore(batch: object) -> None:
 
 def test_max_severity_accepts_an_enum() -> None:
     sub = asnf.Subscription("x", ["192.0.2.1"], _ignore, max_severity=asnf.Severity.WARNING)
-    assert sub.wants(asnf.Severity.ERROR)
-    assert sub.wants(4)
-    assert not sub.wants(asnf.Severity.NOTICE)
+    assert sub._wants(asnf.Severity.ERROR)
+    assert sub._wants(4)
+    assert not sub._wants(asnf.Severity.NOTICE)
 
 
 def test_protocol_name() -> None:

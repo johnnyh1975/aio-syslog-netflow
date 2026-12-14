@@ -207,7 +207,7 @@ async def test_a_subscription_joining_later_does_not_inherit_old_losses(udp_port
             listener.enqueue(b"<14>" + b"x" * 96, source, asnf.Transport.UDP)
         await until(lambda: len(got.messages) == 2)
         late = asnf.Subscription("late", ("127.0.0.1",), Collector())
-        member = listener.add(late, late.validate())
+        member = listener.add(late, late._allowlist())
         assert listener.health(member, closed=False).status is S.OK
     finally:
         await listener.close()
@@ -270,9 +270,9 @@ async def test_a_listener_tells_silent_senders_and_silence(udp_port: int) -> Non
     subscription = asnf.Subscription(
         "test", ("127.0.0.1", "127.0.0.2"), got, silent_after=60, max_severity=3
     )
-    member = listener.add(subscription, subscription.validate())
+    member = listener.add(subscription, subscription._allowlist())
     plain = asnf.Subscription("plain", ("127.0.0.1",), Collector())
-    other = listener.add(plain, plain.validate())
+    other = listener.add(plain, plain._allowlist())
     try:
         assert listener.health(member, closed=False).status is S.OK
         mono[0] += 60
@@ -309,7 +309,7 @@ async def test_a_listener_tells_silent_senders_and_silence(udp_port: int) -> Non
         assert dict(listener.health(member, closed=False).problems) == {P.SILENT: 1}
         # A sender the subscription no longer accepts cannot count as quiet.
         narrower = asnf.Subscription("test", ("127.0.0.2",), got, silent_after=60)
-        listener.replace(member, narrower, narrower.validate())
+        listener.replace(member, narrower, narrower._allowlist())
         assert list(listener.last_seen(member)) == ["127.0.0.2"]
         assert dict(listener.health(member, closed=False).problems) == {P.SILENT: 1}
     finally:
@@ -318,7 +318,7 @@ async def test_a_listener_tells_silent_senders_and_silence(udp_port: int) -> Non
 
 def test_a_subscription_keeps_the_first_senders_it_heard_from() -> None:
     subscription = asnf.Subscription("test", ("127.0.0.1",), Collector())
-    member = _Member(subscription, subscription.validate(), UTC, frozenset())
+    member = _Member(subscription, subscription._allowlist(), UTC, frozenset())
     for i in range(MAX_SENDERS_SEEN):
         _seen(member, f"s{i}", float(i))
     _seen(member, "s0", 100.0)  # heard again

@@ -11,6 +11,7 @@ from aio_syslog_netflow._netflow.clock import absolute_time, uptime_delta_ms
 from aio_syslog_netflow._netflow.decoder import NetflowDecoder, Refusal
 from aio_syslog_netflow._netflow.sequence import Numbering
 from aio_syslog_netflow._netflow.v5 import CLOCK_TOLERANCE, MAX_LENGTH, parse_v5, parse_v5_header
+from aio_syslog_netflow.errors import ParseError
 
 from .netflow import EXPORT_SECS, v5_export, v5_record
 
@@ -99,7 +100,7 @@ def test_thirty_records_in_order() -> None:
     ],
 )
 def test_a_datagram_short_of_its_header_is_refused(data: bytes, reason: str) -> None:
-    with pytest.raises(asnf.ParseError, match=reason):
+    with pytest.raises(ParseError, match=reason):
         parse(data)
 
 
@@ -232,7 +233,7 @@ def test_the_decoder_follows_sequence_numbers() -> None:
 def _flows_or_parse_error(data: bytes) -> None:
     try:
         flows = parse(data)
-    except asnf.ParseError:
+    except ParseError:
         return
     assert 0 <= len(flows) <= 30
 

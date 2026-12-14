@@ -136,22 +136,16 @@ class TlsSettings:
                     "tls.client_fingerprints", f"{pin!r} is not a SHA-256 fingerprint"
                 )
 
-    def files(self) -> tuple[str, ...]:
-        """The files the context is made from, for noticing a renewal.
-
-        For the library's own use: the listener watches them.
-        """
+    def _files(self) -> tuple[str, ...]:
+        """The files the context is made from, for noticing a renewal."""
         return tuple(
             path
             for path in (self.certfile, self.keyfile, self.client_ca, self.crl)
             if path is not None
         )
 
-    def trust_files(self) -> tuple[str, ...]:
-        """The files that say which senders are trusted (client CA, CRL).
-
-        For the library's own use: the listener watches them.
-        """
+    def _trust_files(self) -> tuple[str, ...]:
+        """The files that say which senders are trusted (client CA, CRL)."""
         return tuple(path for path in (self.client_ca, self.crl) if path is not None)
 
 
@@ -238,7 +232,7 @@ def file_stamps(settings: TlsSettings) -> tuple[FileStamp | None, ...]:
     Blocking (it stats files): call it off the event loop.
     """
     stamps: list[FileStamp | None] = []
-    for path in settings.files():
+    for path in settings._files():
         try:
             stat = os.stat(path)
         except OSError:

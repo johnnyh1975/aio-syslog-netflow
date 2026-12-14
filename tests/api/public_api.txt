@@ -195,7 +195,7 @@ class FlowTotals(object)
   field flows: int
   init(bytes: 'int', packets: 'int', flows: 'int') -> None
 class FlowWindow(object)
-  init(aggregator: 'FlowAggregator', end: 'float') -> 'None'
+  init(aggregator: 'FlowAggregator', end: 'float', *, _token: 'object' = None) -> 'None'
   def summary(self) -> 'FlowSummary'
 enum Format(StrEnum)
   RFC5424 = 'rfc5424'
@@ -321,7 +321,6 @@ class PairTotals(object)
   field packets: int
   field flows: int
   init(src: 'str', dst: 'str', protocol: 'int | None', dst_port: 'int | None', bytes: 'int', packets: 'int', flows: 'int') -> None
-class ParseError(AioSyslogNetflowError, ValueError)
 enum Payload(StrEnum)
   SYSLOG = 'syslog'
   NETFLOW = 'netflow'
@@ -399,12 +398,10 @@ class Subscription(object)
   field parser: parsers.Parser | None
   field silent_after: float | None
   init(owner: 'str', sources: 'Iterable[str]', on_batch: 'OnBatch', *, max_severity: 'Severity | int | None' = None, include_no_pri: 'bool' = True, timezone: 'tzinfo | None' = None, keep_raw: 'bool' = False, legacy_encoding: 'str | None' = None, netflow: 'NetFlowFilter | None' = None, strip_control: 'bool' = False, parser: 'parsers.Parser | None' = None, silent_after: 'float | None' = None) -> 'None'
-  def check_payload(self, payload: 'Payload') -> 'None'
-  def validate(self) -> 'Allowlist'
+  def validate(self) -> 'None'
   property versions
-  def wants(self, severity: 'int | None') -> 'bool'
 class SubscriptionHandle(object)
-  init(hub: 'Hub', listener: 'Listener', member: '_Member') -> 'None'
+  init(hub: 'Hub', listener: 'Listener', member: '_Member', *, _token: 'object' = None) -> 'None'
   def clock_offsets(self) -> 'dict[str, float]'
   async def close(self, *, flush: 'bool' = True) -> 'None'
   property closed
@@ -465,7 +462,7 @@ class SyslogSummary(object)
   property seconds
   def top_senders(self, count: 'int') -> 'tuple[SenderTotals, ...]'
 class SyslogWindow(object)
-  init(aggregator: 'SyslogAggregator', end: 'float') -> 'None'
+  init(aggregator: 'SyslogAggregator', end: 'float', *, _token: 'object' = None) -> 'None'
   def summary(self) -> 'SyslogSummary'
 class TlsPeer(object)
   dataclass(frozen, eq, slots)
@@ -482,8 +479,6 @@ class TlsSettings(object)
   field client_fingerprints: tuple[str, ...]
   field crl: str | None
   init(certfile: 'StrPath', keyfile: 'StrPath | None' = None, client_ca: 'StrPath | None' = None, *, min_version: 'TlsVersion' = <TlsVersion.TLS_1_2: '1.2'>, client_fingerprints: 'Iterable[str] | str' = (), crl: 'StrPath | None' = None) -> 'None'
-  def files(self) -> 'tuple[str, ...]'
-  def trust_files(self) -> 'tuple[str, ...]'
   def validate(self) -> 'None'
 enum TlsVersion(StrEnum)
   TLS_1_2 = '1.2'

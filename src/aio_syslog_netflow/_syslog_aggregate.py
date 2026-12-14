@@ -288,7 +288,7 @@ class SyslogAggregator:
         window = object.__new__(SyslogAggregator)
         window.__dict__.update(self.__dict__)
         self._reset(end)
-        return SyslogWindow(window, end)
+        return SyslogWindow(window, end, _token=_WINDOW)
 
     def _summary(self, end: float) -> SyslogSummary:
         senders = sorted(self._senders.items(), key=lambda item: (-item[1][0], item[0]))
@@ -316,12 +316,18 @@ class SyslogAggregator:
         )
 
 
+#: Only detach() makes windows; the type is public for annotations.
+_WINDOW = object()
+
+
 class SyslogWindow:
     """A closed window from :meth:`SyslogAggregator.detach`."""
 
     __slots__ = ("_aggregator", "_end", "_summary")
 
-    def __init__(self, aggregator: SyslogAggregator, end: float) -> None:
+    def __init__(self, aggregator: SyslogAggregator, end: float, *, _token: object = None) -> None:
+        if _token is not _WINDOW:
+            raise TypeError("use SyslogAggregator.detach(): it copies the live tables")
         self._aggregator = aggregator
         self._end = end
         self._summary: SyslogSummary | None = None

@@ -118,7 +118,7 @@ SOPHOS_SFOS = Parser(
 
 #: Every parser, by name; also what pickling refers to.
 _NAMES = {"sophos_sfos": "SOPHOS_SFOS"}
-PARSERS: tuple[Parser, ...] = (SOPHOS_SFOS,)
+_PARSERS: tuple[Parser, ...] = (SOPHOS_SFOS,)
 
 
 class SfosLogId(NamedTuple):

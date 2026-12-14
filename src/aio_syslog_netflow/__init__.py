@@ -66,7 +66,6 @@ from .errors import (
     BindError,
     ConfigError,
     ListenerConflictError,
-    ParseError,
     PermissionDeniedError,
     PortInUseError,
 )
@@ -107,7 +106,6 @@ __all__ = [
     "NetworkPairTotals",
     "NetworkTotals",
     "PairTotals",
-    "ParseError",
     "Payload",
     "PeerTotals",
     "PermissionDeniedError",

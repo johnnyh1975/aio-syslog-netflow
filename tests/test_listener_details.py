@@ -57,7 +57,7 @@ async def started(
 ) -> tuple[Listener, list[_Member]]:
     listener = Listener(listener_spec, loop=asyncio.get_running_loop(), **options)  # type: ignore[arg-type]
     await listener.start()
-    members = [listener.add(s, s.validate()) for s in subscriptions]
+    members = [listener.add(s, s._allowlist()) for s in subscriptions]
     return listener, members
 
 
@@ -377,7 +377,7 @@ async def test_losses_are_reported_as_differences_and_only_from_joining(
             listener.enqueue(message, source, UDP)
         listener.flush()
         late_subscription = subscription(late, owner="late")
-        listener.add(late_subscription, late_subscription.validate())
+        listener.add(late_subscription, late_subscription._allowlist())
         for _ in range(4):
             listener.enqueue(message, source, UDP)
         listener.flush()

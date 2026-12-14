@@ -1005,7 +1005,7 @@ class Listener:
             member.parse_errors += failed
             member.duplicate_keys += duplicates
             member.parse_partial += partial
-            if subscription.wants(message.severity):
+            if subscription._wants(message.severity):
                 member.pending.append(message)
                 member.pending_bytes += len(item.data)
             else:
@@ -1041,7 +1041,7 @@ class Listener:
         _seen(member, source, now)
         if message.timestamp is not None:
             _clock_sample(member, source, _offset_of(message), now)
-        if subscription.wants(message.severity):
+        if subscription._wants(message.severity):
             member.pending.append(message)
             member.pending_bytes += len(item.data)
         else:
@@ -1360,7 +1360,7 @@ class Listener:
             return False
         # Taken only once loaded, so a failed attempt is tried again at the
         # next maintenance, when the renewal may be complete.
-        trust = len(settings.trust_files())
+        trust = len(settings._trust_files())
         new_trust = trust > 0 and stamps[-trust:] != self._tls_stamps[-trust:]
         self._tls_stamps = stamps
         self.tls_context = context

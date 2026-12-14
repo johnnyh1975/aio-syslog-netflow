@@ -891,8 +891,8 @@ def test_a_revocation_list_needs_a_client_ca() -> None:
     assert caught.value.field == "tls.crl"
     settings = asnf.TlsSettings("c.pem", client_ca=Path("ca.pem"), crl=Path("crl.pem"))
     settings.validate()
-    assert settings.files() == ("c.pem", "ca.pem", "crl.pem")
-    assert settings.trust_files() == ("ca.pem", "crl.pem")
+    assert settings._files() == ("c.pem", "ca.pem", "crl.pem")
+    assert settings._trust_files() == ("ca.pem", "crl.pem")
 
 
 # --- review fixes --------------------------------------------------------------

@@ -31,7 +31,7 @@ from ._syslog.framing import MAX_MESSAGE
 from ._tls import TlsSettings
 from ._transport import Transport
 from .errors import ConfigError
-from .parsers import PARSERS
+from .parsers import _PARSERS
 
 #: The callback of a syslog or of a NetFlow subscription. Defined at
 #: run time, so that typing.get_type_hints(Subscription) works.
@@ -339,10 +339,13 @@ class Subscription:
         object.__setattr__(self, "parser", parser)
         object.__setattr__(self, "silent_after", silent_after)
 
-    def validate(self) -> Allowlist:
-        """Raise :class:`ConfigError` naming the first invalid field.
+    def validate(self) -> None:
+        """Raise :class:`ConfigError` naming the first invalid field."""
+        self._allowlist()
 
-        Returns the allowlist built from ``sources``.
+    def _allowlist(self) -> Allowlist:
+        """Validate, as :meth:`validate`, and return the allowlist built
+        from ``sources``.
         """
         if not isinstance(self.owner, str) or not self.owner.strip():
             raise ConfigError("owner", "a non-empty name is required")
@@ -367,7 +370,7 @@ class Subscription:
             raise ConfigError("timezone", f"{self.timezone!r} is not a tzinfo")
         if self.legacy_encoding is not None:
             _check_encoding(self.legacy_encoding)
-        if self.parser is not None and not any(self.parser is known for known in PARSERS):
+        if self.parser is not None and not any(self.parser is known for known in _PARSERS):
             raise ConfigError("parser", f"{self.parser!r} is not one of aio_syslog_netflow.parsers")
         if self.silent_after is not None and (
             isinstance(self.silent_after, bool)
@@ -385,10 +388,8 @@ class Subscription:
             self.netflow.validate()
         return allowlist
 
-    def check_payload(self, payload: Payload) -> None:
+    def _check_payload(self, payload: Payload) -> None:
         """Raise :class:`ConfigError` for an option the port's payload has no use for.
-
-        For the library's own use: the hub calls it when subscribing.
 
         A setting that would be ignored silently is a mistake the
         consumer should hear about.
@@ -414,11 +415,8 @@ class Subscription:
         """The NetFlow versions this subscription wants."""
         return (self.netflow or DEFAULT_NETFLOW).versions
 
-    def wants(self, severity: int | None) -> bool:
-        """Whether the severity filter lets a message of ``severity`` through.
-
-        For the library's own use: the listener calls it per message.
-        """
+    def _wants(self, severity: int | None) -> bool:
+        """Whether the severity filter lets a message of ``severity`` through."""
         if severity is None:
             return self.include_no_pri
         return self.max_severity is None or severity <= self.max_severity

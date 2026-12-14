@@ -27,6 +27,15 @@ Breaking, to settle the API before 1.0 (from an independent review):
 - Optional settings are keyword-only: `ListenerSpec` from `bind` on,
   `EventRule` from `match` on, `TlsSettings` from `min_version` on, so
   that 1.x can add settings without a fixed order.
+- Internal helpers left the public API: `Subscription.check_payload()`
+  and `wants()`, `TlsSettings.files()` and `trust_files()` now start
+  with an underscore; `Subscription.validate()` returns None like the
+  other `validate()` methods; `parsers.PARSERS` is private.
+  `ParseError` is no longer exported: the library catches it itself and
+  counts the line (it stays in `aio_syslog_netflow.errors`).
+- `SubscriptionHandle`, `FlowWindow` and `SyslogWindow` can only be
+  made by the library (`Hub.subscribe()`, `detach()`); constructing one
+  raises `TypeError`.
 - `Subscription(max_severity=...)` stores a plain int from 0 to 7 as a
   `Severity`, as `EventRule` already did; it still compares like an
   int. The field is typed `Severity | None`, the argument

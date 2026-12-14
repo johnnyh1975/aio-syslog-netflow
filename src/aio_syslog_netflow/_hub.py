@@ -88,8 +88,8 @@ class Hub:
         if it cannot be bound.
         """
         spec.validate()
-        allowlist = subscription.validate()
-        subscription.check_payload(spec.payload)
+        allowlist = subscription._allowlist()
+        subscription._check_payload(spec.payload)
         key = _key(spec)
         async with self._locked(key):
             listener = self._listeners.get(key)
@@ -111,7 +111,7 @@ class Hub:
                 await listener.start()
                 self._listeners[key] = listener
             member = listener.add(subscription, allowlist)
-        return SubscriptionHandle(self, listener, member)
+        return SubscriptionHandle(self, listener, member, _token=_TOKEN)
 
     async def _release(self, listener: Listener, member: _Member) -> None:
         """Take ``member`` off ``listener`` now, and close the listener if
@@ -148,7 +148,11 @@ class SubscriptionHandle:
 
     __slots__ = ("_closed", "_closing", "_hub", "_listener", "_member")
 
-    def __init__(self, hub: Hub, listener: Listener, member: _Member) -> None:
+    def __init__(
+        self, hub: Hub, listener: Listener, member: _Member, *, _token: object = None
+    ) -> None:
+        if _token is not _TOKEN:
+            raise TypeError("use Hub.subscribe(): a handle belongs to a subscription")
         self._hub = hub
         self._listener = listener
         self._member = member
@@ -180,8 +184,8 @@ class SubscriptionHandle:
         """
         if self._closed:
             raise ConfigError("subscription", "is closed")
-        allowlist: Allowlist = subscription.validate()
-        subscription.check_payload(self._listener.spec.payload)
+        allowlist: Allowlist = subscription._allowlist()
+        subscription._check_payload(self._listener.spec.payload)
         if subscription.owner != self._member.subscription.owner:
             raise ConfigError("owner", "cannot change; close and subscribe again")
         self._listener.replace(self._member, subscription, allowlist)

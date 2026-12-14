@@ -179,7 +179,7 @@ def test_severity_filter(
         max_severity=max_severity,
         include_no_pri=include_no_pri,
     )
-    assert subscription.wants(severity) is wanted
+    assert subscription._wants(severity) is wanted
 
 
 def test_a_plain_int_severity_is_stored_as_a_severity() -> None:

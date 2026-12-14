@@ -124,8 +124,8 @@ not a fixed one in your code.
 ## 5. The callback
 
 The callback is a plain function, never awaited, run in the event loop.
-It gets a `Batch` (syslog) or `FlowBatch` (NetFlow) at most ten times a
-second. Count, buffer and return: no I/O, no waiting, no entity update
+`on_batch` gets a `Batch` (syslog), `on_flows` a `FlowBatch` (NetFlow),
+at most ten times a second. Count, buffer and return: no I/O, no waiting, no entity update
 per message.
 
 ```python

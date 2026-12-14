@@ -91,7 +91,7 @@ async def test_clock_offsets_refused_on_a_netflow_port(udp_port: int) -> None:
     hub = asnf.get_hub()
     handle = await hub.subscribe(
         asnf.ListenerSpec(UDP, udp_port, payload=asnf.Payload.NETFLOW),
-        asnf.Subscription("test", ["127.0.0.1"], Collector()),
+        asnf.Subscription("test", ["127.0.0.1"], on_flows=lambda flows: None),
     )
     try:
         with pytest.raises(asnf.PayloadError, match="syslog ports"):

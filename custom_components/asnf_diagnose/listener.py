@@ -89,13 +89,15 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
         if data.get("sfos_events"):
             detector = asnf.EventDetector(parser.rules)
 
-    def on_batch(batch: asnf.Batch | asnf.FlowBatch) -> None:
-        # Runs in the event loop: count, buffer, never block.
+    # Both run in the event loop: count, buffer, never block.
+    def on_flows(batch: asnf.FlowBatch) -> None:
         if listener is None:
             return
-        if isinstance(batch, asnf.FlowBatch):
-            listener.received += len(batch.flows)
-            count_kinds(listener, batch.flows)
+        listener.received += len(batch.flows)
+        count_kinds(listener, batch.flows)
+
+    def on_batch(batch: asnf.Batch) -> None:
+        if listener is None:
             return
         listener.received += len(batch.messages)
         listener.recent.extend(batch.messages)
@@ -122,7 +124,8 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
     subscription = asnf.Subscription(
         f"{DOMAIN}.{entry.entry_id}",
         data["sources"],
-        on_batch,
+        on_batch if syslog else None,
+        on_flows=None if syslog else on_flows,
         timezone=zone,
         parser=parser,
         netflow=None if syslog else asnf.NetFlowFilter([5, 9, 10]),

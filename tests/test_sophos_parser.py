@@ -221,7 +221,7 @@ def test_the_parser_must_be_one_of_ours() -> None:
 
 
 def test_a_parser_on_a_netflow_port_is_refused() -> None:
-    subscription = asnf.Subscription("t", ["192.0.2.1"], print, parser=parsers.SOPHOS_SFOS)
+    subscription = asnf.Subscription("t", ["192.0.2.1"], on_flows=print, parser=parsers.SOPHOS_SFOS)
     with pytest.raises(asnf.ConfigError, match="parser: applies to syslog ports only"):
         subscription._check_payload(asnf.Payload.NETFLOW)
 

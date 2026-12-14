@@ -33,9 +33,10 @@ from ._transport import Transport
 from .errors import ConfigError
 from .parsers import _PARSERS
 
-#: The callback of a syslog or of a NetFlow subscription. Defined at
-#: run time, so that typing.get_type_hints(Subscription) works.
-type OnBatch = Callable[[Batch], object] | Callable[[FlowBatch], object]
+#: The callback of a syslog subscription, and of a NetFlow one. Defined
+#: at run time, so that typing.get_type_hints(Subscription) works.
+type OnBatch = Callable[[Batch], object]
+type OnFlows = Callable[[FlowBatch], object]
 
 #: Ports below this need privileges on most systems.
 _PRIVILEGED_BELOW = 1024
@@ -283,14 +284,19 @@ class Subscription:
 
     The options above, but ``silent_after``, are for syslog. A subscription to a NetFlow port
     leaves them as they are and may pass ``netflow``, a
-    :class:`NetFlowFilter`; its callback then receives a
-    :class:`~aio_syslog_netflow.FlowBatch` instead of a
-    :class:`~aio_syslog_netflow.Batch`.
+    :class:`NetFlowFilter`.
+
+    The callback depends on the port: ``on_batch`` receives each
+    :class:`~aio_syslog_netflow.Batch` of a syslog port, ``on_flows``
+    each :class:`~aio_syslog_netflow.FlowBatch` of a NetFlow port. Give
+    the one that fits the port; the other is refused when subscribing,
+    and type checkers see which batch a function gets.
     """
 
     owner: str
     sources: tuple[str, ...]
-    on_batch: OnBatch
+    on_batch: OnBatch | None
+    on_flows: OnFlows | None
     max_severity: Severity | None = None
     include_no_pri: bool = True
     timezone: tzinfo | None = None
@@ -305,8 +311,9 @@ class Subscription:
         self,
         owner: str,
         sources: Iterable[str],
-        on_batch: OnBatch,
+        on_batch: OnBatch | None = None,
         *,
+        on_flows: OnFlows | None = None,
         max_severity: Severity | int | None = None,
         include_no_pri: bool = True,
         timezone: tzinfo | None = None,
@@ -322,6 +329,7 @@ class Subscription:
         object.__setattr__(self, "owner", owner)
         object.__setattr__(self, "sources", tuple(sources))
         object.__setattr__(self, "on_batch", on_batch)
+        object.__setattr__(self, "on_flows", on_flows)
         object.__setattr__(self, "max_severity", max_severity)
         # A plain 0 to 7 becomes a Severity, as in EventRule; anything
         # else stays as given and validate() names the field.
@@ -350,13 +358,24 @@ class Subscription:
         if not isinstance(self.owner, str) or not self.owner.strip():
             raise ConfigError("owner", "a non-empty name is required")
         allowlist = Allowlist(self.sources, field="sources")
-        if not callable(self.on_batch):
-            raise ConfigError("on_batch", "a callable is required")
-        if inspect.iscoroutinefunction(self.on_batch) or inspect.iscoroutinefunction(
-            getattr(self.on_batch, "__call__", None)  # noqa: B004 -- a class with async __call__
+        if self.on_batch is None and self.on_flows is None:
+            raise ConfigError(
+                "on_batch", "a callback is required: on_batch for syslog, on_flows for NetFlow"
+            )
+        if self.on_batch is not None and self.on_flows is not None:
+            raise ConfigError("on_flows", "give on_batch or on_flows, not both")
+        name, callback = (
+            ("on_batch", self.on_batch)
+            if self.on_batch is not None
+            else ("on_flows", self.on_flows)
+        )
+        if not callable(callback):
+            raise ConfigError(name, "a callable is required")
+        if inspect.iscoroutinefunction(callback) or inspect.iscoroutinefunction(
+            getattr(callback, "__call__", None)  # noqa: B004 -- a class with async __call__
         ):
             raise ConfigError(
-                "on_batch",
+                name,
                 "must be a plain function: it runs in the event loop and is never awaited",
             )
         # __init__ made every int from 0 to 7 a Severity; what is left is wrong.
@@ -395,9 +414,13 @@ class Subscription:
         consumer should hear about.
         """
         if payload is Payload.SYSLOG:
+            if self.on_batch is None:
+                raise ConfigError("on_flows", "is for NetFlow ports; a syslog port calls on_batch")
             if self.netflow is not None:
                 raise ConfigError("netflow", "applies to NetFlow ports only")
             return
+        if self.on_flows is None:
+            raise ConfigError("on_batch", "is for syslog ports; a NetFlow port calls on_flows")
         for name, default in (
             ("max_severity", None),
             ("include_no_pri", True),

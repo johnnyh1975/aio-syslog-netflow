@@ -166,7 +166,9 @@ async def test_a_callback_returning_a_coroutine_is_logged_as_such(
         listener.flush()
         (record,) = caplog.records
         assert record.exc_info is not None
-        assert str(record.exc_info[1]) == "on_batch returned a coroutine; it must be synchronous"
+        assert (
+            str(record.exc_info[1]) == "the callback returned a coroutine; it must be synchronous"
+        )
     finally:
         await listener.close()
 

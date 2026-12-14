@@ -101,7 +101,8 @@ A second consumer that subscribes to the same `ListenerSpec` shares the
 port and receives only its own senders. TLS, NetFlow and device parsers
 are one argument each: `ListenerSpec(asnf.Transport.TLS, 6514,
 tls=asnf.TlsSettings(...))`, `ListenerSpec(asnf.Transport.UDP, 2055,
-asnf.Payload.NETFLOW)`, `Subscription(..., parser=asnf.parsers.SOPHOS_SFOS)`.
+asnf.Payload.NETFLOW)` with `Subscription(..., on_flows=...)`,
+`Subscription(..., parser=asnf.parsers.SOPHOS_SFOS)`.
 Everything else is in [docs/usage.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/usage.md).
 
 ## For integration builders

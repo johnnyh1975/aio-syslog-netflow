@@ -199,10 +199,12 @@ async def _one_rate(
         tls=tls if kind == "tls" else None,
     )
     options: dict[str, Any] = (
-        {"netflow": asnf.NetFlowFilter([5, 10])} if netflow else {"timezone": UTC}
+        {"netflow": asnf.NetFlowFilter([5, 10]), "on_flows": on_batch}
+        if netflow
+        else {"timezone": UTC, "on_batch": on_batch}
     )
     handle = await asnf.get_hub().subscribe(
-        spec, asnf.Subscription("bench", ["127.0.0.1"], on_batch, **options)
+        spec, asnf.Subscription("bench", ["127.0.0.1"], **options)
     )
     loop = asyncio.get_running_loop()
     worst = 0.0

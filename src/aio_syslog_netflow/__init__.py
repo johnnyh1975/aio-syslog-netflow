@@ -39,7 +39,7 @@ from ._aggregate import (
     ProtocolTotals,
 )
 from ._batch import Batch, FlowBatch
-from ._config import ListenerSpec, NetFlowFilter, Payload, Subscription
+from ._config import ListenerSpec, NetFlowFilter, OnBatch, OnFlows, Payload, Subscription
 from ._events import Event, EventDetector, EventRule
 from ._exporters import ExporterStats
 from ._health import Health, HealthProblem, HealthStatus
@@ -108,6 +108,8 @@ __all__ = [
     "NetFlowFilter",
     "NetworkPairTotals",
     "NetworkTotals",
+    "OnBatch",
+    "OnFlows",
     "PairTotals",
     "Payload",
     "PayloadError",

@@ -241,3 +241,24 @@ def test_an_ipv6_bind_without_ipv6_is_address_not_available(
     monkeypatch.setattr(socket, "socket", no_ipv6)
     with pytest.raises(asnf.AddressNotAvailableError):
         _bind.bind_socket(socket.SOCK_DGRAM, 5140, "::1")
+
+
+def test_the_callback_must_fit_the_port() -> None:
+    def syslog(batch: asnf.Batch) -> None:
+        pass
+
+    def flows(batch: asnf.FlowBatch) -> None:
+        pass
+
+    asnf.Subscription("t", ["192.0.2.1"], syslog)._check_payload(asnf.Payload.SYSLOG)
+    asnf.Subscription("t", ["192.0.2.1"], on_flows=flows)._check_payload(asnf.Payload.NETFLOW)
+    with pytest.raises(asnf.ConfigError) as caught:
+        asnf.Subscription("t", ["192.0.2.1"], on_flows=flows)._check_payload(asnf.Payload.SYSLOG)
+    assert caught.value.field == "on_flows"
+    with pytest.raises(asnf.ConfigError) as caught:
+        asnf.Subscription("t", ["192.0.2.1"], syslog)._check_payload(asnf.Payload.NETFLOW)
+    assert caught.value.field == "on_batch"
+    with pytest.raises(asnf.ConfigError, match="a callback is required"):
+        asnf.Subscription("t", ["192.0.2.1"]).validate()
+    with pytest.raises(asnf.ConfigError, match="not both"):
+        asnf.Subscription("t", ["192.0.2.1"], syslog, on_flows=flows).validate()

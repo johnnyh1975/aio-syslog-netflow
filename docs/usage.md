@@ -407,9 +407,14 @@ def on_flows(batch: asnf.FlowBatch) -> None:
 
 handle = await hub.subscribe(
     asnf.ListenerSpec(asnf.Transport.UDP, 2055, asnf.Payload.NETFLOW),
-    asnf.Subscription("my_integration", ["192.0.2.1"], on_flows),
+    asnf.Subscription("my_integration", ["192.0.2.1"], on_flows=on_flows),
 )
 ```
+
+A NetFlow port calls `on_flows` with a `FlowBatch`, a syslog port
+`on_batch` with a `Batch`; the other one is refused with `ConfigError`
+when subscribing. Two names, so that a type checker sees which batch a
+function gets.
 
 A NetFlow datagram is accepted whole or refused whole and counted
 (`malformed`, `unsupported_version`, in `batch.losses` with

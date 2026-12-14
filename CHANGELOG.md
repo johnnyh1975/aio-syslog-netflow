@@ -51,6 +51,11 @@ Breaking, to settle the API before 1.0 (from an independent review):
   (`clock_offsets()`, `exporters()`, `export_templates()`, like
   `stats()`, `health()` and `last_seen()` before) keep giving the last
   state after closing instead of raising.
+- A NetFlow subscription gives its callback as `on_flows=` (a
+  `FlowBatch`), a syslog one as `on_batch` (a `Batch`), so type checkers
+  see which batch a function gets. The one that does not fit the port is
+  refused when subscribing. `OnBatch` and `OnFlows` are exported for
+  annotations.
 - `Subscription(max_severity=...)` stores a plain int from 0 to 7 as a
   `Severity`, as `EventRule` already did; it still compares like an
   int. The field is typed `Severity | None`, the argument

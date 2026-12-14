@@ -76,8 +76,9 @@ def test_the_option_is_checked_and_syslog_only() -> None:
     subscription = asnf.Subscription("x", ("192.0.2.1",), ignore, strip_control=True)
     subscription.validate()
     subscription._check_payload(asnf.Payload.SYSLOG)
+    flows = asnf.Subscription("x", ("192.0.2.1",), on_flows=ignore, strip_control=True)
     with pytest.raises(asnf.ConfigError, match="strip_control"):
-        subscription._check_payload(asnf.Payload.NETFLOW)
+        flows._check_payload(asnf.Payload.NETFLOW)
 
 
 async def test_two_subscriptions_on_one_port_get_their_own_text(udp_port: int) -> None:

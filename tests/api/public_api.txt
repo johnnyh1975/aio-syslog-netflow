@@ -311,6 +311,8 @@ class NetworkTotals(object)
   field flows_in: int
   init(name: 'str | None', bytes_out: 'int', packets_out: 'int', flows_out: 'int', bytes_in: 'int', packets_in: 'int', flows_in: 'int') -> None
   property bytes
+type OnBatch = collections.abc.Callable[[aio_syslog_netflow._batch.Batch], object]
+type OnFlows = collections.abc.Callable[[aio_syslog_netflow._batch.FlowBatch], object]
 class PairTotals(object)
   dataclass(frozen, eq, slots)
   field src: str
@@ -388,7 +390,8 @@ class Subscription(object)
   dataclass(frozen, eq, slots)
   field owner: str
   field sources: tuple[str, ...]
-  field on_batch: OnBatch
+  field on_batch: OnBatch | None
+  field on_flows: OnFlows | None
   field max_severity: Severity | None
   field include_no_pri: bool
   field timezone: tzinfo | None
@@ -398,7 +401,7 @@ class Subscription(object)
   field strip_control: bool
   field parser: parsers.Parser | None
   field silent_after: float | None
-  init(owner: 'str', sources: 'Iterable[str]', on_batch: 'OnBatch', *, max_severity: 'Severity | int | None' = None, include_no_pri: 'bool' = True, timezone: 'tzinfo | None' = None, keep_raw: 'bool' = False, legacy_encoding: 'str | None' = None, netflow: 'NetFlowFilter | None' = None, strip_control: 'bool' = False, parser: 'parsers.Parser | None' = None, silent_after: 'float | None' = None) -> 'None'
+  init(owner: 'str', sources: 'Iterable[str]', on_batch: 'OnBatch | None' = None, *, on_flows: 'OnFlows | None' = None, max_severity: 'Severity | int | None' = None, include_no_pri: 'bool' = True, timezone: 'tzinfo | None' = None, keep_raw: 'bool' = False, legacy_encoding: 'str | None' = None, netflow: 'NetFlowFilter | None' = None, strip_control: 'bool' = False, parser: 'parsers.Parser | None' = None, silent_after: 'float | None' = None) -> 'None'
   def validate(self) -> 'None'
   property versions
 class SubscriptionClosedError(AioSyslogNetflowError, RuntimeError)

@@ -1120,15 +1120,19 @@ class Listener:
                 self._delivery_timer = self._loop.call_at(at, self._delivery_due)
 
     def _call(self, member: _Member, batch: Batch | FlowBatch) -> None:
-        on_batch = cast(Callable[[Batch | FlowBatch], object], member.subscription.on_batch)
+        subscription = member.subscription
+        callback = cast(
+            Callable[[Batch | FlowBatch], object],
+            subscription.on_flows if self._netflow else subscription.on_batch,
+        )
         started = self._clock()
         try:
-            result = on_batch(batch)
+            result = callback(batch)
             if inspect.iscoroutine(result):
                 # validate() refuses coroutine functions; an object
                 # whose __call__ hides one is caught here.
                 result.close()
-                raise TypeError("on_batch returned a coroutine; it must be synchronous")
+                raise TypeError("the callback returned a coroutine; it must be synchronous")
         except (KeyboardInterrupt, SystemExit):
             raise
         except BaseException:  # a consumer's bug must not stop the listener;

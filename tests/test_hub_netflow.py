@@ -70,7 +70,7 @@ def sub(
     owner: str = "test",
     **options: Any,
 ) -> asnf.Subscription:
-    return asnf.Subscription(owner, sources, collector, **options)
+    return asnf.Subscription(owner, sources, on_flows=collector, **options)
 
 
 def stats(handle: asnf.SubscriptionHandle) -> dict[str, Any]:
@@ -517,7 +517,7 @@ def test_invalid_netflow_filters_name_the_field(netflow_filter: object, message:
     subscription = asnf.Subscription(
         "test",
         ["192.0.2.1"],
-        Flows(),
+        on_flows=Flows(),
         netflow=netflow_filter,  # type: ignore[arg-type]
     )
     with pytest.raises(asnf.ConfigError) as caught:
@@ -527,7 +527,7 @@ def test_invalid_netflow_filters_name_the_field(netflow_filter: object, message:
 
 def test_the_default_filter_is_version_5() -> None:
     assert asnf.NetFlowFilter().versions == frozenset({5})
-    assert asnf.Subscription("test", ["192.0.2.1"], Flows()).versions == frozenset({5})
+    assert asnf.Subscription("test", ["192.0.2.1"], on_flows=Flows()).versions == frozenset({5})
 
 
 def test_a_filter_needs_a_list_of_versions() -> None:
@@ -715,7 +715,7 @@ async def test_a_wall_clock_step_does_not_age_templates(udp_port: int) -> None:
 async def test_exporters_are_refused_on_a_syslog_port(udp_port: int) -> None:
     handle = await asnf.get_hub().subscribe(
         asnf.ListenerSpec(asnf.Transport.UDP, udp_port),
-        asnf.Subscription("test", ["127.0.0.1"], Flows()),
+        asnf.Subscription("test", ["127.0.0.1"], Collector()),
     )
     try:
         with pytest.raises(asnf.PayloadError, match="exporters exist on NetFlow ports only"):

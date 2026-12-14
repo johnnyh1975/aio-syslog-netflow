@@ -92,7 +92,7 @@ _FAILING = frozenset(
 
 @dataclass(frozen=True, slots=True)
 class Health:
-    """A subscription's health over about the last :data:`HEALTH_WINDOW` seconds.
+    """A subscription's health over about the last five minutes.
 
     ``problems`` maps each problem to how often it happened in the window
     (``1`` for ``closed``), worst first.

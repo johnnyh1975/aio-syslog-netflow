@@ -19,9 +19,14 @@ class Batch:
     """Messages for one subscription, delivered together.
 
     ``losses`` counts what the listener lost since this subscription's
-    previous batch, by reason (the counter names of :meth:`stats`). The
-    listener cannot know whom a lost message was for, so every
-    subscription of the listener sees the same losses.
+    previous batch, by reason (the values of :class:`LossReason`, which
+    are also counter names in ``stats()``). Where the listener knows the
+    sender of a lost message (``oversize``, ``framing_errors``,
+    ``truncated``, ``tls_on_plain_port``), only subscriptions that accept
+    that sender see it, so another integration's faulty device on a
+    shared port does not show here. Losses whose sender is unknown
+    (``ring_overflow``, ``kernel_drops``, ``internal_errors``) reach every
+    subscription of the listener.
     """
 
     messages: tuple[SyslogMessage, ...]

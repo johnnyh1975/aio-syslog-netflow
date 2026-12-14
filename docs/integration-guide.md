@@ -25,6 +25,12 @@ releases:
 "requirements": ["aio-syslog-netflow==0.7.3"]
 ```
 
+From 1.0 ask for a range instead (`"aio-syslog-netflow>=1.0,<2"`, with
+the lower bound at the first release that has what you use). Several
+integrations in one Home Assistant share the library and its ports, and
+exact pins that differ cannot be installed together; see
+[API stability](api-stability.md#depending-on-it).
+
 Do not list `aio-syslog-netflow-tools`: the commands are for people
 testing their device, not for Home Assistant. The library has no runtime
 dependencies, so it cannot clash with another integration's.
@@ -108,7 +114,16 @@ handle. Reading `stats()`, `health()`, `last_seen()`, `clock_offsets()`,
 gives the last state.
 
 All derive from `AioSyslogNetflowError`, so one `except` catches the rest.
-To test a configuration before saving it, subscribe, then close at once.
+
+Building `ListenerSpec` and `Subscription` already checks the values
+without touching a port or a file. Whether the certificate files can be
+used (`TlsError`) and whether the port can be bound shows only by
+subscribing. If you test that from the configuration
+flow, subscribe and close at once, and keep in mind that it binds the
+real port: while your own entry is running on it (reconfiguring), the
+test shares that listener, or raises `ListenerConflictError` naming your
+own integration when the settings differ. Skip the bind test in that
+case, or treat your own name in `owners` as "in use by this entry".
 
 ## 4. Sharing a port with other integrations
 

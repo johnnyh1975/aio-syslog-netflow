@@ -8,9 +8,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - docs/api-stability.md: what stays stable from 1.0 under Semantic
-  Versioning, and what is not promised (internal modules, objects the
-  library constructs, `Hub.listeners()`, which lines a Sophos preset
-  matches, error and log texts).
+  Versioning (names, signatures, field order, type rules, growing enums,
+  errors per call, a documented subset of `stats()`, loss reasons,
+  health meaning, `FlowRecord.extra`, stored templates) and what is not
+  promised (internal parts, objects the library constructs, preset
+  matching, delivery timing, pickled form, texts), the deprecation
+  rule, and that from 1.0 consumers ask for a range (`>=1.N,<2`)
+  instead of an exact version, also in the integration guide.
 - `scripts/soak.py`, a long run without hardware: syslog over UDP, TCP,
   TLS and mutual TLS, NetFlow v5 and IPFIX at once, each port with a
   second subscription that must receive the same and a third whose

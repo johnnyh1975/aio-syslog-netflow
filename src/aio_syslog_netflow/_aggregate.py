@@ -291,7 +291,7 @@ class FlowSummary:
     With ``interfaces=True``, ``interfaces`` sums every flow (addressed
     or not) per exporter interface, on the ``in`` side of its
     ``input_if`` and the ``out`` side of its ``output_if``; a flow
-    without an index is not counted there. Past ``MAX_INTERFACES``, new
+    without an index is not counted there. Past 1024 interfaces, new
     interfaces count in ``other_interfaces``, once per end.
 
     ``losses``, ``missing``, ``missing_exports``, ``recovered`` and

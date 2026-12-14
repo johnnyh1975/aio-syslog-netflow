@@ -270,5 +270,5 @@ to 56 MB, 2.6 MB an hour over the second half.
 The run failed one check, and rightly: the library's own live objects
 rose by about 50 with every restart of the collector (580 to 988). A
 closed listener stayed reachable through its transport and server until
-the next full garbage collection; fixed in 0.7.4 (closing now drops
+the next full garbage collection; fixed after this run (closing now drops
 those references). The nightly soak run checks this from now on.

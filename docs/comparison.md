@@ -1,6 +1,6 @@
 # How aio-syslog-netflow compares
 
-As of **13 December 2026**. aio-syslog-netflow **0.7.3** is compared
+As of **14 December 2026**. aio-syslog-netflow **0.7.3** is compared
 with every library, Home Assistant integration and collector looked at
 while it was designed. Each project is rated on the same criteria, at
 its latest release on that date.
@@ -51,7 +51,7 @@ as patch files (`scripts/netflume-patches/`).
 | netflume | [mjaksn/netflume](https://github.com/mjaksn/netflume) | Library: NetFlow decoder and small collector | Python | MIT | 0.6.0 (2026-09-11) |
 | netflow | [bitkeks/python-netflow-v9-softflowd](https://github.com/bitkeks/python-netflow-v9-softflowd) | Library and threaded collector | Python | MIT | 0.12.2 (2023-08-20) |
 | aiosyslogd | [cwt/aiosyslogd](https://github.com/cwt/aiosyslogd) | Syslog server with storage and web UI | Python | MIT | 1.6.0 (PyPI has 1.5.0) |
-| syslog-rx | [zollak/homeassistant-syslog-receiver](https://github.com/zollak/homeassistant-syslog-receiver) | Home Assistant integration | Python | MIT | 1.2.2 |
+| syslog-rx | [zollak/homeassistant-syslog-receiver](https://github.com/zollak/homeassistant-syslog-receiver) | Home Assistant integration | Python | MIT | 1.3.0 |
 | HomeSec | [domo-monster/HomeSecurityAssistant](https://github.com/domo-monster/HomeSecurityAssistant), `netflow.py` | Home Assistant integration | Python | Apache-2.0 | 0.16.1 |
 | GoFlow2 | [netsampler/goflow2](https://github.com/netsampler/goflow2) | Flow collector and decoders | Go | BSD-3-Clause | 2.2.7 |
 | Akvorado | [akvorado/akvorado](https://github.com/akvorado/akvorado) | Flow analytics with database and console | Go | AGPL-3.0 | 2026.12.0 |
@@ -144,7 +144,7 @@ receive, not only pass it on. New with 0.6.0.
 | **S13** Quiet connections | kept; keepalive finds dead peers | kept | — | kept | kept; under load the longest idle goes | kept | kept | kept (`read_timeout`) | kept (`connection_idle_timeout`) |
 | **S14** Losses counted | ✓ by cause and sender: kernel, ring, oversize, framing, limits | ✗ | ✗ | ~ | ~ | ✓ (queue statistics) | ✓ (statistics) | ~ | ~ |
 | **S15** Memory | byte budget per listener, ring with fair share per sender | asyncio stream buffers | ✗ unbounded queue | buffers, optional disk buffer | chunk buffers, optional filesystem | queues, optional disk | queues, optional disk | not settled | queue (`max_queue_length`, UDP) |
-| **S16** Shared port | ✓ one listener per loop and port, many subscriptions | ✗ (`SO_REUSEPORT`: packets split between instances) | ✗ | — | — | — | — | — | — |
+| **S16** Shared port | ✓ one listener per loop and port, many subscriptions | ~ its own entries share one listener (since 1.3.0); another integration on the port gets "address already in use" | ✗ | — | — | — | — | — | — |
 
 ## NetFlow and IPFIX
 
@@ -279,7 +279,8 @@ happens: give each exporting process its own observation domain.
 
 Where each rating of another project comes from, at the tag rated.
 
-- **syslog-rx:** `server.py` (one regex for PRI, `SO_REUSEPORT`, string
+- **syslog-rx:** `server.py` (one regex for PRI, one shared listener per
+  port since 1.3.0 instead of `SO_REUSEPORT`, string
   allowlist, `create_default_context(CLIENT_AUTH)` without
   `verify_mode`), no `tests/`.
 - **aiosyslogd:** `server.py` (UDP endpoint only, `asyncio.Queue()`

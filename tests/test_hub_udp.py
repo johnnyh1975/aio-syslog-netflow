@@ -326,6 +326,7 @@ def test_get_hub_needs_a_running_loop() -> None:
 async def test_socket_errors_and_maintenance_on_udp(udp_port: int) -> None:
     handle = await asnf.get_hub().subscribe(udp(udp_port), sub(Collector()))
     listener: Listener = handle._listener
+    assert listener._udp_protocol is not None
     try:
         listener._udp_protocol.error_received(ConnectionRefusedError())
         assert handle.stats()["listener"]["socket_errors"] == 1
@@ -363,6 +364,7 @@ async def test_a_failing_read_in_a_burst_is_counted(udp_port: int) -> None:
     collector = Collector()
     handle = await asnf.get_hub().subscribe(udp(udp_port), sub(collector))
     listener: Listener = handle._listener
+    assert listener._udp_protocol is not None
     try:
         listener._udp_protocol._sock = _FailingSocket()  # type: ignore[assignment]
         send_udp(udp_port, b"<13>first")

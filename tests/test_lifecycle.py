@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import socket
 
 import pytest
@@ -195,3 +196,37 @@ def test_spellings_of_one_bind_address_are_one_spec() -> None:
     assert asnf.ListenerSpec(asnf.Transport.UDP, 5140, bind="0::1").bind == "::1"
     with pytest.raises(asnf.ConfigError, match="bind"):
         asnf.ListenerSpec(asnf.Transport.UDP, 5140, bind="not an address").validate()
+
+
+def _listeners_alive() -> int:
+    return sum(1 for obj in gc.get_objects() if type(obj) is Listener)
+
+
+@pytest.mark.parametrize("transport", [asnf.Transport.UDP, asnf.Transport.TCP])
+async def test_a_closed_listener_is_freed_without_a_garbage_collection(
+    transport: asnf.Transport, udp_port: int, tcp_port: int
+) -> None:
+    # Found by scripts/soak.py: the transport (through its protocol) and
+    # the server (through its protocol factory) pointed back at a closed
+    # listener, so its ring and tables stayed until a full collection.
+    port = udp_port if transport is asnf.Transport.UDP else tcp_port
+    gc.collect()
+    before = _listeners_alive()
+    gc.disable()
+    try:
+        handle = await asnf.get_hub().subscribe(
+            asnf.ListenerSpec(transport, port), sub(Collector())
+        )
+        if transport is asnf.Transport.TCP:
+            _, writer = await connect(port)
+            writer.write(b"<134>Dec 10 08:29:00 host app: one line\n")
+            await writer.drain()
+            writer.close()
+            await writer.wait_closed()
+        await asyncio.sleep(0.05)
+        await handle.close()
+        del handle
+        await asyncio.sleep(0.05)
+        assert _listeners_alive() == before
+    finally:
+        gc.enable()

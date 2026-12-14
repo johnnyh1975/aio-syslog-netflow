@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from ._netflow.sequence import MAX_EXPORTERS, Numbering
+from ._netflow.sequence import MAX_DOMAINS_PER_ADDRESS, MAX_EXPORTERS, Numbering
 
 if TYPE_CHECKING:
     from ._netflow.decoder import Export
@@ -26,10 +26,11 @@ class ExporterStats:
     ``options`` count the records in them; ``missing`` and ``recovered``
     are the flows (``missing_exports``, ``recovered_exports``: datagrams)
     the sequence numbers say were lost or came late. ``numbering`` is what
-    the exporter's sequence number counts: ``"flows"`` (NetFlow v5 and
-    IPFIX by the standard; Sophos firewalls) or ``"exports"`` (version 9
-    by the standard, and some v5 exporters), or None while it is being
-    learned. No other value is ever set. ``templates`` is how many version 9
+    the exporter's sequence numbers count: :attr:`Numbering.FLOWS` (NetFlow
+    v5 and IPFIX by the standard; Sophos firewalls) or
+    :attr:`Numbering.EXPORTS` (version 9 by the standard, and some v5
+    exporters); None while it is being learned, or when the exporting
+    processes of one address count differently. ``templates`` is how many version 9
     or IPFIX templates of it the port holds; ``missing_template`` counts
     data sets that arrived before their template. ``sampling_rate`` is the
     newest flow's (one packet in N), ``clock_off`` counts exports whose
@@ -49,7 +50,7 @@ class ExporterStats:
     recovered: int
     missing_exports: int
     recovered_exports: int
-    numbering: str | None
+    numbering: Numbering | None
     templates: int
     missing_template: int
     sampling_rate: int | None
@@ -73,12 +74,20 @@ class _Exporter:
     recovered: int = 0
     missing_exports: int = 0
     recovered_exports: int = 0
-    numbering: Numbering | None = None
+    #: What each exporting process's numbers count, once learned.
+    numbering: dict[int, Numbering] = field(default_factory=dict)
     missing_template: int = 0
     sampling_rate: int | None = None
     clock_off: int = 0
     delay: float | None = None
     decode_us: float | None = None
+
+
+def _agreed(numbering: dict[int, Numbering]) -> Numbering | None:
+    """The numbering all of an address's processes share; None if they
+    differ or none is learned yet."""
+    kinds = set(numbering.values())
+    return kinds.pop() if len(kinds) == 1 else None
 
 
 def _average(old: float | None, new: float) -> float:
@@ -128,7 +137,10 @@ class ExporterTable:
             entry.missing += export.missing
             entry.recovered += export.recovered
         if export.numbering is not None:
-            entry.numbering = export.numbering
+            numbering = entry.numbering
+            if export.stream not in numbering and len(numbering) >= MAX_DOMAINS_PER_ADDRESS:
+                numbering.pop(next(iter(numbering)))
+            numbering[export.stream] = export.numbering
         entry.missing_template += export.missing_template
         entry.clock_off += export.clock_off
         entry.decode_us = _average(entry.decode_us, seconds * 1e6)
@@ -157,7 +169,7 @@ class ExporterTable:
                 recovered=entry.recovered,
                 missing_exports=entry.missing_exports,
                 recovered_exports=entry.recovered_exports,
-                numbering=None if entry.numbering is None else str(entry.numbering),
+                numbering=_agreed(entry.numbering),
                 templates=templates.get(exporter, 0),
                 missing_template=entry.missing_template,
                 sampling_rate=entry.sampling_rate,

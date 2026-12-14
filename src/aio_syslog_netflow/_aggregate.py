@@ -256,7 +256,9 @@ class InterfaceTotals:
         return self.bytes_in + self.bytes_out
 
 
-class _HasBytes(Protocol):
+class HasBytes(Protocol):
+    """Any of the totals: what :meth:`FlowSummary.bits_per_second` reads."""
+
     @property
     def bytes(self) -> int: ...
 
@@ -365,7 +367,7 @@ class FlowSummary:
         """How long the window ran."""
         return self.end - self.start
 
-    def bits_per_second(self, totals: _HasBytes | None = None) -> float | None:
+    def bits_per_second(self, totals: HasBytes | None = None) -> float | None:
         """The average rate of ``totals`` (any of this summary's totals,
         ``total`` if None) over the window, in bits per second; None for a
         window of no length."""

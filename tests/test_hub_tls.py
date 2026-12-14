@@ -490,7 +490,7 @@ async def test_a_certificate_that_cannot_be_loaded_is_a_config_error_and_binds_n
     unreadable = asnf.TlsSettings(certfile=str(tmp_path))
     with pytest.raises(asnf.ConfigError, match="cannot read"):
         await hub.subscribe(tls(tcp_port, unreadable), sub(Collector()))
-    assert hub.listeners() == []
+    assert hub.listeners() == ()
 
 
 async def test_an_encrypted_key_is_refused_without_asking_for_a_password(

@@ -38,7 +38,8 @@ from zoneinfo import ZoneInfo
 from ..errors import ParseError
 from .tokenize import tokenize
 
-Kind = Literal["standard", "legacy"]
+#: The two line formats SFOS sends.
+type SfosFormat = Literal["standard", "legacy"]
 
 _TIMESTAMP: Final = re.compile(
     r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)([+-])(\d\d):?([0-5]\d)", re.ASCII
@@ -86,7 +87,7 @@ class Parsed:
     """What an SFOS line holds besides its text."""
 
     fields: MappingProxyType[str, str]
-    kind: Kind
+    kind: SfosFormat
     #: The line's own time, or None if it has none that can be read.
     timestamp: datetime | None
     #: Repeated keys that were left out (the first value wins).
@@ -105,7 +106,7 @@ def parse_sfos(text: str, zone: tzinfo) -> Parsed:
     tokens = tokenize(text)
     fields = tokens.fields
     first = next(iter(fields))
-    kind: Kind
+    kind: SfosFormat
     if first == "device_name":
         kind = "standard"
         stamp = _standard_time(fields.get("timestamp"))
@@ -120,7 +121,7 @@ def parse_sfos(text: str, zone: tzinfo) -> Parsed:
     return Parsed(fields, kind, stamp, tokens.duplicates, tokens.partial)
 
 
-def sfos_kind(fields: Mapping[str, str]) -> Kind | None:
+def sfos_kind(fields: Mapping[str, str]) -> SfosFormat | None:
     """ "standard", "legacy", or None for fields not from an SFOS line."""
     first = next(iter(fields), None)
     if first == "device_name":

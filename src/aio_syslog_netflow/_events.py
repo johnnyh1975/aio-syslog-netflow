@@ -51,7 +51,9 @@ MAX_PER_MINUTE: Final = 1000
 #: being taken as the wall clock stepping back (NTP correcting a clock).
 CLOCK_STEP: Final = 5.0
 
-Condition = str | re.Pattern[str]
+#: What an :class:`EventRule` matches a value with: equal text, or a
+#: regular expression found in it.
+type Condition = str | re.Pattern[str]
 
 
 @dataclass(frozen=True, slots=True)

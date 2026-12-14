@@ -101,3 +101,9 @@ def test_objects_the_library_makes_cannot_be_made_directly() -> None:
 def test_validate_returns_nothing() -> None:
     subscription = asnf.Subscription("test", ["192.0.2.1"], lambda batch: None)
     assert subscription.validate() is None  # type: ignore[func-returns-value]
+
+
+def test_every_loss_reported_is_a_loss_reason() -> None:
+    from aio_syslog_netflow._listener import LOSS_COUNTERS, NETFLOW_LOSS_COUNTERS  # noqa: PLC0415
+
+    assert {*LOSS_COUNTERS, *NETFLOW_LOSS_COUNTERS} == set(asnf.LossReason)

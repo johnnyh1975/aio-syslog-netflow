@@ -66,7 +66,7 @@ from .._vendor.netflume.parse import V9_DOMAIN, TemplateStore, parse_v9_or_ipfix
 from ..errors import ParseError
 from .clock import absolute_time
 from .elements import ELEMENTS, IDS
-from .record import FlowRecord, make_record
+from .record import ExtraValue, FlowRecord, make_record
 from .v5 import CLOCK_TOLERANCE
 
 V9: Final = 9
@@ -387,7 +387,8 @@ class TemplateDecoder:
                 _take_int(flow, "ipClassOfService"),
                 _sampling_rate(flow, context),
                 counts[2],
-                flow,
+                # The element table decodes to int, float or text only.
+                cast("dict[str, ExtraValue]", flow),
             )
             for flow in flows
             for counts in (_take_counts(flow),)

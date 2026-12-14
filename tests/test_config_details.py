@@ -175,7 +175,7 @@ async def test_a_port_that_is_being_released_takes_new_settings(udp_port: int) -
     try:
         await closing
         assert second.spec == other
-        assert [entry["owners"] for entry in hub.listeners()] == [["b"]]
+        assert [entry.owners for entry in hub.listeners()] == [("b",)]
     finally:
         await second.close()
 
@@ -186,7 +186,7 @@ async def test_a_second_close_waits_for_the_first(udp_port: int) -> None:
     first = asyncio.create_task(handle.close())
     await asyncio.sleep(0)
     await handle.close()
-    assert hub.listeners() == []
+    assert hub.listeners() == ()
     await first
 
 

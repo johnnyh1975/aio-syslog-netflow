@@ -56,6 +56,15 @@ Breaking, to settle the API before 1.0 (from an independent review):
   see which batch a function gets. The one that does not fit the port is
   refused when subscribing. `OnBatch` and `OnFlows` are exported for
   annotations.
+- Types a consumer meets are exported and precise: `LossReason` (the
+  keys of `losses`), `Numbering` (now the type of
+  `ExporterStats.numbering`, None when the exporting processes of one
+  address count differently), `ListenerInfo` (what `Hub.listeners()`
+  returns, a tuple instead of a list of dicts), `Condition`,
+  `StructuredData`, `HistoryKind`, `HasBytes`, `ExtraValue` (values of
+  `FlowRecord.extra`: int, float or str) and `parsers.SfosFormat`.
+  `FlowHistory` names and `HistoryRank.name` are `str | int | None`
+  instead of `object`.
 - `Subscription(max_severity=...)` stores a plain int from 0 to 7 as a
   `Severity`, as `EventRule` already did; it still compares like an
   int. The field is typed `Severity | None`, the argument

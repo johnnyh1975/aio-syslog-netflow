@@ -22,12 +22,13 @@ from typing import NamedTuple
 
 from ._events import EventRule
 from ._sophos import presets as _sfos_presets
-from ._sophos.parser import Parsed, parse_sfos, sfos_kind
+from ._sophos.parser import Parsed, SfosFormat, parse_sfos, sfos_kind
 
 __all__ = [
     "SOPHOS_SFOS",
     "Parser",
     "SfosLogId",
+    "SfosFormat",
     "sfos_kind",
     "sfos_log_id",
     "sfos_occurrence",

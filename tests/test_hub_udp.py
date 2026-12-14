@@ -100,9 +100,14 @@ async def test_two_subscriptions_share_the_port_and_get_only_their_senders(
     a = await hub.subscribe(udp(udp_port), sub(first, ("127.0.0.1",), owner="a"))
     b = await hub.subscribe(udp(udp_port), sub(second, ("127.0.0.2",), owner="b"))
     try:
-        assert hub.listeners() == [
-            {"transport": "udp", "port": udp_port, "payload": "syslog", "owners": ["a", "b"]}
-        ]
+        assert hub.listeners() == (
+            asnf.ListenerInfo(
+                transport=asnf.Transport.UDP,
+                port=udp_port,
+                payload=asnf.Payload.SYSLOG,
+                owners=("a", "b"),
+            ),
+        )
         send_udp(udp_port, b"<14>for a", source="127.0.0.1")
         send_udp(udp_port, b"<14>for b", source="127.0.0.2")
         send_udp(udp_port, b"<14>for nobody", source="127.0.0.3")
@@ -113,7 +118,7 @@ async def test_two_subscriptions_share_the_port_and_get_only_their_senders(
     finally:
         await a.close()
         await b.close()
-    assert hub.listeners() == []
+    assert hub.listeners() == ()
 
 
 async def test_overlapping_subscriptions_both_get_the_message(udp_port: int) -> None:
@@ -149,7 +154,7 @@ async def test_a_port_held_by_another_socket_is_port_in_use(udp_port: int) -> No
         with pytest.raises(asnf.PortInUseError) as caught:
             await asnf.get_hub().subscribe(udp(udp_port), sub(Collector()))
     assert caught.value.port == udp_port
-    assert asnf.get_hub().listeners() == []
+    assert asnf.get_hub().listeners() == ()
 
 
 async def test_bind_to_a_foreign_address_is_address_not_available(udp_port: int) -> None:
@@ -302,7 +307,7 @@ async def test_invalid_settings_are_config_errors_before_binding(udp_port: int) 
         await hub.subscribe(udp(udp_port), sub(Collector(), ("0.0.0.0/0",)))
     with pytest.raises(asnf.ConfigError, match="port"):
         await hub.subscribe(asnf.ListenerSpec(asnf.Transport.UDP, 0), sub(Collector()))
-    assert hub.listeners() == []
+    assert hub.listeners() == ()
 
 
 async def test_each_event_loop_has_its_own_hub() -> None:

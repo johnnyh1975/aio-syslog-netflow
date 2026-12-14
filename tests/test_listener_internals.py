@@ -361,7 +361,7 @@ async def test_a_callback_may_update_and_close_its_own_subscription(udp_port: in
 
     handles.append(await asnf.get_hub().subscribe(udp(udp_port), sub(callback)))  # type: ignore[arg-type]
     send_udp(udp_port, b"<14>only")
-    await until(lambda: handles[0].closed and asnf.get_hub().listeners() == [])
+    await until(lambda: handles[0].closed and asnf.get_hub().listeners() == ())
     assert seen == ["only"]
 
 

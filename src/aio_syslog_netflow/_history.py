@@ -29,7 +29,10 @@ MAX_WINDOWS: Final = 288
 MIN_HOSTS: Final = 1
 MAX_HOSTS: Final = 1024
 
-Kind = Literal["total", "host", "network", "protocol"]
+#: What :class:`FlowHistory` keeps a series of. Its names: None for
+#: ``total``, an address for ``host``, a network's name (or None) for
+#: ``network``, a protocol number (or None) for ``protocol``.
+type HistoryKind = Literal["total", "host", "network", "protocol"]
 _KINDS: Final = ("total", "host", "network", "protocol")
 
 
@@ -71,7 +74,7 @@ class HistoryRank:
     """One name of a kind in :meth:`FlowHistory.top`, with its rate in
     bits per second (in the current window, or at its peak)."""
 
-    name: object
+    name: str | int | None
     bits_per_second: float
 
 
@@ -92,13 +95,13 @@ class _Window:
         self.end = summary.end
         self.total = (summary.total.bytes, summary.total.flows)
         # Hosts are sorted by bytes already; the rest is unknown.
-        self.hosts: dict[object, tuple[int, int]] = {
+        self.hosts: dict[str | int | None, tuple[int, int]] = {
             host.address: (host.bytes, host.flows_out + host.flows_in)
             for host in summary.hosts[:max_hosts]
         }
         # Every host of the window is here: one absent had no traffic.
         self.hosts_complete = len(summary.hosts) <= max_hosts and not summary.other_hosts.flows
-        self.networks: dict[object, tuple[int, int]] = {
+        self.networks: dict[str | int | None, tuple[int, int]] = {
             network.name: (network.bytes, network.flows_out + network.flows_in)
             for network in summary.networks
         }
@@ -107,7 +110,7 @@ class _Window:
         self.networks_known = bool(summary.networks) or (
             summary.total.flows == summary.unaddressed.flows
         )
-        self.protocols: dict[object, tuple[int, int]] = {
+        self.protocols: dict[str | int | None, tuple[int, int]] = {
             protocol.protocol: (protocol.bytes, protocol.flows) for protocol in summary.protocols
         }
 
@@ -157,7 +160,7 @@ class FlowHistory:
     def clear(self) -> None:
         self._windows.clear()
 
-    def series(self, kind: Kind, name: object = None) -> tuple[HistoryPoint, ...]:
+    def series(self, kind: HistoryKind, name: str | int | None = None) -> tuple[HistoryPoint, ...]:
         """The key's points, oldest first."""
         _check(kind)
         return tuple(
@@ -165,7 +168,7 @@ class FlowHistory:
             for window in self._windows
         )
 
-    def change(self, kind: Kind, name: object = None) -> FlowChange | None:
+    def change(self, kind: HistoryKind, name: str | int | None = None) -> FlowChange | None:
         """The current window against the mean of the windows before it;
         ``None`` before two windows, or where the current window or all
         windows before it do not know the key."""
@@ -180,7 +183,7 @@ class FlowHistory:
         return FlowChange(current, mean, current / mean if mean else None)
 
     def top(
-        self, count: int, *, kind: Kind = "host", by: Literal["current", "peak"] = "current"
+        self, count: int, *, kind: HistoryKind = "host", by: Literal["current", "peak"] = "current"
     ) -> tuple[HistoryRank, ...]:
         """The ``count`` names of ``kind`` with the highest rate (bits per
         second): in the current window (``by="current"``), or at their
@@ -193,7 +196,7 @@ class FlowHistory:
         windows = list(self._windows)
         if by == "current":
             windows = windows[-1:]
-        best: dict[object, float] = {}
+        best: dict[str | int | None, float] = {}
         for window in windows:
             seconds = window.end - window.start
             if seconds <= 0:
@@ -206,7 +209,7 @@ class FlowHistory:
         return tuple(HistoryRank(name, rate) for name, rate in ranked[:count])
 
 
-def _table(window: _Window, kind: str) -> dict[object, tuple[int, int]]:
+def _table(window: _Window, kind: str) -> dict[str | int | None, tuple[int, int]]:
     if kind == "total":
         return {None: window.total}
     if kind == "host":
@@ -221,7 +224,7 @@ def _check(kind: object) -> None:
         raise ValueError(f"kind must be one of {', '.join(_KINDS)}, not {kind!r}")
 
 
-def _lookup(window: _Window, kind: str, name: object) -> tuple[int | None, int | None]:
+def _lookup(window: _Window, kind: str, name: str | int | None) -> tuple[int | None, int | None]:
     found = _table(window, kind).get(None if kind == "total" else name)
     if found is not None:
         return found

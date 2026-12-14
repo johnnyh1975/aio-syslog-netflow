@@ -258,7 +258,7 @@ class HostTotals(object)
 class Hub(object)
   init(*, _token: 'object' = None) -> 'None'
   def listeners(self) -> 'list[dict[str, Any]]'
-  def subscribe(self, spec: 'ListenerSpec', subscription: 'Subscription') -> 'SubscriptionHandle'
+  async def subscribe(self, spec: 'ListenerSpec', subscription: 'Subscription') -> 'SubscriptionHandle'
 class InterfaceTotals(object)
   dataclass(frozen, eq, slots)
   field exporter: str
@@ -406,7 +406,7 @@ class Subscription(object)
 class SubscriptionHandle(object)
   init(hub: 'Hub', listener: 'Listener', member: '_Member') -> 'None'
   def clock_offsets(self) -> 'dict[str, float]'
-  def close(self, *, flush: 'bool' = True) -> 'None'
+  async def close(self, *, flush: 'bool' = True) -> 'None'
   property closed
   def export_templates(self) -> 'dict[str, Any]'
   def exporters(self) -> 'dict[str, ExporterStats]'

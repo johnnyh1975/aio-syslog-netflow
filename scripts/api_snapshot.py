@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, TypeAliasType
 
 ROOT = Path(__file__).resolve().parent.parent
 SNAPSHOT = ROOT / "tests" / "api" / "public_api.txt"
@@ -39,6 +39,11 @@ def _signature(obj: Any) -> str:
         return _clean(str(inspect.signature(obj)))
     except (TypeError, ValueError):
         return "(...)"
+
+
+def _def(function: Any) -> str:
+    """``async def`` for a coroutine function: a switch either way breaks callers."""
+    return "async def" if inspect.iscoroutinefunction(function) else "def"
 
 
 def _own(cls: type) -> bool:
@@ -74,7 +79,7 @@ def _members(cls: type) -> list[str]:
             elif isinstance(value, staticmethod):
                 seen[name] = f"  staticmethod {name}{_signature(value.__func__)}"
             elif inspect.isfunction(value):
-                seen[name] = f"  def {name}{_signature(value)}"
+                seen[name] = f"  {_def(value)} {name}{_signature(value)}"
             elif not (isinstance(cls, enum.EnumMeta) and isinstance(value, cls)):
                 seen[name] = f"  {name}: {type(value).__qualname__}"
     return [seen[name] for name in sorted(seen)]
@@ -103,7 +108,9 @@ def _render(prefix: str, module: ModuleType) -> list[str]:
         if inspect.isclass(obj):
             lines += _render_class(prefix + name, obj)
         elif inspect.isfunction(obj):
-            lines.append(f"def {prefix}{name}{_signature(obj)}")
+            lines.append(f"{_def(obj)} {prefix}{name}{_signature(obj)}")
+        elif isinstance(obj, TypeAliasType):
+            lines.append(f"type {prefix}{name} = {_clean(str(obj.__value__))}")
         elif inspect.ismodule(obj):
             lines.append(f"module {prefix}{name}")
         else:

@@ -86,3 +86,8 @@ def test_doc_pins_must_name_the_version() -> None:
         "README.md:2 pins aio-syslog-netflow[tools]==1.1.9, the library is 1.2.0"
     ]
     assert _script().doc_problems("1.2.0rc1", {"x.md": "aio-syslog-netflow==1.2.0rc1."}) == []
+
+
+def test_a_development_version_leaves_the_doc_pins_at_the_last_release() -> None:
+    texts = {"README.md": "Pin `aio-syslog-netflow==0.7.3`."}
+    assert _script().doc_problems("1.0.0rc1.dev0", texts) == []

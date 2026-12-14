@@ -17,7 +17,7 @@ import re
 import time
 from collections import OrderedDict, deque
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import KW_ONLY, dataclass, field
 from types import MappingProxyType
 from typing import Final
 
@@ -110,6 +110,7 @@ class EventRule:
     """
 
     name: str
+    _: KW_ONLY
     match: Mapping[str, Condition] = field(default_factory=dict)
     key: str | None = "source"
     count: int = 1

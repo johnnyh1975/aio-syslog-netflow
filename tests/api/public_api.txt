@@ -41,7 +41,7 @@ class EventRule(object)
   field cooldown: float
   field max_severity: Severity | None
   field max_per_minute: int | None
-  init(name: 'str', match: 'Mapping[str, Condition]' = <factory>, key: 'str | None' = 'source', count: 'int' = 1, within: 'float' = 0.0, cooldown: 'float' = 0.0, max_severity: 'Severity | None' = None, max_per_minute: 'int | None' = None) -> None
+  init(name: 'str', *, match: 'Mapping[str, Condition]' = <factory>, key: 'str | None' = 'source', count: 'int' = 1, within: 'float' = 0.0, cooldown: 'float' = 0.0, max_severity: 'Severity | None' = None, max_per_minute: 'int | None' = None) -> None
   def key_of(self, message: 'SyslogMessage') -> 'str | None'
   def matches(self, message: 'SyslogMessage') -> 'bool'
 class ExporterStats(object)
@@ -282,7 +282,7 @@ class ListenerSpec(object)
   field tls: TlsSettings | None
   field max_message: int | None
   field max_connections: int | None
-  init(transport: 'Transport', port: 'int', payload: 'Payload' = <Payload.SYSLOG: 'syslog'>, bind: 'str | None' = None, tls: 'TlsSettings | None' = None, max_message: 'int | None' = None, max_connections: 'int | None' = None) -> None
+  init(transport: 'Transport', port: 'int', payload: 'Payload' = <Payload.SYSLOG: 'syslog'>, *, bind: 'str | None' = None, tls: 'TlsSettings | None' = None, max_message: 'int | None' = None, max_connections: 'int | None' = None) -> None
   property connection_limit
   property message_limit
   property privileged
@@ -481,7 +481,7 @@ class TlsSettings(object)
   field min_version: TlsVersion
   field client_fingerprints: tuple[str, ...]
   field crl: str | None
-  init(certfile: 'StrPath', keyfile: 'StrPath | None' = None, client_ca: 'StrPath | None' = None, min_version: 'TlsVersion' = <TlsVersion.TLS_1_2: '1.2'>, client_fingerprints: 'Iterable[str] | str' = (), crl: 'StrPath | None' = None) -> 'None'
+  init(certfile: 'StrPath', keyfile: 'StrPath | None' = None, client_ca: 'StrPath | None' = None, *, min_version: 'TlsVersion' = <TlsVersion.TLS_1_2: '1.2'>, client_fingerprints: 'Iterable[str] | str' = (), crl: 'StrPath | None' = None) -> 'None'
   def files(self) -> 'tuple[str, ...]'
   def trust_files(self) -> 'tuple[str, ...]'
   def validate(self) -> 'None'

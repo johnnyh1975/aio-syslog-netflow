@@ -17,7 +17,7 @@ import codecs
 import inspect
 import re
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import KW_ONLY, dataclass
 from datetime import tzinfo
 from enum import StrEnum
 from ipaddress import ip_address
@@ -83,6 +83,7 @@ class ListenerSpec:
     transport: Transport
     port: int
     payload: Payload = Payload.SYSLOG
+    _: KW_ONLY
     bind: str | None = None
     tls: TlsSettings | None = None
     max_message: int | None = None

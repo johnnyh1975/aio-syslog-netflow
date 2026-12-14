@@ -22,6 +22,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+Breaking, to settle the API before 1.0 (from an independent review):
+
+- Optional settings are keyword-only: `ListenerSpec` from `bind` on,
+  `EventRule` from `match` on, `TlsSettings` from `min_version` on, so
+  that 1.x can add settings without a fixed order.
 - `Subscription(max_severity=...)` stores a plain int from 0 to 7 as a
   `Severity`, as `EventRule` already did; it still compares like an
   int. The field is typed `Severity | None`, the argument

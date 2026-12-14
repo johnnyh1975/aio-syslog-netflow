@@ -88,6 +88,7 @@ class TlsSettings:
         certfile: StrPath,
         keyfile: StrPath | None = None,
         client_ca: StrPath | None = None,
+        *,
         min_version: TlsVersion = TlsVersion.TLS_1_2,
         client_fingerprints: Iterable[str] | str = (),
         crl: StrPath | None = None,

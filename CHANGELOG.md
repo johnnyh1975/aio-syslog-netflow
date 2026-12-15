@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0b2] - 2026-12-15
+
+Second beta. One library fix found on a real firewall; the rest is the
+diagnose integration and documentation. No API change.
+
 ### Fixed
 
 - `EventDetector.prune()` no longer drops the groups that remember a
@@ -22,7 +27,6 @@ versions follow [Semantic Versioning](https://semver.org/).
   the slower 3.14 callbacks on GitHub came from the runner.
 - Diagnose integration: `asnf_diagnose_event` carries `state` and
   `previous` for state rules such as `gateway_status`.
-
 - Diagnose integration: a TLS listening entry takes its certificate,
   key and client CA as uploads in the form (kept in
   `asnf_diagnose/tls/`), besides paths.

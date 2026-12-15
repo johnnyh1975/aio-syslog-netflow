@@ -23,7 +23,7 @@ the library's listeners through one hub. Exact pins in two integrations
 that name different versions cannot both be installed; a range lets the
 newest 1.x serve all of them, which this page promises is safe.
 
-Before 1.0.0, pin the exact version (`==1.0.0b1`), since a 0.x release, a
+Before 1.0.0, pin the exact version (`==1.0.0b2`), since a 0.x release, a
 beta or a release candidate may still break.
 
 ## What is public

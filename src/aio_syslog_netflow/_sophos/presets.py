@@ -9,9 +9,14 @@ the naming the real lines show, and are not yet checked on a device:
 they are a starting point an integration may adjust.
 
 Every rule gives at most 10 events a minute, whatever its key: keys such
-as ``src_ip`` come from whoever sends the traffic. Rules keyed by the
-message text have a short cooldown, so a flapping gateway is one event
-per change, not one per line.
+as ``src_ip`` come from whoever sends the traffic. ``gateway_status``
+follows a state per gateway: every change is an event at once, repeats
+of the same state are quiet for the cooldown. ``vpn_tunnel`` and
+``ha_status`` have no cooldown: their lines name the tunnel or node only
+in a text whose form varies, so no state can be kept per tunnel, and a
+cooldown on the text would swallow "up" after "down, up" (the second
+"up" is the same text as the first). Every line is an event, at most 10
+a minute.
 """
 
 from __future__ import annotations
@@ -20,6 +25,16 @@ import re
 from typing import Final
 
 from .._events import EventRule
+from .._syslog.message import SyslogMessage
+from .gateway import gateway_state, sfos_gateway
+
+
+def gateway_key(message: SyslogMessage) -> str | None:
+    """The gateway a line is about; the whole text for a line of another
+    form, so such lines still arrive one per text."""
+    gateway = sfos_gateway(message.fields)
+    return message.fields.get("message") if gateway is None else gateway.name
+
 
 #: For :class:`SyslogAggregator`: what a firewall's lines are about.
 FIELDS: Final = (
@@ -83,15 +98,17 @@ RULES: Final = (
     EventRule(
         "atp_alert", match={"log_type": "ATP"}, key="src_ip", cooldown=300, max_per_minute=10
     ),
-    # A gateway going down or coming back (WAN failover), per message so
-    # that down and up both arrive: log_component "Gateway", message ID
-    # 17814 in the SFOS syslog guides 19.0 to 23.0. Matching "gateway" in
-    # the message instead also caught IPsec errors about the remote
-    # gateway. Not checked on a device.
+    # A gateway going down or coming back (WAN failover): log_component
+    # "Gateway", message ID 17814 in the SFOS syslog guides 19.0 to 23.0,
+    # "Gateway <name> is <Up|Down>". A state per gateway, so every change
+    # arrives and the last event says how the gateway is. Matching
+    # "gateway" in the message instead also caught IPsec errors about the
+    # remote gateway. Not checked on a device.
     EventRule(
         "gateway_status",
         match={"log_type": "Event", "log_component": "Gateway"},
-        key="message",
+        key=gateway_key,
+        state=gateway_state,
         cooldown=30,
         max_per_minute=10,
     ),
@@ -106,8 +123,8 @@ RULES: Final = (
         cooldown=30,
         max_per_minute=10,
     ),
-    # VPN tunnels and connections coming up or going down, per message,
-    # by their status field: IPsec 17801/17802, SSL VPN 17824/17825,
+    # VPN tunnels and connections coming up or going down, every line (no
+    # cooldown, see above), by their status field: IPsec 17801/17802, SSL VPN 17824/17825,
     # L2TP and PPTP 17803 to 17806, RED 18014/18015 in the syslog guides
     # 19.0 to 23.0. WireGuard is not in the guides yet. Not checked on a
     # device.
@@ -119,15 +136,14 @@ RULES: Final = (
             "status": re.compile(r"\A(?:Established|Terminated|Connected|Disconnected)\Z"),
         },
         key="message",
-        cooldown=60,
         max_per_minute=10,
     ),
-    # High availability changes. Not checked on a device.
+    # High availability changes, every line (no cooldown, see above). Not
+    # checked on a device.
     EventRule(
         "ha_status",
         match={"log_type": "Event", "log_component": "HA"},
         key="message",
-        cooldown=30,
         max_per_minute=10,
     ),
     # Anything the firewall rates Critical or worse (the severity field:

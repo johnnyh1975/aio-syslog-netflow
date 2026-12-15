@@ -303,6 +303,23 @@ them simple and anchored. [limits.md](limits.md) lists what the largest
 settings cost.
 Baselines and notification policy stay with the integration.
 
+A rule can follow a state instead of counting lines: `state` names
+where a message says the state (a name as for `key`, or a function), and
+each key remembers the last state it reported. A change is an event at
+once, whatever the cooldown; the cooldown only quiets repeats of the
+same state. Down, up, down within the cooldown are three events, and the
+last says down. The event carries `state`. A state rule takes one
+message per event (`count=1`).
+
+```python
+asnf.EventRule("link", match={"kind": "link"}, key="port", state="state", cooldown=30)
+```
+
+`key` and `state` may also be functions of the message
+(`asnf.ValueOf`), for values that are only inside a text, as the Sophos
+`gateway_status` rule reads the gateway's name and state from its
+message.
+
 ## Syslog over TLS
 
 A TLS port (RFC 5425, usually 6514) is a TCP port with a certificate:

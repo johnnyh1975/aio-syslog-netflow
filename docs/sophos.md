@@ -175,9 +175,22 @@ detector = asnf.EventDetector(sfos.rules)
   route changes), `vpn_tunnel` (IPsec, SSL VPN, L2TP, PPTP, RED and
   WireGuard by their `status`), `ha_status` and `severe` (Critical or worse, by the
   line's own `severity` field: SFOS lines carry it there). Every rule
-  gives at most 10 events a minute, and the rules keyed by the message
-  text have a 30 to 60 second cooldown, so a flapping gateway is one
-  event per change.
+  gives at most 10 events a minute.
+- `gateway_status` follows a state per gateway: its events have the
+  gateway as `key` and `Up` or `Down` as `state`. Every change is an
+  event at once, a repeat of the same state is quiet for 30 seconds, so
+  the last event always says how the gateway is. A gateway line of
+  another form than "Gateway <name> is <Up|Down>" arrives keyed by its
+  text, without a state. `vpn_tunnel` and `ha_status` name the tunnel or
+  node only in a text whose form varies: every line is an event (no
+  cooldown), so a change back is never swallowed. `sdwan_status` keeps a
+  30 second cooldown per text.
+- `parsers.sfos_gateway(fields)` reads the gateway and its state from a
+  line (`SfosGateway(name, state)`, or None), and `SOPHOS_SFOS.rule(name)`
+  gives one preset rule, for example to call `rule.matches(message)`.
+- The rules read parsed fields: they match only in a subscription with
+  `parser=parsers.SOPHOS_SFOS`. Without it the fields are empty and no
+  rule fires, without an error.
 
 `rules_checked` names the rules matched against real lines of SFOS
 22.0.3: `denied_traffic`. The others follow Sophos's syslog guides

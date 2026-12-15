@@ -500,3 +500,64 @@ def test_an_unknown_at_name_is_refused(name: str) -> None:
     with pytest.raises(asnf.ConfigError) as caught:
         asnf.EventRule("r", key=name)
     assert caught.value.field == "key"
+
+
+# --- state rules ----------------------------------------------------------
+
+LINK = asnf.EventRule("link", match={"kind": "link"}, key="port", state="state", cooldown=30)
+
+
+def link(at: float, port: str, state: str) -> asnf.SyslogMessage:
+    return msg(at, kind="link", port=port, state=state)
+
+
+def changes(rule: asnf.EventRule, *messages: asnf.SyslogMessage) -> list[tuple[str | None, ...]]:
+    return [(e.key, e.state) for e in asnf.EventDetector([rule]).feed(messages)]
+
+
+def test_every_change_of_state_is_an_event_whatever_the_cooldown() -> None:
+    lines = [link(1000.0 + n, "p1", s) for n, s in enumerate(["down", "up", "down"])]
+    assert changes(LINK, *lines) == [("p1", "down"), ("p1", "up"), ("p1", "down")]
+
+
+def test_the_same_state_again_is_quiet_for_the_cooldown() -> None:
+    lines = [link(1000.0, "p1", "down"), link(1010.0, "p1", "down"), link(1031.0, "p1", "down")]
+    assert changes(LINK, *lines) == [("p1", "down"), ("p1", "down")]
+
+
+def test_each_key_keeps_its_own_state() -> None:
+    lines = [link(1000.0, "p1", "down"), link(1001.0, "p2", "down"), link(1002.0, "p1", "down")]
+    assert changes(LINK, *lines) == [("p1", "down"), ("p2", "down")]
+
+
+def test_a_message_without_a_state_counts_as_without_one() -> None:
+    lines = [link(1000.0, "p1", "down"), msg(1001.0, kind="link", port="p1")]
+    assert changes(LINK, *lines) == [("p1", "down")]
+
+
+def test_key_and_state_can_be_read_by_a_function() -> None:
+    def word(n: int) -> asnf.ValueOf:
+        return lambda message: message.msg.split()[n] if len(message.msg.split()) > n else None
+
+    rule = asnf.EventRule("text", key=word(0), state=word(1), cooldown=30)
+    lines = [msg(1000.0 + n, text) for n, text in enumerate(["a on", "a off", "a on", "b on"])]
+    assert changes(rule, *lines) == [("a", "on"), ("a", "off"), ("a", "on"), ("b", "on")]
+
+
+def test_a_change_held_back_by_the_limit_comes_with_the_next_line() -> None:
+    rule = replace(LINK, max_per_minute=1)
+    lines = [link(1000.0, "p1", "down"), link(1001.0, "p1", "up"), link(1070.0, "p1", "up")]
+    assert changes(rule, *lines) == [("p1", "down"), ("p1", "up")]
+
+
+def test_a_state_rule_takes_one_message_per_event() -> None:
+    with pytest.raises(asnf.ConfigError) as raised:
+        asnf.EventRule("x", state="state", count=2, within=10)
+    assert raised.value.field == "state"
+    with pytest.raises(asnf.ConfigError) as raised:
+        asnf.EventRule("x", state="@nope")
+    assert raised.value.field == "state"
+
+
+def test_a_rule_without_state_reports_none() -> None:
+    assert changes(replace(LINK, state=None), link(1000.0, "p1", "down")) == [("p1", None)]

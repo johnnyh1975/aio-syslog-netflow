@@ -88,7 +88,11 @@ async def async_unload_entry(hass, entry):
 
 Ask for the port, the sender addresses and, where the host has several
 networks, the bind address (advice 1 of the
-[threat model](threat-model.md#advice-for-consumers)). Usual ports: 5140
+[threat model](threat-model.md#advice-for-consumers)). Ask for the
+senders on their own: `sources` takes addresses and networks, not host
+names, and a device may send syslog from another interface than the one
+its web interface or API answers on, so do not reuse the host name the
+user gave for the API. Usual ports: 5140
 for syslog over UDP or TCP (514 needs root), 6514 for syslog over TLS,
 2055 for NetFlow. `ListenerSpec(...).privileged` tells you before binding
 whether a port usually needs root.
@@ -177,7 +181,10 @@ count. The problem names are stable: use them as translation keys.
   of the window by itself.
 - A device that stops sending loses nothing, so only `silent_after`
   catches it (`silent`, `sender_silent`). Choose a value above the
-  device's usual pause.
+  device's usual pause. With a single sender both mean the same
+  silence: `silent` when nothing came at all, `sender_silent` when some
+  of several senders went quiet; check both. For "last line X minutes
+  ago" in the issue text, read `handle.last_seen()`.
 - Sophos Firewall over TLS does not reconnect after Home Assistant
   restarted ([sophos-tls.md](sophos-tls.md)). `silent` is the
   signal to tell the user to save the syslog server on the firewall again.
@@ -299,6 +306,14 @@ From the [threat model](threat-model.md#advice-for-consumers):
 - Test with real sockets on the loopback interface (`127.0.0.1` as
   sender and `bind`), as the library's own tests do. Port 0 is not
   accepted; pick a free high port.
+- `aio_syslog_netflow.testing.message(line, parser=...)` turns a line
+  into the message a subscription would receive, parsed the same way,
+  for testing rules and callbacks without a socket.
+- To test silence and health over time, call
+  `testing.advance_clock(handle, seconds)`. Do not freeze time with
+  Home Assistant's `freezer` fixture or freezegun: the library measures
+  with the monotonic clock, which they do not move, and `freezer` also
+  stops the event loop's clock, so nothing arrives any more.
 - Use addresses from the documentation ranges (192.0.2.0/24,
   198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32) in fixtures.
 - Ask users who report a problem to run `asnf-validate` and

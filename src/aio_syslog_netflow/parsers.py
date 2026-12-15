@@ -22,6 +22,7 @@ from typing import NamedTuple
 
 from ._events import EventRule
 from ._sophos import presets as _sfos_presets
+from ._sophos.gateway import SfosGateway, sfos_gateway
 from ._sophos.parser import Parsed, SfosFormat, parse_sfos, sfos_kind
 
 __all__ = [
@@ -29,6 +30,8 @@ __all__ = [
     "Parser",
     "SfosLogId",
     "SfosFormat",
+    "SfosGateway",
+    "sfos_gateway",
     "sfos_kind",
     "sfos_log_id",
     "sfos_occurrence",
@@ -85,6 +88,14 @@ class Parser:
 
     def __delattr__(self, name: str) -> None:
         raise AttributeError(f"{self!r} is shared and read-only")
+
+    def rule(self, name: str) -> EventRule:
+        """The preset event rule called ``name``; :class:`KeyError` if there
+        is none (the names are listed in docs/sophos.md)."""
+        for rule in self.rules:
+            if rule.name == name:
+                return rule
+        raise KeyError(name)
 
     def __repr__(self) -> str:
         return f"<Parser {self.name}>"

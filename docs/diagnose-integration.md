@@ -98,6 +98,14 @@ NetFlow*. Such an entry receives from the device all the time and
 Several entries can share a port when their settings match; each gets
 only its own senders. A port another program holds is retried later.
 
+A listening entry over TLS takes its certificate, key and (for mutual
+TLS) client CA either as uploads in the form or as paths in the
+configuration folder, such as `ssl/syslog.pem` from a certificate add-on.
+Uploaded files are kept as `asnf_diagnose/tls/<port>-cert.pem`,
+`-key.pem` and `-client_ca.pem` in the configuration folder, readable by
+Home Assistant's user only, and the entry points at them; uploading again
+replaces them.
+
 To change a listening entry later, for example to turn on the Sophos
 events, choose *Reconfigure* in the entry's menu. The form shows the
 entry's values; saving reloads the entry, so its counters start again.

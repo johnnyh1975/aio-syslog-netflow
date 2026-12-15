@@ -6,9 +6,10 @@ repair issue, the diagnostics download, and adding one through the flow."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import socket
 import struct
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -23,7 +24,7 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
 import aio_syslog_netflow as asnf
-from custom_components.asnf_diagnose import diagnostics, listener
+from custom_components.asnf_diagnose import config_flow, diagnostics, listener
 from custom_components.asnf_diagnose import memory as memory_module
 from custom_components.asnf_diagnose.const import HEALTH_EVERY
 from custom_components.asnf_diagnose.listener import Listener
@@ -616,3 +617,111 @@ class _NoModule:
 def test_types_without_a_module_name_are_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("gc.get_objects", lambda: [_NoModule(), object()])
     assert memory_module.library_objects() == {"objects": 0, "kib": 0.0, "by_type": {}}
+
+
+def _self_signed(directory: Path) -> tuple[Path, Path]:
+    """A certificate for 127.0.0.1 and its key, as PEM files."""
+    import datetime as dt  # noqa: PLC0415 - only these tests need it
+
+    from cryptography import x509  # noqa: PLC0415
+    from cryptography.hazmat.primitives import hashes, serialization  # noqa: PLC0415
+    from cryptography.hazmat.primitives.asymmetric import ec  # noqa: PLC0415
+    from cryptography.x509.oid import NameOID  # noqa: PLC0415
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    now = dt.datetime.now(dt.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - dt.timedelta(days=1))
+        .not_valid_after(now + dt.timedelta(days=30))
+        .sign(key, hashes.SHA256())
+    )
+    cert_file, key_file = directory / "upload-cert.pem", directory / "upload-key.pem"
+    cert_file.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_file.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    return cert_file, key_file
+
+
+CERT_ID = "11111111-1111-4111-8111-111111111111"
+KEY_ID = "22222222-2222-4222-8222-222222222222"
+
+
+async def test_uploaded_tls_files_are_kept_and_used(
+    hass: HomeAssistant, udp_port: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cert_file, key_file = _self_signed(tmp_path)
+    uploads = {CERT_ID: cert_file, KEY_ID: key_file}
+
+    @contextlib.contextmanager
+    def uploaded(_: HomeAssistant, file_id: str) -> Iterator[Path]:
+        yield uploads[file_id]
+
+    monkeypatch.setattr(config_flow, "process_uploaded_file", uploaded)
+    flow_id = await _flow(hass, "listen_syslog")
+    result = await hass.config_entries.flow.async_configure(
+        flow_id,
+        {
+            "source": "127.0.0.1",
+            "port": udp_port,
+            "transport": "tls",
+            "sfos": True,
+            "sfos_events": False,
+            "silent_minutes": 0,
+            "tls_cert_upload": CERT_ID,
+            "tls_key_upload": KEY_ID,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY, result.get("errors")
+    entry = result["result"]
+    assert entry.data["tls_cert"] == f"asnf_diagnose/tls/{udp_port}-cert.pem"
+    assert entry.data["tls_key"] == f"asnf_diagnose/tls/{udp_port}-key.pem"
+    assert "tls_cert_upload" not in entry.data
+    stored_key = Path(hass.config.path(entry.data["tls_key"]))
+
+    def check_key() -> None:
+        assert stored_key.read_bytes() == key_file.read_bytes()
+        assert stored_key.stat().st_mode & 0o077 == 0
+
+    await hass.async_add_executor_job(check_key)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_an_upload_that_is_gone_asks_again(
+    hass: HomeAssistant, udp_port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    @contextlib.contextmanager
+    def gone(_: HomeAssistant, file_id: str) -> Iterator[Path]:
+        if file_id:
+            raise ValueError("File does not exist")
+        yield Path()
+
+    monkeypatch.setattr(config_flow, "process_uploaded_file", gone)
+    flow_id = await _flow(hass, "listen_syslog")
+    result = await hass.config_entries.flow.async_configure(
+        flow_id,
+        {
+            "source": "127.0.0.1",
+            "port": udp_port,
+            "transport": "tls",
+            "sfos": False,
+            "sfos_events": False,
+            "silent_minutes": 0,
+            "tls_cert_upload": CERT_ID,
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "upload_failed"}

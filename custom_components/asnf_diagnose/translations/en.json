@@ -25,13 +25,17 @@
           "sfos": "Lines come from a Sophos Firewall",
           "sfos_events": "Fire Sophos Firewall events (asnf_diagnose_event)",
           "silent_minutes": "Minutes of silence before a repair issue (0: never)",
+          "tls_cert_upload": "Upload a TLS certificate",
+          "tls_key_upload": "Upload a TLS key",
+          "tls_client_ca_upload": "Upload a client CA (mutual TLS)",
           "tls_cert": "TLS certificate file",
           "tls_key": "TLS key file",
           "tls_client_ca": "Client CA file (mutual TLS)"
         },
         "data_description": {
           "sfos_events": "The library's presets, such as repeated denied traffic or failed logins, as events for automations.",
-          "tls_cert": "Only for TLS: path in the configuration folder, e.g. ssl/syslog.pem."
+          "tls_cert": "Only for TLS: path in the configuration folder, e.g. ssl/syslog.pem.",
+          "tls_cert_upload": "Only for TLS: upload the PEM files here, or give their paths below. Uploads are kept in asnf_diagnose/tls/ in the configuration folder and replace the path."
         }
       },
       "listen_netflow": {
@@ -54,13 +58,17 @@
           "sfos": "Lines come from a Sophos Firewall",
           "sfos_events": "Fire Sophos Firewall events (asnf_diagnose_event)",
           "silent_minutes": "Minutes of silence before a repair issue (0: never)",
+          "tls_cert_upload": "Upload a TLS certificate",
+          "tls_key_upload": "Upload a TLS key",
+          "tls_client_ca_upload": "Upload a client CA (mutual TLS)",
           "tls_cert": "TLS certificate file",
           "tls_key": "TLS key file",
           "tls_client_ca": "Client CA file (mutual TLS)"
         },
         "data_description": {
           "sfos_events": "The library's presets, such as repeated denied traffic or failed logins, as events for automations.",
-          "tls_cert": "Only for TLS: path in the configuration folder, e.g. ssl/syslog.pem."
+          "tls_cert": "Only for TLS: path in the configuration folder, e.g. ssl/syslog.pem.",
+          "tls_cert_upload": "Only for TLS: upload the PEM files here, or give their paths below. Uploads are kept in asnf_diagnose/tls/ in the configuration folder and replace the path."
         }
       },
       "reconfigure_netflow": {
@@ -86,7 +94,8 @@
       "tls_file_missing": "A TLS file was not found.",
       "tls_without_tls": "TLS files are only used with transport TLS.",
       "invalid_listener": "These listener settings are not valid.",
-      "invalid_tls_files": "The TLS files do not load: check that the certificate and key match and are PEM."
+      "invalid_tls_files": "The TLS files do not load: check that the certificate and key match and are PEM.",
+      "upload_failed": "The uploaded file could not be stored. Upload it again."
     }
   },
   "options": {

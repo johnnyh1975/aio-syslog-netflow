@@ -25,13 +25,17 @@
           "sfos": "Zeilen kommen von einer Sophos Firewall",
           "sfos_events": "Sophos-Firewall-Events auslösen (asnf_diagnose_event)",
           "silent_minutes": "Minuten Stille bis zum Reparaturhinweis (0: nie)",
+          "tls_cert_upload": "TLS-Zertifikat hochladen",
+          "tls_key_upload": "TLS-Schlüssel hochladen",
+          "tls_client_ca_upload": "Client-CA hochladen (gegenseitiges TLS)",
           "tls_cert": "TLS-Zertifikatsdatei",
           "tls_key": "TLS-Schlüsseldatei",
           "tls_client_ca": "Client-CA-Datei (gegenseitiges TLS)"
         },
         "data_description": {
           "sfos_events": "Die Vorlagen der Bibliothek, etwa wiederholt abgewiesener Verkehr oder fehlgeschlagene Anmeldungen, als Events für Automationen.",
-          "tls_cert": "Nur für TLS: Pfad im Konfigurationsordner, z. B. ssl/syslog.pem."
+          "tls_cert": "Nur für TLS: Pfad im Konfigurationsordner, z. B. ssl/syslog.pem.",
+          "tls_cert_upload": "Nur für TLS: die PEM-Dateien hier hochladen oder unten ihre Pfade angeben. Hochgeladene Dateien landen in asnf_diagnose/tls/ im Konfigurationsordner und ersetzen den Pfad."
         }
       },
       "listen_netflow": {
@@ -54,13 +58,17 @@
           "sfos": "Zeilen kommen von einer Sophos Firewall",
           "sfos_events": "Sophos-Firewall-Events auslösen (asnf_diagnose_event)",
           "silent_minutes": "Minuten Stille bis zum Reparaturhinweis (0: nie)",
+          "tls_cert_upload": "TLS-Zertifikat hochladen",
+          "tls_key_upload": "TLS-Schlüssel hochladen",
+          "tls_client_ca_upload": "Client-CA hochladen (gegenseitiges TLS)",
           "tls_cert": "TLS-Zertifikatsdatei",
           "tls_key": "TLS-Schlüsseldatei",
           "tls_client_ca": "Client-CA-Datei (gegenseitiges TLS)"
         },
         "data_description": {
           "sfos_events": "Die Vorlagen der Bibliothek, etwa wiederholt abgewiesener Verkehr oder fehlgeschlagene Anmeldungen, als Events für Automationen.",
-          "tls_cert": "Nur für TLS: Pfad im Konfigurationsordner, z. B. ssl/syslog.pem."
+          "tls_cert": "Nur für TLS: Pfad im Konfigurationsordner, z. B. ssl/syslog.pem.",
+          "tls_cert_upload": "Nur für TLS: die PEM-Dateien hier hochladen oder unten ihre Pfade angeben. Hochgeladene Dateien landen in asnf_diagnose/tls/ im Konfigurationsordner und ersetzen den Pfad."
         }
       },
       "reconfigure_netflow": {
@@ -86,7 +94,8 @@
       "tls_file_missing": "Eine TLS-Datei wurde nicht gefunden.",
       "tls_without_tls": "TLS-Dateien gelten nur mit Transport TLS.",
       "invalid_listener": "Diese Empfangseinstellungen sind ungültig.",
-      "invalid_tls_files": "Die TLS-Dateien lassen sich nicht laden: Passen Zertifikat und Schlüssel zusammen, und sind sie im PEM-Format?"
+      "invalid_tls_files": "Die TLS-Dateien lassen sich nicht laden: Passen Zertifikat und Schlüssel zusammen, und sind sie im PEM-Format?",
+      "upload_failed": "Die hochgeladene Datei ließ sich nicht speichern. Bitte noch einmal hochladen."
     }
   },
   "options": {

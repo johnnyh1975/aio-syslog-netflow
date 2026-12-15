@@ -55,6 +55,7 @@ counting as redefined.
 
 from __future__ import annotations
 
+import logging
 import math
 import struct
 from collections import Counter, OrderedDict
@@ -68,6 +69,8 @@ from .clock import absolute_time
 from .elements import ELEMENTS, IDS
 from .record import ExtraValue, FlowRecord, make_record
 from .v5 import CLOCK_TOLERANCE
+
+_LOGGER = logging.getLogger("aio_syslog_netflow")
 
 V9: Final = 9
 IPFIX: Final = 10
@@ -472,6 +475,12 @@ class TemplateDecoder:
         """
         version = state.get("version") if isinstance(state, dict) else None
         if isinstance(version, int) and not isinstance(version, bool) and version > STATE_VERSION:
+            _LOGGER.info(
+                "Saved NetFlow templates are of a newer format (%s, this release reads %s);"
+                " not loaded, the exporters send them again soon",
+                version,
+                STATE_VERSION,
+            )
             return 0
         if not (
             isinstance(state, dict)

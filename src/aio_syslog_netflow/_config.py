@@ -420,7 +420,9 @@ class Subscription:
                 raise ConfigError("netflow", "applies to NetFlow ports only")
             return
         if self.on_flows is None:
-            raise ConfigError("on_batch", "is for syslog ports; a NetFlow port calls on_flows")
+            raise ConfigError(
+                "on_batch", "is for syslog ports; give a NetFlow callback as on_flows=..."
+            )
         for name, default in (
             ("max_severity", None),
             ("include_no_pri", True),
@@ -434,7 +436,7 @@ class Subscription:
                 raise ConfigError(name, "applies to syslog ports only")
 
     @property
-    def versions(self) -> frozenset[int]:
+    def _versions(self) -> frozenset[int]:
         """The NetFlow versions this subscription wants."""
         return (self.netflow or DEFAULT_NETFLOW).versions
 

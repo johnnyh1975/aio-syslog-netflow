@@ -109,6 +109,11 @@ class Health:
         """Whether the status is ``ok``."""
         return self.status is HealthStatus.OK
 
+    def __bool__(self) -> bool:
+        # Refused rather than always true: ``if not handle.health():`` would
+        # otherwise never see a problem.
+        raise TypeError("a Health has no truth value; use health.ok or health.status")
+
 
 @dataclass(frozen=True, slots=True)
 class Sample:

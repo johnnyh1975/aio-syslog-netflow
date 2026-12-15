@@ -66,6 +66,13 @@ def _dataclass_flags(cls: type) -> str:
 _DUNDERS = ("__bool__", "__len__", "__iter__", "__contains__", "__getitem__", "__match_args__")
 
 
+def _parameters(cls: type) -> tuple[str, ...]:
+    try:
+        return tuple(inspect.signature(cls).parameters)
+    except (TypeError, ValueError):
+        return ()
+
+
 def _attributes(cls: type) -> list[str]:
     """Instance attributes a non-dataclass declares, such as an error's ``field``."""
     if dataclasses.is_dataclass(cls) or not _own(cls):
@@ -131,7 +138,10 @@ def _render_class(name: str, cls: type) -> list[str]:
         lines.append(f"  dataclass({_dataclass_flags(cls)})")
         public = [f for f in dataclasses.fields(cls) if not f.name.startswith("_")]
         lines += [f"  field {f.name}: {f.type}" for f in public]
-    if dataclasses.is_dataclass(cls) or (_own(cls) and "__init__" in vars(cls)):
+    if "_token" in _parameters(cls):
+        # Made by the library only: its arguments are internal.
+        lines.append("  init: made by the library, not by callers")
+    elif dataclasses.is_dataclass(cls) or (_own(cls) and "__init__" in vars(cls)):
         lines.append(f"  init{_signature(cls)}")
     return lines + _attributes(cls) + _members(cls) + _dunders(cls)
 

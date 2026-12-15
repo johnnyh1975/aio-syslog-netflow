@@ -268,7 +268,7 @@ def _workloads() -> dict[str, tuple[int, Callable[[], object]]]:
     def syslog_aggregate() -> object:
         from aio_syslog_netflow import SyslogAggregator
 
-        aggregator = SyslogAggregator(fields=("app_name", "hostname"))
+        aggregator = SyslogAggregator(fields=("@app_name", "@hostname"))
         aggregator.add(messages)
         return aggregator
 

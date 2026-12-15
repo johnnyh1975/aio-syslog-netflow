@@ -97,8 +97,15 @@ def manifest_problems(version: str, manifest: dict[str, Any]) -> list[str]:
 
 
 def doc_problems(version: str, texts: dict[str, str]) -> list[str]:
-    """Pins in the documentation that name another version than ``version``."""
+    """Pins in the documentation that name another version than ``version``.
+
+    A development version (``1.0.0rc1.dev0`` on main between releases) is
+    never on PyPI, so the documentation keeps naming the last release a
+    reader can install; nothing is checked then.
+    """
     found: list[str] = []
+    if ".dev" in version:
+        return found
     for name, text in texts.items():
         for line_number, line in enumerate(text.splitlines(), start=1):
             found.extend(

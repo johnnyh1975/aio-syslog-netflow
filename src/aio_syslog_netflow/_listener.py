@@ -608,7 +608,7 @@ class Listener:
             subscription=subscription,
             allowlist=allowlist,
             zone=subscription.timezone or LOCAL_TIME,
-            versions=subscription.versions,
+            versions=subscription._versions,
             losses_seen={
                 name: 0 if name in SENDER_LOSSES else self._loss(name) for name in self._loss_names
             },
@@ -623,7 +623,7 @@ class Listener:
         member.subscription = subscription
         member.allowlist = allowlist
         member.zone = subscription.timezone or LOCAL_TIME
-        member.versions = subscription.versions
+        member.versions = subscription._versions
         # Senders the new list refuses can no longer be heard from: they
         # must not count as quiet.
         for source in [s for s in member.last_seen if allowlist.accepts(s) is None]:

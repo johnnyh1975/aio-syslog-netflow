@@ -50,6 +50,9 @@ Breaking, to settle the API before 1.0 (from an independent review):
   always a parsed field, so the `app_name` field of Sophos firewall
   lines is reachable; before, the syslog header's APP-NAME hid it. The
   default `EventRule.key` is `"@source"`; an unknown `@` name is refused.
+  When upgrading, search your rules and aggregators for `"source"`,
+  `"hostname"`, `"app_name"`, `"procid"`, `"msgid"` and `"msg"`: there
+  is no error for the old spelling, a rule just stops matching.
 - Errors say what kind of mistake they are. `TlsError`, a subclass of
   `ConfigError`, for certificate, key, CA or CRL files that cannot be
   loaded (worth retrying); `PayloadError` (a `TypeError`) for calls that
@@ -82,11 +85,19 @@ Breaking, to settle the API before 1.0 (from an independent review):
 - The counters of `EventDetector` (`suppressed`, `evicted`,
   `evicted_cooling`, `limited`) and `RepeatFilter` (`held`, `evicted`)
   are read-only.
-- `Health` is no longer true or false by its status (`if
-  handle.health():` read like a None check); use `health.ok`.
+- `Health` has no truth value: `bool(health)` raises `TypeError` (`if
+  handle.health():` read like a None check, and since the change it
+  would never have seen a problem); use `health.ok`.
 - `import_templates()` loads nothing, without raising, from state a
-  newer release saved (after a downgrade); only data that is not saved
-  templates at all raises.
+  newer release saved (after a downgrade), and logs that at info level;
+  only data that is not saved templates at all raises.
+- `Subscription.versions` is internal now (`_versions`).
+- A syslog callback given to a NetFlow port names `on_flows=` in the
+  error.
+- main reports the version `1.0.0rc1.dev0` until 1.0rc1 is released, so
+  an install from git does not claim to be 0.7.3. The documentation's
+  pins keep naming the last release while the version is a development
+  one (`scripts/check_version_pin.py`).
 - `Subscription(max_severity=...)` stores a plain int from 0 to 7 as a
   `Severity`, as `EventRule` already did; it still compares like an
   int. The field is typed `Severity | None`, the argument
@@ -94,6 +105,14 @@ Breaking, to settle the API before 1.0 (from an independent review):
 
 ### Fixed
 
+- docs/api-stability.md and the integration guide promised more than
+  the code does (found in an independent review): enterprise elements
+  in `FlowRecord.extra` are `e<enterprise>.<id>`, `kernel_drops` can be
+  `None`, a port has only the loss counters of its payload, building
+  `ListenerSpec` or `Subscription` checks nothing until `validate()` or
+  `subscribe()`, and `extra` may lose an element that becomes a field.
+- `scripts/bench.py` measured the aggregator on fields that no longer
+  exist after the `@` rename; it uses `@app_name` and `@hostname`.
 - A closed listener is freed at once. Its transport (through the
   protocol) and its server (through the protocol factory) pointed back
   at it, so its ring and tables stayed in memory until the next full

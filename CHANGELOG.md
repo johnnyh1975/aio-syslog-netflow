@@ -18,6 +18,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- docs/performance.md: 3.13 and 3.14 compared on one machine (equal);
+  the slower 3.14 callbacks on GitHub came from the runner.
 - Diagnose integration: `asnf_diagnose_event` carries `state` and
   `previous` for state rules such as `gateway_status`.
 

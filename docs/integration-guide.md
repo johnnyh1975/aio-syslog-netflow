@@ -18,11 +18,11 @@ section names the API it uses; [usage.md](usage.md) has the details.
 
 ## 1. Depend on it
 
-Pin the exact version, since the API may still change between 0.x
-releases:
+Pin the exact version, since the API may still change until 1.0.0
+(betas and release candidates included):
 
 ```json
-"requirements": ["aio-syslog-netflow==0.7.3"]
+"requirements": ["aio-syslog-netflow==1.0.0b1"]
 ```
 
 From 1.0 ask for a range instead (`"aio-syslog-netflow>=1.0,<2"`, with

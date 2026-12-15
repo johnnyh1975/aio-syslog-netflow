@@ -23,6 +23,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Diagnose integration: `asnf_diagnose_event` carries `state` and
   `previous` for state rules such as `gateway_status`.
 
+- Diagnose integration: a TLS listening entry takes its certificate,
+  key and client CA as uploads in the form (kept in
+  `asnf_diagnose/tls/`), besides paths.
 - Diagnose integration: listening entries can be changed with
   *Reconfigure* (until now only by deleting and adding them again).
 - docs/testing.md: every kind of test, where it runs, and the tests with

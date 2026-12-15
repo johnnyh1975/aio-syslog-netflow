@@ -21,6 +21,7 @@ from aio_syslog_netflow_tools import (
     verify_syslog,
 )
 from aio_syslog_netflow_tools.validate import validate
+from homeassistant.components.file_upload import process_uploaded_file
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
@@ -37,6 +38,10 @@ from .checks import Outcome, prepare, relative, run_check, stem, summary
 from .const import DOMAIN, KIND_DIAGNOSE, KIND_LISTENER
 
 CHECKS = ("machine", "throughput", "syslog", "netflow")
+#: The TLS files a syslog listener may have, as named in the form.
+TLS_FILES = ("tls_cert", "tls_key", "tls_client_ca")
+#: Where uploaded TLS files are kept, in the configuration folder.
+UPLOAD_DIR = "asnf_diagnose/tls"
 #: Minutes a device check listens: the tools' defaults are 2 and 5.
 MAX_MINUTES = 30
 #: Sample lines (syslog) and exports (NetFlow) kept for the capture file,
@@ -162,6 +167,11 @@ class DiagnoseConfigFlow(ConfigFlow, domain=DOMAIN):
         if zone and await dt_util.async_get_time_zone(zone) is None:
             errors["time_zone"] = "invalid_time_zone"
             return None
+        try:
+            values = await self.hass.async_add_executor_job(store_uploads, self.hass, values)
+        except (ValueError, OSError):
+            errors["base"] = "upload_failed"
+            return None
         _, error = await self.hass.async_add_executor_job(syslog_spec, self.hass, values)
         if error:
             errors["base"] = error
@@ -275,6 +285,9 @@ def _listen_syslog_schema(defaults: dict[str, Any]) -> vol.Schema:
             vol.Required("sfos", default=defaults.get("sfos", True)): bool,
             vol.Required("sfos_events", default=defaults.get("sfos_events", False)): bool,
             vol.Required("silent_minutes", default=defaults.get("silent_minutes", 15)): _silent(),
+            vol.Optional("tls_cert_upload"): _upload(),
+            vol.Optional("tls_key_upload"): _upload(),
+            vol.Optional("tls_client_ca_upload"): _upload(),
             vol.Optional(
                 "tls_cert", description={"suggested_value": defaults.get("tls_cert")}
             ): selector.TextSelector(),
@@ -286,6 +299,33 @@ def _listen_syslog_schema(defaults: dict[str, Any]) -> vol.Schema:
             ): selector.TextSelector(),
         }
     )
+
+
+def _upload() -> selector.FileSelector:
+    """A PEM file uploaded in the form, kept in the configuration folder."""
+    return selector.FileSelector(selector.FileSelectorConfig(accept=".pem,.crt,.cer,.key"))
+
+
+def store_uploads(hass: HomeAssistant, values: dict[str, Any]) -> dict[str, Any]:
+    """The form's values with each uploaded TLS file moved into
+    ``asnf_diagnose/tls/`` in the configuration folder and its path in
+    place of the typed one. In a thread: it writes files."""
+    stored = dict(values)
+    for name in TLS_FILES:
+        file_id = stored.pop(f"{name}_upload", None)
+        if not file_id:
+            continue
+        relative = f"{UPLOAD_DIR}/{int(values['port'])}-{name.removeprefix('tls_')}.pem"
+        target = Path(hass.config.path(relative))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with process_uploaded_file(hass, file_id) as uploaded:
+            data = uploaded.read_bytes()
+        # The key is secret: only Home Assistant's user reads it.
+        target.touch(mode=0o600)
+        target.chmod(0o600)
+        target.write_bytes(data)
+        stored[name] = relative
+    return stored
 
 
 def _listen_netflow_schema(defaults: dict[str, Any]) -> vol.Schema:

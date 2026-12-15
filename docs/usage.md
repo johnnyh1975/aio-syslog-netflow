@@ -308,8 +308,13 @@ where a message says the state (a name as for `key`, or a function), and
 each key remembers the last state it reported. A change is an event at
 once, whatever the cooldown; the cooldown only quiets repeats of the
 same state. Down, up, down within the cooldown are three events, and the
-last says down. The event carries `state`. A state rule takes one
-message per event (`count=1`).
+last says down. The event carries `state` and `previous` (the state
+before; `None` the first time), so a repeat after the cooldown
+(`state == previous`) can be told from a change. A state rule takes one
+message per event (`count=1`). When `max_per_minute` holds a change back,
+the key keeps it: it comes with the next message of that state, or from
+`detector.due()` once the rule has room again; call `due()` from a
+periodic update. A message that reports the old state again drops it.
 
 ```python
 asnf.EventRule("link", match={"kind": "link"}, key="port", state="state", cooldown=30)

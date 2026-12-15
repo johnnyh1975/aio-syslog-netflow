@@ -67,7 +67,9 @@ class Event:
     ``first`` and ``last`` (their ``received_at``); ``sample`` is the last
     of them. ``key`` is ``None`` for a rule without a key and for a
     message that lacks the key's value. ``state`` is the state the
-    message reports, for a rule with ``state``; otherwise ``None``."""
+    message reports, for a rule with ``state``, and ``previous`` the state
+    the key reported before (``None`` the first time, or after the key's
+    group was pruned or evicted); otherwise both are ``None``."""
 
     rule: str
     key: str | None
@@ -76,6 +78,7 @@ class Event:
     last: float
     sample: SyslogMessage
     state: str | None = None
+    previous: str | None = None
 
 
 def _name(value: object, what: str) -> str:
@@ -126,7 +129,9 @@ class EventRule:
     and the last says down. A message without a state value counts as
     without ``state``. A state rule takes one message per event
     (``count`` 1). ``max_per_minute`` still applies: a change it holds
-    back is reported with the next message of that state.
+    back is kept per key, comes with the next message of that state, and
+    :meth:`EventDetector.due` gives it once the rule has room again; a
+    later message that reports the old state again drops it.
     """
 
     name: str
@@ -228,6 +233,11 @@ def _read(message: SyslogMessage, what: ValueOf | None) -> str | None:
     return value if value.__class__ is str else None
 
 
+def _keeps_groups(rule: EventRule) -> bool:
+    """Whether a rule remembers anything per key: times, a cooldown or a state."""
+    return rule.count > 1 or bool(rule.cooldown) or rule.state is not None
+
+
 def _value(message: SyslogMessage, name: str) -> str | None:
     """The text ``name`` names; None if absent or not text (an
     integration's own message), as :class:`SyslogAggregator` reads it."""
@@ -236,7 +246,7 @@ def _value(message: SyslogMessage, name: str) -> str | None:
 
 
 class _Group:
-    __slots__ = ("fired", "quiet_until", "state", "times")
+    __slots__ = ("fired", "held", "quiet_until", "state", "times")
 
     def __init__(self, count: int) -> None:
         # A rule of one message needs no times: only its cooldown.
@@ -246,19 +256,23 @@ class _Group:
         self.fired = float("-inf")
         #: The state the group's last event reported (state rules).
         self.state: str | None = None
+        #: A change of state ``max_per_minute`` held back (state rules).
+        self.held: Event | None = None
 
 
 class _RuleState:
     """One rule's groups, in their own bounds: a rule whose key a sender
     controls cannot push another rule's groups out."""
 
-    __slots__ = ("events", "groups")
+    __slots__ = ("events", "groups", "held")
 
     def __init__(self, rule: EventRule) -> None:
         self.groups: OrderedDict[str | None, _Group] = OrderedDict()
         #: Times of the rule's recent events, with ``max_per_minute``.
         limit = rule.max_per_minute
         self.events: deque[float] | None = None if limit is None else deque(maxlen=limit)
+        #: Keys whose group holds a change of state back, oldest first.
+        self.held: dict[str | None, None] = {}
 
 
 class EventDetector:
@@ -306,7 +320,7 @@ class EventDetector:
                 f"{max_keys} groups per rule hold up to {held:,} times, "
                 f"more than {MAX_HELD_TIMES:,}",
             )
-        groups = sum(1 for rule in rules if rule.count > 1 or rule.cooldown) * max_keys
+        groups = sum(1 for rule in rules if _keeps_groups(rule)) * max_keys
         if groups > MAX_GROUPS:
             raise ConfigError(
                 "max_keys",
@@ -375,14 +389,15 @@ class EventDetector:
         key = rule.key_of(message)
         now = message.received_at
         reported = rule.state_of(message) if rule.state is not None else None
-        if rule.count == 1 and not rule.cooldown:
+        if not _keeps_groups(rule):
             # Nothing to remember: every match is an event.
             return self._limit(state, Event(rule.name, key, 1, now, now, message, reported))
         groups = state.groups
         group = groups.get(key)
         if group is None:
             if len(groups) >= self._max_keys:
-                _, gone = groups.popitem(last=False)
+                gone_key, gone = groups.popitem(last=False)
+                state.held.pop(gone_key, None)
                 self._evicted += 1
                 if gone.quiet_until > now:
                     self._evicted_cooling += 1
@@ -397,15 +412,18 @@ class EventDetector:
                 if times is not None:
                     times.clear()
                 group.quiet_until = group.fired = float("-inf")
-        if reported is not None and reported != group.state:
-            # A change of state is news whatever the cooldown.
-            group.quiet_until = float("-inf")
-        if now < group.quiet_until:
+        # A change of state is news whatever the cooldown.
+        changed = reported is not None and reported != group.state
+        if reported is not None and not changed and group.held is not None:
+            # Back to the state last reported: the held change is over.
+            group.held = None
+            state.held.pop(key, None)
+        if not changed and now < group.quiet_until:
             self._suppressed += 1
             return None
         times = group.times
         if times is None:
-            event = Event(rule.name, key, 1, now, now, message, reported)
+            event = Event(rule.name, key, 1, now, now, message, reported, group.state)
         else:
             times.append(now)
             oldest = now - rule.within
@@ -419,22 +437,55 @@ class EventDetector:
         # cooldown no one was told of (lines forged to fill the limit
         # would otherwise hide a real sender for the whole cooldown).
         if self._limit(state, event) is None:
+            if reported is not None:
+                group.held = event
+                state.held[key] = None
             return None
         if times is not None:
             times.clear()
-        group.quiet_until = now + rule.cooldown
-        group.fired = now
-        if reported is not None:
-            group.state = reported
+        self._fired(rule, state, key, group, event, now)
         return event
 
-    def _limit(self, state: _RuleState, event: Event) -> Event | None:
+    @staticmethod
+    def _fired(  # noqa: PLR0913 -- the event and where it is kept
+        rule: EventRule, state: _RuleState, key: str | None, group: _Group, event: Event, now: float
+    ) -> None:
+        group.quiet_until = now + rule.cooldown
+        group.fired = now
+        if event.state is not None:
+            group.state = event.state
+        group.held = None
+        state.held.pop(key, None)
+
+    def due(self, now: float | None = None) -> list[Event]:
+        """Changes of state that ``max_per_minute`` held back and that the
+        rule has room for at ``now`` (default: the wall clock), oldest
+        first. Call it from a periodic update, so that a change held back
+        arrives even when no further line of that state comes."""
+        when = time.time() if now is None else now
+        events: list[Event] = []
+        for rule, state in zip(self._rules, self._states, strict=True):
+            for key in list(state.held):
+                group = state.groups.get(key)
+                event = None if group is None else group.held
+                if group is None or event is None:
+                    del state.held[key]
+                    continue
+                if self._limit(state, event, when) is None:
+                    self._limited -= 1  # the same change, still held back
+                    break
+                self._fired(rule, state, key, group, event, when)
+                events.append(event)
+        return events
+
+    def _limit(self, state: _RuleState, event: Event, at: float | None = None) -> Event | None:
         """``event``, or None (counted in ``limited``) if its rule gave
-        ``max_per_minute`` events in the last minute."""
+        ``max_per_minute`` events in the minute before ``at`` (default:
+        the event's time)."""
         recent = state.events
         if recent is None:
             return event
-        now = event.last
+        now = event.last if at is None else at
         while recent and (recent[0] <= now - 60.0 or recent[0] > now + CLOCK_STEP):
             recent.popleft()
         if len(recent) == recent.maxlen:
@@ -454,6 +505,7 @@ class EventDetector:
                 key
                 for key, group in state.groups.items()
                 if group.quiet_until <= when
+                and group.held is None
                 and (not group.times or group.times[-1] < when - rule.within)
             ]
             for key in stale:

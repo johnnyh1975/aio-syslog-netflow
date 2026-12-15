@@ -7,6 +7,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `EventDetector.due()` and `Event.previous`: a change of state that
+  `max_per_minute` held back is kept per key and given by `due()` once
+  the rule has room, instead of waiting for the next line of that state
+  (hours, for a gateway); `previous` tells a change from a repeat after
+  the cooldown. Found when the prototype integration re-checked the
+  state rules.
 - `EventRule(state=...)`: a rule that follows a state per key. Every
   change of state is an event at once, whatever the cooldown; repeats of
   the same state are quiet for the cooldown. `Event.state` carries it.

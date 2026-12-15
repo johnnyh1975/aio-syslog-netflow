@@ -32,9 +32,11 @@ class Event(object)
   field last: float
   field sample: SyslogMessage
   field state: str | None
-  init(rule: 'str', key: 'str | None', count: 'int', first: 'float', last: 'float', sample: 'SyslogMessage', state: 'str | None' = None) -> None
+  field previous: str | None
+  init(rule: 'str', key: 'str | None', count: 'int', first: 'float', last: 'float', sample: 'SyslogMessage', state: 'str | None' = None, previous: 'str | None' = None) -> None
 class EventDetector(object)
   init(rules: 'Iterable[EventRule]', *, max_keys: 'int' = 1024) -> 'None'
+  def due(self, now: 'float | None' = None) -> 'list[Event]'
   property evicted
   property evicted_cooling
   def feed(self, messages: 'Batch | Iterable[SyslogMessage]') -> 'list[Event]'

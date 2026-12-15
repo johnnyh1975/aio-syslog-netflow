@@ -1,12 +1,14 @@
-"""Config flow: adds the one diagnose entry. Its options (Configure) are a
-menu of checks; each shows Home Assistant's progress display while it
-runs and a result page after it."""
+"""Config flow: adds the one diagnose entry and listening entries. The
+diagnose entry's options (Configure) are a menu of checks; each shows Home
+Assistant's progress display while it runs and a result page after it. A
+listening entry is changed with Reconfigure."""
 
 from __future__ import annotations
 
 import asyncio
 import ipaddress
 import ssl
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -97,6 +99,47 @@ class DiagnoseConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change a listening entry after it was added: the same form,
+        filled in with the entry's values. The entry reloads, so its
+        counters start again."""
+        entry = self._get_reconfigure_entry()
+        if entry.data.get("kind") != KIND_LISTENER:
+            return self.async_abort(reason="not_a_listener")
+        payload = entry.data["payload"]
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            data = await self._listener_data(payload, user_input, errors)
+            if data is not None:
+                unique_id = _unique_id(data)
+                for other in self._async_current_entries(include_ignore=False):
+                    if other.entry_id != entry.entry_id and other.unique_id == unique_id:
+                        return self.async_abort(reason="already_configured")
+                return self.async_update_reload_and_abort(
+                    entry, unique_id=unique_id, title=_title(data), data=data
+                )
+        defaults = user_input or _form_values(entry.data)
+        schema = (
+            _listen_syslog_schema(defaults)
+            if payload == "syslog"
+            else _listen_netflow_schema(defaults)
+        )
+        return self.async_show_form(
+            step_id=f"reconfigure_{payload}", data_schema=schema, errors=errors
+        )
+
+    async def async_step_reconfigure_syslog(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return await self.async_step_reconfigure(user_input)
+
+    async def async_step_reconfigure_netflow(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return await self.async_step_reconfigure(user_input)
+
     async def _listener_data(
         self, payload: str, values: dict[str, Any], errors: dict[str, str]
     ) -> dict[str, Any] | None:
@@ -137,18 +180,9 @@ class DiagnoseConfigFlow(ConfigFlow, domain=DOMAIN):
         return data
 
     async def _create_listener(self, data: dict[str, Any]) -> ConfigFlowResult:
-        sources = ",".join(sorted(data["sources"]))
-        # TCP and TLS share a socket kind (and conflict on one port); UDP
-        # on the same port number is a different socket.
-        socket_kind = "udp" if data.get("transport", "udp") == "udp" else "tcp"
-        await self.async_set_unique_id(f"{data['payload']}:{socket_kind}:{data['port']}:{sources}")
+        await self.async_set_unique_id(_unique_id(data))
         self._abort_if_unique_id_configured()
-        kind = "Syslog" if data["payload"] == "syslog" else "NetFlow"
-        transport = data.get("transport", "udp").upper()
-        return self.async_create_entry(
-            title=f"{kind} {transport} {data['port']} from {', '.join(data['sources'])}",
-            data=data,
-        )
+        return self.async_create_entry(title=_title(data), data=data)
 
     @staticmethod
     @callback
@@ -160,6 +194,27 @@ class DiagnoseConfigFlow(ConfigFlow, domain=DOMAIN):
     def async_supports_options_flow(cls, config_entry: ConfigEntry) -> bool:
         """Only the diagnose entry has options: its menu of checks."""
         return bool(config_entry.data.get("kind") == KIND_DIAGNOSE)
+
+
+def _unique_id(data: dict[str, Any]) -> str:
+    sources = ",".join(sorted(data["sources"]))
+    # TCP and TLS share a socket kind (and conflict on one port); UDP
+    # on the same port number is a different socket.
+    socket_kind = "udp" if data.get("transport", "udp") == "udp" else "tcp"
+    return f"{data['payload']}:{socket_kind}:{data['port']}:{sources}"
+
+
+def _title(data: dict[str, Any]) -> str:
+    kind = "Syslog" if data["payload"] == "syslog" else "NetFlow"
+    transport = data.get("transport", "udp").upper()
+    return f"{kind} {transport} {data['port']} from {', '.join(data['sources'])}"
+
+
+def _form_values(data: Mapping[str, Any]) -> dict[str, Any]:
+    """A listening entry's data as the values of its form."""
+    values = {key: value for key, value in data.items() if key not in ("kind", "payload")}
+    values["source"] = ", ".join(values.pop("sources"))
+    return values
 
 
 def _sources(text: str) -> list[str]:

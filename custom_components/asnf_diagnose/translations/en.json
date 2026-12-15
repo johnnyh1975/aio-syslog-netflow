@@ -42,11 +42,42 @@
           "port": "Port",
           "silent_minutes": "Minutes of silence before a repair issue (0: never)"
         }
+      },
+      "reconfigure_syslog": {
+        "title": "Keep listening for syslog: change",
+        "description": "Changes the entry. It reloads afterwards, so its counters start again.",
+        "data": {
+          "source": "Device address (or network)",
+          "port": "Port",
+          "transport": "Transport",
+          "time_zone": "Device time zone (empty: Home Assistant's)",
+          "sfos": "Lines come from a Sophos Firewall",
+          "sfos_events": "Fire Sophos Firewall events (asnf_diagnose_event)",
+          "silent_minutes": "Minutes of silence before a repair issue (0: never)",
+          "tls_cert": "TLS certificate file",
+          "tls_key": "TLS key file",
+          "tls_client_ca": "Client CA file (mutual TLS)"
+        },
+        "data_description": {
+          "sfos_events": "The library's presets, such as repeated denied traffic or failed logins, as events for automations.",
+          "tls_cert": "Only for TLS: path in the configuration folder, e.g. ssl/syslog.pem."
+        }
+      },
+      "reconfigure_netflow": {
+        "title": "Keep listening for NetFlow: change",
+        "description": "Changes the entry. It reloads afterwards, so its counters start again.",
+        "data": {
+          "source": "Device address (or network)",
+          "port": "Port",
+          "silent_minutes": "Minutes of silence before a repair issue (0: never)"
+        }
       }
     },
     "abort": {
       "already_configured": "This entry already exists.",
-      "already_in_progress": "Adding this entry is already in progress."
+      "already_in_progress": "Adding this entry is already in progress.",
+      "not_a_listener": "Only listening entries can be reconfigured.",
+      "reconfigure_successful": "Saved. The entry was reloaded."
     },
     "error": {
       "invalid_source": "Enter an IP address or a network such as 192.0.2.0/24.",

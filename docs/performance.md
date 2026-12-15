@@ -41,9 +41,10 @@ second, so the headroom is a factor of about a thousand.
 
 Long runs:
 
-- **Soak on GitHub**, 120 minutes, every kind of port at once on Python
-  3.13 and 3.14: everything sent was delivered, library objects flat,
-  the process grew 0.5 to 1.7 MB an hour.
+- **Soak on GitHub**, 120 and 60 minutes, every kind of port at once on
+  Python 3.13 and 3.14: everything sent was delivered, library objects
+  flat, the process grew 0.5 to 3 MB an hour. Both Pythons are equally
+  fast on the same machine.
 - **A real firewall into a real Home Assistant**, two runs of about
   14.5 hours: about 1.3 million syslog lines and 1 million flows, nothing
   lost, the library's own objects flat at 160 to 200 (16 KiB).
@@ -343,5 +344,31 @@ subscription, the stranger got nothing. The library's own objects
 stayed at 529 from the first quarter to the last on both. The process
 grew 0.46 MB an hour over the second half on 3.13 and 1.7 MB on 3.14;
 the loop was at most 8 and 8.5 ms late. Callbacks took about 1.7 times
-as long on 3.14 (8,382 ms against 4,760 ms in total on the UDP port),
-with the same library code on both.
+as long in the 3.14 job (8,382 ms against 4,760 ms in total on the UDP
+port); see the next section for why that is the runner, not Python.
+
+## 3.13 and 3.14 on the same machine (15 December 2026)
+
+A second GitHub run (`soak.yml`, 60 minutes, run 49477160057, after
+#170) passed on both Pythons: everything delivered, library objects at
+538 from the first quarter to the last, growth 1.3 and 3.0 MB an hour,
+the loop at most 10 ms late. The 3.14 job's callbacks again took longer,
+2.5 times this time, and by the same factor for callbacks that only
+count flows (63 against 143 ms) as for those that run the Sophos event
+rules. A callback that adds a number getting twice as slow points to the
+machine: the two jobs run on separate runners that GitHub assigns.
+
+On one machine, alternating, the picture goes away. `scripts/soak.py
+--minutes 2` with both Pythons on the same 4-core container:
+
+| port | callbacks, 3.13 | 3.14 |
+| --- | ---: | ---: |
+| syslog UDP, Sophos lines with the event rules | 168 ms | 172 ms |
+| syslog TCP | 162 ms | 165 ms |
+| syslog TLS | 165 ms | 169 ms |
+| NetFlow v5 | 8.4 ms | 7.6 ms |
+| IPFIX | 7.2 ms | 5.9 ms |
+
+`scripts/bench.py run` agrees: each decoder is within the run-to-run
+noise of the other version, some faster on 3.14, some on 3.13. Compare
+the two versions on one machine, never across two GitHub jobs.

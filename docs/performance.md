@@ -17,9 +17,36 @@ python scripts/bench_listener.py --payload netflow --rates 2000 5000 10000
 python scripts/bench_listener.py --payload tls
 ```
 
+- `scripts/soak.py` runs every kind of port at once for an hour or
+  longer and fails on any loss or growth (see [testing.md](testing.md#soak)).
+
 Loopback numbers depend on the machine; compare runs on the same one.
 The tables give the rate asked for; where the sender could not reach
-it, the sent rate is given as well.
+it, the sent rate is given as well. The sections below are in the order
+the measurements were made; older ones show the state of their day.
+
+## At a glance (1.0)
+
+Without loss, on the machines named in the sections below:
+
+| path | development machine (loopback) | Home Assistant in a Proxmox VM |
+| --- | ---: | ---: |
+| syslog over UDP | about 30,000 RFC 5424 messages/s | 20,000 Sophos lines/s |
+| syslog over TCP and TLS | about 50,000 messages/s; a stream slows the sender instead of losing | not measured |
+| NetFlow v5 | 7,500 exports/s (225,000 flows) | 90,000 flows/s |
+| IPFIX | 2,000 to 3,000 messages/s (60,000 to 90,000 flows) | not measured |
+
+A Sophos firewall at home sent 6 to 17 lines and 4 to 16 flows a
+second, so the headroom is a factor of about a thousand.
+
+Long runs:
+
+- **Soak on GitHub**, 120 minutes, every kind of port at once on Python
+  3.13 and 3.14: everything sent was delivered, library objects flat,
+  the process grew 0.5 to 1.7 MB an hour.
+- **A real firewall into a real Home Assistant**, two runs of about
+  14.5 hours: about 1.3 million syslog lines and 1 million flows, nothing
+  lost, the library's own objects flat at 160 to 200 (16 KiB).
 
 ## Baseline (December 2026)
 
@@ -241,6 +268,28 @@ about 27,000 messages a second, with no kernel drops.
 
 A Sophos firewall at home sends tens to a few hundred lines a second,
 so this leaves room by a factor of about a hundred.
+
+## A real Home Assistant: days of a Sophos firewall
+
+A Sophos Firewall (SFOS 22.0.3, standard format over UDP and NetFlow
+v5) sending to Home Assistant OS in a Proxmox VM (Python 3.14), received
+by two listening entries of the diagnose integration (0.7.3), 13 to 15
+December 2026. Every figure comes from the entries' diagnostics
+downloads.
+
+| run | hours | syslog lines | flows | lost |
+| --- | ---: | ---: | ---: | ---: |
+| 13/14 December | 14.5 | 680,054 (13/s) | 518,646 (10/s) | 0 |
+| 14 December | 14.6 | 587,139 (11/s) | 462,395 (9/s) | 0 |
+
+No error counter rose and both entries stayed "ok" throughout; a few
+`portions_budget_exhausted` (reading paused for a turn of the event loop
+to let others run) are expected under bursts. The library's own live
+objects stayed between 160 and 200 (about 16 KiB) from the first hour
+to the last. Home Assistant as a whole grew by about 7 MB an hour,
+with many other integrations; the library's objects did not grow with
+it. Syslog came to about 1.2 GB a day of text; DNS made up three
+quarters of the flows.
 
 ## Soak: every kind of port for 110 minutes (December 2026)
 

@@ -62,6 +62,9 @@ class Listener:
     memory_history: collections.deque[dict[str, Any]] = field(
         default_factory=lambda: collections.deque(maxlen=KEEP_MEMORY)
     )
+    #: Sophos events: the detector, pruned and asked for held-back
+    #: changes with every health check.
+    detector: asnf.EventDetector | None = None
 
 
 def spec_for(hass: HomeAssistant, data: dict[str, Any]) -> asnf.ListenerSpec:
@@ -103,17 +106,23 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
         listener.recent.extend(batch.messages)
         if detector is None:
             return
-        for found in detector.feed(batch):
+        fire(listener, detector.feed(batch))
+
+    @callback
+    def fire(listener: Listener, found: list[asnf.Event]) -> None:
+        for event in found:
             listener.events += 1
             hass.bus.async_fire(
                 EVENT,
                 {
                     "entry_id": entry.entry_id,
-                    "rule": found.rule,
-                    "key": found.key,
-                    "count": found.count,
-                    "host": found.sample.hostname,
-                    "message": found.sample.msg,
+                    "rule": event.rule,
+                    "key": event.key,
+                    "count": event.count,
+                    "state": event.state,
+                    "previous": event.previous,
+                    "host": event.sample.hostname,
+                    "message": event.sample.msg,
                 },
             )
 
@@ -145,7 +154,7 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
         # Another listener on the port with other settings, or a port below
         # 1024 without the right: a retry does not change that.
         raise ConfigEntryError(str(err)) from err
-    listener = Listener(handle, data["payload"])
+    listener = Listener(handle, data["payload"], detector=detector)
 
     async def on_stop(_: Event) -> None:
         # Home Assistant does not unload entries when it stops.
@@ -158,6 +167,11 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
         assert listener is not None  # noqa: S101 - set above
         listener.health = handle.health()
         report_health(hass, entry, listener.health)
+        if detector is not None:
+            # Changes of state the rate limit held back, and groups with
+            # nothing left to count (as the integration guide says).
+            fire(listener, detector.due())
+            detector.prune()
 
     entry.async_on_unload(
         async_track_time_interval(hass, check_health, timedelta(seconds=HEALTH_EVERY))

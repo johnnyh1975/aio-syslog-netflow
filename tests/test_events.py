@@ -596,3 +596,14 @@ def test_a_state_rule_takes_one_message_per_event() -> None:
 
 def test_a_rule_without_state_reports_none() -> None:
     assert changes(replace(LINK, state=None), link(1000.0, "p1", "down")) == [("p1", None)]
+
+
+def test_prune_keeps_the_state_a_key_reported() -> None:
+    """After a prune, the same state again is a repeat, not a change."""
+    det = asnf.EventDetector([LINK])
+    assert [(e.state, e.previous) for e in det.feed([link(1000.0, "p1", "down")])] == [
+        ("down", None)
+    ]
+    assert det.prune(5000.0) == 0
+    assert [e.previous for e in det.feed([link(5001.0, "p1", "down")])] == ["down"]
+    assert [(e.state, e.previous) for e in det.feed([link(5002.0, "p1", "up")])] == [("up", "down")]

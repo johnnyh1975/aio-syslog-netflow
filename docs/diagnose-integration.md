@@ -87,7 +87,10 @@ NetFlow*. Such an entry receives from the device all the time and
   curve;
 - for Sophos Firewall lines, optionally fires the library's presets as
   `asnf_diagnose_event` on the event bus (`entry_id`, `rule`, `key`,
-  `count`, `host`, `message`), for automations. The recorder stores
+  `count`, `state` and `previous` for state rules such as
+  `gateway_status`, `host`, `message`), for automations. Every minute
+  the entry fires changes of state the rate limit held back and drops
+  event groups with nothing left to count. The recorder stores
   events in Home Assistant's database, firewall lines included; to keep
   them out, add `asnf_diagnose_event` to the recorder's
   `exclude: event_types:`.

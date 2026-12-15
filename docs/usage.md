@@ -315,6 +315,8 @@ message per event (`count=1`). When `max_per_minute` holds a change back,
 the key keeps it: it comes with the next message of that state, or from
 `detector.due()` once the rule has room again; call `due()` from a
 periodic update. A message that reports the old state again drops it.
+`prune()` keeps the groups that remember a state, so the next line of
+the same state is not taken for a change; only `max_keys` drops them.
 
 ```python
 asnf.EventRule("link", match={"kind": "link"}, key="port", state="state", cooldown=30)

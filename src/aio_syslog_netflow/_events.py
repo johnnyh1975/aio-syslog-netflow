@@ -69,7 +69,7 @@ class Event:
     message that lacks the key's value. ``state`` is the state the
     message reports, for a rule with ``state``, and ``previous`` the state
     the key reported before (``None`` the first time, or after the key's
-    group was pruned or evicted); otherwise both are ``None``."""
+    group was evicted); otherwise both are ``None``."""
 
     rule: str
     key: str | None
@@ -497,7 +497,9 @@ class EventDetector:
     def prune(self, now: float | None = None) -> int:
         """Drops groups with nothing left to count at ``now`` (default:
         the wall clock): no times within their window and no cooldown.
-        Returns how many."""
+        Groups that remember a reported state stay (``max_keys`` still
+        bounds them): without it, the next line of the same state would
+        be taken for a change. Returns how many."""
         when = time.time() if now is None else now
         dropped = 0
         for rule, state in zip(self._rules, self._states, strict=True):
@@ -506,6 +508,7 @@ class EventDetector:
                 for key, group in state.groups.items()
                 if group.quiet_until <= when
                 and group.held is None
+                and group.state is None
                 and (not group.times or group.times[-1] < when - rule.within)
             ]
             for key in stale:

@@ -7,7 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Documentation
 
-- Hardware test T3 (TLS from a Sophos Firewall into Home Assistant) passed;
+- Hardware tests T3 (TLS from a Sophos Firewall into Home Assistant) and T8
+  (restart) passed;
   the firewall's missing reconnect after a collector restart is confirmed
   again, and the TLS guide now recommends UDP inside your own network.
 

@@ -22,7 +22,7 @@ Pin the exact version, since the API may still change until 1.0.0
 (betas and release candidates included):
 
 ```json
-"requirements": ["aio-syslog-netflow==1.0.0b1"]
+"requirements": ["aio-syslog-netflow==1.0.0b2"]
 ```
 
 From 1.0 ask for a range instead (`"aio-syslog-netflow>=1.0,<2"`, with

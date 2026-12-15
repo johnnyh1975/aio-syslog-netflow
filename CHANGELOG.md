@@ -5,6 +5,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Documentation
+
+- Hardware test T3 (TLS from a Sophos Firewall into Home Assistant) passed;
+  the firewall's missing reconnect after a collector restart is confirmed
+  again, and the TLS guide now recommends UDP inside your own network.
+
 ## [1.0.0b2] - 2026-12-15
 
 Second beta. One library fix found on a real firewall; the rest is the

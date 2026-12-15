@@ -6,8 +6,8 @@ described here. Minor versions add; anything that removes, renames or
 changes the meaning of a stable part waits for 2.0 and is named in the
 [changelog](../CHANGELOG.md).
 
-Before 1.0 (versions 0.x) any release may still change the API, and the
-changelog says so.
+Before 1.0.0 (versions 0.x, betas and release candidates) any release
+may still change the API, and the changelog says so.
 
 ## Depending on it
 
@@ -23,8 +23,8 @@ the library's listeners through one hub. Exact pins in two integrations
 that name different versions cannot both be installed; a range lets the
 newest 1.x serve all of them, which this page promises is safe.
 
-Before 1.0, pin the exact version (`==0.7.3`), since any 0.x release may
-break.
+Before 1.0.0, pin the exact version (`==1.0.0b1`), since a 0.x release, a
+beta or a release candidate may still break.
 
 ## What is public
 

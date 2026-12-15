@@ -5,6 +5,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0b1] - 2026-12-15
+
+The first beta of 1.0: the API as it is meant to stay (see
+docs/api-stability.md). Many breaking changes from 0.7.3; see
+release-notes/v1.0.0b1.md for how to upgrade.
+
 ### Added
 
 - `EventDetector.due()` and `Event.previous`: a change of state that
@@ -31,7 +37,6 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Integration guide: ask for the senders separately from the device's
   host name, `silent` and `sender_silent` with one sender, testing
   without `freezer`; Sophos page: the presets need `parser=`.
-
 - docs/api-stability.md: what stays stable from 1.0 under Semantic
   Versioning (names, signatures, field order, type rules, growing enums,
   errors per call, a documented subset of `stats()`, loss reasons,
@@ -61,7 +66,6 @@ Breaking, to settle the API before 1.0 (from an independent review):
   carry its state (was: keyed by the message text). `vpn_tunnel` and
   `ha_status` have no cooldown: every line is an event, at most 10 a
   minute, so a change back is never swallowed.
-
 - Optional settings are keyword-only: `ListenerSpec` from `bind` on,
   `EventRule` from `match` on, `TlsSettings` from `min_version` on, so
   that 1.x can add settings without a fixed order.
@@ -124,10 +128,11 @@ Breaking, to settle the API before 1.0 (from an independent review):
 - `Subscription.versions` is internal now (`_versions`).
 - A syslog callback given to a NetFlow port names `on_flows=` in the
   error.
-- main reports the version `1.0.0rc1.dev0` until 1.0rc1 is released, so
-  an install from git does not claim to be 0.7.3. The documentation's
-  pins keep naming the last release while the version is a development
-  one (`scripts/check_version_pin.py`).
+- Between releases main reports a development version (such as
+  `1.0.0b2.dev0`), so an install from git does not claim to be the last
+  release; the documentation's pins keep naming the last release then
+  (`scripts/check_version_pin.py`).
+- Development status Beta (was Alpha).
 - `Subscription(max_severity=...)` stores a plain int from 0 to 7 as a
   `Severity`, as `EventRule` already did; it still compares like an
   int. The field is typed `Severity | None`, the argument

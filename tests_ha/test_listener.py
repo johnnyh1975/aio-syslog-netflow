@@ -9,7 +9,7 @@ import asyncio
 import socket
 import struct
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +25,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 import aio_syslog_netflow as asnf
 from custom_components.asnf_diagnose import diagnostics, listener
 from custom_components.asnf_diagnose import memory as memory_module
+from custom_components.asnf_diagnose.const import HEALTH_EVERY
 from custom_components.asnf_diagnose.listener import Listener
 
 DOMAIN = "asnf_diagnose"
@@ -153,6 +154,47 @@ async def test_sophos_events_reach_the_bus(hass: HomeAssistant, udp_port: int) -
     assert fired[0].data["entry_id"] == entry.entry_id
     assert fired[0].data["host"] == "SFW"
     assert probe(entry).events == 1
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+GATEWAY = (
+    b'device_name="SFW" timestamp="2026-12-12T10:00:00+0100" log_type="Event" '
+    b'log_component="Gateway" log_subtype="System" severity="Information" '
+    b'message="Gateway WAN1 is Down"'
+)
+
+
+async def test_gateway_events_carry_the_state_and_each_minute_prunes(
+    hass: HomeAssistant, udp_port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fired: list[Event] = []
+    hass.bus.async_listen(f"{DOMAIN}_event", fired.append)
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"], sfos=True, sfos_events=True)
+    send(udp_port, GATEWAY)
+    await until(lambda: len(fired) == 1)
+    assert fired[0].data["rule"] == "gateway_status"
+    assert fired[0].data["key"] == "WAN1"
+    assert fired[0].data["state"] == "Down"
+    assert fired[0].data["previous"] is None
+
+    detector = probe(entry).detector
+    assert detector is not None
+    calls: list[str] = []
+
+    def prune(now: float | None = None) -> int:
+        calls.append("prune")
+        return 0
+
+    def due(now: float | None = None) -> list[asnf.Event]:
+        calls.append("due")
+        return []
+
+    monkeypatch.setattr(detector, "prune", prune)
+    monkeypatch.setattr(detector, "due", due)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=HEALTH_EVERY + 1))
+    await hass.async_block_till_done()
+    assert calls == ["due", "prune"]
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 

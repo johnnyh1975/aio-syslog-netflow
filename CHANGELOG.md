@@ -5,7 +5,21 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `EventDetector.prune()` no longer drops the groups that remember a
+  reported state: after a prune, the next line of the same state (a
+  gateway still down) was taken for a change and fired again with
+  `previous` None.
+- Diagnose integration: listening entries now call `due()` and `prune()`
+  every minute, as the integration guide asks; event groups grew over a
+  day on a real firewall (bounded by `max_keys`, never pruned) and
+  changes held back by the rate limit were never fired.
+
 ### Added
+
+- Diagnose integration: `asnf_diagnose_event` carries `state` and
+  `previous` for state rules such as `gateway_status`.
 
 - Diagnose integration: listening entries can be changed with
   *Reconfigure* (until now only by deleting and adding them again).

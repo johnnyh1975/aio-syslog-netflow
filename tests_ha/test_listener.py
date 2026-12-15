@@ -354,6 +354,99 @@ async def test_the_flow_adds_a_listening_entry_once(hass: HomeAssistant, udp_por
     await hass.async_block_till_done()
 
 
+async def test_reconfigure_turns_on_sophos_events(hass: HomeAssistant, udp_port: int) -> None:
+    """A listening entry is changed in place: the form shows its values,
+    and the entry reloads with the new ones."""
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"], sfos=True, silent_minutes=15)
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure_syslog"
+    shown = {
+        str(key): key.default() for key in result["data_schema"].schema if callable(key.default)
+    }
+    assert shown["source"] == "127.0.0.1"
+    assert shown["port"] == udp_port
+    assert shown["sfos"] is True
+    assert shown["sfos_events"] is False
+    values = {
+        "source": "127.0.0.1",
+        "port": udp_port,
+        "transport": "udp",
+        "sfos": True,
+        "sfos_events": True,
+        "silent_minutes": 15,
+    }
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], values)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    assert entry.data == data(
+        udp_port, ["127.0.0.1"], sfos=True, sfos_events=True, silent_minutes=15
+    )
+    assert entry.state is ConfigEntryState.LOADED
+    fired: list[Event] = []
+    hass.bus.async_listen(f"{DOMAIN}_event", fired.append)
+    send(udp_port, IDP)
+    await until(lambda: len(fired) == 1)
+    assert fired[0].data["rule"] == "ips_alert"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_reconfigure_moves_a_netflow_entry_to_another_port(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"], payload="netflow", silent_minutes=0)
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["step_id"] == "reconfigure_netflow"
+    other = udp_port + 1 if udp_port < 32000 else udp_port - 1
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"source": "127.0.0.1", "port": other, "silent_minutes": 5}
+    )
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    assert entry.data["port"] == other
+    assert entry.title == f"NetFlow UDP {other} from 127.0.0.1"
+    assert entry.unique_id == f"netflow:udp:{other}:127.0.0.1"
+    assert port_is_free(udp_port)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_reconfigure_refuses_to_become_another_entry(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    one = await add_entry(hass, udp_port, ["127.0.0.1"])
+    hass.config_entries.async_update_entry(one, unique_id=f"syslog:udp:{udp_port}:127.0.0.1")
+    two = await add_entry(hass, udp_port, ["127.0.0.2"])
+    result = await two.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            "source": "127.0.0.1",
+            "port": udp_port,
+            "transport": "udp",
+            "sfos": False,
+            "sfos_events": False,
+            "silent_minutes": 0,
+        },
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert two.data["sources"] == ["127.0.0.2"]
+    for entry in (one, two):
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_the_diagnose_entry_has_nothing_to_reconfigure(hass: HomeAssistant) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, data={"kind": "diagnose"}, unique_id="diagnose")
+    entry.add_to_hass(hass)
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_a_listener"
+
+
 async def test_the_netflow_flow_refuses_a_bad_source(hass: HomeAssistant, udp_port: int) -> None:
     flow_id = await _flow(hass, "listen_netflow")
     result = await hass.config_entries.flow.async_configure(

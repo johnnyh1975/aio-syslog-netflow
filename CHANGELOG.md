@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Diagnose integration: listening entries can be changed with
+  *Reconfigure* (until now only by deleting and adding them again).
+
 ## [1.0.0b1] - 2026-12-15
 
 The first beta of 1.0: the API as it is meant to stay (see

@@ -42,11 +42,42 @@
           "port": "Port",
           "silent_minutes": "Minuten Stille bis zum Reparaturhinweis (0: nie)"
         }
+      },
+      "reconfigure_syslog": {
+        "title": "Dauerhaft Syslog empfangen: ändern",
+        "description": "Ändert den Eintrag. Er wird danach neu geladen, die Zähler beginnen wieder bei null.",
+        "data": {
+          "source": "Adresse des Geräts (oder Netz)",
+          "port": "Port",
+          "transport": "Transport",
+          "time_zone": "Zeitzone des Geräts (leer: die von Home Assistant)",
+          "sfos": "Zeilen kommen von einer Sophos Firewall",
+          "sfos_events": "Sophos-Firewall-Events auslösen (asnf_diagnose_event)",
+          "silent_minutes": "Minuten Stille bis zum Reparaturhinweis (0: nie)",
+          "tls_cert": "TLS-Zertifikatsdatei",
+          "tls_key": "TLS-Schlüsseldatei",
+          "tls_client_ca": "Client-CA-Datei (gegenseitiges TLS)"
+        },
+        "data_description": {
+          "sfos_events": "Die Vorlagen der Bibliothek, etwa wiederholt abgewiesener Verkehr oder fehlgeschlagene Anmeldungen, als Events für Automationen.",
+          "tls_cert": "Nur für TLS: Pfad im Konfigurationsordner, z. B. ssl/syslog.pem."
+        }
+      },
+      "reconfigure_netflow": {
+        "title": "Dauerhaft NetFlow empfangen: ändern",
+        "description": "Ändert den Eintrag. Er wird danach neu geladen, die Zähler beginnen wieder bei null.",
+        "data": {
+          "source": "Adresse des Geräts (oder Netz)",
+          "port": "Port",
+          "silent_minutes": "Minuten Stille bis zum Reparaturhinweis (0: nie)"
+        }
       }
     },
     "abort": {
       "already_configured": "Diesen Eintrag gibt es schon.",
-      "already_in_progress": "Dieser Eintrag wird bereits hinzugefügt."
+      "already_in_progress": "Dieser Eintrag wird bereits hinzugefügt.",
+      "not_a_listener": "Das geht nur bei Einträgen, die dauerhaft empfangen.",
+      "reconfigure_successful": "Gespeichert. Der Eintrag wurde neu geladen."
     },
     "error": {
       "invalid_source": "Gib eine IP-Adresse oder ein Netz wie 192.0.2.0/24 ein.",

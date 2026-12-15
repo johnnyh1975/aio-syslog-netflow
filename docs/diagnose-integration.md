@@ -95,6 +95,10 @@ NetFlow*. Such an entry receives from the device all the time and
 Several entries can share a port when their settings match; each gets
 only its own senders. A port another program holds is retried later.
 
+To change a listening entry later, for example to turn on the Sophos
+events, choose *Reconfigure* in the entry's menu. The form shows the
+entry's values; saving reloads the entry, so its counters start again.
+
 For a long test, download the diagnostics now and then (*Settings >
 Devices & services*, the entry's menu, *Download diagnostics*). The
 counters count from `started`, so two downloads give the rates in

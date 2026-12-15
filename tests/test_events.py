@@ -544,6 +544,41 @@ def test_key_and_state_can_be_read_by_a_function() -> None:
     assert changes(rule, *lines) == [("a", "on"), ("a", "off"), ("a", "on"), ("b", "on")]
 
 
+def test_a_change_held_back_by_the_limit_is_due_once_there_is_room() -> None:
+    # Eleven changes in eleven seconds, the last one down; a limit of ten
+    # a minute (found by the prototype integration: the last change waited
+    # for a line of its state, which for a gateway can take hours).
+    detector = asnf.EventDetector([replace(LINK, max_per_minute=10)])
+    states = ["down", "up"] * 5 + ["down"]
+    events = detector.feed([link(1000.0 + n, "p1", s) for n, s in enumerate(states)])
+    assert [e.state for e in events][-1] == "up"
+    assert detector.limited == 1
+    assert detector.due(1030.0) == []  # the minute is still full
+    assert detector.prune(1100.0) == 0  # the held change keeps its group
+    late = detector.due(1060.5)
+    assert [(e.key, e.state, e.previous) for e in late] == [("p1", "down", "up")]
+    assert detector.due(1200.0) == []
+    assert detector.limited == 1
+
+
+def test_returning_to_the_reported_state_drops_the_held_change() -> None:
+    detector = asnf.EventDetector([replace(LINK, max_per_minute=1)])
+    assert len(detector.feed([link(1000.0, "p1", "down")])) == 1
+    assert detector.feed([link(1001.0, "p1", "up"), link(1002.0, "p1", "down")]) == []
+    assert detector.due(1100.0) == []
+
+
+def test_events_say_the_state_before() -> None:
+    lines = [link(1000.0 + n, "p1", s) for n, s in enumerate(["down", "up", "up"])]
+    lines.append(link(1100.0, "p1", "up"))  # after the cooldown: a repeat
+    events = asnf.EventDetector([LINK]).feed(lines)
+    assert [(e.state, e.previous) for e in events] == [
+        ("down", None),
+        ("up", "down"),
+        ("up", "up"),
+    ]
+
+
 def test_a_change_held_back_by_the_limit_comes_with_the_next_line() -> None:
     rule = replace(LINK, max_per_minute=1)
     lines = [link(1000.0, "p1", "down"), link(1001.0, "p1", "up"), link(1070.0, "p1", "up")]

@@ -232,6 +232,10 @@ def on_batch(self, batch: asnf.Batch) -> None:
 - Close a `SyslogAggregator` window in the coordinator update, with
   `detach()` and an executor job when it counts many fields or values
   (a summary of 16 full fields takes a few tenths of a second).
+- Call `self._events.due()` in the coordinator update and handle what it
+  returns like the events of `feed()`: a change of state that a rule's
+  `max_per_minute` held back (a gateway flapping fast) comes from there
+  once the rule has room, even if the gateway then stays quiet.
 - Call `self._repeats.flush()` and `self._events.prune()` from the
   coordinator update too, not per batch: both walk all their state.
 - Fire an event on the bus or update an event entity for each `Event`;

@@ -9,6 +9,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - Diagnose integration: listening entries can be changed with
   *Reconfigure* (until now only by deleting and adding them again).
+- docs/testing.md: every kind of test, where it runs, and the tests with
+  a real device; docs/performance.md starts with the current numbers and
+  has the long runs on a real Home Assistant.
 
 ## [1.0.0b1] - 2026-12-15
 

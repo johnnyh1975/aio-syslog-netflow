@@ -203,6 +203,7 @@ NetFlow v9 or IPFIX. [All device reports](https://github.com/johnnyh1975/aio-sys
 | [Limits](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/limits.md) | Every bound, and what happens when it is reached |
 | [Threat model](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/threat-model.md) | What the library defends against, and what it leaves to you |
 | [Performance](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/performance.md) | Measured throughput and how to measure it |
+| [Testing](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/testing.md) | Every kind of test, where it runs, and the tests with real devices |
 | [Comparison](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/comparison.md) | How it compares with other syslog and NetFlow libraries and collectors, and where they are better |
 | [Tools](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/tools/README.md) | The test commands in detail |
 | [Diagnose integration](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/diagnose-integration.md) | The checks inside Home Assistant, and listening entries with repair issues |
@@ -274,7 +275,8 @@ the whole UDP path; see [docs/performance.md](https://github.com/johnnyh1975/aio
 for an hour: syslog over UDP, TCP, TLS and mutual TLS, NetFlow v5 and
 IPFIX, three subscriptions on each port, reconnecting senders and
 collector restarts. It fails on any lost message, error counter or
-memory growth, and runs every night (`.github/workflows/soak.yml`).
+memory growth, and is scheduled every night (`.github/workflows/soak.yml`).
+All kinds of tests at a glance: [docs/testing.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/testing.md).
 
 ### The embedded netflume
 

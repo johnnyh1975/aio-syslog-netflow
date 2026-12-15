@@ -1,0 +1,87 @@
+# Testing
+
+What is tested, how, and where it runs. The numbers from the
+measurements are in [performance.md](performance.md); the rules every
+change keeps are in [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+## At a glance
+
+| kind | what it shows | runs |
+| --- | --- | --- |
+| Test suite (`tests/`, about 2,350 tests) | behaviour with real sockets on the loopback interface, no mocks for what is under test | every push and pull request, Python 3.13 and 3.14 |
+| Coverage floors (`scripts/coverage_floors.json`) | every library module 95 % of lines; modules that read untrusted input 100 % of lines and branches | with the test suite |
+| Property tests (`tests/test_properties.py`, Hypothesis) | parsers and decoders on generated input: no crash, no hang, round trips | 200 examples per test on every push; 20,000 every night (`nightly.yml`) |
+| Corpus (`tests/corpus/`) | real and documented lines and datagrams, expectations written by hand from the format's documentation | with the test suite |
+| Run-time bounds (`tests/test_regex_time.py`, `tests/test_linear_time.py`) | no input makes a parser or regex take more than linear time | with the test suite |
+| Public API snapshot (`tests/api/public_api.txt`) | no signature, field or exported name changes unnoticed | with the test suite |
+| Tools (`tools/tests/`, about 240 tests) | the `asnf-*` commands, their reports and the anonymiser | every push and pull request |
+| Home Assistant (`tests_ha/`, about 45 tests) | the diagnose integration in a real Home Assistant core: setup, unload, reload, reconfigure, a shared port, repair issues, diagnostics | every push and pull request; plus hassfest and HACS validation |
+| Decoder benchmark (`scripts/bench.py ab`) | a pull request against its base on the same runner; fails if a workload got more than 20 % slower | every pull request that touches `src/` |
+| Soak (`scripts/soak.py`) | an hour of every kind of port at once, see below | scheduled every night (`soak.yml`), and by hand for longer runs |
+| Mutation testing ([mutation-testing.md](mutation-testing.md)) | whether the tests notice wrong code | by hand, before a release |
+| Static checks | ruff, `mypy --strict`, CodeQL, zizmor and actionlint for the workflows, no private data in any tracked file | every push and pull request; CodeQL also weekly |
+| Embedded netflume | the copy matches its release plus our patches; its own tests run with ours; a weekly job reports a new release or advisory | every push; weekly (`netflume-watch.yml`) |
+
+## The test suite
+
+Tests send real datagrams, open real TCP and TLS connections (with
+certificates made for the test) and read what the library delivers.
+What they cover beyond single parsers:
+
+- every transport (UDP, TCP with both framings, TLS, mutual TLS) and
+  NetFlow v5, v9 and IPFIX through a running hub;
+- several subscriptions on one port, each getting only its own senders;
+- losses counted where they happen (kernel, ring, framing, TLS
+  handshakes, missing flows), and the health derived from them;
+- lifecycle: close, reopen, reload of TLS files, a port held by another
+  program;
+- event rules, repeats, summaries and history over a controlled clock
+  (`aio_syslog_netflow.testing.advance_clock`).
+
+Addresses come from the documentation ranges (192.0.2.0/24,
+198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32) and MAC addresses from
+`02:00:00:00:00:NN`.
+
+## Soak
+
+`scripts/soak.py` runs every kind of port at once: syslog over UDP
+(Sophos lines and RFC 5424/3164), TCP (two senders, LF and
+octet-counted), TLS and mutual TLS, NetFlow v5 and IPFIX. Each port has
+three subscriptions: a main and a shared one that should get
+everything, and a stranger that should get nothing. Senders reconnect
+every minute, and every ten minutes the collector closes and reopens
+every listener. It fails on any lost message, any error counter, a
+health other than ok, growing library objects, or memory growing
+faster than 5 MB an hour.
+
+```
+python scripts/soak.py --minutes 60
+```
+
+The nightly run keeps its JSON report, with a sample every minute, as
+an artifact. Results so far: [performance.md](performance.md#soak-every-kind-of-port-for-110-minutes-december-2026).
+
+## With real devices
+
+Tests against documentation show that the library does what the
+documents say; only a device shows what it really sends. Every device
+checked so far is listed under "Tested devices" in the
+[README](../README.md#tested-devices). Before 1.0, a Sophos Firewall
+(SFOS 22.0.3) runs into a real Home Assistant (Proxmox VM, Home
+Assistant OS, Python 3.14) through the diagnose integration:
+
+| test | what | state (15 December 2026) |
+| --- | --- | --- |
+| T1 long run | syslog and NetFlow for days, no loss, no growth | passed: two runs of about 14.5 hours each on 0.7.3 (see [performance.md](performance.md#a-real-home-assistant-days-of-a-sophos-firewall)) |
+| T2 events | the Sophos presets over a day, a gateway change if possible | running on 1.0.0b1 |
+| T3 TLS | 30 minutes over TLS with a Home Assistant restart in between | open; over TLS a Sophos connects only when its syslog setting is saved ([sophos-tls.md](sophos-tls.md)) |
+| T4 plain TCP | syslog over TCP without TLS | not possible: SFOS offers TLS only; plain TCP is covered by the soak |
+| T5 legacy format | the "Device standard format" for an hour | running on 1.0.0b1 |
+| T6 two entries, one port | each entry gets only its own sender | covered by the Home Assistant tests; on the device open |
+| T7 silence | a repair issue when the device goes quiet, gone when it sends again | open |
+| T8 reload and restart | the entry comes back and receives again | open |
+
+How to run such a test yourself, with any device: the `asnf-verify-*`
+commands ([tools/README.md](../tools/README.md)) or the diagnose
+integration's listening entries
+([diagnose-integration.md](diagnose-integration.md)).

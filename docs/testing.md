@@ -77,7 +77,7 @@ Assistant OS, Python 3.14) through the diagnose integration:
 | T3 TLS | 30 minutes over TLS with a Home Assistant restart in between | passed 15 December 2026: 31,229 lines in 30 minutes, none lost. Over 14 hours on 16 December the firewall opened a new connection every 45 minutes before closing the old one, none lost. After a restart it comes back only at its next 45-minute mark (seen: 16.5 minutes) unless its syslog setting is saved; the lines in between are lost over TLS ([sophos-tls.md](sophos-tls.md)) |
 | T4 plain TCP | syslog over TCP without TLS | not possible: SFOS offers TLS only; plain TCP is covered by the soak |
 | T5 legacy format | the "Device standard format" for an hour | passed: 13 hours on 1.0.0b1, 554,629 lines, none lost, none unparsed |
-| T6 two entries, one port | each entry gets only its own sender | covered by the Home Assistant tests; on the device open |
+| T6 two entries, one port | each entry gets only its own sender | passed through the Home Assistant tests (two entries on one port, each with its own sender); not repeated on the device |
 | T7 silence | a repair issue when the device goes quiet, gone when it sends again | open |
 | T8 reload and restart | the entry comes back and receives again | passed 15 December 2026: after a Home Assistant restart all three UDP entries received again at once (about 19,500 lines each from the standard and the legacy entry and 15,107 flows in 14 minutes, none lost); TLS comes back at the firewall's next 45-minute mark or when its syslog setting is saved, see T3 |
 

@@ -751,7 +751,7 @@ async def test_the_connection_log_shows_how_long_a_sender_stayed_away(
     await until(lambda: runtime.received == 1)
     listener.watch_connections(runtime, start)
     assert list(runtime.connection_log) == [
-        {"at": start.isoformat(timespec="seconds"), "what": "opened"}
+        {"at": start.isoformat(timespec="seconds"), "what": "opened", "open": 1}
     ]
     writer.close()
     await writer.wait_closed()
@@ -769,6 +769,44 @@ async def test_the_connection_log_shows_how_long_a_sender_stayed_away(
     assert log[3]["away_seconds"] == 40  # noqa: PLR2004
     found = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
     assert found["listener"]["connection_log"] == log
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_sender_that_opens_before_it_closes_is_never_away(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    """A Sophos Firewall opens its new TLS connection and then closes the
+    old one, every 45 minutes: no away_seconds, however long between."""
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"], transport="tcp")
+    runtime = probe(entry)
+
+    def stat(name: str) -> int:
+        value: int = runtime.handle.stats()["listener"][name]
+        return value
+
+    start = dt_util.utcnow()
+    _, old = await asyncio.open_connection("127.0.0.1", udp_port)
+    await until(lambda: stat("connections_open") == 1)
+    listener.watch_connections(runtime, start)
+    _, new = await asyncio.open_connection("127.0.0.1", udp_port)
+    await until(lambda: stat("connections_open") == 2)  # noqa: PLR2004
+    listener.watch_connections(runtime, start + timedelta(minutes=45))
+    old.close()
+    await old.wait_closed()
+    await until(lambda: stat("connections_ended") == 1)
+    listener.watch_connections(runtime, start + timedelta(minutes=45, seconds=5))
+    log = list(runtime.connection_log)
+    assert [(e["what"], e["open"]) for e in log] == [("opened", 1), ("opened", 2), ("ended", 1)]
+    # Later the next one: still never away.
+    _, newer = await asyncio.open_connection("127.0.0.1", udp_port)
+    await until(lambda: stat("connections_open") == 2)  # noqa: PLR2004
+    new.close()
+    await new.wait_closed()
+    await until(lambda: stat("connections_ended") == 2)  # noqa: PLR2004
+    listener.watch_connections(runtime, start + timedelta(minutes=90))
+    assert all("away_seconds" not in e for e in runtime.connection_log)
+    newer.close()
+    await newer.wait_closed()
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 

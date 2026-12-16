@@ -86,9 +86,11 @@ NetFlow*. Such an entry receives from the device all the time and
   object count and size), kept for two weeks, so one download shows the
   curve; and `connection_log`, the last 200 TCP or TLS connections that
   ended (`ended` by the sender or `broken`) or opened, looked at every 5
-  seconds; an `opened` after an end carries `away_seconds`, so it shows
-  how long a sender such as a Sophos Firewall stayed away when it
-  reconnected;
+  seconds, each with `open`, the connections open at that look; an
+  `opened` after a look that found none open carries `away_seconds`, so
+  it shows how long a sender stayed away when it reconnected (a Sophos
+  Firewall opens its new TLS connection before it closes the old one,
+  every 45 minutes, and is never away);
 - for Sophos Firewall lines, optionally fires the library's presets as
   `asnf_diagnose_event` on the event bus (`entry_id`, `rule`, `key`,
   `count`, `state` and `previous` for state rules such as

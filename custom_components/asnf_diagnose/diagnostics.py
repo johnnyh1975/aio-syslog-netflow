@@ -64,8 +64,8 @@ async def async_get_config_entry_diagnostics(
     # One sample an hour since "started", the curve of a long test in
     # one download.
     data["listener"]["memory_history"] = list(listener.memory_history)
-    # When connections opened and ended, and pauses in the lines: how long
-    # a sender stays away when it reconnects (times to 5 seconds).
+    # When connections ended and opened again: how long a sender stays
+    # away when it reconnects (times to 5 seconds).
     data["listener"]["connection_log"] = list(listener.connection_log)
     if listener.payload == "netflow":
         data["listener"]["exporters"] = len(listener.handle.exporters())

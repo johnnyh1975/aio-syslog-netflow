@@ -84,13 +84,11 @@ NetFlow*. Such an entry receives from the device all the time and
   keeps more; and `memory_history`, one sample an hour from the start
   (time, messages or flows received, both memory figures, the library's
   object count and size), kept for two weeks, so one download shows the
-  curve; and `connection_log`, the last 200 changes of the connection
-  counters (`accepted`, `ended` by the sender, `broken`, `rejected` and
-  the like, each with the time, how many and how many are open now) and
-  pauses in the lines of 15 seconds or more (`quiet`, with `since` and
-  `seconds`), looked at every 5 seconds: it shows when a TCP or TLS
-  sender such as a Sophos Firewall closes and opens its connection again,
-  and how long no lines came in between;
+  curve; and `connection_log`, the last 200 TCP or TLS connections that
+  ended (`ended` by the sender or `broken`) or opened, looked at every 5
+  seconds; an `opened` after an end carries `away_seconds`, so it shows
+  how long a sender such as a Sophos Firewall stayed away when it
+  reconnected;
 - for Sophos Firewall lines, optionally fires the library's presets as
   `asnf_diagnose_event` on the event bus (`entry_id`, `rule`, `key`,
   `count`, `state` and `previous` for state rules such as

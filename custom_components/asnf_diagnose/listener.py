@@ -35,23 +35,13 @@ _LOGGER = logging.getLogger(__name__)
 #: Recent messages kept for the diagnostics download (anonymised there).
 KEEP_RECENT = 20
 
-#: How often the connection counters and the flow of lines are looked at.
+#: How often the connection counters are looked at.
 CONNECTIONS_EVERY = timedelta(seconds=5)
-#: A pause in the lines this long or longer goes into the connection log.
-QUIET_AFTER = timedelta(seconds=15)
 #: Entries kept in the connection log (oldest dropped first).
 KEEP_CONNECTIONS = 200
-#: Connection counters of the library whose changes are logged.
-CONNECTION_COUNTERS = (
-    "connections_accepted",
-    "connections_ended",
-    "connections_broken",
-    "connections_evicted",
-    "connections_gave_way",
-    "connections_rejected",
-    "connections_rate_limited",
-    "tls_handshake_failures",
-)
+#: The library's counters for a connection that ends, and what the log
+#: calls it: closed by the sender, or broken off (reset, keepalive).
+CONNECTION_ENDS = {"connections_ended": "ended", "connections_broken": "broken"}
 
 #: One memory sample an hour, kept for two weeks.
 MEMORY_EVERY = timedelta(hours=1)
@@ -83,55 +73,41 @@ class Listener:
     #: Sophos events: the detector, pruned and asked for held-back
     #: changes with every health check.
     detector: asnf.EventDetector | None = None
-    #: When connections opened and ended, and pauses in the lines, to
-    #: tell how long a sender stays away (see watch_connections).
+    #: When connections ended and opened again (see watch_connections).
     connection_log: collections.deque[dict[str, Any]] = field(
         default_factory=lambda: collections.deque(maxlen=KEEP_CONNECTIONS)
     )
     #: The connection counters at the last look.
     connection_counts: dict[str, int] = field(default_factory=dict)
-    #: The lines received at the last look, and when that number last grew.
-    seen_received: int = 0
-    last_growth: datetime = field(default_factory=dt_util.utcnow)
+    #: When the last connection ended, until one opens again.
+    away_since: datetime | None = None
 
 
 def watch_connections(listener: Listener, now: datetime) -> None:
-    """Log what changed since the last look, with the time of the look.
+    """Log connections that ended or opened since the last look.
 
-    A counter that grew gives one entry per name, with how much it grew
-    and how many connections are open now; lines that come again after
-    QUIET_AFTER or more give a ``quiet`` entry with the pause in seconds.
-    The times are as exact as CONNECTIONS_EVERY: a sender that reconnects
-    within one look shows an ``ended`` and an ``accepted`` at the same time.
+    An end is ``ended`` (closed by the sender) or ``broken``; an
+    ``opened`` after an end carries ``away_seconds``, how long no
+    connection was there. Times are as exact as CONNECTIONS_EVERY: a
+    sender that reconnects within one look shows both at the same time.
     """
     stats = listener.handle.stats()["listener"]
     at = now.isoformat(timespec="seconds")
-    for name in CONNECTION_COUNTERS:
-        value = stats.get(name, 0)
-        grew = value - listener.connection_counts.get(name, 0)
+    for name, what in CONNECTION_ENDS.items():
+        grew = stats.get(name, 0) - listener.connection_counts.get(name, 0)
         if grew > 0:
-            listener.connection_log.append(
-                {
-                    "at": at,
-                    "what": name.removeprefix("connections_"),
-                    "count": grew,
-                    "open": stats.get("connections_open", 0),
-                }
-            )
-        listener.connection_counts[name] = value
-    if listener.received != listener.seen_received:
-        quiet = now - listener.last_growth
-        if quiet >= QUIET_AFTER and listener.seen_received:
-            listener.connection_log.append(
-                {
-                    "at": at,
-                    "what": "quiet",
-                    "since": listener.last_growth.isoformat(timespec="seconds"),
-                    "seconds": round(quiet.total_seconds()),
-                }
-            )
-        listener.seen_received = listener.received
-        listener.last_growth = now
+            listener.connection_log.append({"at": at, "what": what, "count": grew})
+            listener.away_since = listener.away_since or now
+    if stats.get("connections_accepted", 0) > listener.connection_counts.get(
+        "connections_accepted", 0
+    ):
+        opened: dict[str, Any] = {"at": at, "what": "opened"}
+        if listener.away_since is not None:
+            opened["away_seconds"] = round((now - listener.away_since).total_seconds())
+        listener.connection_log.append(opened)
+        listener.away_since = None
+    for name in ("connections_accepted", *CONNECTION_ENDS):
+        listener.connection_counts[name] = stats.get(name, 0)
 
 
 def spec_for(hass: HomeAssistant, data: dict[str, Any]) -> asnf.ListenerSpec:
@@ -224,7 +200,9 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
     listener = Listener(handle, data["payload"], detector=detector)
     # Counters of a port another entry already listens on start above 0.
     stats = handle.stats()["listener"]
-    listener.connection_counts = {name: stats.get(name, 0) for name in CONNECTION_COUNTERS}
+    listener.connection_counts = {
+        name: stats.get(name, 0) for name in ("connections_accepted", *CONNECTION_ENDS)
+    }
 
     async def on_stop(_: Event) -> None:
         # Home Assistant does not unload entries when it stops.

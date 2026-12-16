@@ -741,37 +741,34 @@ async def test_the_connection_log_shows_how_long_a_sender_stayed_away(
     entry = await add_entry(hass, udp_port, ["127.0.0.1"], transport="tcp")
     runtime = probe(entry)
 
-    def stat(name: str) -> int:
-        value: int = runtime.handle.stats()["listener"][name]
+    def ended() -> int:
+        value: int = runtime.handle.stats()["listener"]["connections_ended"]
         return value
 
     start = dt_util.utcnow()
-    await _tcp_line(udp_port, LINE)
-    await until(lambda: runtime.received == 1 and stat("connections_ended") == 1)
+    _, writer = await asyncio.open_connection("127.0.0.1", udp_port)
+    writer.write(LINE + b"\n")
+    await until(lambda: runtime.received == 1)
     listener.watch_connections(runtime, start)
-    assert [(e["what"], e["count"]) for e in runtime.connection_log] == [
-        ("accepted", 1),
-        ("ended", 1),
+    assert list(runtime.connection_log) == [
+        {"at": start.isoformat(timespec="seconds"), "what": "opened"}
     ]
-    assert runtime.connection_log[1]["open"] == 0
-    # Nothing new: nothing logged.
+    writer.close()
+    await writer.wait_closed()
+    await until(lambda: ended() == 1)
     listener.watch_connections(runtime, start + timedelta(seconds=10))
-    assert len(runtime.connection_log) == 2  # noqa: PLR2004
-    # The sender comes back 40 seconds later: a new connection and the pause.
+    # Nothing new: nothing logged.
+    listener.watch_connections(runtime, start + timedelta(seconds=20))
+    # The sender comes back 40 seconds after it left.
     await _tcp_line(udp_port, LINE)
-    await until(lambda: runtime.received == 2 and stat("connections_ended") == 2)  # noqa: PLR2004
-    listener.watch_connections(runtime, start + timedelta(seconds=40))
-    log = list(runtime.connection_log)[2:]
-    assert [e["what"] for e in log] == ["accepted", "ended", "quiet"]
-    assert log[2]["seconds"] == 40  # noqa: PLR2004
-    assert log[2]["since"] == start.isoformat(timespec="seconds")
-    # A short pause is not logged.
-    await _tcp_line(udp_port, LINE)
-    await until(lambda: runtime.received == 3)  # noqa: PLR2004
-    listener.watch_connections(runtime, start + timedelta(seconds=45))
-    assert "quiet" not in [e["what"] for e in list(runtime.connection_log)[5:]]
+    await until(lambda: runtime.received == 2 and ended() == 2)  # noqa: PLR2004
+    listener.watch_connections(runtime, start + timedelta(seconds=50))
+    log = list(runtime.connection_log)
+    assert [e["what"] for e in log] == ["opened", "ended", "ended", "opened"]
+    assert log[1]["count"] == 1
+    assert log[3]["away_seconds"] == 40  # noqa: PLR2004
     found = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
-    assert found["listener"]["connection_log"] == list(runtime.connection_log)
+    assert found["listener"]["connection_log"] == log
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -784,5 +781,5 @@ async def test_the_connection_log_is_written_every_few_seconds(
     await until(lambda: runtime.received == 1)
     async_fire_time_changed(hass, dt_util.utcnow() + listener.CONNECTIONS_EVERY)
     await hass.async_block_till_done()
-    assert "accepted" in [e["what"] for e in runtime.connection_log]
+    assert "opened" in [e["what"] for e in runtime.connection_log]
     assert await hass.config_entries.async_unload(entry.entry_id)

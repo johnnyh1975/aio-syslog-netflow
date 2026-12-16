@@ -1,6 +1,6 @@
 # aio-syslog-netflow
 
-[![PyPI](https://img.shields.io/pypi/v/aio-syslog-netflow.svg)](https://pypi.org/project/aio-syslog-netflow/)
+[![PyPI](https://img.shields.io/pypi/v/aio-syslog-netflow.svg?include_prereleases)](https://pypi.org/project/aio-syslog-netflow/)
 [![Python](https://img.shields.io/pypi/pyversions/aio-syslog-netflow.svg)](https://pypi.org/project/aio-syslog-netflow/)
 [![CI](https://github.com/johnnyh1975/aio-syslog-netflow/actions/workflows/ci.yml/badge.svg)](https://github.com/johnnyh1975/aio-syslog-netflow/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/LICENSE)
@@ -10,11 +10,12 @@ over UDP, TCP and TLS) and **NetFlow** (v5, v9 and IPFIX), made to be shared
 by several consumers in one process, such as several Home Assistant
 integrations.
 
-> **Status: alpha (0.x).** Syslog over UDP, TCP and TLS, NetFlow v5,
+> **Status: beta (1.0.0b).** Syslog over UDP, TCP and TLS, NetFlow v5,
 > v9 and IPFIX, and the Sophos Firewall parser work, and are checked
 > against a real Sophos Firewall (SFOS 22.0.3, both syslog formats) and
 > in a real Home Assistant (Home Assistant OS, through the Diagnose
-> integration). The API may still change between 0.x releases; pin the
+> integration). The API is meant to be the 1.0 API
+> ([api-stability.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/api-stability.md)); until 1.0.0, pin the
 > exact version. Every other device is untested so far:
 > [please report yours](https://github.com/johnnyh1975/aio-syslog-netflow/issues/85).
 

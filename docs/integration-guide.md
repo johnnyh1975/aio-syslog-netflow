@@ -18,15 +18,14 @@ section names the API it uses; [usage.md](usage.md) has the details.
 
 ## 1. Depend on it
 
-Pin the exact version, since the API may still change until 1.0.0
-(betas and release candidates included):
+Ask for a range, with the lower bound at the first release that has
+what you use:
 
 ```json
-"requirements": ["aio-syslog-netflow==1.0.0b3"]
+"requirements": ["aio-syslog-netflow>=1.0,<2"]
 ```
 
-From 1.0 ask for a range instead (`"aio-syslog-netflow>=1.0,<2"`, with
-the lower bound at the first release that has what you use). Several
+Within 1.x the API stays compatible. Several
 integrations in one Home Assistant share the library and its ports, and
 exact pins that differ cannot be installed together; see
 [API stability](api-stability.md#depending-on-it).

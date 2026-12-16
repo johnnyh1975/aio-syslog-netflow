@@ -10,13 +10,12 @@ over UDP, TCP and TLS) and **NetFlow** (v5, v9 and IPFIX), made to be shared
 by several consumers in one process, such as several Home Assistant
 integrations.
 
-> **Status: beta (1.0.0b).** Syslog over UDP, TCP and TLS, NetFlow v5,
+> **Status: stable (1.0).** Syslog over UDP, TCP and TLS, NetFlow v5,
 > v9 and IPFIX, and the Sophos Firewall parser work, and are checked
 > against a real Sophos Firewall (SFOS 22.0.3, both syslog formats) and
 > in a real Home Assistant (Home Assistant OS, through the Diagnose
-> integration). The API is meant to be the 1.0 API
-> ([api-stability.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/api-stability.md)); until 1.0.0, pin the
-> exact version. Every other device is untested so far:
+> integration). The API stays stable within 1.x
+> ([api-stability.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/api-stability.md)). Every other device is untested so far:
 > [please report yours](https://github.com/johnnyh1975/aio-syslog-netflow/issues/85).
 
 ## Contents
@@ -68,9 +67,10 @@ pip install aio-syslog-netflow
 
 Python 3.13 or newer, no runtime dependencies.
 
-**Pin the exact version** (`aio-syslog-netflow==1.0.0b3`): until 1.0.0,
-a release may still change the API, and the
-[changelog](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/CHANGELOG.md) says how. The test commands are a separate
+**Ask for a range** (`aio-syslog-netflow>=1.0,<2`): within 1.x the API
+stays compatible
+([api-stability.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/api-stability.md)), and the
+[changelog](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/CHANGELOG.md) says what changed. The test commands are a separate
 distribution, `aio-syslog-netflow-tools`, which pins the library exactly
 in turn; to update both, upgrade the tools.
 
@@ -226,11 +226,11 @@ NetFlow v9 or IPFIX. [All device reports](https://github.com/johnnyh1975/aio-sys
 - Of the ten Sophos event presets, only `denied_traffic` has matched
   real firewall lines; the others follow Sophos's documentation until a
   capture with a failover, VPN reconnect or failed login confirms them.
-- No run over days in a real installation has finished yet (the first
-  one, a weekend on Home Assistant OS, is under way), and apart from the
-  Diagnose integration no Home Assistant integration uses it so far.
+- The long runs on a real Home Assistant (Home Assistant OS) lasted up
+  to 14.5 hours each, over five days in all, none for days at a stretch;
+  apart from the Diagnose integration no Home Assistant integration uses
+  it so far.
 - No DTLS: Python's `ssl` module does not offer it.
-- The API may change until 1.0.
 
 ## Security and privacy
 

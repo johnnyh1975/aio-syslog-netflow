@@ -70,9 +70,9 @@ checked so far is listed under "Tested devices" in the
 (SFOS 22.0.3) runs into a real Home Assistant (Proxmox VM, Home
 Assistant OS, Python 3.14) through the diagnose integration:
 
-| test | what | state (15 December 2026) |
+| test | what | state (16 December 2026) |
 | --- | --- | --- |
-| T1 long run | syslog and NetFlow for days, no loss, no growth | passed: two runs of about 14.5 hours each on 0.7.3 (see [performance.md](performance.md#a-real-home-assistant-days-of-a-sophos-firewall)) |
+| T1 long run | syslog and NetFlow for days, no loss, no growth | passed: two runs of about 14.5 hours each on 0.7.3 (see [performance.md](performance.md#a-real-home-assistant-days-of-a-sophos-firewall)); again 8.7 hours on 1.0.0b2 with four entries at once (standard, legacy, TLS, NetFlow): about 1.1 million lines and 294,888 flows, none lost, library objects flat; the firewall closed and reopened its TLS connection 12 times by itself without losing a line |
 | T2 events | the Sophos presets over a day, a gateway change if possible | passed: 196 events in 13 hours on 1.0.0b1, the same from the standard and the legacy entry. Found that prune() forgot gateway states (fixed in 1.0.0b2). Not seen on a real firewall: a gateway change (the test firewall has one WAN), so the gateway text "Gateway <name> is Up/Down" is still unverified |
 | T3 TLS | 30 minutes over TLS with a Home Assistant restart in between | passed 15 December 2026: 31,229 lines in 30 minutes, none lost; after the restart the firewall did not reconnect until its syslog setting was saved, a firewall bug ([sophos-tls.md](sophos-tls.md)) |
 | T4 plain TCP | syslog over TCP without TLS | not possible: SFOS offers TLS only; plain TCP is covered by the soak |

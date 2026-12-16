@@ -181,7 +181,7 @@
     },
     "health_failing": {
       "title": "{title}: nothing is getting through",
-      "description": "The listener reports: {problems}.\n\nCheck that the device still sends to this machine. A Sophos Firewall sending over TLS may need its syslog server saved again after Home Assistant restarted. The issue goes away by itself once data arrives."
+      "description": "The listener reports: {problems}.\n\nCheck that the device still sends to this machine. A Sophos Firewall sending over TLS reconnects only every 45 minutes after Home Assistant restarted; saving its syslog server connects it at once. The issue goes away by itself once data arrives."
     }
   }
 }

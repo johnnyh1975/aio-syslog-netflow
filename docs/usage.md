@@ -137,8 +137,8 @@ message or export. It holds addresses, unlike `stats()`, so keep it out
 of diagnostics users share. The first 64 senders are tracked; messages
 of others are counted in `stats()["subscription"]["senders_not_tracked"]`.
 `update()` forgets senders the new `sources` no longer accept. A Sophos Firewall sending over TLS needs this:
-it does not reconnect by itself after the receiver restarted
-([sophos-tls.md](sophos-tls.md)).
+after the receiver restarted it reconnects only at its next 45-minute
+mark ([sophos-tls.md](sophos-tls.md)).
 
 `handle.clock_offsets()` estimates, for the same senders, how far each
 sender's clock lags behind this host's: arrival time minus the time in

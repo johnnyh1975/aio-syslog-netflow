@@ -181,7 +181,7 @@
     },
     "health_failing": {
       "title": "{title}: es kommt nichts mehr an",
-      "description": "Der Empfang meldet: {problems}.\n\nPrüfe, ob das Gerät noch an diese Maschine sendet. Eine Sophos Firewall, die über TLS sendet, braucht nach einem Neustart von Home Assistant eventuell ein erneutes Speichern ihres Syslog-Servers. Der Hinweis verschwindet von selbst, sobald Daten ankommen."
+      "description": "Der Empfang meldet: {problems}.\n\nPrüfe, ob das Gerät noch an diese Maschine sendet. Eine Sophos Firewall, die über TLS sendet, verbindet sich nach einem Neustart von Home Assistant erst in ihrem 45-Minuten-Takt neu; ein erneutes Speichern ihres Syslog-Servers verbindet sofort. Der Hinweis verschwindet von selbst, sobald Daten ankommen."
     }
   }
 }

@@ -13,6 +13,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   counts only from a look that found no connection open. Entries carry
   `open`.
 
+### Documentation
+
+- TLS from a Sophos Firewall: it opens its connection on a 45-minute
+  cycle (new before old, no gap); after a collector restart it comes back
+  at its next 45-minute mark by itself, not never, and the lines in
+  between are lost over TLS. TLS guide, test overview and the diagnose
+  integration's repair text corrected.
+
 ## [1.0.0b3] - 2026-12-16
 
 Third beta. Diagnose integration and documentation only; the library

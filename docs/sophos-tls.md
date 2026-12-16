@@ -17,32 +17,38 @@ IP address as CN and SAN, no mutual TLS):
   ends each message with a line feed.
 - Mutual TLS works: with `--tls-client-ca` and the firewall's Default
   CA, 3,058 lines in 180 s arrived without loss.
-- **The firewall connects only when its syslog server setting is
-  saved.** In all three runs it connected only after the setting was
-  saved again, then within about 25 s, and sent what it had held back,
-  up to 98 lines per second. When the collector restarted, it stayed
-  away (at least three minutes in two runs) until the setting was saved
-  once more. A syslog sender normally reconnects by itself, so this
-  looks like a firewall bug; Sophos has not confirmed it. Plan for it: a
-  collector that restarts (Home Assistant updates, reboots) may receive
-  nothing over TLS until someone saves the setting on the firewall.
-  UDP is not affected.
-- Confirmed again with Home Assistant (15 December 2026, the diagnose
-  integration 1.0.0b2 on port 6514): 31,229 lines in 30 minutes over one
-  connection, none lost. After a Home Assistant restart the firewall made
-  no connection attempt at all for over five minutes (the listener counts
-  every accepted TCP connection before the handshake, and stayed at 0).
-  Saving the setting brought it back within seconds. Reported in the
-  [Sophos Community](https://community.sophos.com/sophos-xg-firewall/f/discussions/152194/sfos-22-0-3-tls-syslog-secure-log-transmission-connects-only-when-the-syslog-server-is-saved-never-reconnects);
-  no answer from Sophos yet.
+- **The firewall opens its TLS connection on a 45-minute cycle.** On a
+  real Home Assistant (16 December 2026, diagnose integration 1.0.0b3,
+  which logs when connections open and end) it opened a new connection
+  every 45 minutes (45:00 to 45:07 apart) and closed the old one a few
+  seconds later, so the stream never paused and no line was lost in 14
+  hours with 18 such changes. Between two of these times it does not try
+  to connect. Saving the syslog server setting on the firewall connects
+  at once (within about 25 s).
+- **After a collector restart the firewall stays away until its next
+  45-minute mark**, then comes back by itself: in a test without saving,
+  Home Assistant restarted at 20:08:49 UTC and the firewall came back at
+  20:25:20, one second after the time predicted from its last change
+  (19:40:14 plus 45:05). So a restart costs up to 45 minutes of TLS
+  logs. **Those lines are lost:** the UDP entry fed by the same firewall
+  received about 63,000 more lines in that hour than the TLS entry, the
+  lines of the gap (Home Assistant's own restart makes many). Earlier
+  runs that waited only a few minutes took this for "never reconnects";
+  reported in the
+  [Sophos Community](https://community.sophos.com/sophos-xg-firewall/f/discussions/152194/sfos-22-0-3-tls-syslog-secure-log-transmission-connects-only-when-the-syslog-server-is-saved-never-reconnects).
+  A syslog sender normally retries within a minute (syslog-ng's default
+  is 60 s), so the wait looks like a firewall shortcoming. UDP is not
+  affected.
+- 30 minutes over one connection on Home Assistant (15 December 2026,
+  1.0.0b2): 31,229 lines, none lost.
 - Not tested yet: the legacy "Device standard format".
 
 **Which to choose.** Inside your own network, UDP is the more robust
 choice: the firewall keeps sending through collector restarts. Use TLS
-when the logs cross a network you do not trust, and plan for saving the
-syslog server setting on the firewall after each collector restart (the
-diagnose integration raises a repair issue after the configured minutes
-of silence).
+when the logs cross a network you do not trust, and accept that each
+collector restart loses up to 45 minutes of logs unless someone saves the
+syslog server setting on the firewall (the diagnose integration raises a
+repair issue after the configured minutes of silence).
 
 ## What the firewall does
 
@@ -156,7 +162,8 @@ If nothing arrives:
 - TLS handshakes ok, but no messages: the firewall connected; check
   which logs are ticked for this server.
 - No connection at all: save the syslog server setting on the firewall
-  again (it does not reconnect by itself, see above), then check the
+  again (otherwise it waits for its next 45-minute mark, see above), then
+  check the
   port, the host firewall on the collector, and that the log types are
   ticked on the firewall.
 

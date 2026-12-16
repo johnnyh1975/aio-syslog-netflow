@@ -725,3 +725,64 @@ async def test_an_upload_that_is_gone_asks_again(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "upload_failed"}
+
+
+async def _tcp_line(port: int, line: bytes) -> None:
+    _, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(line + b"\n")
+    await writer.drain()
+    writer.close()
+    await writer.wait_closed()
+
+
+async def test_the_connection_log_shows_how_long_a_sender_stayed_away(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"], transport="tcp")
+    runtime = probe(entry)
+
+    def stat(name: str) -> int:
+        value: int = runtime.handle.stats()["listener"][name]
+        return value
+
+    start = dt_util.utcnow()
+    await _tcp_line(udp_port, LINE)
+    await until(lambda: runtime.received == 1 and stat("connections_ended") == 1)
+    listener.watch_connections(runtime, start)
+    assert [(e["what"], e["count"]) for e in runtime.connection_log] == [
+        ("accepted", 1),
+        ("ended", 1),
+    ]
+    assert runtime.connection_log[1]["open"] == 0
+    # Nothing new: nothing logged.
+    listener.watch_connections(runtime, start + timedelta(seconds=10))
+    assert len(runtime.connection_log) == 2  # noqa: PLR2004
+    # The sender comes back 40 seconds later: a new connection and the pause.
+    await _tcp_line(udp_port, LINE)
+    await until(lambda: runtime.received == 2 and stat("connections_ended") == 2)  # noqa: PLR2004
+    listener.watch_connections(runtime, start + timedelta(seconds=40))
+    log = list(runtime.connection_log)[2:]
+    assert [e["what"] for e in log] == ["accepted", "ended", "quiet"]
+    assert log[2]["seconds"] == 40  # noqa: PLR2004
+    assert log[2]["since"] == start.isoformat(timespec="seconds")
+    # A short pause is not logged.
+    await _tcp_line(udp_port, LINE)
+    await until(lambda: runtime.received == 3)  # noqa: PLR2004
+    listener.watch_connections(runtime, start + timedelta(seconds=45))
+    assert "quiet" not in [e["what"] for e in list(runtime.connection_log)[5:]]
+    found = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    assert found["listener"]["connection_log"] == list(runtime.connection_log)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_the_connection_log_is_written_every_few_seconds(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"], transport="tcp")
+    runtime = probe(entry)
+    await _tcp_line(udp_port, LINE)
+    await until(lambda: runtime.received == 1)
+    async_fire_time_changed(hass, dt_util.utcnow() + listener.CONNECTIONS_EVERY)
+    await hass.async_block_till_done()
+    assert "accepted" in [e["what"] for e in runtime.connection_log]
+    assert await hass.config_entries.async_unload(entry.entry_id)

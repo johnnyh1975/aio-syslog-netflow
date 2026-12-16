@@ -35,6 +35,24 @@ _LOGGER = logging.getLogger(__name__)
 #: Recent messages kept for the diagnostics download (anonymised there).
 KEEP_RECENT = 20
 
+#: How often the connection counters and the flow of lines are looked at.
+CONNECTIONS_EVERY = timedelta(seconds=5)
+#: A pause in the lines this long or longer goes into the connection log.
+QUIET_AFTER = timedelta(seconds=15)
+#: Entries kept in the connection log (oldest dropped first).
+KEEP_CONNECTIONS = 200
+#: Connection counters of the library whose changes are logged.
+CONNECTION_COUNTERS = (
+    "connections_accepted",
+    "connections_ended",
+    "connections_broken",
+    "connections_evicted",
+    "connections_gave_way",
+    "connections_rejected",
+    "connections_rate_limited",
+    "tls_handshake_failures",
+)
+
 #: One memory sample an hour, kept for two weeks.
 MEMORY_EVERY = timedelta(hours=1)
 KEEP_MEMORY = 14 * 24
@@ -65,6 +83,55 @@ class Listener:
     #: Sophos events: the detector, pruned and asked for held-back
     #: changes with every health check.
     detector: asnf.EventDetector | None = None
+    #: When connections opened and ended, and pauses in the lines, to
+    #: tell how long a sender stays away (see watch_connections).
+    connection_log: collections.deque[dict[str, Any]] = field(
+        default_factory=lambda: collections.deque(maxlen=KEEP_CONNECTIONS)
+    )
+    #: The connection counters at the last look.
+    connection_counts: dict[str, int] = field(default_factory=dict)
+    #: The lines received at the last look, and when that number last grew.
+    seen_received: int = 0
+    last_growth: datetime = field(default_factory=dt_util.utcnow)
+
+
+def watch_connections(listener: Listener, now: datetime) -> None:
+    """Log what changed since the last look, with the time of the look.
+
+    A counter that grew gives one entry per name, with how much it grew
+    and how many connections are open now; lines that come again after
+    QUIET_AFTER or more give a ``quiet`` entry with the pause in seconds.
+    The times are as exact as CONNECTIONS_EVERY: a sender that reconnects
+    within one look shows an ``ended`` and an ``accepted`` at the same time.
+    """
+    stats = listener.handle.stats()["listener"]
+    at = now.isoformat(timespec="seconds")
+    for name in CONNECTION_COUNTERS:
+        value = stats.get(name, 0)
+        grew = value - listener.connection_counts.get(name, 0)
+        if grew > 0:
+            listener.connection_log.append(
+                {
+                    "at": at,
+                    "what": name.removeprefix("connections_"),
+                    "count": grew,
+                    "open": stats.get("connections_open", 0),
+                }
+            )
+        listener.connection_counts[name] = value
+    if listener.received != listener.seen_received:
+        quiet = now - listener.last_growth
+        if quiet >= QUIET_AFTER and listener.seen_received:
+            listener.connection_log.append(
+                {
+                    "at": at,
+                    "what": "quiet",
+                    "since": listener.last_growth.isoformat(timespec="seconds"),
+                    "seconds": round(quiet.total_seconds()),
+                }
+            )
+        listener.seen_received = listener.received
+        listener.last_growth = now
 
 
 def spec_for(hass: HomeAssistant, data: dict[str, Any]) -> asnf.ListenerSpec:
@@ -155,6 +222,9 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
         # 1024 without the right: a retry does not change that.
         raise ConfigEntryError(str(err)) from err
     listener = Listener(handle, data["payload"], detector=detector)
+    # Counters of a port another entry already listens on start above 0.
+    stats = handle.stats()["listener"]
+    listener.connection_counts = {name: stats.get(name, 0) for name in CONNECTION_COUNTERS}
 
     async def on_stop(_: Event) -> None:
         # Home Assistant does not unload entries when it stops.
@@ -176,6 +246,13 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
     entry.async_on_unload(
         async_track_time_interval(hass, check_health, timedelta(seconds=HEALTH_EVERY))
     )
+
+    @callback
+    def look_at_connections(now: datetime) -> None:
+        assert listener is not None  # noqa: S101 - set above
+        watch_connections(listener, now)
+
+    entry.async_on_unload(async_track_time_interval(hass, look_at_connections, CONNECTIONS_EVERY))
 
     async def take_sample(_: Any = None) -> None:
         assert listener is not None  # noqa: S101 - set above

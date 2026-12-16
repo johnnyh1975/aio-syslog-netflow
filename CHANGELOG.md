@@ -5,6 +5,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-16
+
+First stable release. The library is unchanged since 1.0.0b2; the API is
+the one of 1.0.0b1 and stays compatible within 1.x
+(docs/api-stability.md). Depend on it with a range, `>=1.0,<2`.
+
 ### Fixed
 
 - Diagnose integration: `connection_log` showed `away_seconds` of 45

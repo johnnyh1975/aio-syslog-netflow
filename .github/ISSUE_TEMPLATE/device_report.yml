@@ -65,7 +65,7 @@ body:
     id: versions
     attributes:
       label: aio-syslog-netflow-tools version and Python version
-      placeholder: "1.0.0b3, Python 3.13"
+      placeholder: "1.0.0, Python 3.13"
     validations:
       required: true
   - type: textarea

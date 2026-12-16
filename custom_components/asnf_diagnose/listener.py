@@ -35,6 +35,14 @@ _LOGGER = logging.getLogger(__name__)
 #: Recent messages kept for the diagnostics download (anonymised there).
 KEEP_RECENT = 20
 
+#: How often the connection counters are looked at.
+CONNECTIONS_EVERY = timedelta(seconds=5)
+#: Entries kept in the connection log (oldest dropped first).
+KEEP_CONNECTIONS = 200
+#: The library's counters for a connection that ends, and what the log
+#: calls it: closed by the sender, or broken off (reset, keepalive).
+CONNECTION_ENDS = {"connections_ended": "ended", "connections_broken": "broken"}
+
 #: One memory sample an hour, kept for two weeks.
 MEMORY_EVERY = timedelta(hours=1)
 KEEP_MEMORY = 14 * 24
@@ -65,6 +73,41 @@ class Listener:
     #: Sophos events: the detector, pruned and asked for held-back
     #: changes with every health check.
     detector: asnf.EventDetector | None = None
+    #: When connections ended and opened again (see watch_connections).
+    connection_log: collections.deque[dict[str, Any]] = field(
+        default_factory=lambda: collections.deque(maxlen=KEEP_CONNECTIONS)
+    )
+    #: The connection counters at the last look.
+    connection_counts: dict[str, int] = field(default_factory=dict)
+    #: When the last connection ended, until one opens again.
+    away_since: datetime | None = None
+
+
+def watch_connections(listener: Listener, now: datetime) -> None:
+    """Log connections that ended or opened since the last look.
+
+    An end is ``ended`` (closed by the sender) or ``broken``; an
+    ``opened`` after an end carries ``away_seconds``, how long no
+    connection was there. Times are as exact as CONNECTIONS_EVERY: a
+    sender that reconnects within one look shows both at the same time.
+    """
+    stats = listener.handle.stats()["listener"]
+    at = now.isoformat(timespec="seconds")
+    for name, what in CONNECTION_ENDS.items():
+        grew = stats.get(name, 0) - listener.connection_counts.get(name, 0)
+        if grew > 0:
+            listener.connection_log.append({"at": at, "what": what, "count": grew})
+            listener.away_since = listener.away_since or now
+    if stats.get("connections_accepted", 0) > listener.connection_counts.get(
+        "connections_accepted", 0
+    ):
+        opened: dict[str, Any] = {"at": at, "what": "opened"}
+        if listener.away_since is not None:
+            opened["away_seconds"] = round((now - listener.away_since).total_seconds())
+        listener.connection_log.append(opened)
+        listener.away_since = None
+    for name in ("connections_accepted", *CONNECTION_ENDS):
+        listener.connection_counts[name] = stats.get(name, 0)
 
 
 def spec_for(hass: HomeAssistant, data: dict[str, Any]) -> asnf.ListenerSpec:
@@ -155,6 +198,11 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
         # 1024 without the right: a retry does not change that.
         raise ConfigEntryError(str(err)) from err
     listener = Listener(handle, data["payload"], detector=detector)
+    # Counters of a port another entry already listens on start above 0.
+    stats = handle.stats()["listener"]
+    listener.connection_counts = {
+        name: stats.get(name, 0) for name in ("connections_accepted", *CONNECTION_ENDS)
+    }
 
     async def on_stop(_: Event) -> None:
         # Home Assistant does not unload entries when it stops.
@@ -176,6 +224,13 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
     entry.async_on_unload(
         async_track_time_interval(hass, check_health, timedelta(seconds=HEALTH_EVERY))
     )
+
+    @callback
+    def look_at_connections(now: datetime) -> None:
+        assert listener is not None  # noqa: S101 - set above
+        watch_connections(listener, now)
+
+    entry.async_on_unload(async_track_time_interval(hass, look_at_connections, CONNECTIONS_EVERY))
 
     async def take_sample(_: Any = None) -> None:
         assert listener is not None  # noqa: S101 - set above

@@ -5,6 +5,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Diagnose integration: the diagnostics download has a `connection_log`
+  with the times TCP and TLS connections ended and opened again and
+  `away_seconds` in between (looked at every 5 seconds), to measure how
+  long a sender stays away when it reconnects (a Sophos Firewall reconnected
+  over TLS 12 times in a night with no line lost).
+
 ## [1.0.0b2] - 2026-12-15
 
 Second beta. One library fix found on a real firewall; the rest is the

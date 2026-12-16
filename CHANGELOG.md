@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0b3] - 2026-12-16
+
+Third beta. Diagnose integration and documentation only; the library
+is unchanged since 1.0.0b2. No API change.
+
 ### Added
 
 - Diagnose integration: the diagnostics download has a `connection_log`

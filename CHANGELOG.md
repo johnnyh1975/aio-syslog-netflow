@@ -13,6 +13,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   long a sender stays away when it reconnects (a Sophos Firewall reconnected
   over TLS 12 times in a night with no line lost).
 
+### Documentation
+
+- Hardware tests T3 (TLS from a Sophos Firewall into Home Assistant) and T8
+  (restart) passed;
+  the firewall's missing reconnect after a collector restart is confirmed
+  again, and the TLS guide now recommends UDP inside your own network.
+
 ## [1.0.0b2] - 2026-12-15
 
 Second beta. One library fix found on a real firewall; the rest is the

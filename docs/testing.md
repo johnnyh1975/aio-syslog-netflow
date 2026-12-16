@@ -73,13 +73,13 @@ Assistant OS, Python 3.14) through the diagnose integration:
 | test | what | state (15 December 2026) |
 | --- | --- | --- |
 | T1 long run | syslog and NetFlow for days, no loss, no growth | passed: two runs of about 14.5 hours each on 0.7.3 (see [performance.md](performance.md#a-real-home-assistant-days-of-a-sophos-firewall)) |
-| T2 events | the Sophos presets over a day, a gateway change if possible | running: 196 events in 13 hours on 1.0.0b1, the same from the standard and the legacy entry; no gateway change yet. Found that prune() forgot gateway states (fixed in 1.0.0b2) |
-| T3 TLS | 30 minutes over TLS with a Home Assistant restart in between | open; over TLS a Sophos connects only when its syslog setting is saved ([sophos-tls.md](sophos-tls.md)) |
+| T2 events | the Sophos presets over a day, a gateway change if possible | passed: 196 events in 13 hours on 1.0.0b1, the same from the standard and the legacy entry. Found that prune() forgot gateway states (fixed in 1.0.0b2). Not seen on a real firewall: a gateway change (the test firewall has one WAN), so the gateway text "Gateway <name> is Up/Down" is still unverified |
+| T3 TLS | 30 minutes over TLS with a Home Assistant restart in between | passed 15 December 2026: 31,229 lines in 30 minutes, none lost; after the restart the firewall did not reconnect until its syslog setting was saved, a firewall bug ([sophos-tls.md](sophos-tls.md)) |
 | T4 plain TCP | syslog over TCP without TLS | not possible: SFOS offers TLS only; plain TCP is covered by the soak |
 | T5 legacy format | the "Device standard format" for an hour | passed: 13 hours on 1.0.0b1, 554,629 lines, none lost, none unparsed |
 | T6 two entries, one port | each entry gets only its own sender | covered by the Home Assistant tests; on the device open |
 | T7 silence | a repair issue when the device goes quiet, gone when it sends again | open |
-| T8 reload and restart | the entry comes back and receives again | open |
+| T8 reload and restart | the entry comes back and receives again | passed 15 December 2026: after a Home Assistant restart all three UDP entries received again at once (about 19,500 lines each from the standard and the legacy entry and 15,107 flows in 14 minutes, none lost); TLS needs the firewall's syslog setting saved again, see T3 |
 
 How to run such a test yourself, with any device: the `asnf-verify-*`
 commands ([tools/README.md](../tools/README.md)) or the diagnose

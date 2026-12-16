@@ -27,7 +27,22 @@ IP address as CN and SAN, no mutual TLS):
   collector that restarts (Home Assistant updates, reboots) may receive
   nothing over TLS until someone saves the setting on the firewall.
   UDP is not affected.
+- Confirmed again with Home Assistant (15 December 2026, the diagnose
+  integration 1.0.0b2 on port 6514): 31,229 lines in 30 minutes over one
+  connection, none lost. After a Home Assistant restart the firewall made
+  no connection attempt at all for over five minutes (the listener counts
+  every accepted TCP connection before the handshake, and stayed at 0).
+  Saving the setting brought it back within seconds. Reported in the
+  [Sophos Community](https://community.sophos.com/sophos-xg-firewall/f/discussions/152194/sfos-22-0-3-tls-syslog-secure-log-transmission-connects-only-when-the-syslog-server-is-saved-never-reconnects);
+  no answer from Sophos yet.
 - Not tested yet: the legacy "Device standard format".
+
+**Which to choose.** Inside your own network, UDP is the more robust
+choice: the firewall keeps sending through collector restarts. Use TLS
+when the logs cross a network you do not trust, and plan for saving the
+syslog server setting on the firewall after each collector restart (the
+diagnose integration raises a repair issue after the configured minutes
+of silence).
 
 ## What the firewall does
 

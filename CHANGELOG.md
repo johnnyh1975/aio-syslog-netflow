@@ -5,6 +5,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Diagnose integration: `connection_log` showed `away_seconds` of 45
+  minutes for a sender that opens its new connection before it closes
+  the old one (a Sophos Firewall over TLS, every 45 minutes); away now
+  counts only from a look that found no connection open. Entries carry
+  `open`.
+
 ## [1.0.0b3] - 2026-12-16
 
 Third beta. Diagnose integration and documentation only; the library

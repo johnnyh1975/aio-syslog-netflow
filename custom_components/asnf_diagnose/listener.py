@@ -86,22 +86,30 @@ class Listener:
 def watch_connections(listener: Listener, now: datetime) -> None:
     """Log connections that ended or opened since the last look.
 
-    An end is ``ended`` (closed by the sender) or ``broken``; an
-    ``opened`` after an end carries ``away_seconds``, how long no
-    connection was there. Times are as exact as CONNECTIONS_EVERY: a
+    An end is ``ended`` (closed by the sender) or ``broken``; each entry
+    carries ``open``, the connections open at the look. An ``opened``
+    after a look that found none open carries ``away_seconds``, how long
+    no connection was there. Times are as exact as CONNECTIONS_EVERY: a
     sender that reconnects within one look shows both at the same time.
     """
     stats = listener.handle.stats()["listener"]
     at = now.isoformat(timespec="seconds")
+    open_now = stats.get("connections_open", 0)
     for name, what in CONNECTION_ENDS.items():
         grew = stats.get(name, 0) - listener.connection_counts.get(name, 0)
         if grew > 0:
-            listener.connection_log.append({"at": at, "what": what, "count": grew})
-            listener.away_since = listener.away_since or now
+            listener.connection_log.append(
+                {"at": at, "what": what, "count": grew, "open": open_now}
+            )
+            # Away only when no connection is left: a sender that opens
+            # its new connection before it closes the old one (a Sophos
+            # Firewall every 45 minutes) is never away.
+            if open_now == 0 and listener.away_since is None:
+                listener.away_since = now
     if stats.get("connections_accepted", 0) > listener.connection_counts.get(
         "connections_accepted", 0
     ):
-        opened: dict[str, Any] = {"at": at, "what": "opened"}
+        opened: dict[str, Any] = {"at": at, "what": "opened", "open": open_now}
         if listener.away_since is not None:
             opened["away_seconds"] = round((now - listener.away_since).total_seconds())
         listener.connection_log.append(opened)

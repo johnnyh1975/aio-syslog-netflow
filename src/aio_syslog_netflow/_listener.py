@@ -1505,6 +1505,8 @@ class Listener:
             stats["templates_evicted"] = store.evicted
             stats["templates_rejected"] = store.rejected
             stats["templates_redefined"] = store.redefined
+            stats["templates_held_back"] = store.held_back
+            stats["templates_refused"] = store.refused
             stats["templates_expired"] = store.expired
             stats["option_contexts_evicted"] = self._decoder.templates.contexts_evicted
             stats["option_contexts_expired"] = self._decoder.templates.contexts_expired

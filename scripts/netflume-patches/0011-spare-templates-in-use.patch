@@ -1,0 +1,79 @@
+--- a/src/aio_syslog_netflow/_vendor/netflume/parse.py
++++ b/src/aio_syslog_netflow/_vendor/netflume/parse.py
+@@ -223,6 +223,9 @@
+         # goes.
+         self.use_needs_records = use_needs_records
+         self.rejected = 0
++        # aio-syslog-netflow: new templates refused because making room
++        # would push out templates that decode data now.
++        self.refused = 0
+         self.redefined = 0
+         self._per_exporter = Counter()
+         # aio-syslog-netflow: templates that decoded data, kept when the
+@@ -271,19 +274,34 @@
+         quotas = self.max_per_exporter or self.max_domains
+         if quotas:
+             mine = [k for k in self.templates if k[0] == exporter]
++            # aio-syslog-netflow: a template that decodes data now is not
++            # pushed out by a newcomer from the same address, which may be
++            # forged; the newcomer is refused instead (returns False).
+             if self.max_domains is not None:
+                 last_use = {}
+                 for index, key in enumerate(mine):
+                     last_use[key[1]] = index
+-                stale = sorted(last_use, key=last_use.get)
+-                while domain not in last_use and len(stale) >= self.max_domains:
+-                    gone = stale.pop(0)
+-                    for key in [k for k in mine if k[1] == gone]:
+-                        self._forget(key)
+-                        mine.remove(key)
+-            while (self.max_per_exporter is not None
+-                   and len(mine) >= self.max_per_exporter):
+-                self._forget(mine.pop(0))
++                if domain not in last_use and len(last_use) >= self.max_domains:
++                    busy = {k[1] for k in mine if self._protected(k)}
++                    stale = [d for d in sorted(last_use, key=last_use.get)
++                             if d not in busy]
++                    if len(last_use) - len(stale) >= self.max_domains:
++                        return False
++                    while len(last_use) >= self.max_domains:
++                        gone = stale.pop(0)
++                        del last_use[gone]
++                        for key in [k for k in mine if k[1] == gone]:
++                            self._forget(key)
++                            mine.remove(key)
++            if (self.max_per_exporter is not None
++                    and len(mine) >= self.max_per_exporter):
++                idle = [k for k in mine if not self._protected(k)]
++                if len(mine) - len(idle) >= self.max_per_exporter:
++                    return False
++                while len(mine) >= self.max_per_exporter:
++                    gone = idle.pop(0)
++                    mine.remove(gone)
++                    self._forget(gone)
+         while len(self.templates) >= self.max_templates:
+             # aio-syslog-netflow: templates that never decoded data go
+             # first, so that addresses that only send templates cannot
+@@ -302,6 +320,11 @@
+             else:
+                 victim = pool[0]
+             self._forget(victim)
++        return True
++
++    def _protected(self, key):
++        """aio-syslog-netflow: whether a template is decoding data now."""
++        return False
+ 
+     def put(self, exporter, domain, tid, fields, options=False):
+         """Record a template. Returns True when it is new or has changed."""
+@@ -315,7 +338,9 @@
+             return False
+         old = self.templates.get(key)
+         if old is None:
+-            self._make_room(exporter, domain)
++            if not self._make_room(exporter, domain):
++                self.refused += 1
++                return False
+             self._per_exporter[exporter] += 1
+         self.templates[key] = (fields, options)
+         self.templates.move_to_end(key)

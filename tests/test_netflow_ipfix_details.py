@@ -12,6 +12,7 @@ import pytest
 
 from aio_syslog_netflow._netflow.decoder import NetflowDecoder, Refusal
 from aio_syslog_netflow._netflow.ipfix import (
+    IN_USE_WINDOW,
     MAX_CONTEXTS,
     MAX_CONTEXTS_PER_EXPORTER,
     MAX_FLOW_TIME_OFFSET,
@@ -358,7 +359,9 @@ def test_evicted_options_are_counted() -> None:
     decoder = TemplateDecoder()
     assert decoder.contexts_evicted == 0
     for domain in range(MAX_CONTEXTS_PER_EXPORTER + 2):
-        decoder.decode(sampling_options(domain), exporter=EXPORTER, received_at=NOW)
+        # Each domain after the last went idle (IN_USE_WINDOW), so it may go.
+        later = NOW + domain * IN_USE_WINDOW
+        decoder.decode(sampling_options(domain), exporter=EXPORTER, received_at=later)
     assert decoder.contexts_evicted == 2
     decoder = TemplateDecoder()
     for index in range(MAX_CONTEXTS + 2):

@@ -508,12 +508,20 @@ templates again. Templates are bounded per port (256), per sender address
 records of at least 8 bytes, no field of 0 bytes; `templates_rejected`
 counts the others), so that no sender can push out another's templates;
 when the port is full, templates that never decoded data go first, then
-the address holding the most gives one up. Templates and sequence
+the address holding the most gives one up. A template that decoded a
+record in the last 30 minutes is in use: new templates of its address do
+not push it out (they are refused, `templates_refused`), and a changed
+layout replaces it only when a second datagram brings it with no copy of
+the old one between (`templates_held_back` counts the first). A datagram
+forged with an exporter's address therefore cannot change how its flows
+are read; a real change on the exporter takes effect with its next
+template resend. Templates and sequence
 numbers are kept per sender address and observation domain, not per
 source port: two exporting processes on one address that use the same
 observation domain disturb each other's templates and numbering. That is
 counted instead of hidden: a template whose layout changes again within
-five minutes of its last change (`templates_churned`), and exports of an
+five minutes of its last change, or whose held-back layout comes and
+goes in turn with the old one (`templates_churned`), and exports of an
 exporter whose numbering is still not learned after 32 exports
 (`exports_unlearned`), make the health problem `exporters_sharing`. The
 fix is on the exporter: give each process its own observation domain.

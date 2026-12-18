@@ -135,6 +135,14 @@ MAX_TEMPLATE_AGE: Final = 86_400.0
 #: on one address and observation domain that use the same template ID
 #: change it back and forth every time either sends its templates.
 CHURN_WINDOW: Final = 300.0
+#: Seconds since a template last decoded a record within which it is in
+#: use. A template in use is not pushed out by new templates from its
+#: address (they are refused, ``templates_refused``), and a different
+#: layout for it replaces it only once it came in two datagrams with no
+#: copy of the old one between (``templates_held_back`` counts the
+#: first). One forged datagram can then no longer garble or empty an
+#: exporter's data; a real change takes effect one template resend later.
+IN_USE_WINDOW: Final = 1800.0
 #: The format of :meth:`TemplateDecoder.export_state`.
 STATE_VERSION: Final = 1
 _MAX_U32: Final = (1 << 32) - 1
@@ -229,6 +237,14 @@ class _Store(TemplateStore):
         # changed again within CHURN_WINDOW of its last change.
         self.changed_at: dict[_Key, float] = {}
         self.churned = 0
+        # The datagram being decoded (a count), when each template last
+        # decoded a record, and new layouts for templates in use held back
+        # until a second datagram brings them (IN_USE_WINDOW).
+        self.message = 0
+        self.used_at: dict[_Key, float] = {}
+        self.held: dict[_Key, tuple[tuple[list[Any], bool], int]] = {}
+        self.held_at: dict[_Key, float] = {}
+        self.held_back = 0
 
     def has_room(self, exporter: str, domain: int) -> bool:
         """Whether a template of this exporter and domain fits without
@@ -245,6 +261,27 @@ class _Store(TemplateStore):
         self, exporter: str, domain: int, tid: int, fields: list[Any], options: bool = False
     ) -> bool:
         key = (exporter, domain, tid)
+        old = self.templates.get(key)
+        if old is not None and old != (fields, options):
+            if key not in self.provisional and self._protected(key):
+                pending = self.held.get(key)
+                if pending is None or pending[0] != (fields, options):
+                    self.held[key] = ((fields, options), self.message)
+                    self.held_back += 1
+                    # Two processes sharing the ID send their layouts in
+                    # turn: each turn counts as churn, as a change would.
+                    last = self.held_at.get(key)
+                    if last is not None and self.now - last < CHURN_WINDOW:
+                        self.churned += 1
+                    self.held_at[key] = self.now
+                    return False
+                if pending[1] == self.message:
+                    return False
+            self.held.pop(key, None)
+        elif old is not None and self.held.pop(key, None) is not None:
+            # The old layout again: the one held back was a stranger's, or
+            # a second process's that shares the ID.
+            self.churned += 1
         redefined = self.redefined
         changed = cast(bool, super().put(exporter, domain, tid, fields, options))  # type: ignore[no-untyped-call]
         if self.templates.get(key) == (fields, options):
@@ -266,6 +303,18 @@ class _Store(TemplateStore):
         self.seen.pop(key, None)
         self.provisional.discard(key)
         self.changed_at.pop(key, None)
+        self.used_at.pop(key, None)
+        self.held.pop(key, None)
+        self.held_at.pop(key, None)
+
+    def mark_used(self, key: _Key) -> None:
+        super().mark_used(key)  # type: ignore[no-untyped-call]
+        if key in self.templates:
+            self.used_at[key] = self.now
+
+    def _protected(self, key: _Key) -> bool:
+        used = self.used_at.get(key)
+        return used is not None and self.now - used < IN_USE_WINDOW
 
 
 def parse_template_header(data: bytes) -> TemplateHeader:
@@ -332,6 +381,7 @@ class TemplateDecoder:
         """The flows of one export. Raises :class:`ParseError`."""
         header = parse_template_header(data)
         self.store.now = received_at
+        self.store.message += 1
         stats: Counter[str] = Counter()
         churned = self.store.churned
         _, flows, options = cast(

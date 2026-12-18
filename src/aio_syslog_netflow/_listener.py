@@ -300,13 +300,29 @@ def _seen(member: _Member, source: str, at: float) -> None:
     """Note that ``source`` sent to ``member`` at ``at`` (listener clock).
 
     The first MAX_SENDERS_SEEN senders are kept, not the latest: a sender
-    that went quiet must stay to be counted as quiet. Messages of senders
+    that went quiet must stay to be counted as quiet. Only a sender heard
+    from once makes room for a new one, the one heard longest ago
+    (``senders_replaced``): addresses that each send one datagram, forged
+    ones too, cannot keep a real device out for good. Messages of senders
     beyond them are counted in ``senders_not_tracked``.
     """
     member.heard_at = at
     seen = member.last_seen
-    if source in seen or len(seen) < MAX_SENDERS_SEEN:
+    once = member.seen_once
+    if source in seen:
         seen[source] = at
+        once.discard(source)
+    elif len(seen) < MAX_SENDERS_SEEN:
+        seen[source] = at
+        once.add(source)
+    elif once:
+        gone = min(once, key=seen.__getitem__)
+        del seen[gone]
+        once.discard(gone)
+        member.clock.pop(gone, None)
+        seen[source] = at
+        once.add(source)
+        member.senders_replaced += 1
     else:
         member.senders_not_tracked += 1
 
@@ -406,7 +422,10 @@ class _Member:
     # Senders' last message or export, by the listener's clock; the first
     # MAX_SENDERS_SEEN senders, the messages of others only counted.
     last_seen: dict[str, float] = field(default_factory=dict)
+    # Tracked senders heard from only once: the ones a new sender may replace.
+    seen_once: set[str] = field(default_factory=set)
     senders_not_tracked: int = 0
+    senders_replaced: int = 0
     # Per tracked sender: [window start (listener clock), least sample of
     # the window, least sample of the window before or None].
     clock: dict[str, list[Any]] = field(default_factory=dict)
@@ -631,6 +650,7 @@ class Listener:
         # must not count as quiet.
         for source in [s for s in member.last_seen if allowlist.accepts(s) is None]:
             del member.last_seen[source]
+            member.seen_once.discard(source)
             member.clock.pop(source, None)
         self._rebuild_allowlist()
 
@@ -1612,6 +1632,7 @@ class Listener:
         }
         stats["senders_tracked"] = len(member.last_seen)
         stats["senders_not_tracked"] = member.senders_not_tracked
+        stats["senders_replaced"] = member.senders_replaced
         if member.subscription.parser is not None:
             stats["parse_errors"] = member.parse_errors
             stats["parse_partial"] = member.parse_partial

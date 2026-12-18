@@ -20,6 +20,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   NaN or infinite float element stays as the hexadecimal text of its
   bytes (netflume patch 0010).
 
+- When a subscription already tracks 64 senders (`last_seen()`,
+  `sender_silent`), a sender heard from only once makes room for a new
+  one (`senders_replaced`). Before, addresses that each sent one
+  datagram first, forged ones too, kept a real device out for good.
+
 ### Added
 
 - Diagnose integration: the diagnostics download of a listening entry

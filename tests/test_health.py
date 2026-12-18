@@ -328,15 +328,39 @@ def test_a_subscription_keeps_the_first_senders_it_heard_from() -> None:
     member = _Member(subscription, subscription._allowlist(), UTC, frozenset())
     for i in range(MAX_SENDERS_SEEN):
         _seen(member, f"s{i}", float(i))
+        _seen(member, f"s{i}", float(i) + 0.5)  # each heard twice
     _seen(member, "s0", 100.0)  # heard again
     _seen(member, "new", 101.0)  # beyond the limit: only counted
     _seen(member, "new", 102.0)
     assert len(member.last_seen) == MAX_SENDERS_SEEN
     assert member.last_seen["s0"] == 100.0
     # s1 went quiet longest ago and stays, to be counted as quiet.
-    assert member.last_seen["s1"] == 1.0
+    assert member.last_seen["s1"] == 1.5
     assert "new" not in member.last_seen
-    assert member.senders_not_tracked == 2
+    assert (member.senders_not_tracked, member.senders_replaced) == (2, 0)
+
+
+def test_senders_heard_from_once_make_room() -> None:
+    """Forged addresses that fill the table first cannot keep a device out."""
+    subscription = asnf.Subscription("test", ("127.0.0.1",), Collector())
+    member = _Member(subscription, subscription._allowlist(), UTC, frozenset())
+    _seen(member, "device", 0.0)
+    _seen(member, "device", 0.5)
+    for i in range(MAX_SENDERS_SEEN - 1):
+        _seen(member, f"forged{i}", 1.0 + i)
+    member.clock["forged0"] = [1.0, 0.0, None]
+    _seen(member, "late", 100.0)
+    assert "forged0" not in member.last_seen
+    assert "forged0" not in member.clock
+    assert member.last_seen["late"] == 100.0
+    assert member.last_seen["device"] == 0.5
+    _seen(member, "late", 101.0)  # heard twice: it stays
+    for i in range(MAX_SENDERS_SEEN):
+        _seen(member, f"more{i}", 200.0 + i)
+    assert {"device", "late"} <= set(member.last_seen)
+    assert len(member.last_seen) == MAX_SENDERS_SEEN
+    assert member.senders_replaced == 1 + MAX_SENDERS_SEEN
+    assert member.senders_not_tracked == 0
 
 
 @pytest.mark.parametrize("value", [59, 86_401, True, "60", float("nan")])

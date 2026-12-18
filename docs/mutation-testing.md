@@ -410,9 +410,9 @@ The network parsers again, whole, after the faster scanners and records
 of 0.x: `_syslog/` (framing, PRI, RFC 3164, RFC 5424, message),
 `_sophos/` (tokenizer, parser, gateway) and `_netflow/` (v5, decoder,
 IPFIX, sequence), with mutmut 3.10 and every other module in
-`do_not_mutate`: 3,404 mutants. 831 were not killed by mutmut's own
+`do_not_mutate`: 3,419 mutants. 831 were not killed by mutmut's own
 choice of tests; rechecked against the parser tests, 170 survived, and
-against the whole suite 147.
+against the whole suite 149.
 
 `tests/test_parser_mutation_gaps.py` closes the real gaps (16 mutants):
 a line stays partial after a long key or value even when a later value

@@ -95,6 +95,10 @@ class Parsed:
     #: The line broke a rule further on (cut short, over a limit): these
     #: are the fields that could be read.
     partial: bool = False
+    #: Fields whose key came more than once in the line (for a legacy
+    #: line with their standard names too): the first value is kept, and
+    #: it may be text the firewall logged rather than its own field.
+    repeated: frozenset[str] = frozenset()
 
 
 def parse_sfos(text: str, zone: tzinfo) -> Parsed:
@@ -105,6 +109,7 @@ def parse_sfos(text: str, zone: tzinfo) -> Parsed:
     """
     tokens = tokenize(text)
     fields = tokens.fields
+    repeated = tokens.repeated
     first = next(iter(fields))
     kind: SfosFormat
     if first == "device_name":
@@ -114,11 +119,15 @@ def parse_sfos(text: str, zone: tzinfo) -> Parsed:
         kind = "legacy"
         stamp = _legacy_time(fields.get("date"), fields.get("time"), zone)
         fields = _with_standard_names(fields)
+        if repeated:
+            repeated = repeated | {
+                standard for name in repeated if (standard := LEGACY_NAMES.get(name)) is not None
+            }
     else:
         raise ParseError(
             "not an SFOS line: it starts with neither device_name= nor device= date= time="
         )
-    return Parsed(fields, kind, stamp, tokens.duplicates, tokens.partial)
+    return Parsed(fields, kind, stamp, tokens.duplicates, tokens.partial, repeated)
 
 
 def sfos_kind(fields: Mapping[str, str]) -> SfosFormat | None:

@@ -286,7 +286,12 @@ touched longest ago gives way (`evicted`; `evicted_cooling` counts
 those still in their cooldown, which is what rotating keys to get past
 a cooldown looks like), and `prune()` drops groups
 with nothing left to count. Matches during a cooldown are counted in
-`suppressed`. `max_per_minute` bounds a rule's events over all its keys:
+`suppressed`. A line that repeated a field the rule reads (a name in
+`match`, `key` or `state`, or any field when `key` or `state` is a
+function) does not count and is counted in `ambiguous`, because the
+repeat may be text the device logged rather than its own field (see
+`SyslogMessage.fields_repeated`); `trust_repeated=True` counts it with
+the first value. `max_per_minute` bounds a rule's events over all its keys:
 a key such as `src_ip` comes from whoever sends the traffic, and a
 thousand sources would otherwise be a thousand events (`limited` counts
 the ones held back). An event held back leaves its group as it was, so

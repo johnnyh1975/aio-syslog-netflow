@@ -5,6 +5,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- An IPv6 network in a subscription's senders may be at most a /48 (was
+  /16), the most a single site is given. Wider entries raise
+  `ConfigError`. The documentation now advises global or unique local
+  IPv6 addresses over link-local ones, whose scope is dropped, and
+  binding to the LAN address where a host has several networks.
+
 ## [1.1.0] - 2026-12-18
 
 Two fixes from an independent security review of the input path, and

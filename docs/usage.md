@@ -39,6 +39,16 @@ port and receives only its own senders. Different settings for a port
 already in use raise `ListenerConflictError`; a port held by another
 process raises `PortInUseError`.
 
+The senders a subscription lists are single addresses or networks no
+wider than /8 (IPv4) or /48 (IPv6); wider ones raise `ConfigError`.
+List single device addresses where you can. For IPv6, list a device's
+global or unique local address (ULA), not its link-local
+one: the scope of a link-local address (`fe80::1%eth0`) is dropped, so
+the entry accepts that address arriving on any interface. Every limit
+that counts per sender, such as the connections per source, counts per
+address: a host that may pick any address in its /64 counts as many
+senders.
+
 `message.facility` and `message.severity` are `asnf.Facility` and
 `asnf.Severity` members (or None without PRI). A PRI with a leading
 zero (`<013>`), which RFC 5424 forbids but some senders write, is read

@@ -28,6 +28,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   templates. A real change on an exporter now takes effect one template
   resend later.
 
+- When a subscription already tracks 64 senders (`last_seen()`,
+  `sender_silent`), a sender heard from only once makes room for a new
+  one (`senders_replaced`). Before, addresses that each sent one
+  datagram first, forged ones too, kept a real device out for good.
+
 ### Added
 
 - TLS: when the `crl` file holds a revocation list from every CA in

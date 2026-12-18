@@ -148,8 +148,11 @@ some senders that sent before went quiet. Silence is measured with a
 monotonic clock, so a wall clock set by NTP after boot does not fake it.
 `handle.last_seen()` maps each sender to the wall-clock time of its last
 message or export. It holds addresses, unlike `stats()`, so keep it out
-of diagnostics users share. The first 64 senders are tracked; messages
-of others are counted in `stats()["subscription"]["senders_not_tracked"]`.
+of diagnostics users share. The first 64 senders are tracked; when the
+table is full, a sender heard from only once makes room for a new one
+(`senders_replaced`), so addresses that each send one datagram cannot
+keep a device out. Messages of senders that find no room are counted in
+`stats()["subscription"]["senders_not_tracked"]`.
 `update()` forgets senders the new `sources` no longer accept. A Sophos Firewall sending over TLS needs this:
 after the receiver restarted it reconnects only at its next 45-minute
 mark ([sophos-tls.md](sophos-tls.md)).

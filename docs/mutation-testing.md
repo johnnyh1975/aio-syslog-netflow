@@ -403,3 +403,31 @@ What survives is equivalent:
 | `check_throughput`: another kind name for `"syslog"` | Every kind other than `"netflow"` is syslog. |
 | `netflow_export`: every field value and signed struct codes (24) | Any valid v5 export serves; the values fit both signed and unsigned codes. |
 | `_one_rate`: `bind=None`, `timezone`, `parser`, the subscription owner, `-i` for `-I`, the prober's sleep, `settled`'s quiet time and limit, the payload for syslog (23) | Receiving on all addresses or without parsing delivers the same count on loopback; the rest changes only timing or names nobody reads. |
+
+### Input path before 1.1 (December 2026)
+
+The network parsers again, whole, after the faster scanners and records
+of 0.x: `_syslog/` (framing, PRI, RFC 3164, RFC 5424, message),
+`_sophos/` (tokenizer, parser, gateway) and `_netflow/` (v5, decoder,
+IPFIX, sequence), with mutmut 3.10 and every other module in
+`do_not_mutate`: 3,419 mutants. 831 were not killed by mutmut's own
+choice of tests; rechecked against the parser tests, 170 survived, and
+against the whole suite 149.
+
+`tests/test_parser_mutation_gaps.py` closes the real gaps (16 mutants):
+a line stays partial after a long key or value even when a later value
+is whole; a gateway line without `message` is no gateway; a parsed line
+keeps its PRI, raw text and TLS peer; messages no parser read are never
+partial; RFC 3164 keeps raw text and peer; a legacy encoding replaces
+bytes it does not define instead of raising.
+
+What survives is equivalent or not worth a test:
+
+| Where | Why |
+|---|---|
+| SFOS tokenizer: searches bounded by `end` or by nothing, `< 0` for `< 1`, `close + 2` | The line's end is only stripped whitespace, so nothing past it matches; a found index is never 0; the character after a closing quote is a space or the end. |
+| `_plain`, `_PLAIN_LINE`: the fast path refused | The long way gives the same tokens. |
+| `TcpFramer`: scan positions and flags reset to `None` or 1 | Each mode resets them before use. |
+| Error and log texts, `cast()` types (about 50) | Not behaviour. |
+| v5 flow times: `+ _HALF` for `- _HALF` | Modulo twice the half, both are the same. |
+| IPFIX state: `seen_at` default, store's initial `now` | Overwritten before it is read. |

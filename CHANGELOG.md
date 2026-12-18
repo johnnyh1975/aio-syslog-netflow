@@ -5,6 +5,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-18
+
+The rest of the input-path review: hardening against forged NetFlow
+templates and senders, invisible Unicode in text, revoked intermediate
+CAs, and a narrower IPv6 allowlist. The cost of framing resyncs and of a
+larger `max_message` is measured and documented (threat model D3).
+
 ### Changed
 
 - An IPv6 network in a subscription's senders may be at most a /48 (was
@@ -27,7 +34,6 @@ versions follow [Semantic Versioning](https://semver.org/).
   could before garble or empty that exporter's flows until it resent its
   templates. A real change on an exporter now takes effect one template
   resend later.
-
 - When a subscription already tracks 64 senders (`last_seen()`,
   `sender_silent`), a sender heard from only once makes room for a new
   one (`senders_replaced`). Before, addresses that each sent one
@@ -39,7 +45,6 @@ versions follow [Semantic Versioning](https://semver.org/).
   `client_ca`, new connections are checked against the lists along the
   whole chain, so a revoked intermediate CA is refused too. Otherwise
   only the sender's own certificate is checked, as before.
-
 - Diagnose integration: the diagnostics download of a listening entry
   shows `events_ambiguous`, the lines a Sophos event rule left out
   because a field it reads came more than once.

@@ -129,7 +129,12 @@ IDs are stable; reference them in issues and pull requests.
 
 1. Offer the bind address in the configuration; bind to the LAN
    interface, not every address, where the host has several networks.
-2. List single device addresses, not networks, in subscriptions.
+   The default binds every address, so a host with a second network
+   (a guest network, a VPN) receives from it too; the allowlist still
+   drops those senders, but only after the kernel delivered them.
+2. List single device addresses, not networks, in subscriptions. For
+   IPv6, list global or ULA addresses: a link-local entry's scope is
+   dropped, so it matches that address on every interface.
 3. Prefer syslog over TLS with a client CA where the device supports it.
 4. Treat received data as claims (I1); confirm before acting on it.
 5. Set `strip_control` for text that is shown to people, and escape

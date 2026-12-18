@@ -104,7 +104,7 @@ from many addresses, or forging them.
 
 | Constant | Default | What it bounds | When it is reached |
 | --- | --- | --- | --- |
-| `_allowlist.MIN_PREFIX` | /8 (IPv4), /16 (IPv6) | how wide a network a subscription may accept | `ConfigError` |
+| `_allowlist.MIN_PREFIX` | /8 (IPv4), /48 (IPv6) | how wide a network a subscription may accept | `ConfigError` |
 
 ## Aggregators, history and detectors
 

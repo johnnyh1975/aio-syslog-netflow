@@ -9,6 +9,8 @@ a scope (``fe80::1%eth0``). The scope is dropped on both sides: an entry
 ``fe80::1%eth0`` accepts ``fe80::1`` arriving on any interface, because the
 socket reports the interface the packet came in on, not one the sender
 chose. IPv4 addresses have no scope, so a ``%`` there is an error.
+Consumers should list global or unique local IPv6 addresses, which need
+no scope.
 """
 
 from __future__ import annotations
@@ -19,8 +21,9 @@ from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_add
 from .errors import ConfigError
 
 #: The widest network an entry may name, per IP version. A home or office
-#: network is far narrower; anything wider is a mistake or an open door.
-MIN_PREFIX = {4: 8, 6: 16}
+#: network is far narrower (an IPv6 site gets a /48 at most); anything
+#: wider is a mistake or an open door.
+MIN_PREFIX = {4: 8, 6: 48}
 
 type IPAddress = IPv4Address | IPv6Address
 type IPNetwork = IPv4Network | IPv6Network

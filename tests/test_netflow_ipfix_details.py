@@ -382,3 +382,32 @@ def test_a_record_with_a_sampling_element_but_no_rate_takes_its_process_rate() -
     data = ipfix([template(257, [(8, 4), (34, 4)]), a_set(257, bytes([192, 0, 2, 3]) + u(0, 4))])
     (record,) = decode(decoder, data).records
     assert record.sampling_rate == 10
+
+
+# --- text and floats an exporter sends ----------------------------------------
+
+
+def test_exporter_text_loses_control_and_invisible_characters() -> None:
+    # Text such as an interface name is shown to people: an escape, a line
+    # feed or a bidirectional control (Unicode TR #9) must not reach them.
+    decoder = NetflowDecoder()
+    name = "eth0\x1b[2J\nFAKE\u202e!".encode()
+    decode(decoder, ipfix([template(256, [(8, 4), (12, 4), (82, len(name))])]))
+    export = decode(decoder, ipfix([a_set(256, bytes(8) + name)]))
+    assert export.records[0].extra["interfaceName"] == "eth0\ufffd[2J\ufffdFAKE\ufffd!"
+
+
+@pytest.mark.parametrize(
+    ("raw", "value"),
+    [
+        (b"\x7f\xf0\x00\x00\x00\x00\x00\x00", "7ff0000000000000"),  # infinity
+        (b"\x7f\xf8\x00\x00\x00\x00\x00\x00", "7ff8000000000000"),  # NaN
+        (b"\x3f\xe0\x00\x00\x00\x00\x00\x00", 0.5),
+    ],
+)
+def test_a_float_that_is_no_number_stays_as_its_bytes(raw: bytes, value: object) -> None:
+    # JSON cannot hold NaN or infinity, and neither is a measurement.
+    decoder = NetflowDecoder()
+    decode(decoder, ipfix([template(256, [(8, 4), (12, 4), (320, 8)])]))
+    export = decode(decoder, ipfix([a_set(256, bytes(8) + raw)]))
+    assert export.records[0].extra["absoluteError"] == value

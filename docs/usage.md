@@ -66,7 +66,11 @@ must be ASCII-compatible, since the syslog header is ASCII.
 Message text is delivered as the sender sent it. For text shown to
 people, `strip_control=True` removes terminal escape sequences (colours,
 window titles) and replaces every other control character but tab with
-U+FFFD, in every field.
+U+FFFD, in every field. So are the invisible Unicode characters that
+change how text reads: bidirectional controls (U+202A to U+202E, U+2066
+to U+2069, U+200E, U+200F, U+061C), which can show "logged out" for
+text that says otherwise, zero-width space, the line and paragraph
+separators U+2028 and U+2029, and a byte order mark inside the text.
 
 A Sophos Firewall sends key=value pairs and no syslog header. With
 `parser=asnf.parsers.SOPHOS_SFOS` each of its messages carries `fields`
@@ -541,7 +545,11 @@ await store.async_save(handle.export_templates())
 
 `extra` holds every element that is not a
 field of `FlowRecord` under its IANA name, `ie<id>` for elements past
-IANA's 351, and `e<enterprise>.<id>` for enterprise elements.
+IANA's 351, and `e<enterprise>.<id>` for enterprise elements. Text
+elements (an interface or sampler name) have control characters and
+the invisible characters `strip_control` replaces turned into U+FFFD;
+a float that is NaN or infinite stays as the hexadecimal text of its
+bytes, since JSON cannot hold it.
 
 ## Who talks to whom: FlowAggregator
 

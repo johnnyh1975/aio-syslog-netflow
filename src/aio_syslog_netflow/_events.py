@@ -132,6 +132,12 @@ class EventRule:
     back is kept per key, comes with the next message of that state, and
     :meth:`EventDetector.due` gives it once the rule has room again; a
     later message that reports the old state again drops it.
+
+    A message whose line repeated a field the rule reads (a name in
+    ``match``, ``key`` or ``state``; any field when ``key`` or ``state``
+    is a function) does not count, and :attr:`EventDetector.ambiguous`
+    counts it: see :attr:`SyslogMessage.fields_repeated`.
+    ``trust_repeated=True`` counts it with the field's first value.
     """
 
     name: str
@@ -144,6 +150,7 @@ class EventRule:
     cooldown: float = 0.0
     max_severity: Severity | None = None
     max_per_minute: int | None = None
+    trust_repeated: bool = False
 
     # Comparable, but not hashable: the mapping inside is not.
     __hash__ = None  # type: ignore[assignment]
@@ -193,6 +200,21 @@ class EventRule:
             or not 1 <= limit <= MAX_PER_MINUTE
         ):
             raise ConfigError("max_per_minute", f"{limit!r} is not between 1 and {MAX_PER_MINUTE}")
+        if not isinstance(self.trust_repeated, bool):
+            raise ConfigError("trust_repeated", f"{self.trust_repeated!r} is not True or False")
+
+    def reads_repeated(self, message: SyslogMessage) -> bool:
+        """Whether ``message`` repeated a field this rule reads, so that
+        it does not count (unless ``trust_repeated``)."""
+        repeated = message.fields_repeated
+        if not repeated or self.trust_repeated:
+            return False
+        for what in (self.key, self.state):
+            if callable(what):
+                return True
+            if what is not None and what in repeated:
+                return True
+        return any(name in repeated for name in self.match)
 
     def matches(self, message: SyslogMessage) -> bool:
         """Whether ``message`` counts for this rule."""
@@ -338,6 +360,14 @@ class EventDetector:
         self._evicted_cooling = 0
         #: Events not given because their rule reached ``max_per_minute``.
         self._limited = 0
+        #: Matches ignored because the line repeated a field the rule reads.
+        self._ambiguous = 0
+
+    @property
+    def ambiguous(self) -> int:
+        """Matches ignored because their line repeated a field the rule
+        reads (see :attr:`EventRule.trust_repeated`)."""
+        return self._ambiguous
 
     @property
     def suppressed(self) -> int:
@@ -380,6 +410,9 @@ class EventDetector:
         for message in messages:
             for rule, state in rules:
                 if rule.matches(message):
+                    if message.fields_repeated and rule.reads_repeated(message):
+                        self._ambiguous += 1
+                        continue
                     event = self._count(rule, state, message)
                     if event is not None:
                         events.append(event)

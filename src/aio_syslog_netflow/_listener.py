@@ -1649,6 +1649,7 @@ def _parse(
             # A device line has no syslog header; the device names itself.
             message.hostname or _device_name(parsed.fields),
             parsed.partial or cut,
+            parsed.repeated,
         ),
         0,
         parsed.duplicates,

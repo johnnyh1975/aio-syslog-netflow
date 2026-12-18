@@ -246,7 +246,7 @@ def on_batch(self, batch: asnf.Batch) -> None:
 - For Sophos, `sfos.rules_checked` names the rules checked against real
   firewall lines. Offer the others as opt-in until a device report
   confirms them.
-- The counters `evicted`, `evicted_cooling`, `limited` and `suppressed`
+- The counters `ambiguous`, `evicted`, `evicted_cooling`, `limited` and `suppressed`
   belong in diagnostics: a rising `evicted_cooling` or `limited` means
   someone sends more matching lines than the rule can follow.
 

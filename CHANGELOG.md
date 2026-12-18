@@ -16,6 +16,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `SyslogMessage.fields_repeated` names the fields whose key came more
+  than once in the line. Sophos escapes no quote, so text the firewall
+  logs (a user name from a failed login) can carry pairs of its own and
+  put an injected `src_ip` ahead of the real one. An `EventRule` that
+  reads such a field now leaves the line out, counted in
+  `EventDetector.ambiguous`; `EventRule(trust_repeated=True)` counts it
+  as before. Threat model I10.
+
 - `scripts/bench_listener.py --cpu` reports the listener's processor time
   as a share of one core, and `--payload sfos` sends real Sophos SFOS
   lines through the SFOS parser. `load.yml` measures both on an ARM

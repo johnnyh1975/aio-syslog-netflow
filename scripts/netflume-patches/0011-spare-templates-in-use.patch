@@ -1,8 +1,6 @@
-diff --git a/src/aio_syslog_netflow/_vendor/netflume/parse.py b/src/aio_syslog_netflow/_vendor/netflume/parse.py
-index b243ab4..8756642 100644
 --- a/src/aio_syslog_netflow/_vendor/netflume/parse.py
 +++ b/src/aio_syslog_netflow/_vendor/netflume/parse.py
-@@ -208,6 +208,9 @@ class TemplateStore:
+@@ -223,6 +223,9 @@
          # goes.
          self.use_needs_records = use_needs_records
          self.rejected = 0
@@ -12,7 +10,7 @@ index b243ab4..8756642 100644
          self.redefined = 0
          self._per_exporter = Counter()
          # aio-syslog-netflow: templates that decoded data, kept when the
-@@ -256,19 +259,34 @@ class TemplateStore:
+@@ -271,19 +274,34 @@
          quotas = self.max_per_exporter or self.max_domains
          if quotas:
              mine = [k for k in self.templates if k[0] == exporter]
@@ -56,7 +54,7 @@ index b243ab4..8756642 100644
          while len(self.templates) >= self.max_templates:
              # aio-syslog-netflow: templates that never decoded data go
              # first, so that addresses that only send templates cannot
-@@ -287,6 +305,11 @@ class TemplateStore:
+@@ -302,6 +320,11 @@
              else:
                  victim = pool[0]
              self._forget(victim)
@@ -68,7 +66,7 @@ index b243ab4..8756642 100644
  
      def put(self, exporter, domain, tid, fields, options=False):
          """Record a template. Returns True when it is new or has changed."""
-@@ -300,7 +323,9 @@ class TemplateStore:
+@@ -315,7 +338,9 @@
              return False
          old = self.templates.get(key)
          if old is None:

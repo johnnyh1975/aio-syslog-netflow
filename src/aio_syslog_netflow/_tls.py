@@ -66,9 +66,12 @@ class TlsSettings:
 
     ``crl`` names a PEM file of certificate revocation lists from the
     client CA: a sender whose certificate is listed is refused. It needs
-    ``client_ca``. OpenSSL refuses every sender once the list for the
-    sender's CA is missing from the file or past its next update, so keep
-    it current; a changed file is loaded like a renewed certificate.
+    ``client_ca``. When the file holds a list from every CA in
+    ``client_ca``, the whole chain is checked, so a revoked intermediate
+    CA is refused too; otherwise only the sender's own certificate.
+    OpenSSL refuses every sender once a list it checks is missing from the
+    file or past its next update, so keep it current; a changed file is
+    loaded like a renewed certificate.
 
     The files may be given as strings or path objects; they are kept as
     strings, so that settings compare equal and stay JSON-friendly.
@@ -338,7 +341,24 @@ def _load_crl(context: ssl.SSLContext, path: str) -> None:
         raise TlsError("tls.crl", f"revocation list cannot be used: {error}") from None
     if len(context.get_ca_certs()) != anchors:  # pragma: no cover - changed since it was read
         raise TlsError("tls.crl", f"{path} holds certificates too; give only the revocation lists")
-    context.verify_flags |= ssl.VERIFY_CRL_CHECK_LEAF
+    # The whole chain when the file has a list from every CA in client_ca,
+    # so that a revoked intermediate CA is refused too; else the sender's
+    # own certificate only, as OpenSSL would refuse every sender for want
+    # of a list it cannot have.
+    if _covers_every_ca(context, data):
+        context.verify_flags |= ssl.VERIFY_CRL_CHECK_CHAIN
+    else:
+        context.verify_flags |= ssl.VERIFY_CRL_CHECK_LEAF
+
+
+def _covers_every_ca(context: ssl.SSLContext, data: bytes) -> bool:
+    """Whether ``data`` holds a revocation list from each trusted CA."""
+    try:
+        issuers = {_crl_issuer(der) for der in _pem_bodies(data)}
+        subjects = {certificate_subject(der) for der in context.get_ca_certs(binary_form=True)}
+    except (ValueError, IndexError):
+        return False
+    return bool(subjects) and subjects <= issuers
 
 
 # --- revocation of open connections -----------------------------------------
@@ -402,15 +422,40 @@ def certificate_id(der: bytes) -> tuple[bytes, bytes]:
     return der[issuer[1] : issuer[3]], der[serial[2] : serial[3]]
 
 
-def _revoked_in(der: bytes, into: set[tuple[bytes, bytes]]) -> None:
+def certificate_subject(der: bytes) -> bytes:
+    """The subject name of a DER certificate, as DER."""
+    _, cert, _ = _tlv(der, 0)
+    _, tbs, tbs_end = _tlv(der, cert)
+    fields = _children(der, tbs, tbs_end)
+    if fields[0][0] == _EXPLICIT_VERSION:
+        fields = fields[1:]
+    subject = fields[4]
+    if subject[0] != _SEQUENCE:
+        raise ValueError("not a certificate")
+    return der[subject[1] : subject[3]]
+
+
+def _crl_fields(der: bytes) -> list[tuple[int, int, int, int]]:
+    """The fields of a DER revocation list after its version."""
     _, crl, _ = _tlv(der, 0)
     _, tbs, tbs_end = _tlv(der, crl)
     fields = _children(der, tbs, tbs_end)
     if fields[0][0] == _INTEGER:
         fields = fields[1:]
-    issuer = fields[1]
-    if issuer[0] != _SEQUENCE:
+    if fields[1][0] != _SEQUENCE:
         raise ValueError("not a revocation list")
+    return fields
+
+
+def _crl_issuer(der: bytes) -> bytes:
+    """The issuer name of a DER revocation list, as DER."""
+    issuer = _crl_fields(der)[1]
+    return der[issuer[1] : issuer[3]]
+
+
+def _revoked_in(der: bytes, into: set[tuple[bytes, bytes]]) -> None:
+    fields = _crl_fields(der)
+    issuer = fields[1]
     name = der[issuer[1] : issuer[3]]
     rest = fields[3:]  # after the signature algorithm, issuer and thisUpdate
     if rest and rest[0][0] in _TIMES:
@@ -433,14 +478,22 @@ def read_revoked(path: str) -> Revoked:
     try:
         with open(path, "rb") as file:
             data = file.read()
-        at = data.find(_CRL_BEGIN)
-        while at >= 0:
-            end = data.find(_CRL_END, at)
-            if end < 0:
-                break
-            body = data[at + len(_CRL_BEGIN) : end]
-            _revoked_in(base64.b64decode(b"".join(body.split()), validate=True), revoked)
-            at = data.find(_CRL_BEGIN, end)
+        for der in _pem_bodies(data):
+            _revoked_in(der, revoked)
     except (OSError, ValueError, IndexError):
         return frozenset()
     return frozenset(revoked)
+
+
+def _pem_bodies(data: bytes) -> list[bytes]:
+    """The DER of each PEM revocation list in ``data``."""
+    found = []
+    at = data.find(_CRL_BEGIN)
+    while at >= 0:
+        end = data.find(_CRL_END, at)
+        if end < 0:
+            break
+        body = data[at + len(_CRL_BEGIN) : end]
+        found.append(base64.b64decode(b"".join(body.split()), validate=True))
+        at = data.find(_CRL_BEGIN, end)
+    return found

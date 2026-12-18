@@ -28,7 +28,7 @@ import pytest
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow import _listener
 from aio_syslog_netflow._listener import Listener
-from aio_syslog_netflow._tls import MAX_PEER_NAMES, file_stamps, peer_of
+from aio_syslog_netflow._tls import MAX_PEER_NAMES, _covers_every_ca, file_stamps, peer_of
 
 from .test_hub_tcp import closed_by_peer
 from .test_hub_udp import Collector, flat, until
@@ -1122,3 +1122,99 @@ async def test_a_tls_connection_closed_here_counts_one_reason(
         release.set()
         await sending
         await handle.close()
+
+
+# --- revocation of an intermediate CA -------------------------------------------
+
+
+@dataclass(frozen=True)
+class Chain:
+    root: tuple[Path, Path]
+    intermediate: tuple[Path, Path]
+    leaf: tuple[Path, Path]
+    #: The root and the intermediate, as client_ca.
+    bundle: Path
+
+
+@pytest.fixture(scope="session")
+def chain(tmp_path_factory: pytest.TempPathFactory) -> Chain:
+    directory = tmp_path_factory.mktemp("chain")
+    root = _ca(directory, "root-ca")
+    key, csr = directory / "middle-ca.key", directory / "middle-ca.csr"
+    cert, ext = directory / "middle-ca.pem", directory / "middle-ca.ext"
+    ext.write_text(
+        "basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n"
+        "authorityKeyIdentifier=keyid,issuer\nsubjectKeyIdentifier=hash\n"
+    )
+    _key(key)
+    _openssl("req", "-new", "-key", key, "-out", csr, "-subj", "/CN=middle-ca")
+    _openssl(
+        "x509", "-req", "-in", csr, "-CA", root[0], "-CAkey", root[1], "-CAcreateserial",
+        "-out", cert, "-days", "2", "-extfile", ext,
+    )  # fmt: skip
+    leaf = _issue(directory, "leaf", (cert, key), "extendedKeyUsage=clientAuth\n")
+    bundle = directory / "bundle.pem"
+    bundle.write_text(root[0].read_text() + cert.read_text())
+    return Chain(root, (cert, key), leaf, bundle)
+
+
+def crl_of(ca: tuple[Path, Path], into: Path, revoked: tuple[Path, ...] = ()) -> str:
+    """A revocation list of ``ca`` as PEM text, listing ``revoked``."""
+    work = into / f"crl-{len(list(into.glob('crl-*')))}"
+    work.mkdir()
+    (work / "index.txt").write_text("")
+    (work / "crlnumber").write_text("01\n")
+    config = work / "ca.cnf"
+    config.write_text(
+        "[ca]\ndefault_ca = own\n[own]\n"
+        f"database = {work / 'index.txt'}\ncrlnumber = {work / 'crlnumber'}\n"
+        f"certificate = {ca[0]}\nprivate_key = {ca[1]}\n"
+        "default_md = sha256\ndefault_crl_days = 2\n"
+    )
+    for cert in revoked:
+        _openssl("ca", "-config", config, "-revoke", cert)
+    crl = work / "crl.pem"
+    _openssl("ca", "-config", config, "-gencrl", "-out", crl)
+    return crl.read_text()
+
+
+async def chain_refused(
+    pki: Pki, chain: Chain, crl_text: str, tls_files: asnf.TlsSettings, port: int, into: Path
+) -> bool:
+    """Whether the chain's leaf is refused with ``crl_text`` as the list file."""
+    crl = into / "chain-crl.pem"
+    crl.write_text(crl_text)
+    settings = dataclasses.replace(tls_files, client_ca=str(chain.bundle), crl=str(crl))
+    handle = await asnf.get_hub().subscribe(tls(port, settings), sub(Collector()))
+    try:
+        # An accepted sender is kept open: the read waits out its 2 s.
+        return await refused(port, client_context(pki, chain.leaf))
+    except TimeoutError:
+        return False
+    finally:
+        await handle.close()
+
+
+async def test_a_revoked_intermediate_ca_is_refused(
+    pki: Pki, chain: Chain, tls_files: asnf.TlsSettings, tcp_port: int, tmp_path: Path
+) -> None:
+    lists = crl_of(chain.root, tmp_path) + crl_of(chain.intermediate, tmp_path)
+    assert not await chain_refused(pki, chain, lists, tls_files, tcp_port, tmp_path)
+    lists = crl_of(chain.root, tmp_path, (chain.intermediate[0],)) + crl_of(
+        chain.intermediate, tmp_path
+    )
+    assert await chain_refused(pki, chain, lists, tls_files, tcp_port, tmp_path)
+
+
+async def test_without_a_list_from_every_ca_only_the_sender_is_checked(
+    pki: Pki, chain: Chain, tls_files: asnf.TlsSettings, tcp_port: int, tmp_path: Path
+) -> None:
+    lists = crl_of(chain.intermediate, tmp_path)
+    assert not await chain_refused(pki, chain, lists, tls_files, tcp_port, tmp_path)
+    lists = crl_of(chain.intermediate, tmp_path, (chain.leaf[0],))
+    assert await chain_refused(pki, chain, lists, tls_files, tcp_port, tmp_path)
+
+
+def test_a_list_file_that_cannot_be_read_checks_the_sender_only() -> None:
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    assert not _covers_every_ca(context, b"-----BEGIN X509 CRL-----\n!!\n-----END X509 CRL-----")

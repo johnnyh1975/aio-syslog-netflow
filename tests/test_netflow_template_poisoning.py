@@ -141,3 +141,9 @@ def test_an_idle_template_still_makes_room() -> None:
     decode(decoder, ipfix(flood), NOW + IN_USE_WINDOW)
     assert decoder.store.refused == 0
     assert (EXPORTER, 0, 256) not in decoder.store.templates
+
+
+def test_marking_an_unknown_template_used_records_nothing() -> None:
+    decoder = TemplateDecoder()
+    decoder.store.mark_used((EXPORTER, 0, 256))
+    assert decoder.store.used_at == {}

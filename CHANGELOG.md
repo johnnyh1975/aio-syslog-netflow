@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-18
+
+Two fixes from an independent security review of the input path, and
+more testing of it: fuzzing, a mutation run and processor time on ARM.
+
 ### Changed
 
 - NetFlow datagrams over 9,216 bytes (a jumbo frame) are dropped as

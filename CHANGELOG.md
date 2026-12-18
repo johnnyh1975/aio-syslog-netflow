@@ -5,6 +5,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Fuzzing with Atheris: three targets in `fuzz/` (syslog framing and
+  parsing with the SFOS parser, NetFlow v5/v9/IPFIX across datagrams,
+  loading saved templates), seeded from the test corpus, 60 seconds per
+  target on every change and 20 minutes every night (`fuzz.yml`);
+  docs/fuzzing.md.
+
 ## [1.0.0] - 2026-12-16
 
 First stable release. The library is unchanged since 1.0.0b2; the API is

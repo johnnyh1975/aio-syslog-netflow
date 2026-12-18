@@ -18,3 +18,5 @@ dist-tools/
 .DS_Store
 htmlcov/
 mutants/
+findings/
+/corpus/

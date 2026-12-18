@@ -623,7 +623,8 @@ def test_one_message_yields_at_most_max_records() -> None:
 
 
 def test_the_worst_datagram_decodes_quickly() -> None:
-    # The most records and fields the bounds allow in 64 KiB: one-byte fields.
+    # The most records and fields the bounds allow, as one-byte fields:
+    # the field bound stops it first.
     import time  # noqa: PLC0415
 
     decoder = TemplateDecoder()
@@ -632,7 +633,7 @@ def test_the_worst_datagram_decodes_quickly() -> None:
     data = ipfix([a_set(256, bytes(range(8)) * 8180)])
     started = time.perf_counter()
     result = parse(decoder, data)
-    assert (len(result.records), result.capped) == (module.MAX_RECORDS, True)
+    assert (len(result.records), result.capped) == (module.MAX_FIELDS_PER_MESSAGE // 8, True)
     assert time.perf_counter() - started < 0.5
 
 

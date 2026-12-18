@@ -498,7 +498,8 @@ five minutes of its last change (`templates_churned`), and exports of an
 exporter whose numbering is still not learned after 32 exports
 (`exports_unlearned`), make the health problem `exporters_sharing`. The
 fix is on the exporter: give each process its own observation domain.
-At most 2,048 records are read from one datagram (`records_capped`
+At most 1,024 records and 4,096 field values are read from one datagram,
+and a datagram over 9,216 bytes is dropped as `oversize` (`records_capped`
 counts datagrams cut short). A data set whose last record is cut short
 (bytes left after the last whole record that are not the zero padding
 RFC 7011 allows) is counted in `records_truncated`; its whole records are

@@ -446,8 +446,9 @@ def test_one_address_cannot_push_out_the_options_of_others() -> None:
             domain=domain,
         )
         decoder.decode(rate, exporter="192.0.2.66", received_at=RECEIVED)
+    # The address's first domains decode data, so later ones are refused.
     mine = [key for key in decoder._contexts if key[0] == "192.0.2.66"]
-    assert mine == [("192.0.2.66", domain) for domain in range(296, 300)]
+    assert mine == [("192.0.2.66", domain) for domain in range(1, 5)]
     assert parse(decoder, PLAIN_FLOW).records[0].sampling_rate == 100
 
 

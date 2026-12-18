@@ -5,6 +5,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- NetFlow v9 and IPFIX: a template that decoded a record in the last 30
+  minutes is protected. A different layout for it takes effect only when
+  a second datagram brings it (`templates_held_back` counts the first),
+  and new templates of its address are refused rather than push it out
+  (`templates_refused`). One datagram forged with an exporter's address
+  could before garble or empty that exporter's flows until it resent its
+  templates. A real change on an exporter now takes effect one template
+  resend later.
+
 ## [1.1.0] - 2026-12-18
 
 Two fixes from an independent security review of the input path, and

@@ -1,0 +1,143 @@
+"""NetFlow v9 and IPFIX: a forged datagram cannot take over templates in use.
+
+Anyone on the LAN can send a datagram with an exporter's address. Before
+1.2 one such datagram changed a template's layout (the exporter's records
+then decoded wrongly) or pushed out every template of the exporter until
+it sent them again. Addresses are from the documentation ranges of
+RFC 5737.
+"""
+
+from __future__ import annotations
+
+from aio_syslog_netflow._netflow.ipfix import (
+    CHURN_WINDOW,
+    IN_USE_WINDOW,
+    MAX_DOMAINS_PER_EXPORTER,
+    MAX_TEMPLATES_PER_EXPORTER,
+    TemplateDecoder,
+)
+
+from .netflow import EXPORT_SECS, FLOW_FIELDS, Field, a_set, flow, ipfix, template
+
+EXPORTER = "192.0.2.1"
+NOW = EXPORT_SECS + 10.0
+#: The review's forgery: the same length, sources and destinations swapped,
+#: packets and bytes swapped.
+SWAPPED: list[Field] = [
+    (12, 4), (8, 4), (11, 2), (7, 2), (4, 1), (1, 8), (2, 8),
+    (10, 4), (14, 4), (6, 1), (5, 1), (152, 8), (153, 8),
+]  # fmt: skip
+#: A layout the store refuses: records under 8 bytes.
+TOO_SHORT: list[Field] = [(8, 1)]
+REAL = ipfix([template(256, FLOW_FIELDS), a_set(256, flow())])
+DATA = ipfix([a_set(256, flow())])
+
+
+def decode(decoder: TemplateDecoder, data: bytes, at: float = NOW) -> list[tuple[object, ...]]:
+    export = decoder.decode(data, exporter=EXPORTER, received_at=at)
+    return [(r.src, r.dst, r.dst_port, r.packets, r.bytes) for r in export.records]
+
+
+GOOD = [("192.0.2.10", "198.51.100.20", 443, 10, 1500)]
+
+
+def test_one_forged_redefinition_does_not_garble_the_flows() -> None:
+    decoder = TemplateDecoder()
+    assert decode(decoder, REAL) == GOOD
+    decode(decoder, ipfix([template(256, SWAPPED)]))
+    assert decode(decoder, DATA) == GOOD
+    assert decoder.store.held_back == 1
+    assert decoder.store.redefined == 0
+
+
+def test_a_forged_layout_twice_in_one_datagram_is_still_held_back() -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, REAL)
+    decode(decoder, ipfix([template(256, SWAPPED), template(256, SWAPPED)]))
+    assert decode(decoder, DATA) == GOOD
+
+
+def test_the_old_layout_again_drops_the_held_one_and_counts_churn() -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, REAL)
+    decode(decoder, ipfix([template(256, SWAPPED)]))
+    decode(decoder, REAL)
+    decode(decoder, ipfix([template(256, SWAPPED)]))
+    assert decode(decoder, DATA) == GOOD
+    assert decoder.store.churned == 2
+
+
+def test_a_real_change_takes_effect_with_the_second_datagram() -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, REAL)
+    changed = ipfix([template(256, SWAPPED)])
+    decode(decoder, changed)
+    decode(decoder, changed, NOW + CHURN_WINDOW)
+    assert decode(decoder, DATA, NOW + CHURN_WINDOW) == [
+        ("198.51.100.20", "192.0.2.10", 50_000, 1500, 10)
+    ]
+    assert decoder.store.redefined == 1
+
+
+def test_an_idle_template_changes_at_once() -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, REAL)
+    later = NOW + IN_USE_WINDOW
+    decode(decoder, ipfix([template(256, SWAPPED)]), later)
+    assert decoder.store.held_back == 0
+    assert decoder.store.redefined == 1
+
+
+def test_a_refused_layout_does_not_drop_a_template_in_use() -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, REAL)
+    decode(decoder, ipfix([template(256, TOO_SHORT)]))
+    assert decode(decoder, DATA) == GOOD
+
+
+def test_new_templates_do_not_push_out_one_in_use() -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, REAL)
+    flood = [template(300 + n, FLOW_FIELDS) for n in range(MAX_TEMPLATES_PER_EXPORTER)]
+    decode(decoder, ipfix(flood))
+    assert decode(decoder, DATA) == GOOD
+    # The newcomers push out each other instead.
+    assert decoder.store.evicted == 1
+    assert decoder.store.refused == 0
+
+
+def test_a_newcomer_is_refused_when_every_template_is_in_use() -> None:
+    decoder = TemplateDecoder()
+    ids = range(256, 256 + MAX_TEMPLATES_PER_EXPORTER)
+    decode(decoder, ipfix([template(tid, FLOW_FIELDS) for tid in ids]))
+    decode(decoder, ipfix([a_set(tid, flow()) for tid in ids]))
+    decode(decoder, ipfix([template(400, FLOW_FIELDS)]))
+    assert decoder.store.refused == 1
+    assert decode(decoder, DATA) == GOOD
+
+
+def test_new_domains_do_not_push_out_one_in_use() -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, REAL)
+    for domain in range(1, MAX_DOMAINS_PER_EXPORTER + 2):
+        decode(decoder, ipfix([template(256, FLOW_FIELDS)], domain=domain))
+    assert decode(decoder, DATA) == GOOD
+    assert decoder.store.refused == 0
+
+
+def test_a_new_domain_is_refused_when_every_domain_is_in_use() -> None:
+    decoder = TemplateDecoder()
+    for domain in range(MAX_DOMAINS_PER_EXPORTER):
+        decode(decoder, ipfix([template(256, FLOW_FIELDS), a_set(256, flow())], domain=domain))
+    decode(decoder, ipfix([template(256, FLOW_FIELDS)], domain=99))
+    assert decoder.store.refused == 1
+    assert decode(decoder, DATA) == GOOD
+
+
+def test_an_idle_template_still_makes_room() -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, REAL)
+    flood = [template(300 + n, FLOW_FIELDS) for n in range(MAX_TEMPLATES_PER_EXPORTER)]
+    decode(decoder, ipfix(flood), NOW + IN_USE_WINDOW)
+    assert decoder.store.refused == 0
+    assert (EXPORTER, 0, 256) not in decoder.store.templates

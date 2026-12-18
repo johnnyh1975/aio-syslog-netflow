@@ -422,10 +422,14 @@ async def test_template_trouble_is_counted(udp_port: int) -> None:
             ipfix([a_set(256, flow())]),
             ipfix([tiny, options, a_set(301, bytes(4) + (100).to_bytes(4))]),
             ipfix([template(256, FLOW_FIELDS), a_set(256, flow())]),
+            # A template in use changes only when a second datagram brings
+            # the new layout.
+            ipfix([template(256, FLOW_FIELDS[:-1] + [(153, 4)])]),
             ipfix([template(256, FLOW_FIELDS[:-1] + [(153, 4)])]),
         )
         await until(lambda: stats(handle)["templates_redefined"] == 1)
         counters = stats(handle)
+        assert (counters["templates_held_back"], counters["templates_refused"]) == (1, 0)
         assert (counters["missing_template"], counters["templates_rejected"]) == (1, 1)
         assert (counters["option_records"], counters["templates_learned"]) == (1, 3)
         assert [f.sampling_rate for f in got.flows] == [100]

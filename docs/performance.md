@@ -372,3 +372,27 @@ On one machine, alternating, the picture goes away. `scripts/soak.py
 `scripts/bench.py run` agrees: each decoder is within the run-to-run
 noise of the other version, some faster on 3.14, some on 3.13. Compare
 the two versions on one machine, never across two GitHub jobs.
+
+## Processor time at home rates (ARM and x86)
+
+`scripts/bench_listener.py --cpu` reports the listener's processor time
+as a share of one core, from the first datagram sent until the last is
+delivered (`.github/workflows/load.yml`, 60 s per rate, on GitHub's
+`ubuntu-24.04-arm` and `ubuntu-latest` runners). Sophos lines are a real
+SFOS 22 standard line with the `SOPHOS_SFOS` parser; NetFlow v5 exports
+carry 30 flows each. Nothing was lost at any rate.
+
+| load | ARM 3.13 | ARM 3.14 | x86 3.13 | x86 3.14 |
+| --- | ---: | ---: | ---: | ---: |
+| 16 Sophos lines/s | 0.6 % | 0.6 % | 0.7 % | 0.5 % |
+| 100 Sophos lines/s | 1.2 % | 1.5 % | 1.3 % | 2.0 % |
+| 1,000 Sophos lines/s | 8.7 % | 9.0 % | 10.5 % | 12.5 % |
+| 30 flows/s | 0.05 % | 0.04 % | 0.06 % | 0.05 % |
+| 300 flows/s | 0.4 % | 0.5 % | 0.5 % | 0.5 % |
+| 3,000 flows/s | 1.7 % | 2.1 % | 2.0 % | 3.0 % |
+
+A Sophos Firewall at home sends 6 to 17 lines and 4 to 16 flows a
+second: well under 1 % of one runner core. A Raspberry Pi core is slower
+than a runner core; how much is to be measured on a Pi
+(`--cpu` there, or Home Assistant's processor use with the listening
+entries on and off).

@@ -89,14 +89,16 @@ MAX_DOMAINS_PER_EXPORTER: Final = 4
 MAX_TEMPLATE_FIELDS: Final = 64
 MIN_DATA_RECORD: Final = 8
 MIN_OPTIONS_RECORD: Final = 4
-#: Records (flows and options) one message may yield. A 64 KiB message of
-#: the shortest data records holds about 8,000, and decoding them would
-#: hold the event loop for up to 40 ms in one piece; real exporters fill
-#: datagrams of one MTU, a few hundred records at most.
-MAX_RECORDS: Final = 2048
-#: Field values one message may decode (2,048 records of eight fields): a
-#: record of many short fields costs per field, not per record.
-MAX_FIELDS_PER_MESSAGE: Final = 16_384
+#: Records (flows and options) one message may yield. A message of the
+#: shortest data records holds over a thousand, and every one costs
+#: decoding in one piece on the event loop; real exporters fill datagrams
+#: of one MTU, a few hundred records at most.
+MAX_RECORDS: Final = 1024
+#: Field values one message may decode: a record of many short fields
+#: costs per field, not per record, and some kinds (MAC and IPv6
+#: addresses) cost several microseconds each. A jumbo frame of real
+#: records holds about 3,000.
+MAX_FIELDS_PER_MESSAGE: Final = 4096
 #: Template records one message may hold (real exporters send under 50),
 #: and sets of any kind it may hold (each costs at least a lookup). Past
 #: either, the rest of the message is left (``records_capped``).

@@ -146,8 +146,11 @@ MAX_BATCH_BYTES = 1 << 20
 SLOW_CALLBACK = 0.020
 #: The same kind of problem is logged at most this often.
 LOG_INTERVAL = 60.0
-#: The largest NetFlow datagram accepted, the most UDP can carry.
-MAX_NETFLOW_DATAGRAM = 65535
+#: The largest NetFlow datagram accepted: a jumbo frame. Exporters keep
+#: their datagrams within the path MTU (RFC 7011, section 10.3.3), and a
+#: larger one, which only a crafted sender makes, would hold the event
+#: loop for longer than one turn should.
+MAX_NETFLOW_DATAGRAM = 9216
 #: What a decoded flow record costs in memory, about: the record, its
 #: ``extra`` mapping, three address strings and two floats. Counts
 #: towards MAX_BATCH_BYTES.

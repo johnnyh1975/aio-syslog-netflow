@@ -5,6 +5,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- NetFlow datagrams over 9,216 bytes (a jumbo frame) are dropped as
+  `oversize`, and one datagram decodes at most 1,024 records and 4,096
+  field values (were 65,535 bytes, 2,048 and 16,384). Crafted 64 KiB
+  datagrams of IPv4-mapped IPv6 or one-byte MAC fields held the event
+  loop for up to 28 ms; now about 3 ms. Exporters stay within the path
+  MTU (RFC 7011, section 10.3.3).
+
 ### Added
 
 - `SyslogMessage.fields_repeated` names the fields whose key came more

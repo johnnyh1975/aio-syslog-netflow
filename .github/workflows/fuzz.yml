@@ -30,7 +30,8 @@ jobs:
   fuzz:
     name: Fuzz ${{ matrix.target }} (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Long enough for a dispatched run of two hours per target.
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:

@@ -30,6 +30,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- TLS: when the `crl` file holds a revocation list from every CA in
+  `client_ca`, new connections are checked against the lists along the
+  whole chain, so a revoked intermediate CA is refused too. Otherwise
+  only the sender's own certificate is checked, as before.
+
 - Diagnose integration: the diagnostics download of a listening entry
   shows `events_ambiguous`, the lines a Sophos event rule left out
   because a field it reads came more than once.

@@ -374,7 +374,10 @@ to your senders, list revoked ones with `crl="/ssl/sender-ca.crl"` (PEM,
 only revocation lists, no certificates; keep it current, since OpenSSL
 refuses every sender once the list is past its next update; when the
 list changes, open connections of senders it now revokes are closed
-within 30 s, `tls_closed_revoked`), or pin the
+within 30 s, `tls_closed_revoked`; when the file holds a list from every
+CA in `client_ca`, new connections are checked along the whole chain, so
+a revoked intermediate CA is refused too, while open ones are closed for
+their own certificate only), or pin the
 senders' certificates with `client_fingerprints=["AB:CD:...", ...]`
 (SHA-256, as `openssl x509 -noout -fingerprint -sha256 -in sender.pem`
 prints it; up to 64). A certificate of the CA that is not pinned is

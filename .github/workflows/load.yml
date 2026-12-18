@@ -1,0 +1,54 @@
+name: Load on small machines
+
+# How much processor time the listener needs at the rates a home
+# firewall sends, on an ARM runner as a stand-in for a Raspberry Pi and
+# on x86 for comparison: Sophos SFOS lines over UDP at 16 lines/s (a
+# real Sophos Firewall in a home, measured on Home Assistant OS), 100 and
+# 1,000, and NetFlow v5 at 1, 10 and 100 exports/s of 30 flows each.
+# A measurement, not a gate: the numbers go to the job summary.
+
+on:
+  pull_request:
+    paths: ["scripts/bench_listener.py", ".github/workflows/load.yml"]
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: "Seconds per rate"
+        default: "60"
+
+permissions:
+  contents: read
+
+jobs:
+  load:
+    name: Load (${{ matrix.runner }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm, ubuntu-latest]
+        python-version: ["3.13", "3.14"]
+    env:
+      SECONDS_PER_RATE: ${{ inputs.seconds || '60' }}
+      RUNNER: ${{ matrix.runner }}
+      PYTHON: ${{ matrix.python-version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Measure
+        run: |
+          {
+            echo "### $RUNNER, Python $PYTHON, $(nproc) cores"
+            echo '```'
+            python scripts/bench_listener.py --payload sfos --rates 16 100 1000 --seconds "$SECONDS_PER_RATE" --cpu
+            python scripts/bench_listener.py --payload netflow --rates 1 10 100 --seconds "$SECONDS_PER_RATE" --cpu
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"

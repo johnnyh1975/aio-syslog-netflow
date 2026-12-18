@@ -14,6 +14,12 @@ meanwhile. The highest rate without loss is the number to watch.
     python scripts/bench_listener.py --payload ipfix     # IPFIX, template + 30 flows
     python scripts/bench_listener.py --payload tls       # RFC 5424 over TLS
     python scripts/bench_listener.py --rates 5000 20000 --seconds 3
+    python scripts/bench_listener.py --payload sfos --rates 20 200 --seconds 60 --cpu
+
+``--cpu`` answers a different question: how much processor time the
+listener's process spends at a given rate, as a share of one core, for
+small machines such as a Raspberry Pi. The loop-lateness probe is left
+out then, since its own wake-ups would be counted.
 
 Over TCP and TLS nothing is lost: a sender that is faster than the
 listener is slowed down by the connection instead, so there "sent/s"
@@ -52,8 +58,28 @@ _RFC5424 = (
 )
 _RFC3164 = b"<134>Dec 10 08:29:00 fw.example.org sshd[4242]: Accepted publickey for admin"
 
+#: A real SFOS 22 line (standard format, documentation addresses), as a
+#: Sophos Firewall sends it over UDP: no syslog header.
+_SFOS = (
+    b'device_name="SFW" timestamp="2026-12-11T20:12:24+0100" device_model="SFVH" '
+    b'device_serial_id="C01001234567" log_id="010101600001" log_type="Firewall" '
+    b'log_component="Firewall Rule" log_subtype="Allowed" log_version=1 severity="Information" '
+    b'fw_rule_id="7" fw_rule_name="LAN to WAN" fw_rule_section="Local rule" nat_rule_id="2" '
+    b'nat_rule_name="Default SNAT" policy_type=1 user_name="" user_gp="" iap="0" ips_policy_id=0 '
+    b'appfilter_policy_id=0 application="" application_risk=0 application_technology="" '
+    b'application_category="" vlan_id="" ether_type="IPv4 (0x0800)" bridge_name="" '
+    b'bridge_display_name="" in_interface="Port1" in_display_interface="Port1" '
+    b'out_interface="Port2" out_display_interface="Port2" src_mac="02:00:00:00:00:01" '
+    b'dst_mac="02:00:00:00:00:02" src_ip="192.0.2.10" src_country_code="" '
+    b'dst_ip="198.51.100.20" dst_country_code="" protocol="TCP" src_port=50123 dst_port=443 '
+    b'sent_pkts=0 recv_pkts=0 sent_bytes=0 recv_bytes=0 tran_src_ip="203.0.113.5" '
+    b'tran_src_port=0 tran_dst_ip="" tran_dst_port=0 srczonetype="LAN" srczone="LAN" '
+    b'dstzonetype="WAN" dstzone="WAN" dir_disp="" connevent="Start" connid="1234567890" '
+    b'vconnid="" hb_health="No Heartbeat" message="" appresolvedby="Signature" app_is_cloud=0'
+)
+
 #: Payload kinds: what is sent, and how.
-KINDS = ("rfc5424", "rfc3164", "netflow", "ipfix", "tcp", "tls")
+KINDS = ("rfc5424", "rfc3164", "sfos", "netflow", "ipfix", "tcp", "tls")
 
 #: The sender, run in its own interpreter so it does not share the GIL:
 #: argv is port, rate, seconds, payload kind; NetFlow exports are numbered.
@@ -177,11 +203,11 @@ def _free_port(kind: socket.SocketKind = socket.SOCK_DGRAM) -> int:
 
 
 async def _one_rate(
-    kind: str, rate: int, seconds: float, tls: asnf.TlsSettings | None = None
+    kind: str, rate: int, seconds: float, tls: asnf.TlsSettings | None = None, *, cpu: bool = False
 ) -> dict[str, Any]:
     netflow = kind in ("netflow", "ipfix")
     payload = {"netflow": _netflow_export, "ipfix": _ipfix_export}.get(kind, lambda: b"")()
-    payload = payload or (_RFC3164 if kind == "rfc3164" else _RFC5424)
+    payload = payload or {"rfc3164": _RFC3164, "sfos": _SFOS}.get(kind, _RFC5424)
     stream = kind in ("tcp", "tls")
     port = _free_port(socket.SOCK_STREAM if stream else socket.SOCK_DGRAM)
     delivered = 0
@@ -202,6 +228,7 @@ async def _one_rate(
         {"netflow": asnf.NetFlowFilter([5, 10]), "on_flows": on_batch}
         if netflow
         else {"timezone": UTC, "on_batch": on_batch}
+        | ({"parser": asnf.parsers.SOPHOS_SFOS} if kind == "sfos" else {})
     )
     handle = await asnf.get_hub().subscribe(
         spec, asnf.Subscription("bench", ["127.0.0.1"], **options)
@@ -216,7 +243,8 @@ async def _one_rate(
             await asyncio.sleep(0.001)
             worst = max(worst, loop.time() - start - 0.001)
 
-    prober = loop.create_task(probe())
+    prober = None if cpu else loop.create_task(probe())
+    cpu_start, wall_start = time.process_time(), time.perf_counter()
     try:
         sender = await asyncio.create_subprocess_exec(
             sys.executable,
@@ -243,10 +271,12 @@ async def _one_rate(
             if done and (not stream or delivered >= int(sent) * unit):
                 break
             await asyncio.sleep(0.01)
+        cpu_share = (time.process_time() - cpu_start) / (time.perf_counter() - wall_start)
         await asyncio.sleep(0.2)
         stats = handle.stats()["listener"]
     finally:
-        prober.cancel()
+        if prober is not None:
+            prober.cancel()
         await handle.close()
     sent_units = int(sent) * unit
     return {
@@ -257,20 +287,24 @@ async def _one_rate(
         "kernel_drops": stats.get("kernel_drops"),
         "ring_overflow": stats["ring_overflow"],
         "worst_lateness_ms": worst * 1000,
+        "cpu_share": cpu_share,
     }
 
 
-async def _main(kind: str, rates: list[int], seconds: float) -> int:
+async def _main(kind: str, rates: list[int], seconds: float, *, cpu: bool = False) -> int:
     print(f"payload {kind}; {seconds:g} s per rate")
-    print(f"{'rate/s':>8} {'sent/s':>8} {'lost':>7} {'kernel':>7} {'ring':>7} {'late ms':>8}")
+    last = "cpu" if cpu else "late ms"
+    print(f"{'rate/s':>8} {'sent/s':>8} {'lost':>7} {'kernel':>7} {'ring':>7} {last:>8}")
     with tempfile.TemporaryDirectory() as directory:
         tls = _certificate(Path(directory)) if kind == "tls" else None
         for rate in rates:
-            result = await _one_rate(kind, rate, seconds, tls)
+            result = await _one_rate(kind, rate, seconds, tls, cpu=cpu)
+            measure = (
+                f"{result['cpu_share']:>8.2%}" if cpu else f"{result['worst_lateness_ms']:>8.1f}"
+            )
             print(
                 f"{result['rate']:>8} {result['sent_rate']:>8.0f} {result['lost_share']:>7.1%} "
-                f"{result['kernel_drops']!s:>7} {result['ring_overflow']:>7} "
-                f"{result['worst_lateness_ms']:>8.1f}"
+                f"{result['kernel_drops']!s:>7} {result['ring_overflow']:>7} {measure}"
             )
     return 0
 
@@ -280,8 +314,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--payload", choices=KINDS, default="rfc5424")
     parser.add_argument("--rates", type=int, nargs="+", default=list(RATES))
     parser.add_argument("--seconds", type=float, default=2.0)
+    parser.add_argument(
+        "--cpu", action="store_true", help="report the listener's processor time, not lateness"
+    )
     args = parser.parse_args(argv)
-    return asyncio.run(_main(args.payload, args.rates, args.seconds))
+    return asyncio.run(_main(args.payload, args.rates, args.seconds, cpu=args.cpu))
 
 
 if __name__ == "__main__":

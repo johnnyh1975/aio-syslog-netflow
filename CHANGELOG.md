@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `scripts/bench_listener.py --cpu` reports the listener's processor time
+  as a share of one core, and `--payload sfos` sends real Sophos SFOS
+  lines through the SFOS parser. `load.yml` measures both on an ARM
+  runner (a stand-in for a Raspberry Pi) and on x86.
+
 - Fuzzing with Atheris: three targets in `fuzz/` (syslog framing and
   parsing with the SFOS parser, NetFlow v5/v9/IPFIX across datagrams,
   loading saved templates), seeded from the test corpus, 60 seconds per

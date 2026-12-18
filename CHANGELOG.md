@@ -20,6 +20,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   NaN or infinite float element stays as the hexadecimal text of its
   bytes (netflume patch 0010).
 
+### Added
+
+- Diagnose integration: the diagnostics download of a listening entry
+  shows `events_ambiguous`, the lines a Sophos event rule left out
+  because a field it reads came more than once.
+
 ## [1.1.0] - 2026-12-18
 
 Two fixes from an independent security review of the input path, and

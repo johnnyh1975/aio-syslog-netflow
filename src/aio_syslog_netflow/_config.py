@@ -263,7 +263,9 @@ class Subscription:
 
     ``strip_control`` cleans message text for display: terminal escape
     sequences (colours, cursor moves, window titles) are removed, and
-    every other control character but tab becomes U+FFFD, in every field.
+    every other control character but tab becomes U+FFFD, in every field,
+    as do invisible Unicode characters that change how text reads
+    (bidirectional controls, zero-width space, line separators).
     Off by default, so that what the sender sent is delivered as sent.
 
     ``legacy_encoding`` is the character set of senders that do not send

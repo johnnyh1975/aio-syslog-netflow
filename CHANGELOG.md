@@ -5,6 +5,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- `strip_control` also replaces the invisible Unicode characters that
+  change how text reads: bidirectional controls, zero-width space, the
+  line and paragraph separators and a byte order mark inside the text.
+- NetFlow v9 and IPFIX text elements (interface and sampler names) have
+  control and those invisible characters replaced by U+FFFD, always; a
+  NaN or infinite float element stays as the hexadecimal text of its
+  bytes (netflume patch 0010).
+
 ## [1.1.0] - 2026-12-18
 
 Two fixes from an independent security review of the input path, and

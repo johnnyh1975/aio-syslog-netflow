@@ -327,13 +327,22 @@ _ESCAPE = re.compile(
     r"|\x1b[ -~]?"
     r"|\x9b[0-?]{0,64}[ -/]{0,16}[@-~]"
 )
-#: Control characters left after escapes are gone: C0 but tab, DEL, C1.
-_CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f-\x9f]")
+#: Control characters left after escapes are gone: C0 but tab, DEL, C1;
+#: and the Unicode characters that change how text around them reads
+#: without being seen: the bidirectional controls (which can turn
+#: "logged in" around), zero-width space, the line and paragraph
+#: separators (a second line in a log view) and a byte order mark inside
+#: the text. Zero-width joiners stay: emoji need them.
+_CONTROL = re.compile(
+    r"[\x00-\x08\x0a-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]"
+)
 
 
 def clean_control(text: str) -> str:
     """``text`` without terminal escape sequences, and with every other
-    control character but tab replaced by U+FFFD."""
+    control character but tab, and every invisible character that changes
+    how text reads (bidirectional controls, zero-width space, line and
+    paragraph separators, byte order mark), replaced by U+FFFD."""
     if _CONTROL.search(text) is None:
         return text
     return _CONTROL.sub("\ufffd", _ESCAPE.sub("", text))

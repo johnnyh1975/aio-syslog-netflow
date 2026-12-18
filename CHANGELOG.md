@@ -5,6 +5,21 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- An IPv6 network in a subscription's senders may be at most a /48 (was
+  /16), the most a single site is given. Wider entries raise
+  `ConfigError`. The documentation now advises global or unique local
+  IPv6 addresses over link-local ones, whose scope is dropped, and
+  binding to the LAN address where a host has several networks.
+- `strip_control` also replaces the invisible Unicode characters that
+  change how text reads: bidirectional controls, zero-width space, the
+  line and paragraph separators and a byte order mark inside the text.
+- NetFlow v9 and IPFIX text elements (interface and sampler names) have
+  control and those invisible characters replaced by U+FFFD, always; a
+  NaN or infinite float element stays as the hexadecimal text of its
+  bytes (netflume patch 0010).
+
 ### Added
 
 - Diagnose integration: the diagnostics download of a listening entry

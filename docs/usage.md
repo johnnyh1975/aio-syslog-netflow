@@ -39,6 +39,16 @@ port and receives only its own senders. Different settings for a port
 already in use raise `ListenerConflictError`; a port held by another
 process raises `PortInUseError`.
 
+The senders a subscription lists are single addresses or networks no
+wider than /8 (IPv4) or /48 (IPv6); wider ones raise `ConfigError`.
+List single device addresses where you can. For IPv6, list a device's
+global or unique local address (ULA), not its link-local
+one: the scope of a link-local address (`fe80::1%eth0`) is dropped, so
+the entry accepts that address arriving on any interface. Every limit
+that counts per sender, such as the connections per source, counts per
+address: a host that may pick any address in its /64 counts as many
+senders.
+
 `message.facility` and `message.severity` are `asnf.Facility` and
 `asnf.Severity` members (or None without PRI). A PRI with a leading
 zero (`<013>`), which RFC 5424 forbids but some senders write, is read
@@ -66,7 +76,11 @@ must be ASCII-compatible, since the syslog header is ASCII.
 Message text is delivered as the sender sent it. For text shown to
 people, `strip_control=True` removes terminal escape sequences (colours,
 window titles) and replaces every other control character but tab with
-U+FFFD, in every field.
+U+FFFD, in every field. So are the invisible Unicode characters that
+change how text reads: bidirectional controls (U+202A to U+202E, U+2066
+to U+2069, U+200E, U+200F, U+061C), which can show "logged out" for
+text that says otherwise, zero-width space, the line and paragraph
+separators U+2028 and U+2029, and a byte order mark inside the text.
 
 A Sophos Firewall sends key=value pairs and no syslog header. With
 `parser=asnf.parsers.SOPHOS_SFOS` each of its messages carries `fields`
@@ -541,7 +555,11 @@ await store.async_save(handle.export_templates())
 
 `extra` holds every element that is not a
 field of `FlowRecord` under its IANA name, `ie<id>` for elements past
-IANA's 351, and `e<enterprise>.<id>` for enterprise elements.
+IANA's 351, and `e<enterprise>.<id>` for enterprise elements. Text
+elements (an interface or sampler name) have control characters and
+the invisible characters `strip_control` replaces turned into U+FFFD;
+a float that is NaN or infinite stays as the hexadecimal text of its
+bytes, since JSON cannot hold it.
 
 ## Who talks to whom: FlowAggregator
 

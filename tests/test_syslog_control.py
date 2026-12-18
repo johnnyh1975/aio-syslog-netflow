@@ -10,6 +10,8 @@ import aio_syslog_netflow as asnf
 from aio_syslog_netflow._syslog.message import clean_control, decode_syslog
 
 ESC = "\x1b"
+#: A family emoji keeps its zero-width joiner.
+EMOJI = "emoji \U0001f468\u200d\U0001f469 and caf\u00e9"
 
 
 @pytest.mark.parametrize(
@@ -27,6 +29,13 @@ ESC = "\x1b"
         (f"lone escape at the end{ESC}", "lone escape at the end"),
         ("\x9b31mC1 CSI", "C1 CSI"),
         ("nul\x00bell\x07line\nfeed\rdel\x7fc1\x85", "nul�bell�line�feed�del�c1�"),
+        # Invisible characters that change how the text reads (Unicode
+        # TR #9 bidirectional controls, TR #36 section 2.4).
+        ("admin \u202elogged out\u202c ok", "admin �logged out� ok"),
+        ("\u2066\u2067\u2068\u2069\u200e\u200f\u061c", "�������"),
+        ("one\u2028FAKE: two\u2029three", "one�FAKE: two�three"),
+        ("zero\u200bwidth\ufeffmark", "zero�width�mark"),
+        (EMOJI, EMOJI),
     ],
 )
 def test_clean_control(text: str, clean: str) -> None:

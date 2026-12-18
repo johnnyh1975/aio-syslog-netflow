@@ -27,7 +27,7 @@ def test_normalise_address_rejects_names() -> None:
 
 
 def test_hosts_and_networks_are_accepted() -> None:
-    allow = Allowlist(["192.0.2.1", "198.51.100.0/24", "2001:db8::/32"])
+    allow = Allowlist(["192.0.2.1", "198.51.100.0/24", "2001:db8::/48"])
     assert allow.accepts("192.0.2.1") == IPv4Address("192.0.2.1")
     assert allow.accepts("198.51.100.77") == IPv4Address("198.51.100.77")
     assert allow.accepts("2001:db8::42") == IPv6Address("2001:db8::42")
@@ -57,7 +57,7 @@ def test_invalid_sender_text_is_refused_not_raised() -> None:
 
 
 def test_ipv4_address_is_not_in_an_ipv6_network() -> None:
-    allow = Allowlist(["2001:db8::/32"])
+    allow = Allowlist(["2001:db8::/48"])
     assert IPv4Address("192.0.2.1") not in allow
     assert "192.0.2.1" not in allow
 
@@ -73,13 +73,14 @@ def test_empty_list_is_a_config_error(entries: list[str]) -> None:
     ("entry", "shortest"),
     [
         ("0.0.0.0/0", 8),
-        ("::/0", 16),
+        ("::/0", 48),
         ("::ffff:0.0.0.0/96", 8),
         ("0.0.0.0/1", 8),
         ("128.0.0.0/1", 8),
         ("192.0.0.0/7", 8),
-        ("::/1", 16),
-        ("2000::/15", 16),
+        ("::/1", 48),
+        ("2000::/15", 48),
+        ("2001:db8::/47", 48),
         ("::ffff:192.0.0.0/103", 8),
     ],
 )
@@ -90,7 +91,7 @@ def test_too_wide_networks_are_a_config_error(entry: str, shortest: int) -> None
 
 
 @pytest.mark.parametrize(
-    "entry", ["198.0.0.0/8", "2001:db8::/16", "::ffff:" + ".".join(("198", "0", "0", "0/104"))]
+    "entry", ["198.0.0.0/8", "2001:db8::/48", "::ffff:" + ".".join(("198", "0", "0", "0/104"))]
 )
 def test_widest_allowed_networks_are_accepted(entry: str) -> None:
     assert len(Allowlist([entry]).entries) == 1

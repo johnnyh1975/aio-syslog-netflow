@@ -19,6 +19,8 @@ downstream.
 """
 
 import ipaddress
+import math
+import re
 import struct
 import time
 from collections import Counter, OrderedDict, deque
@@ -42,6 +44,12 @@ SUPPORTED_VERSIONS = (5, 9, 10)
 #: than counts since the UNIX epoch. See :func:`decode_value`.
 NTP_EPOCH = 2208988800
 _TEN_ZEROS = bytes(10)
+#: aio-syslog-netflow: control characters but tab, and the invisible
+#: Unicode ones that change how text reads (bidirectional controls,
+#: zero-width space, line separators, byte order mark).
+_UNSAFE_TEXT = re.compile(
+    r"[\x00-\x08\x0a-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]"
+)
 
 #: Values meaning "this field was not filled in". A template carrying both the
 #: IPv4 and the IPv6 spelling of one field, IE 8 and IE 27 both being src_addr,
@@ -122,7 +130,11 @@ def decode_value(raw, kind):
         if kind == "mac":
             return ":".join(f"{b:02x}" for b in raw)
         if kind == "string":
-            return raw.decode("utf-8", "replace").rstrip("\x00").strip()
+            # aio-syslog-netflow: text an exporter names (an interface, a
+            # sampler) is shown to people; control characters and the
+            # invisible ones that change how text reads become U+FFFD.
+            text = raw.decode("utf-8", "replace").rstrip("\x00").strip()
+            return _UNSAFE_TEXT.sub("\ufffd", text)
         if kind == "uint":
             return int.from_bytes(raw, "big")
         # aio-syslog-netflow: the abstract data types of IANA's registry
@@ -134,7 +146,10 @@ def decode_value(raw, kind):
         if kind == "int" and 0 < len(raw) <= 8:
             return int.from_bytes(raw, "big", signed=True)
         if kind == "float" and len(raw) in (4, 8):
-            return struct.unpack("!f" if len(raw) == 4 else "!d", raw)[0]
+            value = struct.unpack("!f" if len(raw) == 4 else "!d", raw)[0]
+            # aio-syslog-netflow: NaN and infinity are no measurement, and
+            # JSON cannot hold them; they stay as their bytes.
+            return value if math.isfinite(value) else raw.hex()
         if kind == "hex":
             return raw.hex()
     except Exception:

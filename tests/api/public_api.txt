@@ -36,6 +36,7 @@ class Event(object)
   init(rule: 'str', key: 'str | None', count: 'int', first: 'float', last: 'float', sample: 'SyslogMessage', state: 'str | None' = None, previous: 'str | None' = None) -> None
 class EventDetector(object)
   init(rules: 'Iterable[EventRule]', *, max_keys: 'int' = 1024) -> 'None'
+  property ambiguous
   def due(self, now: 'float | None' = None) -> 'list[Event]'
   property evicted
   property evicted_cooling
@@ -57,9 +58,11 @@ class EventRule(object)
   field cooldown: float
   field max_severity: Severity | None
   field max_per_minute: int | None
-  init(name: 'str', *, match: 'Mapping[str, Condition]' = <factory>, key: 'ValueOf | None' = '@source', state: 'ValueOf | None' = None, count: 'int' = 1, within: 'float' = 0.0, cooldown: 'float' = 0.0, max_severity: 'Severity | None' = None, max_per_minute: 'int | None' = None) -> None
+  field trust_repeated: bool
+  init(name: 'str', *, match: 'Mapping[str, Condition]' = <factory>, key: 'ValueOf | None' = '@source', state: 'ValueOf | None' = None, count: 'int' = 1, within: 'float' = 0.0, cooldown: 'float' = 0.0, max_severity: 'Severity | None' = None, max_per_minute: 'int | None' = None, trust_repeated: 'bool' = False) -> None
   def key_of(self, message: 'SyslogMessage') -> 'str | None'
   def matches(self, message: 'SyslogMessage') -> 'bool'
+  def reads_repeated(self, message: 'SyslogMessage') -> 'bool'
   def state_of(self, message: 'SyslogMessage') -> 'str | None'
   __hash__ = None (not hashable)
 class ExporterStats(object)
@@ -504,7 +507,8 @@ class SyslogMessage(object)
   field raw: str | None
   field fields_partial: bool
   field tls_peer: TlsPeer | None
-  init(received_at: 'float', source: 'str', transport: 'Transport', facility: 'Facility | None', severity: 'Severity | None', format: 'Format', timestamp: 'datetime | None', hostname: 'str | None', app_name: 'str | None', procid: 'str | None', msgid: 'str | None', structured_data: 'StructuredData', msg: 'str', fields: 'Mapping[str, str]' = mappingproxy({}), parser: 'str | None' = None, raw: 'str | None' = None, fields_partial: 'bool' = False, tls_peer: 'TlsPeer | None' = None) -> None
+  field fields_repeated: frozenset[str]
+  init(received_at: 'float', source: 'str', transport: 'Transport', facility: 'Facility | None', severity: 'Severity | None', format: 'Format', timestamp: 'datetime | None', hostname: 'str | None', app_name: 'str | None', procid: 'str | None', msgid: 'str | None', structured_data: 'StructuredData', msg: 'str', fields: 'Mapping[str, str]' = mappingproxy({}), parser: 'str | None' = None, raw: 'str | None' = None, fields_partial: 'bool' = False, tls_peer: 'TlsPeer | None' = None, fields_repeated: 'frozenset[str]' = frozenset()) -> None
   __hash__ = None (not hashable)
 class SyslogSummary(object)
   dataclass(frozen, eq, slots)

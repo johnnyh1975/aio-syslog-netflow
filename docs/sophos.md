@@ -64,8 +64,15 @@ What the tokenizer accepts:
   `User "admin" failed`, and backslashes are text (`path="C:\dir\"`). A
   value that itself holds `" key=` is cut there; no rule can tell that
   from the next pair
-- repeated keys (Sophos NC-118327): the first value wins, and the
-  subscription counts the others in `duplicate_keys`
+- repeated keys (Sophos NC-118327): the first value wins, the
+  subscription counts the others in `duplicate_keys`, and the message
+  names the keys in `fields_repeated`. Because nothing is escaped, text
+  the firewall logs can carry pairs of its own: a failed VPN or portal
+  login with the user name `x" src_ip="198.51.100.99` gives a line whose
+  first `src_ip` is the injected one, ahead of the real one further on.
+  Do not act on a field named in `fields_repeated`; event rules leave
+  such lines out (`EventDetector.ambiguous`) unless a rule sets
+  `trust_repeated=True`
 - at most 256 fields, keys of 64 and values of 65,536 characters
 
 A line that starts right but breaks a rule further on gives the fields

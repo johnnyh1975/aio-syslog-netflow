@@ -80,6 +80,11 @@ class SyslogMessage:
     fields_partial: bool = False
     #: The sender's verified certificate, on a TLS port with ``client_ca``.
     tls_peer: TlsPeer | None = None
+    #: Fields whose key came more than once in the line; ``fields`` holds
+    #: the first value. A device that escapes nothing (Sophos) lets text it
+    #: logs, such as a user name from a failed login, carry pairs of its
+    #: own, so do not act on these fields alone. Empty for most lines.
+    fields_repeated: frozenset[str] = frozenset()
 
     # Comparable, but not hashable: the mappings inside are not.
     __hash__ = None  # type: ignore[assignment]
@@ -113,6 +118,7 @@ _SETTERS: Final = tuple(getattr(SyslogMessage, name).__set__ for name in _FIELDS
     _set_raw,
     _set_fields_partial,
     _set_tls_peer,
+    _set_fields_repeated,
 ) = _SETTERS
 _new = object.__new__
 
@@ -136,6 +142,7 @@ def make_message(  # noqa: PLR0913 -- one parameter per field
     raw: str | None,
     fields_partial: bool,  # noqa: FBT001 -- positional, as the fields
     tls_peer: TlsPeer | None,
+    fields_repeated: frozenset[str] = frozenset(),
 ) -> SyslogMessage:
     """The same as ``SyslogMessage(...)`` with every field given in order."""
     message: SyslogMessage = _new(SyslogMessage)
@@ -157,6 +164,7 @@ def make_message(  # noqa: PLR0913 -- one parameter per field
     _set_raw(message, raw)
     _set_fields_partial(message, fields_partial)
     _set_tls_peer(message, tls_peer)
+    _set_fields_repeated(message, fields_repeated)
     return message
 
 
@@ -167,6 +175,7 @@ def with_fields(  # noqa: PLR0913
     timestamp: datetime | None,
     hostname: str | None,
     fields_partial: bool,  # noqa: FBT001
+    fields_repeated: frozenset[str] = frozenset(),
 ) -> SyslogMessage:
     """``dataclasses.replace(message, ...)`` for what a device parser read,
     without replace()'s field walk and keyword __init__."""
@@ -189,6 +198,7 @@ def with_fields(  # noqa: PLR0913
         message.raw,
         fields_partial,
         message.tls_peer,
+        fields_repeated,
     )
 
 

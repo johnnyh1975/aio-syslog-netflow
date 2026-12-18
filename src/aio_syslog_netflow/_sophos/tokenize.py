@@ -69,6 +69,11 @@ class Tokens:
     #: The line broke a rule after its first pair: these are the pairs
     #: that could be read (see the module's text).
     partial: bool = False
+    #: The keys that came more than once. Sophos escapes no quote, so text
+    #: the firewall logs (a user name, a URL) can carry ``" key="value``
+    #: pairs of its own, and the first value of a key wins: a field named
+    #: here may hold such text instead of what the firewall meant.
+    repeated: frozenset[str] = frozenset()
 
 
 def tokenize(text: str) -> Tokens:
@@ -80,6 +85,7 @@ def tokenize(text: str) -> Tokens:
     """
     fields: dict[str, str] = {}
     duplicates = 0
+    repeated: set[str] = set()
     partial = False
     end = len(text)
     while end and text[end - 1] in " \t\r\n\0":
@@ -117,6 +123,7 @@ def tokenize(text: str) -> Tokens:
             partial = True  # left out: no consumer expects such a key
         elif key in fields:
             duplicates += 1
+            repeated.add(key)
         elif len(fields) == MAX_FIELDS:
             partial = True
             break
@@ -124,7 +131,7 @@ def tokenize(text: str) -> Tokens:
             fields[key] = value
         while at < end and text[at] == _SPACE:
             at += 1
-    return Tokens(MappingProxyType(fields), duplicates, partial)
+    return Tokens(MappingProxyType(fields), duplicates, partial, frozenset(repeated))
 
 
 def _plain(text: str, start: int, end: int) -> Tokens | None:

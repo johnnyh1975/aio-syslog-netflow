@@ -43,6 +43,10 @@ async def async_get_config_entry_diagnostics(
         "received": listener.received,
         "received_per_second": round(listener.received / seconds, 2) if seconds >= 1 else None,
         "events_fired": listener.events,
+        # Lines a Sophos event rule left out because a field it reads
+        # came more than once (a value may be injected); None without
+        # Sophos events.
+        "events_ambiguous": listener.detector.ambiguous if listener.detector else None,
         "health": {
             "status": health.status.value,
             "problems": {problem.value: count for problem, count in health.problems.items()},

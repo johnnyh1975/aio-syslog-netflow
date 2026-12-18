@@ -159,6 +159,23 @@ async def test_sophos_events_reach_the_bus(hass: HomeAssistant, udp_port: int) -
     await hass.async_block_till_done()
 
 
+async def test_diagnostics_count_lines_left_out_for_a_repeated_key(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    """A second src_ip may be injected: the rule leaves the line out."""
+    fired: list[Event] = []
+    hass.bus.async_listen(f"{DOMAIN}_event", fired.append)
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"], sfos=True, sfos_events=True)
+    send(udp_port, IDP + b' src_ip="198.51.100.99"')
+    send(udp_port, IDP)
+    await until(lambda: len(fired) == 1)
+    found = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    assert found["listener"]["events_fired"] == 1
+    assert found["listener"]["events_ambiguous"] == 1
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
 GATEWAY = (
     b'device_name="SFW" timestamp="2026-12-12T10:00:00+0100" log_type="Event" '
     b'log_component="Gateway" log_subtype="System" severity="Information" '
@@ -273,6 +290,7 @@ async def test_diagnostics_hide_the_sources(hass: HomeAssistant, udp_port: int) 
     assert found["entry"]["sources"] == "**REDACTED**"
     assert found["listener"]["received"] == 1
     assert found["listener"]["health"]["status"] == "ok"
+    assert found["listener"]["events_ambiguous"] is None
     started = datetime.fromisoformat(found["listener"]["started"])
     downloaded = datetime.fromisoformat(found["listener"]["downloaded"])
     assert started <= downloaded

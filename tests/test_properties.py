@@ -360,7 +360,7 @@ def test_mapped_entries_equal_plain_ones(networks: list[IPv4Network]) -> None:
 
 @given(st.text(max_size=60))
 def test_allowlist_accepts_never_raises(host: str) -> None:
-    allowlist = Allowlist(["192.0.2.0/24", "2001:db8::/32"])
+    allowlist = Allowlist(["192.0.2.0/24", "2001:db8::/48"])
     result = allowlist.accepts(host)
     assert result is None or isinstance(result, IPv4Address | IPv6Address)
     if result is not None:

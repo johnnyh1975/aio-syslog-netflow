@@ -177,7 +177,16 @@ class TcpFramer:
                         if counted is None:
                             break  # the rest of the frame, or the line end, has not come
                         if not counted:
-                            raise FramingError("a line that starts with digits")
+                            # A line that starts with digits: skipped to
+                            # its own end, which _looks_counted has seen. A
+                            # search for the next frame start would find
+                            # this one again.
+                            found = _LINE_END.search(buffer)
+                            end = found.start() if found else len(buffer) - 1  # pragma: no branch
+                            self.resyncs += 1
+                            self.skipped += end + 1
+                            del buffer[: end + 1]
+                            continue
                     message = self._octet_counted()
                 except FramingError:
                     self.resyncs += 1
@@ -203,6 +212,10 @@ class TcpFramer:
         """
         buffered = bytes(self._buffer).lstrip(_SEPARATORS)
         skipping = self._skip_line or self._skip
+        if skipping:
+            # What was kept for a frame start that never came is skipped
+            # too, so the count does not depend on how reads split it.
+            self.skipped += len(self._buffer)
         self._buffer.clear()
         self._scanned = self._skip = 0
         self._skip_line = self._more = self._octets = False

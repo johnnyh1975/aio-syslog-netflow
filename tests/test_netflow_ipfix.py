@@ -16,7 +16,6 @@ from aio_syslog_netflow._netflow import ipfix as module
 from aio_syslog_netflow._netflow.decoder import Export, NetflowDecoder, Refusal
 from aio_syslog_netflow._netflow.elements import ELEMENTS
 from aio_syslog_netflow._netflow.ipfix import (
-    MAX_CONTEXTS,
     MAX_SAMPLERS,
     MAX_SETS,
     MAX_TEMPLATE_AGE,
@@ -401,8 +400,9 @@ def test_a_flows_own_rate_and_its_samplers_rate_come_first() -> None:
         template(258, [(8, 4), (34, 4)]),
         a_set(258, v4("192.0.2.4") + u(7, 4)),
     ])  # fmt: skip
-    # Sampler 3 is unknown: the exporter's last rate.
-    assert [r.sampling_rate for r in parse(decoder, data).records] == [10, 20, 20, 7]
+    # Sampler 3 is unknown: the exporter's first sampler's rate, which a
+    # forged options record for another sampler cannot change.
+    assert [r.sampling_rate for r in parse(decoder, data).records] == [10, 10, 20, 7]
 
 
 def test_v9_options_give_the_sampling_rate() -> None:
@@ -419,7 +419,8 @@ def test_samplers_and_exporting_processes_are_bounded(monkeypatch: pytest.Monkey
     decoder = TemplateDecoder()
     for sampler in range(MAX_SAMPLERS + 2):
         parse(decoder, sampling_options([(48, 4)], [(34, 4)], u(sampler, 4) + u(sampler + 1, 4)))
-    # The last sampler is past the bound: its rate is the exporter's last rate.
+    # The last sampler is past the bound: its rate is the exporter's
+    # first one. A change of sampler 0 in the same moment is held back.
     parse(decoder, sampling_options([(48, 4)], [(34, 4)], u(0, 4) + u(99, 4)))
     data = ipfix(
         [
@@ -427,12 +428,16 @@ def test_samplers_and_exporting_processes_are_bounded(monkeypatch: pytest.Monkey
             a_set(256, v4("192.0.2.1") + u(MAX_SAMPLERS, 4) + v4("192.0.2.1") + u(0, 4)),
         ]
     )
-    assert [r.sampling_rate for r in parse(decoder, data).records] == [99, 99]
+    assert [r.sampling_rate for r in parse(decoder, data).records] == [1, 1]
+    assert decoder.options_held_back == 1
     rate = ipfix([options_template(300, [(149, 4)], [(34, 4)]), a_set(300, u(0, 4) + u(5, 4))])
-    others = [f"2001:db8::{n:x}" for n in range(MAX_CONTEXTS)]
+    # Fewer processes than the store has templates: options templates in
+    # use are not pushed out, so a full store would refuse the last ones.
+    monkeypatch.setattr(module, "MAX_CONTEXTS", 64)
+    others = [f"2001:db8::{n:x}" for n in range(64)]
     for address in others:
         decoder.decode(rate, exporter=address, received_at=RECEIVED)
-    assert len(decoder._contexts) == MAX_CONTEXTS
+    assert len(decoder._contexts) == 64
     assert (EXPORTER, 0) not in decoder._contexts
     assert (others[-1], 0) in decoder._contexts
 
@@ -685,7 +690,9 @@ def test_templates_in_use_survive_a_flood_of_addresses() -> None:
     assert (len(result.records), result.missing_template) == (20, 0)
 
 
-def test_data_keeps_the_sampling_rate_of_its_exporter() -> None:
+def test_data_keeps_the_sampling_rate_of_its_exporter(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Fewer processes than the store has templates (see above).
+    monkeypatch.setattr(module, "MAX_CONTEXTS", 64)
     decoder = TemplateDecoder()
     rate: list[Field] = [(34, 4)]
     scope: list[Field] = [(144, 4)]

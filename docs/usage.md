@@ -108,8 +108,9 @@ the middle of a line; a last line without its line feed is delivered
 when the sender ends the connection), `tls_on_plain_port` (a sender speaks
 TLS to a plain TCP port), `ring_overflow` (UDP only; TCP stops
 reading instead), `internal_errors` and, on Linux, `kernel_drops` read
-from `/proc/net/udp`. `oversize`, `framing_errors`, `truncated` and
-`tls_on_plain_port` come from a sender that was let in, and go only to
+from `/proc/net/udp`. `oversize`, `framing_errors`, `truncated`,
+`tls_on_plain_port` and, on a NetFlow port, `malformed` and
+`unsupported_version` come from a sender that was let in, and go only to
 the subscriptions that accept that sender: another integration's faulty
 device on a shared port is not this subscription's loss, and does not
 turn its `health()` to failing. The others go to every subscription on
@@ -136,7 +137,9 @@ the callback, or the handle is closed), and `problems` says why, with
 stable names (`losses`, `all_lost`, `callback_failing`, `backpressure`,
 `connections_rejected`, `tls_handshake_failures`, `tls_reload_failures`,
 `flows_missing`, `missing_templates`, `exporters_sharing`, ...) that a Home Assistant
-integration can use as repair-issue keys. A problem that stops drops out
+integration can use as repair-issue keys. On a shared port, losses,
+refused connections and failed handshakes count for the subscriptions
+that accept the sender concerned, not for the others. A problem that stops drops out
 by itself after the window, so wait for it to persist across a few
 updates before raising an issue.
 
@@ -305,10 +308,14 @@ a cooldown looks like), and `prune()` drops groups
 with nothing left to count. Matches during a cooldown are counted in
 `suppressed`. A line that repeated a field the rule reads (a name in
 `match`, `key` or `state`, or any field when `key` or `state` is a
-function) does not count and is counted in `ambiguous`, because the
-repeat may be text the device logged rather than its own field (see
-`SyslogMessage.fields_repeated`); `trust_repeated=True` counts it with
-the first value. `max_per_minute` bounds a rule's events over all its keys:
+function) counts with the first values, but apart from the other
+lines, in events marked `event.ambiguous`, and is counted in the
+detector's `ambiguous`: the repeat may be text the device logged rather
+than its own field (see `SyslogMessage.fields_repeated`), so such an
+event is a hint to check, never a reason to act alone. Counting the line
+anyway keeps an attacker from hiding a failed login by adding a pair to
+it; counting it apart keeps it from making clean events look certain.
+`trust_repeated=True` counts it with the others, unmarked. `max_per_minute` bounds a rule's events over all its keys:
 a key such as `src_ip` comes from whoever sends the traffic, and a
 thousand sources would otherwise be a thousand events (`limited` counts
 the ones held back). An event held back leaves its group as it was, so
@@ -377,10 +384,13 @@ to your senders, list revoked ones with `crl="/ssl/sender-ca.crl"` (PEM,
 only revocation lists, no certificates; keep it current, since OpenSSL
 refuses every sender once the list is past its next update; when the
 list changes, open connections of senders it now revokes are closed
-within 30 s, `tls_closed_revoked`; when the file holds a list from every
-CA in `client_ca`, new connections are checked along the whole chain, so
-a revoked intermediate CA is refused too, while open ones are closed for
-their own certificate only), or pin the
+within 30 s, `tls_closed_revoked`, whether the list revokes their own
+certificate or one of their chain; a list the library cannot read for
+them (not PEM, or more than 100,000 entries) closes every open
+connection, `tls_crl_unreadable`, as it cannot tell which are revoked;
+when the file holds a list from every CA in `client_ca`, new connections
+are checked along the whole chain, so a revoked intermediate CA is
+refused too), or pin the
 senders' certificates with `client_fingerprints=["AB:CD:...", ...]`
 (SHA-256, as `openssl x509 -noout -fingerprint -sha256 -in sender.pem`
 prints it; up to 64). A certificate of the CA that is not pinned is
@@ -402,7 +412,14 @@ Finished handshakes are counted as `tls_handshakes`, failed ones as
 `tls_handshake_failures`; every TCP or TLS connection let in as
 `connections_accepted`. Framing is as
 for TCP: octet counting or a line feed, and a NUL ends a message too,
-for Sophos firmware that sent one instead of a line feed.
+for Sophos firmware that sent one instead of a line feed. Once a
+connection has framed a message by its line end, a line that starts with
+digits counts as a length only if the frame it would make is no longer
+than the limit and holds no line end (but for a line feed as its last
+byte, which some senders count); otherwise it is a bad frame
+(`framing_errors`), skipped to its line end: a logged
+user name of a line feed and `99999 ` must not turn the next 99,999
+bytes of real lines into one frame.
 
 A message longer than the limit is cut to it and delivered
 (`messages_cut`, not counted as a loss); a bad frame costs that frame
@@ -423,7 +440,8 @@ or keepalive found it gone), `connections_closed_acl` (no subscription
 wants the sender any more, closed as soon as `update()` or `close()`
 changed that), `tls_on_plain_port`, `tls_handshake_failures`,
 `tls_fingerprint_rejected`, `tls_closed_for_new_client_ca` and
-`tls_closed_revoked`.
+`tls_closed_revoked` (with those a list could not be read for,
+`tls_crl_unreadable`).
 
 For a Sophos Firewall, step by step (certificates, firewall settings,
 checking with `asnf-verify-syslog`): [sophos-tls.md](sophos-tls.md).
@@ -483,7 +501,12 @@ exporter, and `flows_missing` or `exports_missing` in the statistics. It
 is an estimate: an export that arrives late was counted missing first and is
 then counted in `flows_recovered` (`exports_recovered`); `out_of_order` and
 `exporter_restarts` (a large jump, or three exports in a row behind)
-count the rest. Up to 256 exporting processes are tracked per port, 16
+count the rest. A jump of more than 4,096 (in the exporter's unit,
+ahead or behind) counts only once exports follow on from it for 10
+seconds, with none on the old numbering between; otherwise the jumped
+export was an outlier, perhaps forged, and the numbering goes on where
+it was (`sequence_outliers`). A late export fills a gap only within 10
+seconds of it. Up to 256 exporting processes are tracked per port, 16
 per sender address. The listener's counters count datagrams, except
 those named `flows…` and `exports_…`; a subscription's `delivered`, `filtered` and
 `discarded_on_close` count flows. Syslog options (`max_severity`, `include_no_pri`,
@@ -517,10 +540,16 @@ when the port is full, templates that never decoded data go first, then
 the address holding the most gives one up. A template that decoded a
 record in the last 30 minutes is in use: new templates of its address do
 not push it out (they are refused, `templates_refused`), and a changed
-layout replaces it only when a second datagram brings it with no copy of
-the old one between (`templates_held_back` counts the first). A datagram
-forged with an exporter's address therefore cannot change how its flows
-are read; a real change on the exporter takes effect with its next
+layout replaces it only when a second datagram brings it, at least
+10 seconds after the first, with no copy of the old one between
+(`templates_held_back` counts the first). A layout that comes back
+within five minutes of being replaced means two senders claim the
+template, one of them perhaps forged: it is then dropped and refused for
+five minutes (`templates_conflicted`), and its data counts as
+`missing_template` rather than being read with the wrong layout. A
+datagram forged with an exporter's address therefore cannot change how
+its flows are read, and forgeries that keep at it cost counted data, not
+wrong flows; a real change on the exporter takes effect with its next
 template resend. Templates and sequence
 numbers are kept per sender address and observation domain, not per
 source port: two exporting processes on one address that use the same
@@ -529,7 +558,9 @@ counted instead of hidden: a template whose layout changes again within
 five minutes of its last change, or whose held-back layout comes and
 goes in turn with the old one (`templates_churned`), and exports of an
 exporter whose numbering is still not learned after 32 exports
-(`exports_unlearned`), make the health problem `exporters_sharing`. The
+(`exports_unlearned`), and exports far off the numbering that the next
+export did not follow on from (`sequence_outliers`, a forger or a second
+process), make the health problem `exporters_sharing`. The
 fix is on the exporter: give each process its own observation domain.
 At most 1,024 records and 4,096 field values are read from one datagram,
 and a datagram over 9,216 bytes is dropped as `oversize` (`records_capped`
@@ -540,7 +571,27 @@ delivered. A template its exporter has not sent for a day is forgotten
 (`templates_expired`): an exporter repeats its templates every few
 minutes, so one silent for a day is gone or has changed. Options records describe the exporter and are
 not delivered (`option_records`); the sampling rate and the exporter's
-start time are taken from them. The rate is a whole number (one packet
+start time are taken from them. Like a template's layout, a changed rate
+or start time counts only from a second options record at least 10
+seconds after the first (`options_held_back` counts the first), and one
+that flips back within five minutes is not believed for five minutes
+(`options_conflicted`; flows then have no rate). For an exporter that
+resends its options less often than every 150 seconds, both times are
+twice its resend interval instead (a day at most): a change waits for
+the next resend, and a forged pair between two resends shows as a
+conflict when the real value comes back. After that, the next
+value also needs a second record, and a different one within five
+minutes is a conflict again. The old value coming back while a change
+waits is counted as `options_churned`. Conflicts and churn of options
+make the health problem `exporters_sharing`, as for templates: a sender
+that resends a forged rate more often than the exporter can still keep
+it, but not unseen. One datagram that brings two rates for the same
+sampler, or two for a process without a sampler ID (records scoped to an
+interface or line card), says the process has no one rate: none is
+believed until five minutes after the last such datagram
+(`options_scoped`, no health problem). Flows that name no
+sampler, or one not known, take the exporting process's own rate or,
+without one, its first sampler's. The rate is a whole number (one packet
 in N): a PSAMP `samplingProbability` of 0.4 becomes 2, so counts scaled
 by it are an estimate. Packets and bytes always come from the same pair
 of counters (delta, total, post-observation delta or total, initiator),

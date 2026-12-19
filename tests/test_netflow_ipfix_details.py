@@ -13,7 +13,6 @@ import pytest
 from aio_syslog_netflow._netflow.decoder import NetflowDecoder, Refusal
 from aio_syslog_netflow._netflow.ipfix import (
     IN_USE_WINDOW,
-    MAX_CONTEXTS,
     MAX_CONTEXTS_PER_EXPORTER,
     MAX_FLOW_TIME_OFFSET,
     MAX_OPTIONS_AGE,
@@ -355,7 +354,7 @@ def test_options_exactly_a_day_old_are_kept() -> None:
     assert decoder.contexts_expired == 0
 
 
-def test_evicted_options_are_counted() -> None:
+def test_evicted_options_are_counted(monkeypatch: pytest.MonkeyPatch) -> None:
     decoder = TemplateDecoder()
     assert decoder.contexts_evicted == 0
     for domain in range(MAX_CONTEXTS_PER_EXPORTER + 2):
@@ -363,8 +362,11 @@ def test_evicted_options_are_counted() -> None:
         later = NOW + domain * IN_USE_WINDOW
         decoder.decode(sampling_options(domain), exporter=EXPORTER, received_at=later)
     assert decoder.contexts_evicted == 2
+    # Fewer processes than the store has templates: options templates in
+    # use are not pushed out, so a full store would refuse the last ones.
+    monkeypatch.setattr("aio_syslog_netflow._netflow.ipfix.MAX_CONTEXTS", 64)
     decoder = TemplateDecoder()
-    for index in range(MAX_CONTEXTS + 2):
+    for index in range(64 + 2):
         exporter = f"2001:db8::{index:x}"
         decoder.decode(sampling_options(), exporter=exporter, received_at=NOW)
     assert decoder.contexts_evicted == 2

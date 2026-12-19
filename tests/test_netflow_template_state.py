@@ -117,9 +117,38 @@ def test_a_loaded_template_is_replaced_without_counting_it_redefined() -> None:
     assert after.store.provisional == {(EXPORTER, 0, 256), (EXPORTER, 0, 257)}
     learn(after, ipfix([template_set(256, MIXED), template_set(257, FLOW_FIELDS)]))
     assert (after.store.redefined, after.store.provisional) == (0, set())
-    # Changed again by the exporter itself: that is a redefinition.
-    learn(after, ipfix([template_set(256, FLOW_FIELDS)]))
+    # Changed again to a new layout: that is a redefinition.
+    learn(after, ipfix([template_set(256, FLOW_FIELDS[:2])]))
     assert after.store.redefined == 1
+
+
+def test_a_loaded_layout_coming_back_after_a_replacement_is_a_conflict() -> None:
+    # A forger replaced the loaded template before its first data: the
+    # exporter's own copy then flips it back, and neither is believed.
+    before = TemplateDecoder()
+    learn(before, ipfix([template_set(256, MIXED)]))
+    after = TemplateDecoder()
+    after.import_state(saved(before), everyone, NOW)
+    learn(after, ipfix([template_set(256, FLOW_FIELDS)]))
+    learn(after, ipfix([a_set(256, flow())]), NOW + 1)
+    learn(after, ipfix([template_set(256, MIXED)]), NOW + 2)
+    assert (after.store.conflicted, after.store.churned) == (1, 1)
+    assert learn(after, ipfix([a_set(256, MIXED_RECORD)]), NOW + 3).records == []
+
+
+def test_a_loaded_template_that_decoded_data_is_protected() -> None:
+    before = TemplateDecoder()
+    learn(before, ipfix([template_set(256, MIXED)]))
+    after = TemplateDecoder()
+    after.import_state(saved(before), everyone, NOW)
+    good = [(r.src, r.dst) for r in learn(after, ipfix([a_set(256, MIXED_RECORD)])).records]
+    assert good == [("192.0.2.10", "198.51.100.20")]
+    assert not after.store.provisional
+    # One forged copy after the restart: held back, not taken.
+    learn(after, ipfix([template_set(256, FLOW_FIELDS)]), NOW + 1)
+    assert after.store.held_back == 1
+    records = learn(after, ipfix([a_set(256, MIXED_RECORD)]), NOW + 2).records
+    assert [(r.src, r.dst) for r in records] == good
 
 
 def test_a_loaded_template_outside_the_bounds_is_left_out() -> None:

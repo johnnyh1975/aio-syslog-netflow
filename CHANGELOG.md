@@ -5,6 +5,107 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-19
+
+Fixes for forged log and flow content that got past the threat model's
+protections (security advisory, reported by Tim (hdcoffeeboy)), and for
+what a full independent review of the library found after it.
+
+### Added
+
+- `Event.ambiguous`: lines that repeated a field the rule reads now
+  count, with the fields' first values, apart from the other lines, in
+  events marked `ambiguous`. Before, the rule left them out, so a pair
+  injected into a logged user name could hide a failed login.
+- Counters `tls_crl_unreadable`, `sequence_outliers`,
+  `exporters_crowded`, `templates_conflicted`, `options_held_back`,
+  `options_conflicted`, `options_churned` and `options_scoped`.
+
+### Changed
+
+- SFOS: a key named inside a value counts as repeated
+  (`fields_repeated`): a value can swallow the real pair after it. In
+  legacy lines, a standard name beside the legacy field it stands for,
+  with another value, is marked too. Keys past the field limit are
+  marked as well, and rules that read them give ambiguous events. A
+  value left out (a repeated key, a key too long to keep) still marks
+  the pairs it names.
+- `strip_control` removes only whole escape sequences and never a double
+  quote or a space: an unfinished `ESC ]` took up to 1,024 characters of
+  the line with it, and an escape could join a value to the next pair.
+- TLS: a revocation list that cannot be read for open connections (not
+  PEM, over 100,000 entries) closes them all and is counted; open
+  connections are checked along their verified chain, so a newly
+  revoked intermediate CA closes them too.
+- NetFlow v9 and IPFIX: a new layout for a template in use needs a
+  second datagram at least 10 s after the first; a layout that flips
+  back within five minutes drops the template for five minutes
+  (`templates_conflicted`, its data counts as `missing_template`). A
+  full store refuses a newcomer rather than push out a template in use
+  of another address (netflume patch 0012). Only a template that
+  decoded data is quarantined, at most 32 per address and 256 in all. A
+  template loaded after a restart is protected once it decodes data, and
+  a different layout before that is kept as its last change, so the
+  loaded layout coming back is a conflict.
+  Options records (sampling rate, start time) follow the same rules; a
+  sampler record no longer changes the process rate once one is known,
+  and the options state of samplers is bounded and expires. Options
+  values taking turns (`options_churned`) and options conflicts count
+  towards `exporters_sharing`; after a quarantine the next value needs a
+  second record. Two rates in one datagram for one name (records scoped
+  to interfaces, no sampler ID) are no churn: no rate is believed for
+  five minutes after the last such datagram (`options_scoped`). For an
+  exporter that resends its options rarely, a change waits, and a flip
+  back counts, for twice its resend interval.
+- NetFlow sequence numbers: a jump of more than 4,096, or a restart,
+  counts only once exports have followed on from it for 10 s with none
+  on the old numbering between; otherwise the jumped export is an
+  outlier (`sequence_outliers`, part of the health problem
+  `exporters_sharing`). A late export fills a gap only within 10 s of
+  it, and an export cut short leaves the next number unknown only if it
+  followed on from the numbering (or confirmed a far jump). After an
+  export cut short, a far jump may be followed on from by at most what
+  one datagram leaves uncounted. Two far losses before the first is
+  confirmed add up instead of making an outlier.
+- NetFlow: new observation domains of an address no longer push out a
+  process of that address heard within the last 10 minutes; an address
+  with 16 such processes does not track a newcomer (`exporters_crowded`,
+  part of `exporters_sharing`).
+- A malformed or unsupported NetFlow datagram is a loss
+  (`malformed`, `unsupported_version`) of its exporter's subscriptions
+  only, not of every subscription on the port.
+- On a shared TCP or TLS port, refused connections and failed or
+  refused handshakes count in the health of the subscriptions that
+  accept that sender only.
+- Kernel drops are added up from the differences of the kernel's 32-bit
+  counter, so it may wrap.
+- Tools: the anonymiser replaces the names in SFOS gateway lines, VPN
+  connection names, users (quoted or by display name), DHCP host names,
+  stations, clients, SSIDs and APs, users after "for user", admins by
+  display name, and zero-padded addresses; in free text the parts of a
+  display name only where they are capitalised; dumps replace names in `app_name`, `procid`
+  and `msgid`. Common first labels (vpn, www, ...) are no longer
+  scrubbed from other text.
+- Diagnose integration: events carry the line's text without control
+  sequences and cut to 500 characters.
+
+### Fixed
+
+- TCP and TLS framing: a frame start split by a read after six or more
+  digits made the next frames one long frame.
+- TCP and TLS framing: on a connection that framed lines, a line that
+  starts with digits and a space (text a device logged after a line
+  feed) is taken for a length only if it is a whole frame of at most
+  `max_message` bytes without a line end (but for its last byte); otherwise it is skipped and counted (`framing_errors`).
+  Before, it could make the next 99,999 bytes of real lines one frame,
+  cut and dropped without a count.
+- `bytes_skipped` no longer depends on how reads split the stream.
+- A wall clock step keeps templates in use protected.
+- `RepeatFilter` and limits.md give the real memory per run (about 9 KB
+  for a real SFOS line, up to about 38 KB for a hostile one).
+- Threat model: line breaks in logged text (I11, needs a device check)
+  and the per-sender views that forged UDP steers (I1).
+
 ## [1.2.0] - 2026-12-18
 
 The rest of the input-path review: hardening against forged NetFlow

@@ -19,13 +19,19 @@ protocol", December 2026, and Sophos' documentation):
 - Pairs are separated by spaces only. A tab is part of a value.
 - Keys may repeat (Sophos NC-118327); the first value wins and the line
   says how many repeated.
+- Text the firewall logs (a user name, a URL) can carry ``" key="value``
+  pairs of its own. Such a pair can also swallow the real one that
+  follows: ``user_name="x" zz=" src_ip="192.0.2.50" …`` reads as one value
+  of ``zz`` that holds the real ``src_ip``. A key named inside a value
+  (after a space or a quote, before ``=``) therefore counts as repeated,
+  whether or not it is in the line as a pair as well.
 
 A line that starts with pairs but breaks a rule further on is not thrown
 away, as syslog-ng's key=value scanner never fails: a line cut short (an
 unterminated quote, the rest of the line is its value), a key over
 MAX_KEY (left out), a value over MAX_VALUE (cut) or pairs beyond
-MAX_FIELDS (left out) give the pairs that could be read, marked
-``partial``.
+MAX_FIELDS (left out, but their keys count as repeated) give the pairs
+that could be read, marked ``partial``.
 
 The scan is linear in the length of the line: every character is looked
 at a bounded number of times, whatever a sender puts in it.
@@ -57,6 +63,8 @@ _PLAIN_VALUE = rf'(?:"[^"]{{0,{MAX_VALUE}}}+"|[^\s"]{{0,{MAX_VALUE}}}+)'
 _PLAIN_PAIR = rf"[A-Za-z0-9_]{{1,{MAX_KEY}}}+={_PLAIN_VALUE}"
 _PLAIN_LINE = re.compile(rf"{_PLAIN_PAIR}(?: ++{_PLAIN_PAIR})*+")
 _PLAIN_PAIRS = re.compile(r'([A-Za-z0-9_]++)=(?:"([^"]*+)"|([^\s"]*+))')
+#: A key named inside a value: a pair the value holds or swallowed.
+_INNER_KEY = re.compile(rf'[ "]([A-Za-z0-9_]{{1,{MAX_KEY}}})=')
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,10 +77,12 @@ class Tokens:
     #: The line broke a rule after its first pair: these are the pairs
     #: that could be read (see the module's text).
     partial: bool = False
-    #: The keys that came more than once. Sophos escapes no quote, so text
-    #: the firewall logs (a user name, a URL) can carry ``" key="value``
-    #: pairs of its own, and the first value of a key wins: a field named
-    #: here may hold such text instead of what the firewall meant.
+    #: The keys that came more than once, or were named inside a value.
+    #: Sophos escapes no quote, so text the firewall logs (a user name, a
+    #: URL) can carry ``" key="value`` pairs of its own, and the first
+    #: value of a key wins: a field named here may hold such text instead
+    #: of what the firewall meant, or may be missing because a value
+    #: swallowed it.
     repeated: frozenset[str] = frozenset()
 
 
@@ -125,13 +135,23 @@ def tokenize(text: str) -> Tokens:
             duplicates += 1
             repeated.add(key)
         elif len(fields) == MAX_FIELDS:
+            # Left out, but still a key the line carries: a pair injected
+            # ahead of it may have taken its place, so it counts as
+            # repeated.
             partial = True
-            break
+            repeated.add(key)
         else:
             fields[key] = value
+            value = ""
+        if "=" in value:
+            # A value left out can still have swallowed the real pairs it
+            # names (``user_name=" src_ip="..."``): they count as repeated.
+            repeated.update(_INNER_KEY.findall(value))
         while at < end and text[at] == _SPACE:
             at += 1
-    return Tokens(MappingProxyType(fields), duplicates, partial, frozenset(repeated))
+    return Tokens(
+        MappingProxyType(fields), duplicates, partial, _inner_keys(fields, frozenset(repeated))
+    )
 
 
 def _plain(text: str, start: int, end: int) -> Tokens | None:
@@ -143,7 +163,17 @@ def _plain(text: str, start: int, end: int) -> Tokens | None:
     fields = {key: quoted or bare for key, quoted, bare in pairs}
     if len(fields) != len(pairs):
         return None
-    return Tokens(MappingProxyType(fields), 0)
+    return Tokens(MappingProxyType(fields), 0, repeated=_inner_keys(fields, frozenset()))
+
+
+def _inner_keys(fields: dict[str, str], repeated: frozenset[str]) -> frozenset[str]:
+    """``repeated`` and the keys named inside values (see the module's
+    text). Only a value with an ``=`` is searched, so a common line costs
+    one test per value."""
+    inner = [
+        found for value in fields.values() if "=" in value for found in _INNER_KEY.findall(value)
+    ]
+    return repeated.union(inner) if inner else repeated
 
 
 def _quoted(text: str, start: int, end: int) -> tuple[str, int, bool]:

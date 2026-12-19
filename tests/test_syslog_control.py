@@ -21,9 +21,11 @@ EMOJI = "emoji \U0001f468\u200d\U0001f469 and caf\u00e9"
         ("tab\tstays", "tab\tstays"),
         (f"{ESC}[31mred{ESC}[0m", "red"),
         (f"{ESC}[1;38;5;196mbold{ESC}[m", "bold"),
-        (f"{ESC}]0;window title\x07after", "after"),
+        (f"{ESC}]0;window-title\x07after", "after"),
+        # A space ends a sequence: it may be the line's own separator.
+        (f"{ESC}]0;window title\x07after", "\ufffd]0;window title\ufffdafter"),
         (f"{ESC}]8;;https://example.org{ESC}\\link{ESC}]8;;{ESC}\\", "link"),
-        (f"{ESC}Pdevice control{ESC}\\x", "x"),
+        (f"{ESC}Pdevice-control{ESC}\\x", "x"),
         (f"move{ESC}[2Jclear", "moveclear"),
         (f"two{ESC}7chars", "twochars"),
         (f"lone escape at the end{ESC}", "lone escape at the end"),
@@ -47,10 +49,31 @@ def test_text_without_control_is_returned_as_is() -> None:
     assert clean_control(text) is text
 
 
-def test_an_unterminated_string_command_is_bounded() -> None:
+def test_an_unterminated_string_command_takes_no_text() -> None:
+    # Without its end it is no sequence: only the ESC goes, the text stays
+    # (it may be the rest of the line, with the fields after it).
     text = f"{ESC}]" + "x" * 2000
-    # The command takes at most 1,024 characters; the rest stays text.
-    assert clean_control(text) == "x" * (2000 - 1024)
+    assert clean_control(text) == "\ufffd]" + "x" * 2000
+
+
+def test_a_string_command_ends_within_its_bound() -> None:
+    assert clean_control(f"{ESC}]" + "x" * 1024 + "\x07after") == "after"
+    # An end further away is no end: only the ESC and the BEL go.
+    assert clean_control(f"{ESC}]" + "x" * 1025 + "\x07after") == (
+        "\ufffd]" + "x" * 1025 + "\ufffdafter"
+    )
+
+
+@pytest.mark.parametrize("start", ["[", "]", "P", "^", "_", "X"])
+def test_an_unfinished_sequence_leaves_the_fields_after_it(start: str) -> None:
+    # A user name of x" src_ip="203.0.113.66 ESC ] must not take the real
+    # src_ip with it when strip_control is set.
+    line = (
+        f'<30>device_name="SFW" user_name="x" src_ip="203.0.113.66{ESC}{start}"'
+        ' src_ip="198.51.100.7" message="login failed"'
+    )
+    message = _decode(line.encode(), strip=True)
+    assert 'src_ip="198.51.100.7" message="login failed"' in message.msg
 
 
 def _decode(data: bytes, *, strip: bool) -> asnf.SyslogMessage:
@@ -116,3 +139,16 @@ async def test_two_subscriptions_on_one_port_get_their_own_text(udp_port: int) -
         assert clean.messages[0].msg == "alarm"
     finally:
         await listener.close()
+
+
+@pytest.mark.parametrize(
+    "sequence", [f'{ESC}"', f'{ESC}["m', f'{ESC}]a"b\x07', '\x9b"m', f'{ESC}P"{ESC}\\']
+)
+def test_no_sequence_takes_a_double_quote(sequence: str) -> None:
+    assert '"' in clean_control(f"a{sequence}b")
+
+
+@pytest.mark.parametrize("sequence", [f"{ESC} ", f"{ESC}[ ", "\x9b ", f"{ESC}[1 q"])
+def test_no_sequence_takes_a_space(sequence: str) -> None:
+    # A bare value that ends in ESC must not swallow the next pair.
+    assert " " in clean_control(f"a{sequence}b")

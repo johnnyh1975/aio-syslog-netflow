@@ -335,6 +335,20 @@ def test_a_frame_start_cut_by_the_read_is_kept_while_skipping() -> None:
     assert framer.skipped == len(b"0x junk ")
 
 
+@pytest.mark.parametrize("junk", [b"123456 <14>", b"12345678 <14>", b"999999999999 <14>"])
+def test_digits_before_a_cut_frame_start_are_not_lost(junk: bytes) -> None:
+    # Six or more digits before " <PRI>" are no frame start, wherever the
+    # reads split them; reading on from the five last would take the
+    # following frames as one long frame.
+    frame = b"9 <14>hello"
+    stream = frame + b"12x junk " + junk + frame * 50
+    for cut in range(len(frame), len(frame) + 9 + len(junk) + 1):
+        framer = TcpFramer()
+        messages = framer.feed(stream[:cut]) + framer.feed(stream[cut:])
+        assert messages == [b"<14>hello"] * 51, cut
+        assert framer.cut == 0
+
+
 def test_skipped_counts_the_rest_of_a_cut_line() -> None:
     framer = TcpFramer(max_message=10)
     assert framer.feed(b"<14>" + b"x" * 20 + b"\n") == [b"<14>xxxxxx"]
@@ -480,3 +494,86 @@ def test_resyncs_and_skips_on_an_octet_counted_connection_add_up() -> None:
 )
 def test_could_begin_a_frame_start(text: bytes, could: bool) -> None:
     assert _could_begin(text) is could
+
+
+def test_digits_after_a_line_feed_in_logged_text_take_no_real_lines() -> None:
+    # A user name of "x", a line feed, "99999 ": on a line-framed connection
+    # that is a line starting with digits, skipped as a bad frame, not a
+    # frame that swallows the next 99,999 bytes of real lines.
+    lines = [b"<14>line %d\n" % n for n in range(2000)]
+    stream = b'<14>user_name="x\n99999 " src_ip="192.0.2.1"\n' + b"".join(lines)
+    for size in (1, 7, 4096, len(stream)):
+        framer = TcpFramer()
+        messages = []
+        for at in range(0, len(stream), size):
+            messages += framer.feed(stream[at : at + size])
+        assert messages[1:] == [line.rstrip(b"\n") for line in lines], size
+        assert (framer.resyncs, framer.cut) == (1, 0)
+
+
+def test_a_line_that_looks_like_a_frame_start_after_octet_counting_is_skipped() -> None:
+    # Both framings seen, then "7 <1>" and its line end inside the frame:
+    # skipped once to its line end, not found again as the next frame start.
+    framer = TcpFramer(64)
+    assert framer.feed(b"3 >x y\x007 <1>\n<14>next\n") == [b">x ", b"y", b"<14>next"]
+    assert (framer.resyncs, framer.skipped) == (1, 6)
+
+
+def test_a_bad_length_after_lines_is_a_bad_frame() -> None:
+    framer = TcpFramer(64)
+    assert framer.feed(b"<14>a\n1x <14>bad\n<14>next\n") == [b"<14>a", b"<14>next"]
+    assert (framer.resyncs, framer.skipped) == (1, 11)
+
+
+def _framed(stream: bytes, sizes: list[int]) -> tuple[list[bytes], int, int]:
+    framer = TcpFramer(64)
+    messages: list[bytes] = []
+    at = 0
+    for size in [*sizes, len(stream)]:
+        messages += framer.feed(stream[at : at + size])
+        at += size
+    framer.finish()
+    return messages, framer.resyncs, framer.skipped
+
+
+def test_skipped_bytes_do_not_depend_on_how_reads_split_the_stream() -> None:
+    # The end of a skipped line, kept for a frame start that never comes,
+    # counts as skipped when the stream ends.
+    stream = b"5 <13>abcd\r\n<14>9\x009hello12 "
+    whole = _framed(stream, [])
+    for cut in range(1, len(stream)):
+        assert _framed(stream, [cut]) == whole, cut
+    assert _framed(stream, [1] * len(stream)) == whole
+
+
+def test_a_long_length_after_a_line_feed_in_logged_text_takes_no_real_lines() -> None:
+    # The logged text fills the kept part without a line end: only the
+    # kept part could be checked, so so long a frame is refused outright.
+    lines = [b"<14>line %d\n" % n for n in range(300)]
+    stream = b'<14>user_name="x\n99999 ' + b"y" * 9000 + b'"\n' + b"".join(lines)
+    for size in (1, 7, 4096, len(stream)):
+        framer = TcpFramer(8192)
+        messages = []
+        for at in range(0, len(stream), size):
+            messages += framer.feed(stream[at : at + size])
+        assert messages[1:] == [line.rstrip(b"\n") for line in lines], size
+        assert (framer.resyncs, framer.cut) == (1, 0)
+
+
+def test_frames_that_count_their_line_feed_still_count_after_a_line() -> None:
+    framer = TcpFramer()
+    # A line first (the rest of a frame counted short), then frames whose
+    # length takes in their trailing line feed.
+    stream = b"<14>a line\n" + b"".join(
+        b"%d %s" % (len(m) + 1, m + b"\n") for m in (b"<14>x", b"<14>y")
+    )
+    assert framer.feed(stream) == [b"<14>a line", b"<14>x", b"<14>y"]
+    assert framer.resyncs == 0
+
+
+def test_a_counted_frame_after_lines_still_counts() -> None:
+    framer = TcpFramer()
+    assert framer.feed(b"<14>a line\n10 <14>framed") == [b"<14>a line", b"<14>framed"]
+    # Without its end yet, the frame waits.
+    assert framer.feed(b"<14>b\n20 <14>not") == [b"<14>b"]
+    assert framer.feed(b" yet complete") == [b"<14>not yet complete"]

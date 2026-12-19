@@ -69,7 +69,14 @@ class Event:
     message that lacks the key's value. ``state`` is the state the
     message reports, for a rule with ``state``, and ``previous`` the state
     the key reported before (``None`` the first time, or after the key's
-    group was evicted); otherwise both are ``None``."""
+    group was evicted); otherwise both are ``None``.
+
+    ``ambiguous`` is True for an event of lines that repeated a field the
+    rule reads (:attr:`SyslogMessage.fields_repeated`): text the device
+    logged, such as a user name, may have set the values it was counted
+    by. Such lines count apart from the others, so they can neither hide
+    an event nor make one look certain: treat the event as a hint, check
+    the sample, and do not act on it alone."""
 
     rule: str
     key: str | None
@@ -79,6 +86,7 @@ class Event:
     sample: SyslogMessage
     state: str | None = None
     previous: str | None = None
+    ambiguous: bool = False
 
 
 def _name(value: object, what: str) -> str:
@@ -135,9 +143,12 @@ class EventRule:
 
     A message whose line repeated a field the rule reads (a name in
     ``match``, ``key`` or ``state``; any field when ``key`` or ``state``
-    is a function) does not count, and :attr:`EventDetector.ambiguous`
-    counts it: see :attr:`SyslogMessage.fields_repeated`.
-    ``trust_repeated=True`` counts it with the field's first value.
+    is a function), or whose fields are partial (a line cut short cannot
+    show what its rest repeated), counts with the fields' first values, apart from the
+    other messages, in events marked :attr:`Event.ambiguous`;
+    :attr:`EventDetector.ambiguous` counts such messages (see
+    :attr:`SyslogMessage.fields_repeated`). ``trust_repeated=True``
+    counts them with the others, unmarked.
     """
 
     name: str
@@ -204,10 +215,16 @@ class EventRule:
             raise ConfigError("trust_repeated", f"{self.trust_repeated!r} is not True or False")
 
     def reads_repeated(self, message: SyslogMessage) -> bool:
-        """Whether ``message`` repeated a field this rule reads, so that
-        it does not count (unless ``trust_repeated``)."""
+        """Whether ``message`` repeated a field this rule reads, or is
+        partial (a cut line cannot show that its fields did not repeat
+        further on), so that it counts as ambiguous (unless
+        ``trust_repeated``)."""
+        if self.trust_repeated:
+            return False
+        if message.fields_partial:
+            return True
         repeated = message.fields_repeated
-        if not repeated or self.trust_repeated:
+        if not repeated:
             return False
         for what in (self.key, self.state):
             if callable(what):
@@ -267,6 +284,11 @@ def _value(message: SyslogMessage, name: str) -> str | None:
     return value if value.__class__ is str else None
 
 
+#: A group's key: whether its lines repeated a field the rule reads, and
+#: the rule's key.
+_GroupKey = tuple[bool, str | None]
+
+
 class _Group:
     __slots__ = ("fired", "held", "quiet_until", "state", "times")
 
@@ -289,12 +311,13 @@ class _RuleState:
     __slots__ = ("events", "groups", "held")
 
     def __init__(self, rule: EventRule) -> None:
-        self.groups: OrderedDict[str | None, _Group] = OrderedDict()
+        #: By (ambiguous, key): ambiguous lines count apart.
+        self.groups: OrderedDict[_GroupKey, _Group] = OrderedDict()
         #: Times of the rule's recent events, with ``max_per_minute``.
         limit = rule.max_per_minute
         self.events: deque[float] | None = None if limit is None else deque(maxlen=limit)
         #: Keys whose group holds a change of state back, oldest first.
-        self.held: dict[str | None, None] = {}
+        self.held: dict[_GroupKey, None] = {}
 
 
 class EventDetector:
@@ -360,13 +383,14 @@ class EventDetector:
         self._evicted_cooling = 0
         #: Events not given because their rule reached ``max_per_minute``.
         self._limited = 0
-        #: Matches ignored because the line repeated a field the rule reads.
+        #: Matches whose line repeated a field the rule reads.
         self._ambiguous = 0
 
     @property
     def ambiguous(self) -> int:
-        """Matches ignored because their line repeated a field the rule
-        reads (see :attr:`EventRule.trust_repeated`)."""
+        """Matches whose line repeated a field the rule reads, counted in
+        events marked :attr:`Event.ambiguous` (see
+        :attr:`EventRule.trust_repeated`)."""
         return self._ambiguous
 
     @property
@@ -410,21 +434,26 @@ class EventDetector:
         for message in messages:
             for rule, state in rules:
                 if rule.matches(message):
-                    if message.fields_repeated and rule.reads_repeated(message):
-                        self._ambiguous += 1
-                        continue
-                    event = self._count(rule, state, message)
+                    ambiguous = bool(
+                        message.fields_repeated or message.fields_partial
+                    ) and rule.reads_repeated(message)
+                    self._ambiguous += ambiguous
+                    event = self._count(rule, state, message, ambiguous=ambiguous)
                     if event is not None:
                         events.append(event)
         return events
 
-    def _count(self, rule: EventRule, state: _RuleState, message: SyslogMessage) -> Event | None:
-        key = rule.key_of(message)
+    def _count(
+        self, rule: EventRule, state: _RuleState, message: SyslogMessage, *, ambiguous: bool
+    ) -> Event | None:
+        name = rule.key_of(message)
+        key = (ambiguous, name)
         now = message.received_at
         reported = rule.state_of(message) if rule.state is not None else None
         if not _keeps_groups(rule):
             # Nothing to remember: every match is an event.
-            return self._limit(state, Event(rule.name, key, 1, now, now, message, reported))
+            event = Event(rule.name, name, 1, now, now, message, reported, ambiguous=ambiguous)
+            return self._limit(state, event)
         groups = state.groups
         group = groups.get(key)
         if group is None:
@@ -456,7 +485,7 @@ class EventDetector:
             return None
         times = group.times
         if times is None:
-            event = Event(rule.name, key, 1, now, now, message, reported, group.state)
+            event = Event(rule.name, name, 1, now, now, message, reported, group.state, ambiguous)
         else:
             times.append(now)
             oldest = now - rule.within
@@ -464,7 +493,9 @@ class EventDetector:
                 times.popleft()
             if len(times) < rule.count:
                 return None
-            event = Event(rule.name, key, len(times), min(times), now, message)
+            event = Event(
+                rule.name, name, len(times), min(times), now, message, ambiguous=ambiguous
+            )
         # The limit first: an event it holds back leaves the group as it
         # is, ready to fire once there is room, instead of starting a
         # cooldown no one was told of (lines forged to fill the limit
@@ -481,7 +512,7 @@ class EventDetector:
 
     @staticmethod
     def _fired(  # noqa: PLR0913 -- the event and where it is kept
-        rule: EventRule, state: _RuleState, key: str | None, group: _Group, event: Event, now: float
+        rule: EventRule, state: _RuleState, key: _GroupKey, group: _Group, event: Event, now: float
     ) -> None:
         group.quiet_until = now + rule.cooldown
         group.fired = now

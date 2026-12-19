@@ -55,6 +55,11 @@ class Export:
     unlearned: bool = False
     #: The exporting process: :func:`sequence.stream` of version and domain.
     stream: int = 0
+    #: The export before this one jumped far and this one did not follow
+    #: on from it: that sequence number was not believed.
+    outlier: bool = False
+    #: Its address had too many exporting processes heard lately to track it.
+    crowded: bool = False
 
 
 class NetflowDecoder:
@@ -86,7 +91,9 @@ class NetflowDecoder:
         except ParseError:
             return Refusal.MALFORMED
         process = stream(5, header.observation_domain)
-        gap = self._tracker.observe(exporter, process, header.flow_sequence, header.count)
+        gap = self._tracker.observe(
+            exporter, process, header.flow_sequence, header.count, at=received_at
+        )
         return Export(
             version,
             records,
@@ -99,6 +106,8 @@ class NetflowDecoder:
             clock_is_off(header, received_at),
             unlearned=gap.unlearned,
             stream=process,
+            outlier=gap.outlier,
+            crowded=gap.crowded,
         )
 
     def _decode_templated(self, data: bytes, exporter: str, received_at: float) -> Export | Refusal:
@@ -116,6 +125,7 @@ class NetflowDecoder:
             header.sequence,
             len(export.records) + export.options,
             complete=not (export.missing_template or export.capped),
+            at=received_at,
         )
         return Export(
             header.version,
@@ -138,4 +148,6 @@ class NetflowDecoder:
             export.templates_churned,
             gap.unlearned,
             process,
+            gap.outlier,
+            gap.crowded,
         )

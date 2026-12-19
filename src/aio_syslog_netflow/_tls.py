@@ -471,17 +471,21 @@ def _revoked_in(der: bytes, into: set[tuple[bytes, bytes]]) -> None:
         into.add((name, der[start:end]))
 
 
-def read_revoked(path: str) -> Revoked:
-    """The certificates the PEM revocation lists in ``path`` revoke. An
-    empty set if the file cannot be read: nothing is closed then."""
+def read_revoked(path: str) -> Revoked | None:
+    """The certificates the PEM revocation lists in ``path`` revoke, or
+    None if the file cannot be read, holds no list, or revokes more than
+    MAX_REVOKED: then no open connection can be shown not to be revoked."""
     revoked: set[tuple[bytes, bytes]] = set()
     try:
         with open(path, "rb") as file:
             data = file.read()
-        for der in _pem_bodies(data):
+        bodies = _pem_bodies(data)
+        if not bodies:
+            return None
+        for der in bodies:
             _revoked_in(der, revoked)
     except (OSError, ValueError, IndexError):
-        return frozenset()
+        return None
     return frozenset(revoked)
 
 

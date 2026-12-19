@@ -143,6 +143,18 @@ CHURN_WINDOW: Final = 300.0
 #: first). One forged datagram can then no longer garble or empty an
 #: exporter's data; a real change takes effect one template resend later.
 IN_USE_WINDOW: Final = 1800.0
+#: Seconds that must lie between the two datagrams that bring a new layout
+#: for a template in use. Two forged copies sent close together are not
+#: an exporter's resend: exporters resend templates every few seconds at
+#: most.
+CONFIRM_SPACING: Final = 10.0
+#: Seconds a template is refused after its layout flipped back: a layout
+#: it had before its last change, again within CHURN_WINDOW. Two senders
+#: then claim the template (one of them forged, or two exporting
+#: processes sharing the ID), and neither can be told to be the real one,
+#: so its data is not decoded rather than decoded by the wrong layout
+#: (``templates_conflicted``; its data counts as ``missing_template``).
+CONFLICT_QUARANTINE: Final = CHURN_WINDOW
 #: The format of :meth:`TemplateDecoder.export_state`.
 STATE_VERSION: Final = 1
 _MAX_U32: Final = (1 << 32) - 1
@@ -214,6 +226,31 @@ class _Context:
     init_time_ms: int | None = None
     #: When an options record last said something (MAX_OPTIONS_AGE).
     seen_at: float = 0.0
+    #: Per value ("rate", "init" or a sampler ID): a change waiting for
+    #: its second datagram (value, datagram, time), the value before the
+    #: last change and when it changed, and how long the value is not
+    #: believed after it flipped back (as for templates).
+    pending: dict[object, tuple[int, int, float]] = field(default_factory=dict)
+    previous: dict[object, tuple[int, float]] = field(default_factory=dict)
+    quarantined: dict[object, float] = field(default_factory=dict)
+    #: Values whose quarantine ended, and when: the next one offered is
+    #: believed only from a second datagram, as a change is.
+    reconfirm: dict[object, float] = field(default_factory=dict)
+    #: The last value offered per name (datagram, value, time), and the
+    #: names one datagram offered two values for, and when: records
+    #: scoped to an interface or line card that name no sampler. The
+    #: process has no one value for them (``options_scoped``).
+    offered: dict[object, tuple[int, int, float]] = field(default_factory=dict)
+    scoped: dict[object, float] = field(default_factory=dict)
+    #: Per name, the seconds between the last two datagrams that offered
+    #: the believed value: how often the exporter resends it.
+    resend: dict[object, float] = field(default_factory=dict)
+
+    def window(self, name: object) -> float:
+        """Seconds a change waits for its second datagram, and within
+        which a value coming back is a flip: CHURN_WINDOW, or twice the
+        exporter's resend interval if that is longer (a day at most)."""
+        return max(CHURN_WINDOW, min(2 * self.resend.get(name, 0.0), MAX_OPTIONS_AGE))
 
 
 _NO_CONTEXT: Final = _Context()
@@ -242,9 +279,15 @@ class _Store(TemplateStore):
         # until a second datagram brings them (IN_USE_WINDOW).
         self.message = 0
         self.used_at: dict[_Key, float] = {}
-        self.held: dict[_Key, tuple[tuple[list[Any], bool], int]] = {}
+        self.held: dict[_Key, tuple[tuple[list[Any], bool], int, float]] = {}
         self.held_at: dict[_Key, float] = {}
         self.held_back = 0
+        # The layout each template had before its last change, templates
+        # refused until a time after a flip back (CONFLICT_QUARANTINE),
+        # and how often that happened.
+        self.previous: dict[_Key, tuple[list[Any], bool]] = {}
+        self.quarantined: dict[_Key, float] = {}
+        self.conflicted = 0
 
     def has_room(self, exporter: str, domain: int) -> bool:
         """Whether a template of this exporter and domain fits without
@@ -261,12 +304,30 @@ class _Store(TemplateStore):
         self, exporter: str, domain: int, tid: int, fields: list[Any], options: bool = False
     ) -> bool:
         key = (exporter, domain, tid)
+        until = self.quarantined.get(key)
+        if until is not None:
+            if self.now < until:
+                return False
+            del self.quarantined[key]
         old = self.templates.get(key)
         if old is not None and old != (fields, options):
+            if (
+                self.previous.get(key) == (fields, options)
+                and self.now - self.changed_at.get(key, float("-inf")) < CHURN_WINDOW
+            ):
+                # Back to the layout before the last change: two senders
+                # claim the template. Neither is believed.
+                used = key in self.used_at
+                self._drop(key)
+                if used:
+                    self._quarantine(key)
+                self.conflicted += 1
+                self.churned += 1
+                return False
             if key not in self.provisional and self._protected(key):
                 pending = self.held.get(key)
                 if pending is None or pending[0] != (fields, options):
-                    self.held[key] = ((fields, options), self.message)
+                    self.held[key] = ((fields, options), self.message, self.now)
                     self.held_back += 1
                     # Two processes sharing the ID send their layouts in
                     # turn: each turn counts as churn, as a change would.
@@ -275,7 +336,7 @@ class _Store(TemplateStore):
                         self.churned += 1
                     self.held_at[key] = self.now
                     return False
-                if pending[1] == self.message:
+                if pending[1] == self.message or self.now - pending[2] < CONFIRM_SPACING:
                     return False
             self.held.pop(key, None)
         elif old is not None and self.held.pop(key, None) is not None:
@@ -287,15 +348,36 @@ class _Store(TemplateStore):
         if self.templates.get(key) == (fields, options):
             self.seen[key] = self.now
             if key in self.provisional:
-                # The exporter's own copy of a loaded template.
+                # The exporter's own copy of a loaded template that has
+                # decoded nothing yet: a stale copy, not a redefinition.
                 self.provisional.discard(key)
                 self.redefined = redefined
-        if self.redefined != redefined:
+                if old is not None and old != (fields, options):
+                    # But kept as a change: if it was a forger's, the
+                    # loaded layout coming back is a flip back (a conflict).
+                    self.previous[key] = old
+                    self.changed_at[key] = self.now
+        if self.redefined != redefined and old is not None:
+            self.previous[key] = old
             last = self.changed_at.get(key)
             if last is not None and self.now - last < CHURN_WINDOW:
                 self.churned += 1
             self.changed_at[key] = self.now
         return changed
+
+    def _quarantine(self, key: _Key) -> None:
+        """Refuse ``key`` for CONFLICT_QUARANTINE. Only a template that
+        decoded data is quarantined, and the table is bounded as the store
+        is (per exporter and in all): past a bound the quarantine that
+        ends first goes, so a flood of flips cannot grow it."""
+        quarantined = self.quarantined
+        quarantined.pop(key, None)
+        mine = [k for k in quarantined if k[0] == key[0]]
+        if len(mine) >= self.max_per_exporter:
+            del quarantined[min(mine, key=quarantined.__getitem__)]
+        if len(quarantined) >= self.max_templates:
+            del quarantined[min(quarantined, key=quarantined.__getitem__)]
+        quarantined[key] = self.now + CONFLICT_QUARANTINE
 
     def _drop(self, key: _Key) -> None:
         # Every way a template leaves the store, a refused redefinition too.
@@ -306,11 +388,15 @@ class _Store(TemplateStore):
         self.used_at.pop(key, None)
         self.held.pop(key, None)
         self.held_at.pop(key, None)
+        self.previous.pop(key, None)
 
     def mark_used(self, key: _Key) -> None:
         super().mark_used(key)  # type: ignore[no-untyped-call]
         if key in self.templates:
             self.used_at[key] = self.now
+            # A loaded template that decodes data is live: a different
+            # layout must now wait for its second datagram like any other.
+            self.provisional.discard(key)
 
     def _protected(self, key: _Key) -> bool:
         used = self.used_at.get(key)
@@ -356,7 +442,16 @@ class TemplateDecoder:
     """Decodes version 9 and IPFIX exports for one listener; keeps the
     templates and the exporters' options."""
 
-    __slots__ = ("_contexts", "contexts_evicted", "contexts_expired", "store")
+    __slots__ = (
+        "_contexts",
+        "contexts_evicted",
+        "contexts_expired",
+        "options_churned",
+        "options_conflicted",
+        "options_held_back",
+        "options_scoped",
+        "store",
+    )
 
     def __init__(self) -> None:
         self.store = _Store(
@@ -376,6 +471,13 @@ class TemplateDecoder:
         self._contexts: OrderedDict[tuple[str, int], _Context] = OrderedDict()
         self.contexts_evicted = 0
         self.contexts_expired = 0
+        #: Changed options values held back for a second datagram, and
+        #: values not believed because they flipped back.
+        self.options_held_back = 0
+        self.options_conflicted = 0
+        self.options_churned = 0
+        #: Datagrams that offered two values for one name.
+        self.options_scoped = 0
 
     def decode(self, data: bytes, *, exporter: str, received_at: float) -> TemplateExport:
         """The flows of one export. Raises :class:`ParseError`."""
@@ -474,6 +576,8 @@ class TemplateDecoder:
         for key in stale:
             store._drop(key)  # noqa: SLF001 -- our own subclass
         store.expired += len(stale)
+        for key in [k for k, until in store.quarantined.items() if until <= now]:
+            del store.quarantined[key]
         # What options said ages the same way: an exporter that stopped
         # sampling usually stops sending its sampler's options too, and its
         # flows must not be scaled by the old rate for ever.
@@ -481,6 +585,11 @@ class TemplateDecoder:
         for process in [k for k, c in self._contexts.items() if c.seen_at < oldest_options]:
             del self._contexts[process]
             self.contexts_expired += 1
+        # A value's last change matters for CHURN_WINDOW, a change waiting
+        # for its second datagram as long, a quarantine until it ends:
+        # older entries go, so samplers that came and went leave nothing.
+        for context in self._contexts.values():
+            _forget_old(context, now)
         return len(stale)
 
     def shift(self, seconds: float) -> None:
@@ -492,8 +601,34 @@ class TemplateDecoder:
         changed = self.store.changed_at
         for key in changed:
             changed[key] += seconds
+        quarantined = self.store.quarantined
+        for key in quarantined:
+            quarantined[key] += seconds
+        # When templates last decoded data, and their held-back layouts:
+        # a step must neither end the protection nor shorten the wait.
+        used = self.store.used_at
+        for key in used:
+            used[key] += seconds
+        held_at = self.store.held_at
+        for key in held_at:
+            held_at[key] += seconds
+        held = self.store.held
+        for key, (layout, message, at) in held.items():
+            held[key] = (layout, message, at + seconds)
         for context in self._contexts.values():
             context.seen_at += seconds
+            for name, (value, message, at) in context.pending.items():
+                context.pending[name] = (value, message, at + seconds)
+            for name, (value, at) in context.previous.items():
+                context.previous[name] = (value, at + seconds)
+            for name in context.quarantined:
+                context.quarantined[name] += seconds
+            for name in context.reconfirm:
+                context.reconfirm[name] += seconds
+            for name, (message, value, at) in context.offered.items():
+                context.offered[name] = (message, value, at + seconds)
+            for name in context.scoped:
+                context.scoped[name] += seconds
 
     def export_state(self, accepts: Callable[[str], str | None], now: float) -> dict[str, Any]:
         """The templates of the exporters that ``accepts`` takes, as data
@@ -584,14 +719,146 @@ class TemplateDecoder:
             self._contexts.move_to_end(key)
         context.seen_at = now
         if start:
-            context.init_time_ms = start
+            context.init_time_ms = self._settle(context, "init", context.init_time_ms, start, now)
         if rate is not None:
-            context.sampling_rate = rate
             sampler = _sampler(option)
-            if sampler is not None and (
-                sampler in context.samplers or len(context.samplers) < MAX_SAMPLERS
-            ):
-                context.samplers[sampler] = rate
+            if sampler is None:
+                context.sampling_rate = self._settle(
+                    context, "rate", context.sampling_rate, rate, now
+                )
+            elif sampler in (tracked := _samplers_tracked(context)) or len(tracked) < MAX_SAMPLERS:
+                believed = self._settle(context, sampler, context.samplers.get(sampler), rate, now)
+                if believed is None:
+                    context.samplers.pop(sampler, None)
+                else:
+                    context.samplers[sampler] = believed
+                # The first sampler's rate is the process's too, for flows
+                # that name no sampler or one not known: a guess, and one
+                # that a forged sampler cannot change afterwards.
+                if context.sampling_rate is None and not (
+                    "rate" in context.quarantined or "rate" in context.scoped
+                ):
+                    context.sampling_rate = believed
+
+    def _settle(  # noqa: PLR0913 -- the value and where it is kept
+        self, context: _Context, name: object, current: int | None, offered: int, now: float
+    ) -> int | None:
+        """The value to believe for ``name`` once an options record
+        offered ``offered``. Anyone can forge an options record, so a
+        change is taken as a template's is: from a second datagram
+        CONFIRM_SPACING later, and a value that flips back within
+        CHURN_WINDOW is not believed for CONFLICT_QUARANTINE. Two values
+        in one datagram are records of one process scoped to its parts
+        (interfaces, line cards): no value is believed for CHURN_WINDOW
+        after the last such datagram, and nothing counts as churn."""
+        message = self.store.message
+        last = context.offered.get(name)
+        context.offered[name] = (message, offered, now)
+        if last is not None and last[0] != message:
+            # Measured on the believed value, as a forger sending often
+            # must not make the window short; the first gap otherwise.
+            if last[1] == offered == current or name not in context.resend:
+                context.resend[name] = now - last[2]
+        if last is not None and last[0] == message and last[1] != offered:
+            if context.scoped.get(name) != now:
+                self.options_scoped += 1
+            context.scoped[name] = now
+        if name in context.scoped:
+            if now - context.scoped[name] < CHURN_WINDOW:
+                for table in (context.pending, context.previous, context.quarantined):
+                    table.pop(name, None)
+                context.reconfirm.pop(name, None)
+                return None
+            del context.scoped[name]
+        until = context.quarantined.get(name)
+        if until is not None:
+            if now < until:
+                return None
+            del context.quarantined[name]
+            # Its claimants are still about: the first to speak after the
+            # quarantine must not win at once.
+            context.reconfirm[name] = now
+        if current == offered or (current is None and name not in context.reconfirm):
+            waiting = context.pending.pop(name, None)
+            if current is not None and waiting is not None:
+                # The value again while another waited for its second
+                # datagram: two senders take turns, as for templates.
+                self.store.churned += 1
+                self.options_churned += 1
+            return offered
+        before = context.previous.get(name)
+        if before is not None and before[0] == offered and now - before[1] < context.window(name):
+            context.pending.pop(name, None)
+            del context.previous[name]
+            context.quarantined[name] = now + CONFLICT_QUARANTINE
+            self.options_conflicted += 1
+            self.store.churned += 1
+            return None
+        pending = context.pending.get(name)
+        if name in context.reconfirm and (
+            current is not None or (pending is not None and pending[0] != offered)
+        ):
+            # Within CHURN_WINDOW of a quarantine's end, a second value
+            # (beside the one believed or waiting): the claimants are
+            # still at it, and neither is believed.
+            context.pending.pop(name, None)
+            context.quarantined[name] = now + CONFLICT_QUARANTINE
+            self.options_conflicted += 1
+            self.store.churned += 1
+            return None
+        if (
+            pending is not None
+            and pending[0] == offered
+            and pending[1] != message
+            and now - pending[2] >= CONFIRM_SPACING
+        ):
+            del context.pending[name]
+            if current is not None:
+                context.previous[name] = (current, now)
+            return offered
+        if pending is None or pending[0] != offered:
+            context.pending[name] = (offered, message, now)
+            self.options_held_back += 1
+        return current
+
+
+def _samplers_tracked(context: _Context) -> set[object]:
+    """The sampler IDs a process's options state holds anything for: a
+    rate, a change waiting, a last change or a quarantine. They count
+    against MAX_SAMPLERS together, so a sampler that is quarantined or
+    flipped still takes its place."""
+    names: set[object] = set(context.samplers)
+    for table in (
+        context.pending,
+        context.previous,
+        context.quarantined,
+        context.reconfirm,
+        context.offered,
+        context.scoped,
+    ):
+        names.update(name for name in table if type(name) is int)
+    return names
+
+
+def _forget_old(context: _Context, now: float) -> None:
+    # A change waits, and a flip back counts, for twice the exporter's
+    # resend interval: one that resends its options every 10 minutes
+    # must still confirm a change, and a forged pair between two of its
+    # resends must still show when the real value comes back.
+    for name in [n for n, (_, at) in context.previous.items() if now - at >= context.window(n)]:
+        del context.previous[name]
+    for name in [n for n, (_, _, at) in context.pending.items() if now - at >= context.window(n)]:
+        del context.pending[name]
+    for name, until in [(n, u) for n, u in context.quarantined.items() if u <= now]:
+        del context.quarantined[name]
+        context.reconfirm[name] = until
+    for name in [n for n, at in context.reconfirm.items() if now - at >= CHURN_WINDOW]:
+        del context.reconfirm[name]
+    for name in [n for n, (_, _, at) in context.offered.items() if now - at >= MAX_OPTIONS_AGE]:
+        del context.offered[name]
+        context.resend.pop(name, None)
+    for name in [n for n, at in context.scoped.items() if now - at >= CHURN_WINDOW]:
+        del context.scoped[name]
 
 
 def _int(value: object) -> int | None:

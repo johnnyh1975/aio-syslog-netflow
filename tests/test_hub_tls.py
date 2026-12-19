@@ -1051,7 +1051,7 @@ def test_revoked_certificates_are_read_by_issuer_and_serial(pki: Pki, tmp_path: 
         make_crl(pki, tmp_path).read_bytes()
         + make_crl(pki, tmp_path, (pki.other_client[0],)).read_bytes()
     )
-    assert read_revoked(str(two)) == {revoked}
+    assert read_revoked(str(two)) == frozenset({revoked})
 
 
 @pytest.mark.parametrize(
@@ -1065,15 +1065,24 @@ def test_revoked_certificates_are_read_by_issuer_and_serial(pki: Pki, tmp_path: 
         b"-----BEGIN X509 CRL-----\nMAoACg==\n",
     ],
 )
-def test_a_revocation_list_that_cannot_be_read_closes_nothing(
-    content: bytes, tmp_path: Path
-) -> None:
+def test_a_revocation_list_that_cannot_be_read_is_none(content: bytes, tmp_path: Path) -> None:
     from aio_syslog_netflow._tls import read_revoked  # noqa: PLC0415
 
     path = tmp_path / "crl.pem"
     path.write_bytes(content)
-    assert read_revoked(str(path)) == frozenset()
-    assert read_revoked(str(tmp_path / "missing.pem")) == frozenset()
+    assert read_revoked(str(path)) is None
+    assert read_revoked(str(tmp_path / "missing.pem")) is None
+
+
+def test_a_revocation_list_over_the_limit_is_none(
+    pki: Pki, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aio_syslog_netflow import _tls  # noqa: PLC0415
+
+    crl = make_crl(pki, tmp_path, (pki.other_client[0], pki.client[0]))
+    assert len(_tls.read_revoked(str(crl)) or ()) == 2
+    monkeypatch.setattr(_tls, "MAX_REVOKED", 1)
+    assert _tls.read_revoked(str(crl)) is None
 
 
 def test_a_certificate_without_version_field_and_bad_ones() -> None:
@@ -1218,3 +1227,60 @@ async def test_without_a_list_from_every_ca_only_the_sender_is_checked(
 def test_a_list_file_that_cannot_be_read_checks_the_sender_only() -> None:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     assert not _covers_every_ca(context, b"-----BEGIN X509 CRL-----\n!!\n-----END X509 CRL-----")
+
+
+async def test_a_newly_revoked_intermediate_ca_closes_open_connections(
+    pki: Pki, chain: Chain, tls_files: asnf.TlsSettings, tcp_port: int, tmp_path: Path
+) -> None:
+    crl = tmp_path / "chain-crl.pem"
+    crl.write_text(crl_of(chain.root, tmp_path) + crl_of(chain.intermediate, tmp_path))
+    settings = dataclasses.replace(tls_files, client_ca=str(chain.bundle), crl=str(crl))
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(got))
+    try:
+        reader, writer = await connect_tls(tcp_port, client_context(pki, chain.leaf))
+        writer.write(b"<14>before\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 1)
+        crl.write_text(
+            crl_of(chain.root, tmp_path, (chain.intermediate[0],))
+            + crl_of(chain.intermediate, tmp_path)
+        )
+        assert await handle._listener.reload_tls()
+        assert flat(handle)["tls_closed_revoked"] == 1
+        assert await closed_by_peer(reader)
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_a_list_that_cannot_be_read_for_open_connections_closes_them(
+    pki: Pki,
+    tls_files: asnf.TlsSettings,
+    tcp_port: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from aio_syslog_netflow import _tls  # noqa: PLC0415
+
+    crl = tmp_path / "current.pem"
+    shutil.copy(make_crl(pki, tmp_path), crl)
+    settings = dataclasses.replace(tls_files, client_ca=str(pki.client_ca), crl=str(crl))
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(got))
+    try:
+        reader, writer = await connect_tls(tcp_port, client_context(pki, pki.client))
+        writer.write(b"<14>before\n")
+        await writer.drain()
+        await until(lambda: len(got.messages) == 1)
+        # ssl loads the new list, which revokes someone else; the library
+        # cannot read it (over its limit), so it cannot tell who is revoked.
+        shutil.copy(make_crl(pki, tmp_path, (pki.other_client[0],)), crl)
+        monkeypatch.setattr(_tls, "MAX_REVOKED", 0)
+        assert await handle._listener.reload_tls()
+        stats = flat(handle)
+        assert (stats["tls_crl_unreadable"], stats["tls_closed_revoked"]) == (1, 1)
+        assert await closed_by_peer(reader)
+        writer.close()
+    finally:
+        await handle.close()

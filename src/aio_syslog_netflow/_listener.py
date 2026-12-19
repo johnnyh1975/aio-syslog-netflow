@@ -67,6 +67,7 @@ from ._syslog.framing import CutMessage, TcpFramer, strip_datagram
 from ._syslog.message import Format, SyslogMessage, decode_syslog, with_fields
 from ._tls import (
     HANDSHAKE_TIMEOUT,
+    MAX_REVOKED,
     FileStamp,
     Revoked,
     TlsPeer,
@@ -177,7 +178,16 @@ LOSS_COUNTERS = (
 )
 #: Losses whose sender is known (it was admitted): another integration's
 #: faulty device on a shared port must not look like a loss of this one.
-SENDER_LOSSES = frozenset({"oversize", "framing_errors", "truncated", "tls_on_plain_port"})
+SENDER_LOSSES = frozenset(
+    {
+        "oversize",
+        "framing_errors",
+        "truncated",
+        "tls_on_plain_port",
+        "malformed",
+        "unsupported_version",
+    }
+)
 #: Messages lost that no current subscription was waiting for: their
 #: subscription had left, or the listener closed. Listener statistics only.
 UNATTRIBUTED_LOSSES = ("unrouted", "discarded_on_close")
@@ -192,6 +202,8 @@ NETFLOW_LOSS_COUNTERS = (
     "kernel_drops",
     "internal_errors",
 )
+
+_U32 = 1 << 32
 
 _COUNTERS = (
     "rx_datagrams",
@@ -235,6 +247,7 @@ _COUNTERS = (
     "tls_closed_for_new_client_ca",
     "tls_kept_for_new_client_ca",
     "tls_closed_revoked",
+    "tls_crl_unreadable",
 )
 
 _NETFLOW_COUNTERS = (
@@ -255,6 +268,8 @@ _NETFLOW_COUNTERS = (
     "flows_discarded_on_close",
     "out_of_order",
     "exporter_restarts",
+    "sequence_outliers",
+    "exporters_crowded",
     "trailing_bytes",
     "exporter_clock_off",
     "option_records",
@@ -403,8 +418,13 @@ class _Member:
     #: address and observation domain.
     churned_total: int = 0
     unlearned_total: int = 0
+    outlier_total: int = 0
     #: SENDER_LOSSES of the senders this subscription accepts.
     sender_losses: dict[str, int] = field(default_factory=dict)
+    #: Connection troubles (refused, failed handshakes) of the senders
+    #: this subscription accepts: another subscription's device on a
+    #: shared port is not its problem.
+    sender_troubles: dict[str, int] = field(default_factory=dict)
     delivered: int = 0
     filtered: int = 0
     # Syslog with a parser: lines it could not read, repeated keys left out.
@@ -504,7 +524,9 @@ class Listener:
         # Connections in their handshake when the client CA or the CRL
         # changed: checked at the next maintenance, once their chain is read.
         self._trust_pending: set[_TcpConnection] = set()
-        self._trust: tuple[frozenset[bytes], Revoked] = (frozenset(), frozenset())
+        #: The client CA's certificates and what the CRL revokes (None:
+        #: the list could not be read, so every open connection goes).
+        self._trust: tuple[frozenset[bytes], Revoked | None] = (frozenset(), frozenset())
         self._tls_task: asyncio.Task[bool] | None = None
         self._handshakes: set[asyncio.Task[None]] = set()
         self._high_water = ring_bytes // 2
@@ -526,7 +548,7 @@ class Listener:
                 self._kernel_inode = socket_inode(sock) if counts_drops() else None
                 # A fresh socket starts at zero, but read it so a reused
                 # inode number can never count someone else's drops.
-                self._kernel_base = await self._read_kernel_drops() or 0
+                self._kernel_base = (await self._read_kernel_drops() or 0) % _U32
             except BaseException:
                 sock.close()
                 raise
@@ -737,6 +759,13 @@ class Listener:
     def count(self, name: str, amount: int = 1) -> None:
         self._counters[name] += amount
 
+    def _count_trouble(self, name: str, source: IPAddress) -> None:
+        """A connection trouble of ``source``'s, for the port and for the
+        subscriptions that accept ``source``."""
+        self._counters[name] += 1
+        for member in self._accepting(source, self.text_of(source)):
+            member.sender_troubles[name] = member.sender_troubles.get(name, 0) + 1
+
     def count_loss(self, name: str, source: IPAddress | None, amount: int = 1) -> None:
         """A loss of ``source``'s: counted for the port and for the
         subscriptions that accept ``source``, and delivered soon even if
@@ -919,7 +948,9 @@ class Listener:
             item.data, exporter=exporter, received_at=item.received_at
         )
         if isinstance(export, Refusal):
-            self._counters[str(export)] += 1
+            # The exporter is known: only the subscriptions that take it
+            # lost the datagram, as for oversize ones.
+            self.count_loss(str(export), item.address)
             self._exporters.refused(exporter, item.received_at)
             return 1
         self._exporters.observe(exporter, export, item.received_at, time.perf_counter() - began)
@@ -933,6 +964,8 @@ class Listener:
         counters[f"{unit}_recovered"] += export.recovered
         counters["out_of_order"] += export.out_of_order
         counters["exporter_restarts"] += export.restarted
+        counters["sequence_outliers"] += export.outlier
+        counters["exporters_crowded"] += export.crowded
         counters["trailing_bytes"] += bool(export.trailing_bytes)
         counters["exporter_clock_off"] += export.clock_off
         counters["option_records"] += export.options
@@ -962,6 +995,7 @@ class Listener:
             member.missing_template_total += export.missing_template
             member.churned_total += export.templates_churned
             member.unlearned_total += export.unlearned
+            member.outlier_total += export.outlier + export.crowded
             if export.missing:
                 missing = member.missing_exports if by_exports else member.missing
                 missing[exporter] = missing.get(exporter, 0) + export.missing
@@ -1280,7 +1314,7 @@ class Listener:
             else:
                 refused = True
         if refused:
-            self._counters["connections_rejected"] += 1
+            self._count_trouble("connections_rejected", source)
             if self._throttle.allow("connections_rejected"):
                 _LOGGER.warning(
                     "Syslog %s port %s refused a connection: limit of %s in total, %s per sender",
@@ -1390,7 +1424,7 @@ class Listener:
                     error,
                 )
             return False
-        revoked: Revoked = frozenset()
+        revoked: Revoked | None = frozenset()
         if settings.crl is not None:
             revoked = await self._loop.run_in_executor(None, read_revoked, settings.crl)
         if self._closed:
@@ -1403,6 +1437,17 @@ class Listener:
         self.tls_context = context
         self._counters["tls_reloads"] += 1
         _LOGGER.info("Syslog on TLS port %s loaded its renewed certificate", self.spec.port)
+        if new_trust and revoked is None:
+            # ssl loaded the list, so new connections are checked; for the
+            # open ones no list says which are revoked: they all go.
+            self._counters["tls_crl_unreadable"] += 1
+            if self._throttle.allow("tls_crl_unreadable"):
+                _LOGGER.warning(
+                    "Syslog on TLS port %s closes its open connections: its revocation list "
+                    "cannot be read for them (more than %s entries, or not PEM)",
+                    self.spec.port,
+                    f"{MAX_REVOKED:,}",
+                )
         if new_trust:
             # Open connections were let in by the old client CA. Those whose
             # verified chain holds a certificate the new CA file still has
@@ -1428,7 +1473,7 @@ class Listener:
         if not connection.chain() & anchors:
             connection.close()
             self._counters["tls_closed_for_new_client_ca"] += 1
-        elif revoked and connection.certificate_id() in revoked:
+        elif revoked is None or (revoked and connection.chain_ids() & revoked):
             # ssl checks the list only in the handshake: without
             # this, a revoked sender would keep sending.
             connection.close()
@@ -1470,7 +1515,7 @@ class Listener:
 
     def fingerprint_rejected(self, source: IPAddress, peer: TlsPeer | None) -> None:
         """A sender's certificate is valid but not one of the pinned ones."""
-        self._counters["tls_fingerprint_rejected"] += 1
+        self._count_trouble("tls_fingerprint_rejected", source)
         if self._throttle.allow("tls_fingerprint_rejected"):
             _LOGGER.warning(
                 "%s on TLS port %s presented a certificate that is not pinned (SHA-256 %s); "
@@ -1481,7 +1526,7 @@ class Listener:
             )
 
     def handshake_failed(self, source: IPAddress, error: BaseException) -> None:
-        self._counters["tls_handshake_failures"] += 1
+        self._count_trouble("tls_handshake_failures", source)
         if self._throttle.allow("tls_handshake_failures"):
             if isinstance(error, TimeoutError | ConnectionAbortedError):
                 reason = "timed out"
@@ -1501,9 +1546,14 @@ class Listener:
         """Read the kernel's drop count for the UDP socket (Linux)."""
         drops = await self._read_kernel_drops()
         if drops is not None and not self._closed:
-            before = self._counters["kernel_drops"]
-            self._counters["kernel_drops"] = max(0, drops - self._kernel_base)
-            if self._counters["kernel_drops"] != before:
+            # The kernel's count is 32 bits (printed signed): it wraps.
+            # Added up by differences, so the counter never goes down; a
+            # count that fell (it should not) is taken as the new base.
+            drops %= _U32
+            step = (drops - self._kernel_base) % _U32
+            self._kernel_base = drops
+            if 0 < step < _U32 // 2:
+                self._counters["kernel_drops"] += step
                 self._schedule()  # delivered even if no message follows
 
     # --- statistics ----------------------------------------------------------
@@ -1527,9 +1577,14 @@ class Listener:
             stats["templates_redefined"] = store.redefined
             stats["templates_held_back"] = store.held_back
             stats["templates_refused"] = store.refused
+            stats["templates_conflicted"] = store.conflicted
             stats["templates_expired"] = store.expired
             stats["option_contexts_evicted"] = self._decoder.templates.contexts_evicted
             stats["option_contexts_expired"] = self._decoder.templates.contexts_expired
+            stats["options_held_back"] = self._decoder.templates.options_held_back
+            stats["options_conflicted"] = self._decoder.templates.options_conflicted
+            stats["options_churned"] = self._decoder.templates.options_churned
+            stats["options_scoped"] = self._decoder.templates.options_scoped
         return stats
 
     # --- NetFlow templates ---------------------------------------------------
@@ -1562,6 +1617,7 @@ class Listener:
     def _sample(self, member: _Member) -> Sample:
         counters = self._counters
         get = counters.get
+        troubles = member.sender_troubles
         # NetFlow gaps and missing templates of this subscription's own
         # exporters: another subscription's exporter is not its problem.
         missing = member.gap_total if self._netflow else 0
@@ -1573,15 +1629,18 @@ class Listener:
             batches=member.batches,
             callback_errors=member.callback_errors,
             paused_reading=get("paused_reading", 0),
-            connections_rejected=get("connections_rejected", 0),
+            # Of this subscription's own senders; pausing stops every
+            # connection, so paused_reading is the port's.
+            connections_rejected=troubles.get("connections_rejected", 0),
             # A pinned port refusing a certificate is a failed handshake to the sender.
-            tls_handshake_failures=get("tls_handshake_failures", 0)
-            + get("tls_fingerprint_rejected", 0),
+            tls_handshake_failures=troubles.get("tls_handshake_failures", 0)
+            + troubles.get("tls_fingerprint_rejected", 0),
             tls_reload_failures=get("tls_reload_failures", 0),
             missing=missing,
             missing_template=member.missing_template_total,
             templates_churned=member.churned_total,
             exports_unlearned=member.unlearned_total,
+            sequence_outliers=member.outlier_total,
         )
 
     def health(self, member: _Member, *, closed: bool) -> Health:
@@ -2114,6 +2173,21 @@ class _TcpConnection(asyncio.Protocol):
         tls = self._transport.get_extra_info("ssl_object") if self._transport else None
         chain = tls.get_verified_chain() if tls is not None else None
         return {bytes(der) for der in chain or ()}
+
+    def chain_ids(self) -> set[tuple[bytes, bytes]]:
+        """(issuer, serial number) of every certificate of the sender's
+        verified chain, its own first: a revoked intermediate CA revokes
+        the connection too."""
+        ids = set()
+        for der in self.chain():
+            try:
+                ids.add(certificate_id(der))
+            except (ValueError, IndexError):  # pragma: no cover - ssl verified it
+                continue
+        own = self.certificate_id()
+        if own is not None:
+            ids.add(own)
+        return ids
 
     def certificate_id(self) -> tuple[bytes, bytes] | None:
         """(issuer, serial number) of the sender's certificate, if any."""

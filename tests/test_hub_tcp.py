@@ -86,10 +86,16 @@ async def test_a_long_message_is_cut_and_the_connection_stays_open(
     limit = MAX_MESSAGE
     try:
         _, writer = await connect(tcp_port)
+        _, framed = await connect(tcp_port)
         long = b"<14>" + b"x" * (limit + 100)
         with caplog.at_level(logging.WARNING, logger="aio_syslog_netflow"):
-            writer.write(long + b"\n" + str(len(long)).encode() + b" " + long + b"<14>after\n")
+            writer.write(long + b"\n")
             await writer.drain()
+            await until(lambda: len(got.messages) == 1)
+            # Octet counting on a connection of its own: on one that framed
+            # lines, so long a frame is a line that began with digits.
+            framed.write(str(len(long)).encode() + b" " + long + b"<14>after\n")
+            await framed.drain()
             await until(lambda: len(got.messages) == 3)
         assert [len(m.msg) for m in got.messages[:2]] == [limit - 4, limit - 4]
         assert got.messages[2].msg == "after"
@@ -97,10 +103,11 @@ async def test_a_long_message_is_cut_and_the_connection_stays_open(
         assert (stats["messages_cut"], stats["framing_errors"], stats["connections_open"]) == (
             2,
             0,
-            1,
+            2,
         )
         assert f"a message longer than {limit} bytes was cut" in caplog.text
         writer.close()
+        framed.close()
     finally:
         await handle.close()
 
@@ -833,3 +840,34 @@ async def test_batches_come_while_a_stream_still_runs(tcp_port: int) -> None:
         assert [m.msg for m in got.messages] == [f"line {i}" for i in range(sent)]
     finally:
         await handle.close()
+
+
+async def test_refused_connections_count_only_for_their_senders_subscription(
+    tcp_port: int,
+) -> None:
+    a, b = Collector(), Collector()
+    hub = asnf.get_hub()
+    handle_a = await hub.subscribe(tcp(tcp_port), sub(a, ("127.0.0.2",)))
+    handle_b = await hub.subscribe(tcp(tcp_port), asnf.Subscription("b", ["127.0.0.1"], b))
+    sockets: list[socket.socket] = []
+    try:
+        _, writer = await connect(tcp_port)
+        writer.write(b"<14>hello from b\n")
+        await writer.drain()
+        await until(lambda: len(b.messages) == 1)
+        loop = asyncio.get_running_loop()
+        for _ in range(_listener.MAX_CONNECTIONS_PER_SOURCE + 2):
+            s = socket.socket()
+            s.bind(("127.0.0.2", 0))
+            s.setblocking(False)
+            await loop.sock_connect(s, ("127.0.0.1", tcp_port))
+            sockets.append(s)
+        await until(lambda: flat(handle_a)["connections_rejected"] >= 1)
+        assert handle_b.health().status is asnf.HealthStatus.OK
+        assert asnf.HealthProblem.CONNECTIONS_REJECTED in handle_a.health().problems
+        writer.close()
+    finally:
+        for s in sockets:
+            s.close()
+        await handle_a.close()
+        await handle_b.close()

@@ -553,12 +553,19 @@ async def test_kernel_drops_count_from_the_start_and_are_refreshed(
         table["drops"] = 12
         await listener.drain()
         assert listener.stats()["kernel_drops"] == 5
+        # A count that fell is a new base: the counter never goes down.
         table["drops"] = 7
         await listener.update_kernel_drops()
-        assert listener.stats()["kernel_drops"] == 0
+        assert listener.stats()["kernel_drops"] == 5
         table["drops"] = 9
         listener._schedule_maintenance()
-        await until(lambda: listener.stats()["kernel_drops"] == 2)
+        await until(lambda: listener.stats()["kernel_drops"] == 7)
+        # The kernel's 32-bit count wraps (printed signed): still counted on.
+        table["drops"] = 2**31 - 1
+        await listener.update_kernel_drops()
+        table["drops"] = -(2**31) + 3
+        await listener.update_kernel_drops()
+        assert listener.stats()["kernel_drops"] == 7 + (2**31 - 1 - 9) + 4
     finally:
         await listener.close()
 

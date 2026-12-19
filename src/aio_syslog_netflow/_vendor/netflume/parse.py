@@ -309,7 +309,11 @@ class TemplateStore:
             # all, the address holding the most gives one up.
             pool = [k for k in self.templates if k not in self._used]
             if not pool:
-                pool = list(self.templates)
+                # aio-syslog-netflow: nor do templates of other addresses
+                # push out one that decodes data now, here either.
+                pool = [k for k in self.templates if not self._protected(k)]
+                if not pool:
+                    return False
                 if self.use_needs_records:
                     self._forget(pool[0])
                     continue

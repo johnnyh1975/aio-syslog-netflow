@@ -522,3 +522,85 @@ def test_a_bare_value_keeps_the_brackets_it_did_not_open() -> None:
     out = Anonymizer().text("session opened for user jdoe(uid=1000) by (uid=0) f(x)=a[1]")
     assert out.count("(") == out.count(")")
     assert out.count("[") == out.count("]")
+
+
+@pytest.mark.parametrize(
+    ("line", "gone"),
+    [
+        ('message="Gateway Vodafone_Mueller is Down"', ("Vodafone_Mueller",)),
+        ('message="IPSec connection Mueller-Home-VPN established"', ("Mueller",)),
+        ('message="Administrator "mmuster" logged in"', ("mmuster",)),
+        ("message=\"User 'mmuster' logged out\"", ("mmuster",)),
+        ('in_display_interface="Port2 - Wohnzimmer Mueller"', ("Mueller",)),
+        ('ap="AP-Garten" clients=3', ("Garten",)),
+        ('message="User Jane Doe failed to login to Client Authentication Agent"', ("Jane", "Doe")),
+        ("message=\"SSL VPN User 'Jane Doe' connected\"", ("Jane", "Doe")),
+        ('message="DHCP lease assigned to JANES-IPHONE (x)"', ("JANES",)),
+        ('message="Client x station JanesLaptop joined SSID MuellerHome"', ("Janes", "Mueller")),
+        ("message=\"joined SSID 'Mueller Family 5G' on AP Livingroom\"", ("Mueller", "Living")),
+        ('message="User O\'Brien failed to login"', ("Brien",)),
+        ('message="Admin Jane Doe changed rule x"', ("Jane", "Doe")),
+        ('message="Login failed for user jdoe from x"', ("jdoe",)),
+        ('message="DHCP server assigned 192.0.2.2 to Janes-iPhone (x)"', ("Janes",)),
+        ('message="Client JANES-IPHONE associated to SSID x"', ("JANES",)),
+        ("dst_ip=00" + HOME_TWO, ("00" + HOME_TWO,)),
+    ],
+)
+def test_names_in_known_phrases_and_padded_octets_are_replaced(
+    line: str, gone: tuple[str, ...]
+) -> None:
+    out = Anonymizer().text(line)
+    assert not any(word in out for word in gone), out
+
+
+def test_a_padded_octet_is_the_same_address() -> None:
+    anonymizer = Anonymizer()
+    padded = "00" + HOME_TWO
+    assert anonymizer.text(f"a={padded}") == anonymizer.text(f"a={HOME_TWO}")
+
+
+def test_generic_accounts_in_phrases_stay() -> None:
+    line = "message=\"Administrator 'admin' logged in successfully to Web Admin Console\""
+    assert Anonymizer().text(line) == line
+
+
+def test_a_common_first_label_is_not_scrubbed_elsewhere() -> None:
+    anonymizer = Anonymizer()
+    anonymizer.text('url="https://vpn.mueller.example.net/x" host="vpn.mueller.example.net"')
+    assert anonymizer.scrub('log_component="SSL VPN" message="SSL VPN up"') == (
+        'log_component="SSL VPN" message="SSL VPN up"'
+    )
+
+
+def test_the_parts_of_a_display_name_are_scrubbed_elsewhere() -> None:
+    anonymizer = Anonymizer()
+    anonymizer.text('message="User Jane Doe failed to login"')
+    out = anonymizer.scrub('message="Jane logged in, Doe too"')
+    assert "Jane" not in out
+    assert "Doe" not in out
+
+
+def test_a_display_name_part_is_scrubbed_only_as_a_name() -> None:
+    anonymizer = Anonymizer()
+    anonymizer.text('message="User Mark Allen logged in"')
+    out = anonymizer.scrub('message="mark this; Mark was here"')
+    assert out.startswith('message="mark this; ')
+    assert "Mark" not in out
+
+
+@pytest.mark.parametrize("display_first", [True, False])
+def test_a_display_name_part_does_not_shadow_a_user_name(display_first: bool) -> None:
+    anonymizer = Anonymizer()
+    lines = ['user_name="Mark Smith" message="x"', 'user_name="mark" message="y"']
+    for line in lines if display_first else reversed(lines):
+        anonymizer.text(line)
+    out = anonymizer.scrub('message="Session of mark closed"')
+    assert "mark" not in out.lower()
+
+
+def test_a_display_name_part_does_not_shadow_a_host_label() -> None:
+    anonymizer = Anonymizer()
+    anonymizer.text('user_name="Paul Webb"')
+    anonymizer.text('message="ok" src_host="paul.corp.example.net"')
+    out = anonymizer.scrub('message="backup from paul finished"')
+    assert "paul" not in out

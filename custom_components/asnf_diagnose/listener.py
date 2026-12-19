@@ -34,6 +34,8 @@ _LOGGER = logging.getLogger(__name__)
 
 #: Recent messages kept for the diagnostics download (anonymised there).
 KEEP_RECENT = 20
+#: The most characters of a line's text that an event carries.
+MAX_EVENT_MESSAGE = 500
 
 #: How often the connection counters are looked at.
 CONNECTIONS_EVERY = timedelta(seconds=5)
@@ -172,8 +174,11 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
                     "count": event.count,
                     "state": event.state,
                     "previous": event.previous,
+                    "ambiguous": event.ambiguous,
                     "host": event.sample.hostname,
-                    "message": event.sample.msg,
+                    # Events reach the logbook, the recorder and
+                    # notifications: a bounded sample of the text.
+                    "message": event.sample.msg[:MAX_EVENT_MESSAGE],
                 },
             )
 
@@ -190,6 +195,9 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
         parser=parser,
         netflow=None if syslog else asnf.NetFlowFilter([5, 9, 10]),
         silent_after=float(data["silent_minutes"]) * 60 if data.get("silent_minutes") else None,
+        # The text is shown to people (events, diagnostics): no terminal
+        # escapes or bidirectional controls from the device.
+        strip_control=syslog,
     )
     try:
         handle = await asnf.get_hub().subscribe(spec_for(hass, data), subscription)

@@ -204,7 +204,11 @@ async def test_bad_datagrams_are_losses_for_every_subscription(udp_port: int) ->
         await handle.close()
 
 
-async def test_reordered_and_restarted_exporters_are_counted(udp_port: int) -> None:
+async def test_reordered_and_restarted_exporters_are_counted(
+    udp_port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Far jumps are confirmed at once here, not CONFIRM_AFTER later.
+    monkeypatch.setattr("aio_syslog_netflow._netflow.sequence.CONFIRM_AFTER", 0.0)
     got = Flows()
     handle = await asnf.get_hub().subscribe(netflow(udp_port), sub(got))
     try:
@@ -222,7 +226,14 @@ async def test_reordered_and_restarted_exporters_are_counted(udp_port: int) -> N
         # The subscription hears of both: missing first, recovered later.
         assert got.missing() == {"127.0.0.1": 10}
         assert sum(b.recovered.get("127.0.0.1", 0) for b in got.batches) == 10
+        # One far export that the next does not follow is an outlier.
+        send_udp(udp_port, v5_export(records, sequence=2**30))
+        send_udp(udp_port, v5_export(records, sequence=sequence + 20))
+        await until(lambda: stats(handle)["sequence_outliers"] == 1)
+        assert (stats(handle)["exporter_restarts"], stats(handle)["flows_missing"]) == (0, 10)
+        # A restart counts once the next export follows on from it.
         send_udp(udp_port, v5_export(records, sequence=2**31))
+        send_udp(udp_port, v5_export(records, sequence=2**31 + 10))
         await until(lambda: stats(handle)["exporter_restarts"] == 1)
     finally:
         await handle.close()
@@ -409,6 +420,28 @@ async def test_a_subscription_gets_only_the_versions_it_wants(udp_port: int) -> 
         await two.close()
 
 
+async def test_forged_domains_of_an_address_show_in_health(udp_port: int) -> None:
+    got = Flows()
+    handle = await asnf.get_hub().subscribe(
+        netflow(udp_port), sub(got, netflow=asnf.NetFlowFilter([5, 10]))
+    )
+    try:
+        teaching, sequence = teaching_exports()
+        send_udp(udp_port, *teaching)
+        # 20 new observation domains in the exporter's name: the address
+        # tracks 16 processes heard lately and does not push any out.
+        send_udp(udp_port, *[ipfix([], domain=100 + k) for k in range(20)])
+        await until(lambda: stats(handle)["exporters_crowded"] == 5)
+        assert stats(handle)["exporters_evicted"] == 0
+        problems = handle.health().problems
+        assert problems[asnf.HealthProblem.EXPORTERS_SHARING] == 5
+        # The real exporter is still followed: a loss is still reported.
+        send_udp(udp_port, v5_export([v5_record()] * 2, sequence=sequence + 10))
+        await until(lambda: got.missing() == {"127.0.0.1": 10})
+    finally:
+        await handle.close()
+
+
 async def test_template_trouble_is_counted(udp_port: int) -> None:
     got = Flows()
     handle = await asnf.get_hub().subscribe(
@@ -423,15 +456,16 @@ async def test_template_trouble_is_counted(udp_port: int) -> None:
             ipfix([tiny, options, a_set(301, bytes(4) + (100).to_bytes(4))]),
             ipfix([template(256, FLOW_FIELDS), a_set(256, flow())]),
             # A template in use changes only when a second datagram brings
-            # the new layout.
+            # the new layout, CONFIRM_SPACING later: a copy right after is
+            # not enough.
             ipfix([template(256, FLOW_FIELDS[:-1] + [(153, 4)])]),
             ipfix([template(256, FLOW_FIELDS[:-1] + [(153, 4)])]),
         )
-        await until(lambda: stats(handle)["templates_redefined"] == 1)
+        await until(lambda: stats(handle)["templates_held_back"] == 1)
         counters = stats(handle)
-        assert (counters["templates_held_back"], counters["templates_refused"]) == (1, 0)
+        assert (counters["templates_redefined"], counters["templates_refused"]) == (0, 0)
         assert (counters["missing_template"], counters["templates_rejected"]) == (1, 1)
-        assert (counters["option_records"], counters["templates_learned"]) == (1, 3)
+        assert (counters["option_records"], counters["templates_learned"]) == (1, 2)
         assert [f.sampling_rate for f in got.flows] == [100]
     finally:
         await handle.close()
@@ -763,3 +797,25 @@ async def test_a_failing_maintenance_step_is_counted_and_the_next_turn_still_com
         assert "Maintenance of the listener" in caplog.text
     finally:
         await handle.close()
+
+
+async def test_bad_datagrams_are_a_loss_of_their_exporters_subscriptions_only(
+    udp_port: int,
+) -> None:
+    # On a shared port, one integration's broken exporter must not fail
+    # the other's health.
+    mine, other = Flows(), Flows()
+    hub = asnf.get_hub()
+    first = await hub.subscribe(netflow(udp_port), sub(mine, ("127.0.0.2",), owner="mine"))
+    second = await hub.subscribe(netflow(udp_port), sub(other, ("127.0.0.3",), owner="other"))
+    try:
+        for _ in range(3):
+            send_udp(udp_port, b"\x00\x05" + bytes(10), source="127.0.0.2")  # malformed
+            send_udp(udp_port, b"\x00\x07" + bytes(30), source="127.0.0.2")  # version 7
+        await until(lambda: stats(first)["unsupported_version"] == 3)
+        await until(lambda: sum(b.losses.get("malformed", 0) for b in mine.batches) == 3)
+        assert not any(b.losses for b in other.batches)
+        assert second.health().status == "ok"
+    finally:
+        await first.close()
+        await second.close()

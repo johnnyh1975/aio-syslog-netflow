@@ -6,7 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 Fixes for forged log and flow content that got past the threat model's
-protections (security advisory, reported by Tim (hdcoffeeboy)).
+protections (security advisory, reported by Tim (hdcoffeeboy)), and for
+what a full independent review of the library found after it.
 
 ### Added
 
@@ -22,10 +23,11 @@ protections (security advisory, reported by Tim (hdcoffeeboy)).
 - SFOS: a key named inside a value counts as repeated
   (`fields_repeated`): a value can swallow the real pair after it. In
   legacy lines, a standard name beside the legacy field it stands for,
-  with another value, is marked too.
+  with another value, is marked too. Keys past the field limit are
+  marked as well, and rules that read them give ambiguous events.
 - `strip_control` removes only whole escape sequences and never a double
-  quote: an unfinished `ESC ]` took up to 1,024 characters of the line
-  with it.
+  quote or a space: an unfinished `ESC ]` took up to 1,024 characters of
+  the line with it, and an escape could join a value to the next pair.
 - TLS: a revocation list that cannot be read for open connections (not
   PEM, over 100,000 entries) closes them all and is counted; open
   connections are checked along their verified chain, so a newly
@@ -39,15 +41,36 @@ protections (security advisory, reported by Tim (hdcoffeeboy)).
   rate, start time) follow the same rules; a sampler record no longer
   changes the process rate once one is known.
 - NetFlow sequence numbers: a jump of more than 4,096, or a restart,
-  counts only once the next export follows on from it; otherwise the
-  jumped export is an outlier (`sequence_outliers`).
+  counts only once exports have followed on from it for 10 s with none
+  on the old numbering between; otherwise the jumped export is an
+  outlier (`sequence_outliers`). A late export fills a gap only within
+  10 s of it.
+- A malformed or unsupported NetFlow datagram is a loss
+  (`malformed`, `unsupported_version`) of its exporter's subscriptions
+  only, not of every subscription on the port.
+- Kernel drops are added up from the differences of the kernel's 32-bit
+  counter, so it may wrap.
+- Tools: the anonymiser replaces the names in SFOS gateway lines, VPN
+  connection names and quoted users in free text, display names and
+  access points, and zero-padded addresses; dumps replace names in
+  `app_name`, `procid` and `msgid`.
 
 ### Fixed
 
 - TCP and TLS framing: a frame start split by a read after six or more
   digits made the next frames one long frame.
+- TCP and TLS framing: on a connection that framed lines, a line that
+  starts with digits and a space (text a device logged after a line
+  feed) is taken for a length only if it is a whole frame without a
+  line end; otherwise it is skipped and counted (`framing_errors`).
+  Before, it could make the next 99,999 bytes of real lines one frame,
+  cut and dropped without a count.
+- `bytes_skipped` no longer depends on how reads split the stream.
+- A wall clock step keeps templates in use protected.
 - `RepeatFilter` and limits.md give the real memory per run (about 9 KB
   for a real SFOS line, up to about 38 KB for a hostile one).
+- Threat model: line breaks in logged text (I11, needs a device check)
+  and the per-sender views that forged UDP steers (I1).
 
 ## [1.2.0] - 2026-12-18
 

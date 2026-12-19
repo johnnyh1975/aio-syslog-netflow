@@ -334,6 +334,11 @@ class _Store(TemplateStore):
                 # decoded nothing yet: a stale copy, not a redefinition.
                 self.provisional.discard(key)
                 self.redefined = redefined
+                if old is not None and old != (fields, options):
+                    # But kept as a change: if it was a forger's, the
+                    # loaded layout coming back is a flip back (a conflict).
+                    self.previous[key] = old
+                    self.changed_at[key] = self.now
         if self.redefined != redefined and old is not None:
             self.previous[key] = old
             last = self.changed_at.get(key)

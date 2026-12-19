@@ -622,3 +622,33 @@ def test_an_incomplete_export_that_follows_on_still_leaves_the_next_unknown() ->
     sequence = teach(tracker, Numbering.FLOWS, start=100)
     tracker.observe(A, 0, sequence, 5, complete=False)
     assert tracker.observe(A, 0, sequence + 40, 3).missing == 0
+
+
+def test_a_forged_incomplete_export_far_behind_does_not_restart_the_numbering() -> None:
+    # v9 numbers exports: a blind forger sends sequence 0, cut short. It
+    # must not become a restart that the real exports confirm, throwing
+    # their losses away.
+    tracker = SequenceTracker()
+    sequence = teach(tracker, Numbering.EXPORTS, start=500_000)
+    at = 0.0
+    tracker.observe(A, 0, 0, 1100, complete=False, at=at)
+    missing = 0
+    for _ in range(20):
+        at += 1.0
+        sequence += 2  # one export lost each time
+        gap = tracker.observe(A, 0, sequence - 1, 3, at=at)
+        missing += gap.missing
+        assert not gap.restarted
+    assert missing >= 19
+
+
+def test_a_far_jump_confirmed_by_an_incomplete_export_gives_no_false_loss() -> None:
+    tracker = SequenceTracker()
+    sequence = teach(tracker, Numbering.FLOWS, start=1000)
+    sequence += 10_000  # a real loss
+    assert tracker.observe(A, 0, sequence, 5, at=0.0).missing == 0  # held, to be confirmed
+    sequence += 5
+    # Confirmed by an export whose records were not all counted.
+    assert tracker.observe(A, 0, sequence, 10, complete=False, at=11.0).missing == 10_000
+    sequence += 50
+    assert tracker.observe(A, 0, sequence, 5, at=12.0).missing == 0

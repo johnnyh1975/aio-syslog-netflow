@@ -72,6 +72,10 @@ REORDER_WINDOW = 1 << 12
 #: A jump ahead by more than this (in the exporter's unit) is believed only
 #: once the next export follows on from it, by at most this much again.
 CONFIRM_JUMP = REORDER_WINDOW
+#: How much further than CONFIRM_JUMP an export may follow on from a far
+#: jump whose own export was cut short: the flows one datagram can leave
+#: uncounted (a record takes at least a byte of the largest datagram).
+UNCOUNTED_JUMP = 9216
 #: Seconds after a far jump before exports that follow on from it confirm
 #: it: forged exports sent back to back are no exporter going on, and a
 #: real exporter's export on its old numbering in the meantime shows the
@@ -226,16 +230,20 @@ class SequenceTracker:
         key = (exporter, domain)
         state = self._states.get(key)
         follows = True
+        had = None
         if state is None:
             gap = Gap(numbering=self._fixed)
             self._remember(key, self._fresh(sequence, count))
         else:
             self._states.move_to_end(key)
             follows = _near(state, sequence)
+            had = state.pending
             try:
                 gap = self._judge(key, state, sequence, count)
             finally:
                 state.last, state.count = sequence, count
+            # One that confirmed a far jump followed on from it.
+            follows |= had is not None and state.pending is None and not gap.outlier
         # An incomplete export leaves the next number unknown, but only if
         # it followed on: one far off is a stranger's (or a jump still to
         # be confirmed), and a forged one must not make the next real
@@ -246,9 +254,10 @@ class SequenceTracker:
             judged, state = state, self._states[key]
             if follows or state is not judged:
                 state.unsure, state.count = True, 0
-            if state.pending is not None:
+            if state.pending is not None and state.numbering is Numbering.FLOWS:
                 # A jump to be confirmed counted too few flows: the next
-                # export may follow on from it by more than its count.
+                # export may follow on from it by more than its count, by
+                # at most what one datagram leaves uncounted.
                 state.pending.loose = True
         return gap
 
@@ -296,7 +305,7 @@ class SequenceTracker:
         (the jump was an outlier)."""
         beyond = (sequence - pending.after + _HALF) % _WRAP - _HALF
         # Flows not counted move the next number on by as many.
-        if not 0 <= beyond <= (MAX_GAP if pending.loose else CONFIRM_JUMP):
+        if not 0 <= beyond <= CONFIRM_JUMP + (UNCOUNTED_JUMP if pending.loose else 0):
             return None
         numbering = state.numbering
         now = self._now

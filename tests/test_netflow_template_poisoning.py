@@ -305,6 +305,11 @@ def test_an_exporter_resending_rarely_confirms_a_change(resend: float) -> None:
         decode(decoder, rate_options(200), NOW + n * resend)
     assert rates(decoder, NOW + 3 * resend) == [200]
     assert (decoder.options_conflicted, decoder.store.churned) == (0, 0)
+    # The value before the change is a flip only within the window.
+    context = next(iter(decoder._contexts.values()))
+    assert context.previous["rate"][0] == 100
+    decoder.expire(NOW + 3 * resend + context.window("rate"))
+    assert "rate" not in context.previous
 
 
 @pytest.mark.parametrize("resend", [600.0, 1800.0])
@@ -355,7 +360,8 @@ def test_rates_scoped_to_interfaces_are_not_churn() -> None:
 
 def test_scoped_names_expire_and_move_with_the_clock() -> None:
     decoder = TemplateDecoder()
-    decode(decoder, interface_rate_options(100, 1000))
+    decode(decoder, interface_rate_options(100, 1000, 10))
+    assert decoder.options_scoped == 1  # once per datagram
     decoder.shift(-10.0)
     context = next(iter(decoder._contexts.values()))
     assert context.scoped == {"rate": NOW - 10}

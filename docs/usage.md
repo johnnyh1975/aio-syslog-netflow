@@ -108,8 +108,9 @@ the middle of a line; a last line without its line feed is delivered
 when the sender ends the connection), `tls_on_plain_port` (a sender speaks
 TLS to a plain TCP port), `ring_overflow` (UDP only; TCP stops
 reading instead), `internal_errors` and, on Linux, `kernel_drops` read
-from `/proc/net/udp`. `oversize`, `framing_errors`, `truncated` and
-`tls_on_plain_port` come from a sender that was let in, and go only to
+from `/proc/net/udp`. `oversize`, `framing_errors`, `truncated`,
+`tls_on_plain_port` and, on a NetFlow port, `malformed` and
+`unsupported_version` come from a sender that was let in, and go only to
 the subscriptions that accept that sender: another integration's faulty
 device on a shared port is not this subscription's loss, and does not
 turn its `health()` to failing. The others go to every subscription on

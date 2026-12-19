@@ -178,7 +178,16 @@ LOSS_COUNTERS = (
 )
 #: Losses whose sender is known (it was admitted): another integration's
 #: faulty device on a shared port must not look like a loss of this one.
-SENDER_LOSSES = frozenset({"oversize", "framing_errors", "truncated", "tls_on_plain_port"})
+SENDER_LOSSES = frozenset(
+    {
+        "oversize",
+        "framing_errors",
+        "truncated",
+        "tls_on_plain_port",
+        "malformed",
+        "unsupported_version",
+    }
+)
 #: Messages lost that no current subscription was waiting for: their
 #: subscription had left, or the listener closed. Listener statistics only.
 UNATTRIBUTED_LOSSES = ("unrouted", "discarded_on_close")
@@ -924,7 +933,9 @@ class Listener:
             item.data, exporter=exporter, received_at=item.received_at
         )
         if isinstance(export, Refusal):
-            self._counters[str(export)] += 1
+            # The exporter is known: only the subscriptions that take it
+            # lost the datagram, as for oversize ones.
+            self.count_loss(str(export), item.address)
             self._exporters.refused(exporter, item.received_at)
             return 1
         self._exporters.observe(exporter, export, item.received_at, time.perf_counter() - began)

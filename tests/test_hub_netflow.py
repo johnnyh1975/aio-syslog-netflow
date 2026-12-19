@@ -775,3 +775,25 @@ async def test_a_failing_maintenance_step_is_counted_and_the_next_turn_still_com
         assert "Maintenance of the listener" in caplog.text
     finally:
         await handle.close()
+
+
+async def test_bad_datagrams_are_a_loss_of_their_exporters_subscriptions_only(
+    udp_port: int,
+) -> None:
+    # On a shared port, one integration's broken exporter must not fail
+    # the other's health.
+    mine, other = Flows(), Flows()
+    hub = asnf.get_hub()
+    first = await hub.subscribe(netflow(udp_port), sub(mine, ("127.0.0.2",), owner="mine"))
+    second = await hub.subscribe(netflow(udp_port), sub(other, ("127.0.0.3",), owner="other"))
+    try:
+        for _ in range(3):
+            send_udp(udp_port, b"\x00\x05" + bytes(10), source="127.0.0.2")  # malformed
+            send_udp(udp_port, b"\x00\x07" + bytes(30), source="127.0.0.2")  # version 7
+        await until(lambda: stats(first)["unsupported_version"] == 3)
+        await until(lambda: sum(b.losses.get("malformed", 0) for b in mine.batches) == 3)
+        assert not any(b.losses for b in other.batches)
+        assert second.health().status == "ok"
+    finally:
+        await first.close()
+        await second.close()

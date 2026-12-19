@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-19
+
 Fixes for forged log and flow content that got past the threat model's
 protections (security advisory, reported by Tim (hdcoffeeboy)), and for
 what a full independent review of the library found after it.
@@ -16,8 +18,8 @@ what a full independent review of the library found after it.
   events marked `ambiguous`. Before, the rule left them out, so a pair
   injected into a logged user name could hide a failed login.
 - Counters `tls_crl_unreadable`, `sequence_outliers`,
-  `templates_conflicted`, `options_held_back`, `options_conflicted` and
-  `options_scoped`.
+  `exporters_crowded`, `templates_conflicted`, `options_held_back`,
+  `options_conflicted`, `options_churned` and `options_scoped`.
 
 ### Changed
 
@@ -79,9 +81,9 @@ what a full independent review of the library found after it.
   counter, so it may wrap.
 - Tools: the anonymiser replaces the names in SFOS gateway lines, VPN
   connection names, users (quoted or by display name), DHCP host names,
-  stations, clients, SSIDs and APs, users after "for user" and admins by
-  display name in free text (and the capitalised parts of display names), display names and access points, and
-  zero-padded addresses; dumps replace names in `app_name`, `procid`
+  stations, clients, SSIDs and APs, users after "for user", admins by
+  display name, and zero-padded addresses; in free text the parts of a
+  display name only where they are capitalised; dumps replace names in `app_name`, `procid`
   and `msgid`. Common first labels (vpn, www, ...) are no longer
   scrubbed from other text.
 - Diagnose integration: events carry the line's text without control

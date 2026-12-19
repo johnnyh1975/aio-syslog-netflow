@@ -67,6 +67,7 @@ from ._syslog.framing import CutMessage, TcpFramer, strip_datagram
 from ._syslog.message import Format, SyslogMessage, decode_syslog, with_fields
 from ._tls import (
     HANDSHAKE_TIMEOUT,
+    MAX_REVOKED,
     FileStamp,
     Revoked,
     TlsPeer,
@@ -235,6 +236,7 @@ _COUNTERS = (
     "tls_closed_for_new_client_ca",
     "tls_kept_for_new_client_ca",
     "tls_closed_revoked",
+    "tls_crl_unreadable",
 )
 
 _NETFLOW_COUNTERS = (
@@ -504,7 +506,9 @@ class Listener:
         # Connections in their handshake when the client CA or the CRL
         # changed: checked at the next maintenance, once their chain is read.
         self._trust_pending: set[_TcpConnection] = set()
-        self._trust: tuple[frozenset[bytes], Revoked] = (frozenset(), frozenset())
+        #: The client CA's certificates and what the CRL revokes (None:
+        #: the list could not be read, so every open connection goes).
+        self._trust: tuple[frozenset[bytes], Revoked | None] = (frozenset(), frozenset())
         self._tls_task: asyncio.Task[bool] | None = None
         self._handshakes: set[asyncio.Task[None]] = set()
         self._high_water = ring_bytes // 2
@@ -1390,7 +1394,7 @@ class Listener:
                     error,
                 )
             return False
-        revoked: Revoked = frozenset()
+        revoked: Revoked | None = frozenset()
         if settings.crl is not None:
             revoked = await self._loop.run_in_executor(None, read_revoked, settings.crl)
         if self._closed:
@@ -1403,6 +1407,17 @@ class Listener:
         self.tls_context = context
         self._counters["tls_reloads"] += 1
         _LOGGER.info("Syslog on TLS port %s loaded its renewed certificate", self.spec.port)
+        if new_trust and revoked is None:
+            # ssl loaded the list, so new connections are checked; for the
+            # open ones no list says which are revoked: they all go.
+            self._counters["tls_crl_unreadable"] += 1
+            if self._throttle.allow("tls_crl_unreadable"):
+                _LOGGER.warning(
+                    "Syslog on TLS port %s closes its open connections: its revocation list "
+                    "cannot be read for them (more than %s entries, or not PEM)",
+                    self.spec.port,
+                    f"{MAX_REVOKED:,}",
+                )
         if new_trust:
             # Open connections were let in by the old client CA. Those whose
             # verified chain holds a certificate the new CA file still has
@@ -1428,7 +1443,7 @@ class Listener:
         if not connection.chain() & anchors:
             connection.close()
             self._counters["tls_closed_for_new_client_ca"] += 1
-        elif revoked and connection.certificate_id() in revoked:
+        elif revoked is None or (revoked and connection.chain_ids() & revoked):
             # ssl checks the list only in the handshake: without
             # this, a revoked sender would keep sending.
             connection.close()
@@ -2114,6 +2129,21 @@ class _TcpConnection(asyncio.Protocol):
         tls = self._transport.get_extra_info("ssl_object") if self._transport else None
         chain = tls.get_verified_chain() if tls is not None else None
         return {bytes(der) for der in chain or ()}
+
+    def chain_ids(self) -> set[tuple[bytes, bytes]]:
+        """(issuer, serial number) of every certificate of the sender's
+        verified chain, its own first: a revoked intermediate CA revokes
+        the connection too."""
+        ids = set()
+        for der in self.chain():
+            try:
+                ids.add(certificate_id(der))
+            except (ValueError, IndexError):  # pragma: no cover - ssl verified it
+                continue
+        own = self.certificate_id()
+        if own is not None:
+            ids.add(own)
+        return ids
 
     def certificate_id(self) -> tuple[bytes, bytes] | None:
         """(issuer, serial number) of the sender's certificate, if any."""

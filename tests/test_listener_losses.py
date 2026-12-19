@@ -131,6 +131,7 @@ async def test_a_connection_in_its_handshake_is_checked_after_a_trust_change(
             context=None,
             chain=lambda: {chain},
             certificate_id=lambda: certificate,
+            chain_ids=lambda: {certificate},
             close=lambda: closed.append(name),
         )
         listener._connections.add(connection)  # type: ignore[arg-type]

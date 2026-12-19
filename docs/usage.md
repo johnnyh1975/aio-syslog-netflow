@@ -377,10 +377,13 @@ to your senders, list revoked ones with `crl="/ssl/sender-ca.crl"` (PEM,
 only revocation lists, no certificates; keep it current, since OpenSSL
 refuses every sender once the list is past its next update; when the
 list changes, open connections of senders it now revokes are closed
-within 30 s, `tls_closed_revoked`; when the file holds a list from every
-CA in `client_ca`, new connections are checked along the whole chain, so
-a revoked intermediate CA is refused too, while open ones are closed for
-their own certificate only), or pin the
+within 30 s, `tls_closed_revoked`, whether the list revokes their own
+certificate or one of their chain; a list the library cannot read for
+them (not PEM, or more than 100,000 entries) closes every open
+connection, `tls_crl_unreadable`, as it cannot tell which are revoked;
+when the file holds a list from every CA in `client_ca`, new connections
+are checked along the whole chain, so a revoked intermediate CA is
+refused too), or pin the
 senders' certificates with `client_fingerprints=["AB:CD:...", ...]`
 (SHA-256, as `openssl x509 -noout -fingerprint -sha256 -in sender.pem`
 prints it; up to 64). A certificate of the CA that is not pinned is
@@ -423,7 +426,8 @@ or keepalive found it gone), `connections_closed_acl` (no subscription
 wants the sender any more, closed as soon as `update()` or `close()`
 changed that), `tls_on_plain_port`, `tls_handshake_failures`,
 `tls_fingerprint_rejected`, `tls_closed_for_new_client_ca` and
-`tls_closed_revoked`.
+`tls_closed_revoked` (with those a list could not be read for,
+`tls_crl_unreadable`).
 
 For a Sophos Firewall, step by step (certificates, firewall settings,
 checking with `asnf-verify-syslog`): [sophos-tls.md](sophos-tls.md).

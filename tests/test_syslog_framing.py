@@ -519,6 +519,12 @@ def test_a_line_that_looks_like_a_frame_start_after_octet_counting_is_skipped() 
     assert (framer.resyncs, framer.skipped) == (1, 6)
 
 
+def test_a_bad_length_after_lines_is_a_bad_frame() -> None:
+    framer = TcpFramer(64)
+    assert framer.feed(b"<14>a\n1x <14>bad\n<14>next\n") == [b"<14>a", b"<14>next"]
+    assert (framer.resyncs, framer.skipped) == (1, 11)
+
+
 def _framed(stream: bytes, sizes: list[int]) -> tuple[list[bytes], int, int]:
     framer = TcpFramer(64)
     messages: list[bytes] = []

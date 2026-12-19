@@ -494,3 +494,26 @@ def test_resyncs_and_skips_on_an_octet_counted_connection_add_up() -> None:
 )
 def test_could_begin_a_frame_start(text: bytes, could: bool) -> None:
     assert _could_begin(text) is could
+
+
+def test_digits_after_a_line_feed_in_logged_text_take_no_real_lines() -> None:
+    # A user name of "x", a line feed, "99999 ": on a line-framed connection
+    # that is a line starting with digits, skipped as a bad frame, not a
+    # frame that swallows the next 99,999 bytes of real lines.
+    lines = [b"<14>line %d\n" % n for n in range(2000)]
+    stream = b'<14>user_name="x\n99999 " src_ip="192.0.2.1"\n' + b"".join(lines)
+    for size in (1, 7, 4096, len(stream)):
+        framer = TcpFramer()
+        messages = []
+        for at in range(0, len(stream), size):
+            messages += framer.feed(stream[at : at + size])
+        assert messages[1:] == [line.rstrip(b"\n") for line in lines], size
+        assert (framer.resyncs, framer.cut) == (1, 0)
+
+
+def test_a_counted_frame_after_lines_still_counts() -> None:
+    framer = TcpFramer()
+    assert framer.feed(b"<14>a line\n10 <14>framed") == [b"<14>a line", b"<14>framed"]
+    # Without its end yet, the frame waits.
+    assert framer.feed(b"<14>b\n20 <14>not") == [b"<14>b"]
+    assert framer.feed(b" yet complete") == [b"<14>not yet complete"]

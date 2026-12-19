@@ -409,7 +409,12 @@ Finished handshakes are counted as `tls_handshakes`, failed ones as
 `tls_handshake_failures`; every TCP or TLS connection let in as
 `connections_accepted`. Framing is as
 for TCP: octet counting or a line feed, and a NUL ends a message too,
-for Sophos firmware that sent one instead of a line feed.
+for Sophos firmware that sent one instead of a line feed. Once a
+connection has framed a message by its line end, a line that starts with
+digits counts as a length only if no line end lies inside the frame it
+would make; otherwise it is a bad frame (`framing_errors`): a logged
+user name of a line feed and `99999 ` must not turn the next 99,999
+bytes of real lines into one frame.
 
 A message longer than the limit is cut to it and delivered
 (`messages_cut`, not counted as a loss); a bad frame costs that frame

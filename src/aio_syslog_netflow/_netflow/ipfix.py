@@ -233,6 +233,9 @@ class _Context:
     pending: dict[object, tuple[int, int, float]] = field(default_factory=dict)
     previous: dict[object, tuple[int, float]] = field(default_factory=dict)
     quarantined: dict[object, float] = field(default_factory=dict)
+    #: Values whose quarantine ended, and when: the next one offered is
+    #: believed only from a second datagram, as a change is.
+    reconfirm: dict[object, float] = field(default_factory=dict)
 
 
 _NO_CONTEXT: Final = _Context()
@@ -428,6 +431,7 @@ class TemplateDecoder:
         "_contexts",
         "contexts_evicted",
         "contexts_expired",
+        "options_churned",
         "options_conflicted",
         "options_held_back",
         "store",
@@ -455,6 +459,7 @@ class TemplateDecoder:
         #: values not believed because they flipped back.
         self.options_held_back = 0
         self.options_conflicted = 0
+        self.options_churned = 0
 
     def decode(self, data: bytes, *, exporter: str, received_at: float) -> TemplateExport:
         """The flows of one export. Raises :class:`ParseError`."""
@@ -600,6 +605,8 @@ class TemplateDecoder:
                 context.previous[name] = (value, at + seconds)
             for name in context.quarantined:
                 context.quarantined[name] += seconds
+            for name in context.reconfirm:
+                context.reconfirm[name] += seconds
 
     def export_state(self, accepts: Callable[[str], str | None], now: float) -> dict[str, Any]:
         """The templates of the exporters that ``accepts`` takes, as data
@@ -722,17 +729,37 @@ class TemplateDecoder:
             if now < until:
                 return None
             del context.quarantined[name]
-        if current is None or current == offered:
-            context.pending.pop(name, None)
+            # Its claimants are still about: the first to speak after the
+            # quarantine must not win at once.
+            context.reconfirm[name] = now
+        if current == offered or (current is None and name not in context.reconfirm):
+            waiting = context.pending.pop(name, None)
+            if current is not None and waiting is not None:
+                # The value again while another waited for its second
+                # datagram: two senders take turns, as for templates.
+                self.store.churned += 1
+                self.options_churned += 1
             return offered
         before = context.previous.get(name)
         if before is not None and before[0] == offered and now - before[1] < CHURN_WINDOW:
             context.pending.pop(name, None)
             context.quarantined[name] = now + CONFLICT_QUARANTINE
             self.options_conflicted += 1
+            self.store.churned += 1
             return None
         pending = context.pending.get(name)
         message = self.store.message
+        if name in context.reconfirm and (
+            current is not None or (pending is not None and pending[0] != offered)
+        ):
+            # Within CHURN_WINDOW of a quarantine's end, a second value
+            # (beside the one believed or waiting): the claimants are
+            # still at it, and neither is believed.
+            context.pending.pop(name, None)
+            context.quarantined[name] = now + CONFLICT_QUARANTINE
+            self.options_conflicted += 1
+            self.store.churned += 1
+            return None
         if (
             pending is not None
             and pending[0] == offered
@@ -740,7 +767,8 @@ class TemplateDecoder:
             and now - pending[2] >= CONFIRM_SPACING
         ):
             del context.pending[name]
-            context.previous[name] = (current, now)
+            if current is not None:
+                context.previous[name] = (current, now)
             return offered
         if pending is None or pending[0] != offered:
             context.pending[name] = (offered, message, now)
@@ -754,7 +782,7 @@ def _samplers_tracked(context: _Context) -> set[object]:
     against MAX_SAMPLERS together, so a sampler that is quarantined or
     flipped still takes its place."""
     names: set[object] = set(context.samplers)
-    for table in (context.pending, context.previous, context.quarantined):
+    for table in (context.pending, context.previous, context.quarantined, context.reconfirm):
         names.update(name for name in table if type(name) is int)
     return names
 
@@ -764,8 +792,11 @@ def _forget_old(context: _Context, now: float) -> None:
         del context.previous[name]
     for name in [n for n, (_, _, at) in context.pending.items() if now - at >= CHURN_WINDOW]:
         del context.pending[name]
-    for name in [n for n, until in context.quarantined.items() if until <= now]:
+    for name, until in [(n, u) for n, u in context.quarantined.items() if u <= now]:
         del context.quarantined[name]
+        context.reconfirm[name] = until
+    for name in [n for n, at in context.reconfirm.items() if now - at >= CHURN_WINDOW]:
+        del context.reconfirm[name]
 
 
 def _int(value: object) -> int | None:

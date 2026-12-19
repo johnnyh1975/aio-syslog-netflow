@@ -575,7 +575,13 @@ start time are taken from them. Like a template's layout, a changed rate
 or start time counts only from a second options record at least 10
 seconds after the first (`options_held_back` counts the first), and one
 that flips back within five minutes is not believed for five minutes
-(`options_conflicted`; flows then have no rate). Flows that name no
+(`options_conflicted`; flows then have no rate). After that, the next
+value also needs a second record, and a different one within five
+minutes is a conflict again. The old value coming back while a change
+waits is counted as `options_churned`. Conflicts and churn of options
+make the health problem `exporters_sharing`, as for templates: a sender
+that resends a forged rate more often than the exporter can still keep
+it, but not unseen. Flows that name no
 sampler, or one not known, take the exporting process's own rate or,
 without one, its first sampler's. The rate is a whole number (one packet
 in N): a PSAMP `samplingProbability` of 0.4 becomes 2, so counts scaled

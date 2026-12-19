@@ -1583,6 +1583,7 @@ class Listener:
             stats["option_contexts_expired"] = self._decoder.templates.contexts_expired
             stats["options_held_back"] = self._decoder.templates.options_held_back
             stats["options_conflicted"] = self._decoder.templates.options_conflicted
+            stats["options_churned"] = self._decoder.templates.options_churned
         return stats
 
     # --- NetFlow templates ---------------------------------------------------

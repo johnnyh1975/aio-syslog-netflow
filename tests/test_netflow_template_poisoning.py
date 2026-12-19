@@ -257,8 +257,39 @@ def test_a_rate_that_flips_back_is_not_believed_for_a_while() -> None:
     # Two senders claim the rate: no rate rather than the wrong one.
     assert rates(decoder, later + 1) == [None]
     assert decoder.options_conflicted == 1
-    decode(decoder, rate_options(100), later + 1 + CONFLICT_QUARANTINE)
-    assert rates(decoder, later + 1 + CONFLICT_QUARANTINE) == [100]
+    # After the quarantine, a value is believed only from a second record.
+    after = later + 1 + CONFLICT_QUARANTINE
+    decode(decoder, rate_options(100), after)
+    assert rates(decoder, after) == [None]
+    decode(decoder, rate_options(100), after + CONFIRM_SPACING)
+    assert rates(decoder, after + CONFIRM_SPACING) == [100]
+
+
+def test_a_second_value_soon_after_a_quarantine_is_a_conflict_again() -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, REAL)
+    decode(decoder, rate_options(100))
+    decode(decoder, rate_options(1 << 24))
+    later = NOW + CONFIRM_SPACING
+    decode(decoder, rate_options(1 << 24), later)
+    decode(decoder, rate_options(100), later + 1)
+    after = later + 1 + CONFLICT_QUARANTINE
+    # The forger speaks first and twice, then the exporter: no rate.
+    decode(decoder, rate_options(1 << 24), after)
+    decode(decoder, rate_options(1 << 24), after + CONFIRM_SPACING)
+    decode(decoder, rate_options(100), after + CONFIRM_SPACING + 1)
+    assert rates(decoder, after + CONFIRM_SPACING + 1) == [None]
+    assert decoder.options_conflicted == 2
+
+
+def test_a_value_taking_turns_with_a_waiting_change_is_churn() -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, REAL)
+    decode(decoder, rate_options(1 << 24))  # first, so believed
+    decode(decoder, rate_options(100), NOW + 1)  # waits for its second record
+    export = decoder.decode(rate_options(1 << 24), exporter=EXPORTER, received_at=NOW + 2)
+    assert export.templates_churned == 1
+    assert decoder.options_churned == 1
 
 
 def test_a_full_store_of_templates_in_use_refuses_a_newcomer() -> None:
@@ -356,8 +387,9 @@ def test_a_sampler_rate_that_flips_back_is_dropped_for_a_while() -> None:
     assert context.sampling_rate == 10
     end = later + 1 + CONFLICT_QUARANTINE
     decode(decoder, sampler_options(1, 10), end)
-    assert context.samplers == {1: 10}
     assert 1 not in context.quarantined
+    decode(decoder, sampler_options(1, 10), end + CONFIRM_SPACING)
+    assert context.samplers == {1: 10}
 
 
 def test_a_clock_step_keeps_templates_in_use_protected() -> None:

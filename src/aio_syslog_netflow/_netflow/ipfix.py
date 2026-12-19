@@ -299,8 +299,10 @@ class _Store(TemplateStore):
             ):
                 # Back to the layout before the last change: two senders
                 # claim the template. Neither is believed.
+                used = key in self.used_at
                 self._drop(key)
-                self.quarantined[key] = self.now + CONFLICT_QUARANTINE
+                if used:
+                    self._quarantine(key)
                 self.conflicted += 1
                 self.churned += 1
                 return False
@@ -338,6 +340,20 @@ class _Store(TemplateStore):
                 self.churned += 1
             self.changed_at[key] = self.now
         return changed
+
+    def _quarantine(self, key: _Key) -> None:
+        """Refuse ``key`` for CONFLICT_QUARANTINE. Only a template that
+        decoded data is quarantined, and the table is bounded as the store
+        is (per exporter and in all): past a bound the quarantine that
+        ends first goes, so a flood of flips cannot grow it."""
+        quarantined = self.quarantined
+        quarantined.pop(key, None)
+        mine = [k for k in quarantined if k[0] == key[0]]
+        if len(mine) >= self.max_per_exporter:
+            del quarantined[min(mine, key=quarantined.__getitem__)]
+        if len(quarantined) >= self.max_templates:
+            del quarantined[min(quarantined, key=quarantined.__getitem__)]
+        quarantined[key] = self.now + CONFLICT_QUARANTINE
 
     def _drop(self, key: _Key) -> None:
         # Every way a template leaves the store, a refused redefinition too.

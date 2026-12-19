@@ -13,7 +13,12 @@ import asyncio
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow._health import HealthProblem
 from aio_syslog_netflow._listener import Listener
-from aio_syslog_netflow._netflow.ipfix import CHURN_WINDOW, TemplateDecoder
+from aio_syslog_netflow._netflow.ipfix import (
+    CHURN_WINDOW,
+    MAX_TEMPLATES,
+    MAX_TEMPLATES_PER_EXPORTER,
+    TemplateDecoder,
+)
 from aio_syslog_netflow._netflow.sequence import (
     LEARN_AFTER_SAME_COUNT,
     UNLEARNED_AFTER,
@@ -41,12 +46,28 @@ def test_a_template_changing_back_is_churn_and_a_conflict() -> None:
     assert churned(decoder, V4, at + 1) == 0  # the same again
     assert churned(decoder, V6, at + 2) == 0  # changed once: a new configuration
     assert churned(decoder, V4, at + 3) == 1  # and back within the window
-    # Two senders claim the template: it is refused for a while.
+    # Two senders claim the template: neither layout is believed.
     assert decoder.store.conflicted == 1
     assert not decoder.store.templates
+    # It decoded nothing, so it is not quarantined (a flood of such
+    # flips must not fill a table): the next copy starts afresh.
+    assert not decoder.store.quarantined
     assert churned(decoder, V6, at + 4) == 0
-    assert not decoder.store.templates
+    assert decoder.store.templates
     assert decoder.store.churned == 1
+
+
+def test_the_quarantine_is_bounded_per_exporter_and_in_all() -> None:
+    store = TemplateDecoder().store
+    for tid in range(256, 256 + 3 * MAX_TEMPLATES_PER_EXPORTER):
+        store.now = float(tid)
+        store._quarantine((EXPORTER, 0, tid))
+    assert len(store.quarantined) == MAX_TEMPLATES_PER_EXPORTER
+    # The quarantines that end first went.
+    assert min(key[2] for key in store.quarantined) == 256 + 2 * MAX_TEMPLATES_PER_EXPORTER
+    for n in range(2 * MAX_TEMPLATES):
+        store._quarantine((f"198.51.100.{n % 250}", n // 250, 256))
+    assert len(store.quarantined) == MAX_TEMPLATES
 
 
 def test_a_third_layout_soon_after_a_change_is_churn_but_no_conflict() -> None:

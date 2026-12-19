@@ -64,11 +64,10 @@ _HALF = 1 << 31
 #: Exporting processes remembered per listener, and per sender address.
 MAX_EXPORTERS = 256
 MAX_DOMAINS_PER_ADDRESS = 16
-#: An exporting process whose exports followed on this often, and that was
-#: heard within KEEP_PROVEN seconds, is never pushed out by a newcomer of
-#: its own address: the newcomer is not tracked (``exporters_crowded``).
-PROVEN_AFTER = 2
-KEEP_PROVEN = 600.0
+#: An exporting process heard within this many seconds is never pushed out
+#: by a newcomer of its own address: the newcomer is not tracked
+#: (``exporters_crowded``), which health reports.
+KEEP_HEARD = 600.0
 #: A jump forward by more flows than this is a restarted exporter, not a loss.
 MAX_GAP = 1 << 20
 #: An export this many flows behind the expected number arrived late;
@@ -136,8 +135,8 @@ class Gap:
     #: The export before this one jumped far ahead and this one did not
     #: follow on from it: that number was not believed (CONFIRM_JUMP).
     outlier: bool = False
-    #: Its address had MAX_DOMAINS_PER_ADDRESS proven processes: this one
-    #: is not tracked (a forger's new domains, or too many processes).
+    #: Its address had MAX_DOMAINS_PER_ADDRESS processes heard lately: this
+    #: one is not tracked (a forger's new domains, or too many processes).
     crowded: bool = False
 
 
@@ -156,8 +155,6 @@ class _State:
     exports: int = 0  # exports seen while learning
     #: A far jump waiting to be confirmed.
     pending: _Jump | None = None
-    followed: int = 0  # exports that came with exactly the next number
-    seen: int = 1  # exports in all
     heard_at: float | None = None
 
 
@@ -249,7 +246,6 @@ class SequenceTracker:
             gap = Gap(numbering=self._fixed)
         else:
             state.heard_at = at
-            state.seen += 1
             self._states.move_to_end(key)
             follows = _near(state, sequence)
             had = state.pending
@@ -364,7 +360,6 @@ class SequenceTracker:
     ) -> Gap:
         if sequence == state.expected:
             state.expected, state.behind, state.agreed = following, 0, 0
-            state.followed += 1
             return Gap(numbering=numbering)
         if self._fixed is None and _relearn(state, sequence, count):
             return Gap(numbering=state.numbering)
@@ -393,21 +388,20 @@ class SequenceTracker:
         return Gap(restarted=True, numbering=fresh.numbering)
 
     def _remember(self, key: tuple[str, int], state: _State) -> bool:
-        """Track ``state``; False if its address is full of proven ones."""
+        """Track ``state``; False if its address is full of processes heard
+        within KEEP_HEARD."""
         same_address = [k for k in self._states if k[0] == key[0]]
         if len(same_address) >= MAX_DOMAINS_PER_ADDRESS:
-            # The address's own processes: an unproven or long silent one
-            # makes room, the one heard least often first (a forger's new
-            # domains, sent once each, before an exporter still learning):
-            # they must not push out the real exporter's numbering.
-            weak = [k for k in same_address if not self._proven(self._states[k])]
-            if not weak:
+            # The address's own processes: only one silent for KEEP_HEARD
+            # makes room, the longest silent first. A forger's new domains
+            # in its name must not push out the real exporter, whether its
+            # numbering is learned or not; they are not tracked instead,
+            # and that shows.
+            stale = [k for k in same_address if self._stale(self._states[k])]
+            if not stale:
                 self.crowded += 1
                 return False
-            # Of those heard equally seldom, the newest: a flood of new
-            # domains pushes out its own, not the exporter it came after.
-            least = min(self._states[k].seen for k in weak)
-            del self._states[[k for k in weak if self._states[k].seen == least][-1]]
+            del self._states[min(stale, key=lambda k: self._heard(self._states[k]))]
             self.evicted += 1
         elif len(self._states) >= self._limit:
             # An exporter whose numbering was learned has sent a run of
@@ -426,11 +420,13 @@ class SequenceTracker:
         self._states[key] = state
         return True
 
-    def _proven(self, state: _State) -> bool:
-        if state.followed < PROVEN_AFTER:
-            return False
+    def _stale(self, state: _State) -> bool:
         now = self._now
-        return now is None or state.heard_at is None or now - state.heard_at < KEEP_PROVEN
+        return now is not None and now - self._heard(state) >= KEEP_HEARD
+
+    @staticmethod
+    def _heard(state: _State) -> float:
+        return float("-inf") if state.heard_at is None else state.heard_at
 
 
 def _rule(state: _State, sequence: int) -> Numbering | None:

@@ -420,6 +420,28 @@ async def test_a_subscription_gets_only_the_versions_it_wants(udp_port: int) -> 
         await two.close()
 
 
+async def test_forged_domains_of_an_address_show_in_health(udp_port: int) -> None:
+    got = Flows()
+    handle = await asnf.get_hub().subscribe(
+        netflow(udp_port), sub(got, netflow=asnf.NetFlowFilter([5, 10]))
+    )
+    try:
+        teaching, sequence = teaching_exports()
+        send_udp(udp_port, *teaching)
+        # 20 new observation domains in the exporter's name: the address
+        # tracks 16 processes heard lately and does not push any out.
+        send_udp(udp_port, *[ipfix([], domain=100 + k) for k in range(20)])
+        await until(lambda: stats(handle)["exporters_crowded"] == 5)
+        assert stats(handle)["exporters_evicted"] == 0
+        problems = handle.health().problems
+        assert problems[asnf.HealthProblem.EXPORTERS_SHARING] == 5
+        # The real exporter is still followed: a loss is still reported.
+        send_udp(udp_port, v5_export([v5_record()] * 2, sequence=sequence + 10))
+        await until(lambda: got.missing() == {"127.0.0.1": 10})
+    finally:
+        await handle.close()
+
+
 async def test_template_trouble_is_counted(udp_port: int) -> None:
     got = Flows()
     handle = await asnf.get_hub().subscribe(

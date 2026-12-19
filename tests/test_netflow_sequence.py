@@ -8,7 +8,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from aio_syslog_netflow._netflow.sequence import (
-    KEEP_PROVEN,
+    KEEP_HEARD,
     LEARN_AFTER,
     LEARN_AFTER_SAME_COUNT,
     MAX_DOMAINS_PER_ADDRESS,
@@ -194,43 +194,43 @@ def test_one_address_cannot_push_other_exporters_out() -> None:
     for domain in range(MAX_DOMAINS_PER_ADDRESS + 5):
         tracker.observe(A, domain, 0, 1)
     assert len(tracker) == MAX_DOMAINS_PER_ADDRESS + 1
-    assert tracker.evicted == 5
+    assert tracker.evicted == 0
+    assert tracker.crowded == 5
     assert tracker.observe(B, 0, 1, 1) == G()  # still known
-    assert tracker.observe(A, 0, 1, 1) == G()  # the oldest domain of A was forgotten
-    assert tracker.observe(A, MAX_DOMAINS_PER_ADDRESS + 4, 1, 1) == G()
+    assert tracker.observe(A, 0, 1, 1) == G()  # A's own domains stay known too
+    assert tracker.observe(A, MAX_DOMAINS_PER_ADDRESS + 4, 1, 1).crowded
 
 
 def test_an_address_keeps_at_most_its_quota_of_domains() -> None:
     tracker = flows()
     for domain in range(MAX_DOMAINS_PER_ADDRESS + 5):
-        tracker.observe(A, domain, 0, 1)
+        gap = tracker.observe(A, domain, 0, 1, at=0.0)
+        assert gap.crowded is (domain >= MAX_DOMAINS_PER_ADDRESS)
     assert len(tracker) == MAX_DOMAINS_PER_ADDRESS
-    # A flood of domains heard once each pushes out its own newest, so
-    # the ones heard first stay.
-    assert tracker.numbering(A, 0) is Numbering.FLOWS
+    assert tracker.crowded == 5
+    # One silent for KEEP_HEARD makes room, the longest silent first.
+    for domain in range(1, MAX_DOMAINS_PER_ADDRESS):
+        tracker.observe(A, domain, 1, 1, at=KEEP_HEARD - 1)
+    assert not tracker.observe(A, 99, 0, 1, at=KEEP_HEARD).crowded
+    assert tracker.numbering(A, 0) is None
+    assert tracker.numbering(A, 99) is Numbering.FLOWS
 
 
 def test_new_domains_of_its_address_do_not_push_out_a_real_exporter() -> None:
     tracker = SequenceTracker()
-    sequence = teach(tracker, Numbering.FLOWS)
-    for round_ in range(5):
-        for domain in range(1, MAX_DOMAINS_PER_ADDRESS + 1):
-            tracker.observe(A, 1000 * round_ + domain, 0, 1, at=float(round_))
-        gap = tracker.observe(A, 0, sequence + 7, 3, at=float(round_))
-        assert gap.missing == 7, round_
-        sequence += 10
-
-
-def test_an_address_full_of_proven_exporters_does_not_track_a_newcomer() -> None:
-    tracker = flows()
-    for domain in range(MAX_DOMAINS_PER_ADDRESS):
-        for n in range(4):
-            tracker.observe(A, domain, n * 2, 2, at=0.0)
-    gap = tracker.observe(A, 99, 0, 2, at=1.0)
-    assert gap.crowded
-    assert tracker.crowded == 1
-    # Long silent, a proven one makes room again.
-    assert not tracker.observe(A, 99, 0, 2, at=1.0 + KEEP_PROVEN).crowded
+    sequence = 0
+    tracker.observe(A, 0, sequence, 2, at=0.0)  # its very first export
+    sequence += 2
+    crowded = 0
+    for round_ in range(1, 40):
+        for domain in range(1, 3):
+            crowded += tracker.observe(A, 1000 * round_ + domain, 0, 1, at=float(round_)).crowded
+        lost = 7 if round_ > 20 else 0
+        gap = tracker.observe(A, 0, sequence + lost, 3 + round_ % 2, at=float(round_))
+        assert gap.missing == lost, round_
+        sequence += lost + 3 + round_ % 2
+    assert tracker.numbering(A, 0) is Numbering.FLOWS
+    assert crowded > 0  # the flood shows
 
 
 @given(st.integers(0, 2**32 - 1), st.lists(st.integers(1, 30), min_size=1, max_size=50))

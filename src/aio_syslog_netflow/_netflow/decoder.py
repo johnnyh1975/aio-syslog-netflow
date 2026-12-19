@@ -58,7 +58,7 @@ class Export:
     #: The export before this one jumped far and this one did not follow
     #: on from it: that sequence number was not believed.
     outlier: bool = False
-    #: Its address had too many proven exporting processes to track it.
+    #: Its address had too many exporting processes heard lately to track it.
     crowded: bool = False
 
 

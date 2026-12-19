@@ -61,9 +61,9 @@ what a full independent review of the library found after it.
   one datagram leaves uncounted. Two far losses before the first is
   confirmed add up instead of making an outlier.
 - NetFlow: new observation domains of an address no longer push out a
-  process whose numbering is proven (followed on twice, heard within 10
-  minutes); an address full of proven ones does not track a newcomer
-  (`exporters_crowded`, part of `exporters_sharing`).
+  process of that address heard within the last 10 minutes; an address
+  with 16 such processes does not track a newcomer (`exporters_crowded`,
+  part of `exporters_sharing`).
 - A malformed or unsupported NetFlow datagram is a loss
   (`malformed`, `unsupported_version`) of its exporter's subscriptions
   only, not of every subscription on the port.

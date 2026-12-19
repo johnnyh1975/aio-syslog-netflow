@@ -191,11 +191,41 @@ _PHRASES = (
         "value",
     ),
     (
+        re.compile(r"(?i)(?<![\w-])(?:User|Administrator|Admin) ['\"](?P<name>[^'\"=]{1,64})['\"]"),
+        "user",
+    ),
+    # SFOS names a user by display name, unquoted, before what happened.
+    (
         re.compile(
-            r"(?i)(?<![\w-])(?:User|Administrator|Admin) ['\"](?P<name>[^'\"\s]{1,64})['\"]"
+            r"(?<![\w-])User (?P<name>[^'\"=@\s][^'\"=@]{0,62}?) "
+            r"(?=(?:failed|logged|authenticated|connected|disconnected)\b)"
         ),
         "user",
     ),
+    (re.compile(r"(?i)(?<![\w-])assigned to (?P<name>[\w.-]{1,64})"), "host"),
+    (re.compile(r"(?i)(?<![\w-])station (?P<name>[\w.-]{1,64})"), "host"),
+    (re.compile(r"(?<![\w-])SSID ['\"]?(?P<name>[^\s'\"]{1,64})"), "ssid"),
+)
+#: First labels of host names that are ordinary words: scrubbing them
+#: elsewhere would garble lines ("SSL VPN") and hint at the name.
+_COMMON_LABELS = frozenset(
+    {
+        "ap",
+        "fw",
+        "gateway",
+        "gw",
+        "home",
+        "imap",
+        "mail",
+        "office",
+        "remote",
+        "router",
+        "smtp",
+        "vpn",
+        "web",
+        "wlan",
+        "www",
+    }
 )
 #: Values that name a product, not a device or a person.
 PRODUCT_VALUES = frozenset({"SFW"})
@@ -758,7 +788,8 @@ def _variants(kind: str, original: str, replacement: str) -> list[tuple[str, str
     variants = [(original, replacement)]
     if kind == "host" and "." in original and not _IPV4.fullmatch(original):
         labels = original.split(".")
-        variants.append((labels[0], replacement))
+        if labels[0].lower() not in _COMMON_LABELS:
+            variants.append((labels[0], replacement))
         # The domain of a host with three or more labels names the home or
         # the company as well (``vpn.<that domain>``).
         if len(labels) >= 3:

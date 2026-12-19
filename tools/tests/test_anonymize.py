@@ -533,6 +533,10 @@ def test_a_bare_value_keeps_the_brackets_it_did_not_open() -> None:
         ("message=\"User 'mmuster' logged out\"", ("mmuster",)),
         ('in_display_interface="Port2 - Wohnzimmer Mueller"', ("Mueller",)),
         ('ap="AP-Garten" clients=3', ("Garten",)),
+        ('message="User Jane Doe failed to login to Client Authentication Agent"', ("Jane", "Doe")),
+        ("message=\"SSL VPN User 'Jane Doe' connected\"", ("Jane", "Doe")),
+        ('message="DHCP lease assigned to JANES-IPHONE (x)"', ("JANES",)),
+        ('message="Client x station JanesLaptop joined SSID MuellerHome"', ("Janes", "Mueller")),
         ("dst_ip=00" + HOME_TWO, ("00" + HOME_TWO,)),
     ],
 )
@@ -552,3 +556,11 @@ def test_a_padded_octet_is_the_same_address() -> None:
 def test_generic_accounts_in_phrases_stay() -> None:
     line = "message=\"Administrator 'admin' logged in successfully to Web Admin Console\""
     assert Anonymizer().text(line) == line
+
+
+def test_a_common_first_label_is_not_scrubbed_elsewhere() -> None:
+    anonymizer = Anonymizer()
+    anonymizer.text('url="https://vpn.mueller.example.net/x" host="vpn.mueller.example.net"')
+    assert anonymizer.scrub('log_component="SSL VPN" message="SSL VPN up"') == (
+        'log_component="SSL VPN" message="SSL VPN up"'
+    )

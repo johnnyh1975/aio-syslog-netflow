@@ -330,7 +330,8 @@ class _Store(TemplateStore):
         if self.templates.get(key) == (fields, options):
             self.seen[key] = self.now
             if key in self.provisional:
-                # The exporter's own copy of a loaded template.
+                # The exporter's own copy of a loaded template that has
+                # decoded nothing yet: a stale copy, not a redefinition.
                 self.provisional.discard(key)
                 self.redefined = redefined
         if self.redefined != redefined and old is not None:
@@ -370,6 +371,9 @@ class _Store(TemplateStore):
         super().mark_used(key)  # type: ignore[no-untyped-call]
         if key in self.templates:
             self.used_at[key] = self.now
+            # A loaded template that decodes data is live: a different
+            # layout must now wait for its second datagram like any other.
+            self.provisional.discard(key)
 
     def _protected(self, key: _Key) -> bool:
         used = self.used_at.get(key)

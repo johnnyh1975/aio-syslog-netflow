@@ -840,3 +840,34 @@ async def test_batches_come_while_a_stream_still_runs(tcp_port: int) -> None:
         assert [m.msg for m in got.messages] == [f"line {i}" for i in range(sent)]
     finally:
         await handle.close()
+
+
+async def test_refused_connections_count_only_for_their_senders_subscription(
+    tcp_port: int,
+) -> None:
+    a, b = Collector(), Collector()
+    hub = asnf.get_hub()
+    handle_a = await hub.subscribe(tcp(tcp_port), sub(a, ("127.0.0.2",)))
+    handle_b = await hub.subscribe(tcp(tcp_port), asnf.Subscription("b", ["127.0.0.1"], b))
+    sockets: list[socket.socket] = []
+    try:
+        _, writer = await connect(tcp_port)
+        writer.write(b"<14>hello from b\n")
+        await writer.drain()
+        await until(lambda: len(b.messages) == 1)
+        loop = asyncio.get_running_loop()
+        for _ in range(_listener.MAX_CONNECTIONS_PER_SOURCE + 2):
+            s = socket.socket()
+            s.bind(("127.0.0.2", 0))
+            s.setblocking(False)
+            await loop.sock_connect(s, ("127.0.0.1", tcp_port))
+            sockets.append(s)
+        await until(lambda: flat(handle_a)["connections_rejected"] >= 1)
+        assert handle_b.health().status is asnf.HealthStatus.OK
+        assert asnf.HealthProblem.CONNECTIONS_REJECTED in handle_a.health().problems
+        writer.close()
+    finally:
+        for s in sockets:
+            s.close()
+        await handle_a.close()
+        await handle_b.close()

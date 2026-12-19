@@ -420,6 +420,10 @@ class _Member:
     outlier_total: int = 0
     #: SENDER_LOSSES of the senders this subscription accepts.
     sender_losses: dict[str, int] = field(default_factory=dict)
+    #: Connection troubles (refused, failed handshakes) of the senders
+    #: this subscription accepts: another subscription's device on a
+    #: shared port is not its problem.
+    sender_troubles: dict[str, int] = field(default_factory=dict)
     delivered: int = 0
     filtered: int = 0
     # Syslog with a parser: lines it could not read, repeated keys left out.
@@ -753,6 +757,13 @@ class Listener:
 
     def count(self, name: str, amount: int = 1) -> None:
         self._counters[name] += amount
+
+    def _count_trouble(self, name: str, source: IPAddress) -> None:
+        """A connection trouble of ``source``'s, for the port and for the
+        subscriptions that accept ``source``."""
+        self._counters[name] += 1
+        for member in self._accepting(source, self.text_of(source)):
+            member.sender_troubles[name] = member.sender_troubles.get(name, 0) + 1
 
     def count_loss(self, name: str, source: IPAddress | None, amount: int = 1) -> None:
         """A loss of ``source``'s: counted for the port and for the
@@ -1301,7 +1312,7 @@ class Listener:
             else:
                 refused = True
         if refused:
-            self._counters["connections_rejected"] += 1
+            self._count_trouble("connections_rejected", source)
             if self._throttle.allow("connections_rejected"):
                 _LOGGER.warning(
                     "Syslog %s port %s refused a connection: limit of %s in total, %s per sender",
@@ -1502,7 +1513,7 @@ class Listener:
 
     def fingerprint_rejected(self, source: IPAddress, peer: TlsPeer | None) -> None:
         """A sender's certificate is valid but not one of the pinned ones."""
-        self._counters["tls_fingerprint_rejected"] += 1
+        self._count_trouble("tls_fingerprint_rejected", source)
         if self._throttle.allow("tls_fingerprint_rejected"):
             _LOGGER.warning(
                 "%s on TLS port %s presented a certificate that is not pinned (SHA-256 %s); "
@@ -1513,7 +1524,7 @@ class Listener:
             )
 
     def handshake_failed(self, source: IPAddress, error: BaseException) -> None:
-        self._counters["tls_handshake_failures"] += 1
+        self._count_trouble("tls_handshake_failures", source)
         if self._throttle.allow("tls_handshake_failures"):
             if isinstance(error, TimeoutError | ConnectionAbortedError):
                 reason = "timed out"
@@ -1602,6 +1613,7 @@ class Listener:
     def _sample(self, member: _Member) -> Sample:
         counters = self._counters
         get = counters.get
+        troubles = member.sender_troubles
         # NetFlow gaps and missing templates of this subscription's own
         # exporters: another subscription's exporter is not its problem.
         missing = member.gap_total if self._netflow else 0
@@ -1613,10 +1625,12 @@ class Listener:
             batches=member.batches,
             callback_errors=member.callback_errors,
             paused_reading=get("paused_reading", 0),
-            connections_rejected=get("connections_rejected", 0),
+            # Of this subscription's own senders; pausing stops every
+            # connection, so paused_reading is the port's.
+            connections_rejected=troubles.get("connections_rejected", 0),
             # A pinned port refusing a certificate is a failed handshake to the sender.
-            tls_handshake_failures=get("tls_handshake_failures", 0)
-            + get("tls_fingerprint_rejected", 0),
+            tls_handshake_failures=troubles.get("tls_handshake_failures", 0)
+            + troubles.get("tls_fingerprint_rejected", 0),
             tls_reload_failures=get("tls_reload_failures", 0),
             missing=missing,
             missing_template=member.missing_template_total,

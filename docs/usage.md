@@ -137,7 +137,9 @@ the callback, or the handle is closed), and `problems` says why, with
 stable names (`losses`, `all_lost`, `callback_failing`, `backpressure`,
 `connections_rejected`, `tls_handshake_failures`, `tls_reload_failures`,
 `flows_missing`, `missing_templates`, `exporters_sharing`, ...) that a Home Assistant
-integration can use as repair-issue keys. A problem that stops drops out
+integration can use as repair-issue keys. On a shared port, losses,
+refused connections and failed handshakes count for the subscriptions
+that accept the sender concerned, not for the others. A problem that stops drops out
 by itself after the window, so wait for it to persist across a few
 updates before raising an issue.
 

@@ -48,6 +48,9 @@ what a full independent review of the library found after it.
 - A malformed or unsupported NetFlow datagram is a loss
   (`malformed`, `unsupported_version`) of its exporter's subscriptions
   only, not of every subscription on the port.
+- On a shared TCP or TLS port, refused connections and failed or
+  refused handshakes count in the health of the subscriptions that
+  accept that sender only.
 - Kernel drops are added up from the differences of the kernel's 32-bit
   counter, so it may wrap.
 - Tools: the anonymiser replaces the names in SFOS gateway lines, VPN

@@ -118,11 +118,18 @@ def parse_sfos(text: str, zone: tzinfo) -> Parsed:
     elif _legacy(fields):
         kind = "legacy"
         stamp = _legacy_time(fields.get("date"), fields.get("time"), zone)
+        clashes = _clashes(fields)
         fields = _with_standard_names(fields)
-        if repeated:
-            repeated = repeated | {
-                standard for name in repeated if (standard := LEGACY_NAMES.get(name)) is not None
-            }
+        if repeated or clashes:
+            repeated = (
+                repeated
+                | clashes
+                | {
+                    standard
+                    for name in repeated
+                    if (standard := LEGACY_NAMES.get(name)) is not None
+                }
+            )
     else:
         raise ParseError(
             "not an SFOS line: it starts with neither device_name= nor device= date= time="
@@ -149,6 +156,21 @@ def _with_standard_names(fields: MappingProxyType[str, str]) -> MappingProxyType
         if value and (standard := LEGACY_NAMES.get(name)) is not None and standard not in fields
     }
     return MappingProxyType({**fields, **added}) if added else fields
+
+
+def _clashes(fields: Mapping[str, str]) -> frozenset[str]:
+    """The standard names a legacy line carries as pairs of their own
+    beside a legacy field of another value. A legacy line has no such
+    pairs, so one came from text the firewall logged (a user name of
+    ``x" severity="Critical``) and the field is not to be trusted."""
+    return frozenset(
+        standard
+        for name, value in fields.items()
+        if value
+        and (standard := LEGACY_NAMES.get(name)) is not None
+        and standard in fields
+        and fields[standard] != value
+    )
 
 
 def _legacy(fields: Mapping[str, str]) -> bool:

@@ -100,3 +100,62 @@ def test_a_rule_with_a_function_key_leaves_any_repeated_line_out() -> None:
 def test_trust_repeated_must_be_a_bool() -> None:
     with pytest.raises(asnf.ConfigError, match="trust_repeated"):
         asnf.EventRule("x", trust_repeated="yes")  # type: ignore[arg-type]
+
+
+#: The real source follows the user name; the injected text ends in an
+#: open quote, so the value of zz swallows the real src_ip pair.
+SWALLOWED = (
+    'device_name="SFW" timestamp="2026-12-11T20:12:02+0100" log_type="Event" '
+    'log_component="Firewall Authentication" log_subtype="Authentication" '
+    'user_name="x" src_ip="198.51.100.99" zz=" src_ip="192.0.2.50" '
+    'message="User failed to log in"'
+)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        SWALLOWED,
+        # Bare values, as older firmware sends: zz runs to the end.
+        'device_name="SFW" user_name="x" src_ip="198.51.100.99" zz=" src_ip=192.0.2.50 a=1',
+    ],
+)
+def test_a_pair_swallowed_by_a_value_marks_its_key(line: str) -> None:
+    parsed = parse_sfos(line, UTC)
+    assert parsed.fields["src_ip"] == "198.51.100.99"
+    assert "src_ip" in parsed.repeated
+
+
+def test_a_key_named_only_inside_a_value_is_marked() -> None:
+    # The real line carries no severity; the swallowing value names one.
+    tokens = tokenize('device_name="SFW" user_name="x" zz=" severity="Critical" a="1"')
+    assert "severity" not in tokens.fields
+    assert tokens.repeated == frozenset({"severity"})
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["https://example.com/?a=b&c=d", "id=5", "a=b", "User admin failed", "x=", "1+1=2"],
+)
+def test_an_equals_sign_without_a_key_before_it_marks_nothing(value: str) -> None:
+    assert tokenize(f'device_name="SFW" url="{value}" a="1"').repeated == frozenset()
+
+
+def test_a_legacy_field_beside_its_standard_name_marks_it() -> None:
+    # A user name of x" severity="Critical: the line carries severity as a
+    # pair of its own beside the legacy priority it stands for.
+    parsed = parse_sfos(
+        'device="SFW" date=2026-12-11 time=20:12:02 log_type="Event" '
+        'priority=Information user_name="x" severity="Critical" src_ip=192.0.2.50',
+        UTC,
+    )
+    assert parsed.fields["severity"] == "Critical"
+    assert parsed.repeated == frozenset({"severity"})
+
+
+def test_a_legacy_field_beside_its_standard_name_of_the_same_value_is_fine() -> None:
+    parsed = parse_sfos(
+        'device="SFW" date=2026-12-11 time=20:12:02 priority=Information severity="Information"',
+        UTC,
+    )
+    assert parsed.repeated == frozenset()

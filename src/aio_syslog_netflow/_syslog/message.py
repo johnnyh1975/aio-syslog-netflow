@@ -319,13 +319,18 @@ def decode_syslog(
 #: Terminal escape sequences: CSI (``ESC [`` parameters, then a final
 #: byte, as for colours), OSC and the other string commands (``ESC ]``,
 #: ``P``, ``^``, ``_``, ``X`` up to BEL or ``ESC \\``; a window title, a
-#: hyperlink), and two-character escapes. Each part is bounded or a
-#: plain character class, so the pattern is linear.
+#: hyperlink), and two-character escapes. Only a whole sequence goes: a
+#: string command without its end, or a CSI without its final byte, is
+#: text from someone else rather than a sequence, so only its ESC is
+#: replaced (with the other control characters) and the text after it
+#: stays. No sequence takes a double quote: removing one would change
+#: where the key="value" pairs of the line start and end. Each part is
+#: bounded or a plain character class, so the pattern is linear.
 _ESCAPE = re.compile(
-    r"\x1b\[[0-?]{0,64}[ -/]{0,16}[@-~]"
-    r"|\x1b[\]P^_X][^\x07\x1b]{0,1024}(?:\x07|\x1b\\)?"
-    r"|\x1b[ -~]?"
-    r"|\x9b[0-?]{0,64}[ -/]{0,16}[@-~]"
+    r"\x1b\[[0-?]{0,64}[ !#-/]{0,16}[@-~]"
+    r'|\x1b[\]P^_X][^\x07\x1b"]{0,1024}(?:\x07|\x1b\\)'
+    r"|\x1b(?![\[\]P^_X])[ !#-~]?"
+    r"|\x9b[0-?]{0,64}[ !#-/]{0,16}[@-~]"
 )
 #: Control characters left after escapes are gone: C0 but tab, DEL, C1;
 #: and the Unicode characters that change how text around them reads

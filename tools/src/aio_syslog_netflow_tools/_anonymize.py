@@ -609,13 +609,21 @@ class Anonymizer:
         if size == len(self._values):
             return pattern, replacements
         replacements = {}
-        for (kind, original), replacement in self._values.items():
-            for variant in _variants(kind, original, replacement):
+        variants = [
+            variant
+            for (kind, original), replacement in self._values.items()
+            for variant in _variants(kind, original, replacement)
+        ]
+        # Values scrubbed everywhere first: a display name's part, kept
+        # only where capitalised, must not shadow a user name or a host
+        # label of the same spelling, whichever was learned first.
+        for capital_only in (False, True):
+            for variant in variants:
+                if (len(variant) != 2) is not capital_only:
+                    continue
                 key = variant[0].lower()
                 if len(key) >= MIN_SCRUB and not key.isdigit() and key not in replacements:
-                    replacements[key] = (
-                        variant[1] if len(variant) == 2 else _CAPITAL_ONLY + variant[1]
-                    )
+                    replacements[key] = _CAPITAL_ONLY + variant[1] if capital_only else variant[1]
         pattern = None
         if replacements:
             alternatives = "|".join(

@@ -586,3 +586,21 @@ def test_a_display_name_part_is_scrubbed_only_as_a_name() -> None:
     out = anonymizer.scrub('message="mark this; Mark was here"')
     assert out.startswith('message="mark this; ')
     assert "Mark" not in out
+
+
+@pytest.mark.parametrize("display_first", [True, False])
+def test_a_display_name_part_does_not_shadow_a_user_name(display_first: bool) -> None:
+    anonymizer = Anonymizer()
+    lines = ['user_name="Mark Smith" message="x"', 'user_name="mark" message="y"']
+    for line in lines if display_first else reversed(lines):
+        anonymizer.text(line)
+    out = anonymizer.scrub('message="Session of mark closed"')
+    assert "mark" not in out.lower()
+
+
+def test_a_display_name_part_does_not_shadow_a_host_label() -> None:
+    anonymizer = Anonymizer()
+    anonymizer.text('user_name="Paul Webb"')
+    anonymizer.text('message="ok" src_host="paul.corp.example.net"')
+    out = anonymizer.scrub('message="backup from paul finished"')
+    assert "paul" not in out

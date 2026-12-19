@@ -293,7 +293,9 @@ class TcpFramer:
             # lines, so long a frame is a line that began with digits.
             return False
         end = start + length
-        if buffer.find(b"\n", start, end) != -1 or buffer.find(b"\x00", start, end) != -1:
+        # Some senders count their trailing line feed in MSG-LEN: one as
+        # the frame's last byte does not make it a line.
+        if buffer.find(b"\n", start, end - 1) != -1 or buffer.find(b"\x00", start, end) != -1:
             return False
         return None if len(buffer) < end else True
 

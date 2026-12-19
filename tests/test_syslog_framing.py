@@ -560,6 +560,17 @@ def test_a_long_length_after_a_line_feed_in_logged_text_takes_no_real_lines() ->
         assert (framer.resyncs, framer.cut) == (1, 0)
 
 
+def test_frames_that_count_their_line_feed_still_count_after_a_line() -> None:
+    framer = TcpFramer()
+    # A line first (the rest of a frame counted short), then frames whose
+    # length takes in their trailing line feed.
+    stream = b"<14>a line\n" + b"".join(
+        b"%d %s" % (len(m) + 1, m + b"\n") for m in (b"<14>x", b"<14>y")
+    )
+    assert framer.feed(stream) == [b"<14>a line", b"<14>x", b"<14>y"]
+    assert framer.resyncs == 0
+
+
 def test_a_counted_frame_after_lines_still_counts() -> None:
     framer = TcpFramer()
     assert framer.feed(b"<14>a line\n10 <14>framed") == [b"<14>a line", b"<14>framed"]

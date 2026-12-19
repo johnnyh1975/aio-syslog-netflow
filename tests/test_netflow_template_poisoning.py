@@ -357,3 +357,16 @@ def test_a_sampler_rate_that_flips_back_is_dropped_for_a_while() -> None:
     decode(decoder, sampler_options(1, 10), end)
     assert context.samplers == {1: 10}
     assert 1 not in context.quarantined
+
+
+def test_a_clock_step_keeps_templates_in_use_protected() -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, REAL)
+    forged = ipfix([template(256, SWAPPED)])
+    decode(decoder, forged)
+    step = IN_USE_WINDOW + 60.0  # NTP's first sync on a board without a clock
+    decoder.shift(step)
+    # Still in use, and the layout held back waits as long as before.
+    decode(decoder, forged, NOW + step + 1)
+    assert decode(decoder, DATA, NOW + step + 1) == GOOD
+    assert decoder.store.redefined == 0

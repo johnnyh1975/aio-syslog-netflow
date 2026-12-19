@@ -551,6 +551,17 @@ class TemplateDecoder:
         quarantined = self.store.quarantined
         for key in quarantined:
             quarantined[key] += seconds
+        # When templates last decoded data, and their held-back layouts:
+        # a step must neither end the protection nor shorten the wait.
+        used = self.store.used_at
+        for key in used:
+            used[key] += seconds
+        held_at = self.store.held_at
+        for key in held_at:
+            held_at[key] += seconds
+        held = self.store.held
+        for key, (layout, message, at) in held.items():
+            held[key] = (layout, message, at + seconds)
         for context in self._contexts.values():
             context.seen_at += seconds
             for name, (value, message, at) in context.pending.items():

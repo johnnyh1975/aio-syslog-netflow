@@ -15,6 +15,7 @@ from aio_syslog_netflow._netflow.ipfix import (
     CONFLICT_QUARANTINE,
     IN_USE_WINDOW,
     MAX_DOMAINS_PER_EXPORTER,
+    MAX_SAMPLERS,
     MAX_TEMPLATES_PER_EXPORTER,
     TemplateDecoder,
 )
@@ -370,3 +371,24 @@ def test_a_clock_step_keeps_templates_in_use_protected() -> None:
     decode(decoder, forged, NOW + step + 1)
     assert decode(decoder, DATA, NOW + step + 1) == GOOD
     assert decoder.store.redefined == 0
+
+
+def test_samplers_that_flip_back_leave_bounded_state_that_expires() -> None:
+    decoder = TemplateDecoder()
+    key = (EXPORTER, 0)
+    at, first = NOW, 0
+    for _ in range(50):
+        ids = range(first, first + MAX_SAMPLERS)
+        first += MAX_SAMPLERS
+        # A, B, B a second datagram later (believed), then A again: a flip back.
+        for rate, after in ((100, 0.0), (200, 1.0), (200, 12.0), (100, 13.0)):
+            decoder.store.message += 1
+            for sampler in ids:
+                decoder._learn(key, {"samplerId": sampler, "samplingInterval": rate}, at + after)
+        at += 14
+    context = decoder._contexts[key]
+    # Quarantined samplers keep their places: new ones cannot pile up.
+    assert len(context.previous) <= MAX_SAMPLERS
+    assert len(context.quarantined) <= MAX_SAMPLERS
+    decoder.expire(at + CONFLICT_QUARANTINE)
+    assert (context.previous, context.pending, context.quarantined) == ({}, {}, {})

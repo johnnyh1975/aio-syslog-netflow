@@ -553,6 +553,11 @@ class TemplateDecoder:
         for process in [k for k, c in self._contexts.items() if c.seen_at < oldest_options]:
             del self._contexts[process]
             self.contexts_expired += 1
+        # A value's last change matters for CHURN_WINDOW, a change waiting
+        # for its second datagram as long, a quarantine until it ends:
+        # older entries go, so samplers that came and went leave nothing.
+        for context in self._contexts.values():
+            _forget_old(context, now)
         return len(stale)
 
     def shift(self, seconds: float) -> None:
@@ -683,7 +688,7 @@ class TemplateDecoder:
                 context.sampling_rate = self._settle(
                     context, "rate", context.sampling_rate, rate, now
                 )
-            elif sampler in context.samplers or len(context.samplers) < MAX_SAMPLERS:
+            elif sampler in (tracked := _samplers_tracked(context)) or len(tracked) < MAX_SAMPLERS:
                 believed = self._settle(context, sampler, context.samplers.get(sampler), rate, now)
                 if believed is None:
                     context.samplers.pop(sampler, None)
@@ -732,6 +737,26 @@ class TemplateDecoder:
             context.pending[name] = (offered, message, now)
             self.options_held_back += 1
         return current
+
+
+def _samplers_tracked(context: _Context) -> set[object]:
+    """The sampler IDs a process's options state holds anything for: a
+    rate, a change waiting, a last change or a quarantine. They count
+    against MAX_SAMPLERS together, so a sampler that is quarantined or
+    flipped still takes its place."""
+    names: set[object] = set(context.samplers)
+    for table in (context.pending, context.previous, context.quarantined):
+        names.update(name for name in table if type(name) is int)
+    return names
+
+
+def _forget_old(context: _Context, now: float) -> None:
+    for name in [n for n, (_, at) in context.previous.items() if now - at >= CHURN_WINDOW]:
+        del context.previous[name]
+    for name in [n for n, (_, _, at) in context.pending.items() if now - at >= CHURN_WINDOW]:
+        del context.pending[name]
+    for name in [n for n, until in context.quarantined.items() if until <= now]:
+        del context.quarantined[name]
 
 
 def _int(value: object) -> int | None:

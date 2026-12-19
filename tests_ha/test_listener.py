@@ -185,6 +185,18 @@ GATEWAY = (
 )
 
 
+async def test_event_text_is_cleaned_and_bounded(hass: HomeAssistant, udp_port: int) -> None:
+    fired: list[Event] = []
+    hass.bus.async_listen(f"{DOMAIN}_event", fired.append)
+    await add_entry(hass, udp_port, ["127.0.0.1"], sfos=True, sfos_events=True)
+    send(udp_port, GATEWAY.replace(b"is Down", b"is Down \x1b[31mred\x1b[0m " + b"x" * 2000))
+    await until(lambda: len(fired) == 1)
+    message = fired[0].data["message"]
+    assert "\x1b" not in message
+    assert len(message) == listener.MAX_EVENT_MESSAGE
+    await hass.async_block_till_done()
+
+
 async def test_gateway_events_carry_the_state_and_each_minute_prunes(
     hass: HomeAssistant, udp_port: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -203,6 +203,8 @@ NETFLOW_LOSS_COUNTERS = (
     "internal_errors",
 )
 
+_U32 = 1 << 32
+
 _COUNTERS = (
     "rx_datagrams",
     "rx_bytes",
@@ -540,7 +542,7 @@ class Listener:
                 self._kernel_inode = socket_inode(sock) if counts_drops() else None
                 # A fresh socket starts at zero, but read it so a reused
                 # inode number can never count someone else's drops.
-                self._kernel_base = await self._read_kernel_drops() or 0
+                self._kernel_base = (await self._read_kernel_drops() or 0) % _U32
             except BaseException:
                 sock.close()
                 raise
@@ -1529,9 +1531,14 @@ class Listener:
         """Read the kernel's drop count for the UDP socket (Linux)."""
         drops = await self._read_kernel_drops()
         if drops is not None and not self._closed:
-            before = self._counters["kernel_drops"]
-            self._counters["kernel_drops"] = max(0, drops - self._kernel_base)
-            if self._counters["kernel_drops"] != before:
+            # The kernel's count is 32 bits (printed signed): it wraps.
+            # Added up by differences, so the counter never goes down; a
+            # count that fell (it should not) is taken as the new base.
+            drops %= _U32
+            step = (drops - self._kernel_base) % _U32
+            self._kernel_base = drops
+            if 0 < step < _U32 // 2:
+                self._counters["kernel_drops"] += step
                 self._schedule()  # delivered even if no message follows
 
     # --- statistics ----------------------------------------------------------

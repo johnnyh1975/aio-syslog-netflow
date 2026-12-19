@@ -226,6 +226,13 @@ class _Context:
     init_time_ms: int | None = None
     #: When an options record last said something (MAX_OPTIONS_AGE).
     seen_at: float = 0.0
+    #: Per value ("rate", "init" or a sampler ID): a change waiting for
+    #: its second datagram (value, datagram, time), the value before the
+    #: last change and when it changed, and how long the value is not
+    #: believed after it flipped back (as for templates).
+    pending: dict[object, tuple[int, int, float]] = field(default_factory=dict)
+    previous: dict[object, tuple[int, float]] = field(default_factory=dict)
+    quarantined: dict[object, float] = field(default_factory=dict)
 
 
 _NO_CONTEXT: Final = _Context()
@@ -393,7 +400,14 @@ class TemplateDecoder:
     """Decodes version 9 and IPFIX exports for one listener; keeps the
     templates and the exporters' options."""
 
-    __slots__ = ("_contexts", "contexts_evicted", "contexts_expired", "store")
+    __slots__ = (
+        "_contexts",
+        "contexts_evicted",
+        "contexts_expired",
+        "options_conflicted",
+        "options_held_back",
+        "store",
+    )
 
     def __init__(self) -> None:
         self.store = _Store(
@@ -413,6 +427,10 @@ class TemplateDecoder:
         self._contexts: OrderedDict[tuple[str, int], _Context] = OrderedDict()
         self.contexts_evicted = 0
         self.contexts_expired = 0
+        #: Changed options values held back for a second datagram, and
+        #: values not believed because they flipped back.
+        self.options_held_back = 0
+        self.options_conflicted = 0
 
     def decode(self, data: bytes, *, exporter: str, received_at: float) -> TemplateExport:
         """The flows of one export. Raises :class:`ParseError`."""
@@ -536,6 +554,12 @@ class TemplateDecoder:
             quarantined[key] += seconds
         for context in self._contexts.values():
             context.seen_at += seconds
+            for name, (value, message, at) in context.pending.items():
+                context.pending[name] = (value, message, at + seconds)
+            for name, (value, at) in context.previous.items():
+                context.previous[name] = (value, at + seconds)
+            for name in context.quarantined:
+                context.quarantined[name] += seconds
 
     def export_state(self, accepts: Callable[[str], str | None], now: float) -> dict[str, Any]:
         """The templates of the exporters that ``accepts`` takes, as data
@@ -626,14 +650,62 @@ class TemplateDecoder:
             self._contexts.move_to_end(key)
         context.seen_at = now
         if start:
-            context.init_time_ms = start
+            context.init_time_ms = self._settle(context, "init", context.init_time_ms, start, now)
         if rate is not None:
-            context.sampling_rate = rate
             sampler = _sampler(option)
-            if sampler is not None and (
-                sampler in context.samplers or len(context.samplers) < MAX_SAMPLERS
-            ):
-                context.samplers[sampler] = rate
+            if sampler is None:
+                context.sampling_rate = self._settle(
+                    context, "rate", context.sampling_rate, rate, now
+                )
+            elif sampler in context.samplers or len(context.samplers) < MAX_SAMPLERS:
+                believed = self._settle(context, sampler, context.samplers.get(sampler), rate, now)
+                if believed is None:
+                    context.samplers.pop(sampler, None)
+                else:
+                    context.samplers[sampler] = believed
+                # The first sampler's rate is the process's too, for flows
+                # that name no sampler or one not known: a guess, and one
+                # that a forged sampler cannot change afterwards.
+                if context.sampling_rate is None and "rate" not in context.quarantined:
+                    context.sampling_rate = believed
+
+    def _settle(  # noqa: PLR0913 -- the value and where it is kept
+        self, context: _Context, name: object, current: int | None, offered: int, now: float
+    ) -> int | None:
+        """The value to believe for ``name`` once an options record
+        offered ``offered``. Anyone can forge an options record, so a
+        change is taken as a template's is: from a second datagram
+        CONFIRM_SPACING later, and a value that flips back within
+        CHURN_WINDOW is not believed for CONFLICT_QUARANTINE."""
+        until = context.quarantined.get(name)
+        if until is not None:
+            if now < until:
+                return None
+            del context.quarantined[name]
+        if current is None or current == offered:
+            context.pending.pop(name, None)
+            return offered
+        before = context.previous.get(name)
+        if before is not None and before[0] == offered and now - before[1] < CHURN_WINDOW:
+            context.pending.pop(name, None)
+            context.quarantined[name] = now + CONFLICT_QUARANTINE
+            self.options_conflicted += 1
+            return None
+        pending = context.pending.get(name)
+        message = self.store.message
+        if (
+            pending is not None
+            and pending[0] == offered
+            and pending[1] != message
+            and now - pending[2] >= CONFIRM_SPACING
+        ):
+            del context.pending[name]
+            context.previous[name] = (current, now)
+            return offered
+        if pending is None or pending[0] != offered:
+            context.pending[name] = (offered, message, now)
+            self.options_held_back += 1
+        return current
 
 
 def _int(value: object) -> int | None:

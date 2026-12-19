@@ -553,7 +553,13 @@ delivered. A template its exporter has not sent for a day is forgotten
 (`templates_expired`): an exporter repeats its templates every few
 minutes, so one silent for a day is gone or has changed. Options records describe the exporter and are
 not delivered (`option_records`); the sampling rate and the exporter's
-start time are taken from them. The rate is a whole number (one packet
+start time are taken from them. Like a template's layout, a changed rate
+or start time counts only from a second options record at least 10
+seconds after the first (`options_held_back` counts the first), and one
+that flips back within five minutes is not believed for five minutes
+(`options_conflicted`; flows then have no rate). Flows that name no
+sampler, or one not known, take the exporting process's own rate or,
+without one, its first sampler's. The rate is a whole number (one packet
 in N): a PSAMP `samplingProbability` of 0.4 becomes 2, so counts scaled
 by it are an estimate. Packets and bytes always come from the same pair
 of counters (delta, total, post-observation delta or total, initiator),

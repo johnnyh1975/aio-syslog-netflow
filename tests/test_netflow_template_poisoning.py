@@ -19,7 +19,16 @@ from aio_syslog_netflow._netflow.ipfix import (
     TemplateDecoder,
 )
 
-from .netflow import EXPORT_SECS, FLOW_FIELDS, Field, a_set, flow, ipfix, template
+from .netflow import (
+    EXPORT_SECS,
+    FLOW_FIELDS,
+    Field,
+    a_set,
+    flow,
+    ipfix,
+    options_template,
+    template,
+)
 
 EXPORTER = "192.0.2.1"
 NOW = EXPORT_SECS + 10.0
@@ -197,3 +206,55 @@ def test_a_change_back_long_after_is_no_conflict() -> None:
     decode(decoder, REAL, much_later + CONFIRM_SPACING)
     assert decode(decoder, DATA, much_later + CONFIRM_SPACING) == GOOD
     assert decoder.store.conflicted == 0
+
+
+# --- options records: the sampling rate --------------------------------------
+
+
+def rate_options(rate: int) -> bytes:
+    """An options record of the exporting process: samplingInterval."""
+    return ipfix(
+        [
+            options_template(300, [(149, 4)], [(34, 4)]),
+            a_set(300, (0).to_bytes(4) + rate.to_bytes(4)),
+        ]
+    )
+
+
+def rates(decoder: TemplateDecoder, at: float) -> list[int | None]:
+    export = decoder.decode(DATA, exporter=EXPORTER, received_at=at)
+    return [record.sampling_rate for record in export.records]
+
+
+def test_one_forged_options_record_does_not_change_the_rate() -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, REAL)
+    decode(decoder, rate_options(100))
+    decode(decoder, rate_options(1 << 24))
+    decode(decoder, rate_options(1 << 24), NOW + 1)
+    assert rates(decoder, NOW + 1) == [100]
+    assert decoder.options_held_back == 1
+
+
+def test_a_real_rate_change_takes_effect_with_the_second_record() -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, REAL)
+    decode(decoder, rate_options(100))
+    decode(decoder, rate_options(200))
+    decode(decoder, rate_options(200), NOW + CONFIRM_SPACING)
+    assert rates(decoder, NOW + CONFIRM_SPACING) == [200]
+
+
+def test_a_rate_that_flips_back_is_not_believed_for_a_while() -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, REAL)
+    decode(decoder, rate_options(100))
+    decode(decoder, rate_options(1 << 24))
+    later = NOW + CONFIRM_SPACING
+    decode(decoder, rate_options(1 << 24), later)
+    decode(decoder, rate_options(100), later + 1)
+    # Two senders claim the rate: no rate rather than the wrong one.
+    assert rates(decoder, later + 1) == [None]
+    assert decoder.options_conflicted == 1
+    decode(decoder, rate_options(100), later + 1 + CONFLICT_QUARANTINE)
+    assert rates(decoder, later + 1 + CONFLICT_QUARANTINE) == [100]

@@ -125,7 +125,9 @@ class Report:
         }
         # Meant for a public issue: the addresses of the device and of this
         # machine are replaced, as in a dump.
-        path.write_text(self.hide(json.dumps(data, indent=2, default=str)) + "\n", "utf-8")
+        # Non-ASCII names must match as written, so no \u escapes before hiding.
+        text = json.dumps(data, indent=2, default=str, ensure_ascii=False)
+        path.write_text(self.hide(text) + "\n", "utf-8")
 
     def hide(self, text: str) -> str:
         """``text`` as it may be shared: addresses and names in known

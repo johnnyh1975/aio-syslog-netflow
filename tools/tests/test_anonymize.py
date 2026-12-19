@@ -539,6 +539,10 @@ def test_a_bare_value_keeps_the_brackets_it_did_not_open() -> None:
         ('message="Client x station JanesLaptop joined SSID MuellerHome"', ("Janes", "Mueller")),
         ("message=\"joined SSID 'Mueller Family 5G' on AP Livingroom\"", ("Mueller", "Living")),
         ('message="User O\'Brien failed to login"', ("Brien",)),
+        ('message="Admin Jane Doe changed rule x"', ("Jane", "Doe")),
+        ('message="Login failed for user jdoe from x"', ("jdoe",)),
+        ('message="DHCP server assigned 192.0.2.2 to Janes-iPhone (x)"', ("Janes",)),
+        ('message="Client JANES-IPHONE associated to SSID x"', ("JANES",)),
         ("dst_ip=00" + HOME_TWO, ("00" + HOME_TWO,)),
     ],
 )
@@ -574,3 +578,11 @@ def test_the_parts_of_a_display_name_are_scrubbed_elsewhere() -> None:
     out = anonymizer.scrub('message="Jane logged in, Doe too"')
     assert "Jane" not in out
     assert "Doe" not in out
+
+
+def test_a_display_name_part_is_scrubbed_only_as_a_name() -> None:
+    anonymizer = Anonymizer()
+    anonymizer.text('message="User Mark Allen logged in"')
+    out = anonymizer.scrub('message="mark this; Mark was here"')
+    assert out.startswith('message="mark this; ')
+    assert "Mark" not in out

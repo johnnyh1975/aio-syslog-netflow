@@ -202,7 +202,20 @@ _PHRASES = (
         ),
         "user",
     ),
-    (re.compile(r"(?i)(?<![\w-])assigned to (?P<name>[\w.-]{1,64})"), "host"),
+    (
+        re.compile(
+            r"(?<![\w-])(?:Admin|Administrator) "
+            r"(?P<name>[A-Z][^'\"=@\s]*(?: [A-Z][^'\"=@\s]*){0,3}) "
+            r"(?=(?:changed|added|deleted|logged|updated|created)\b)"
+        ),
+        "user",
+    ),
+    (re.compile(r"(?i)(?<![\w-])for user ['\"]?(?P<name>[\w.@\\-]{1,64})"), "user"),
+    (
+        re.compile(r"(?<![\w-])Client (?P<name>[\w.-]{1,64}) (?=associated|joined|connected)"),
+        "host",
+    ),
+    (re.compile(r"(?i)(?<![\w-])assigned (?:\S+ )?to (?P<name>[\w.-]{1,64})"), "host"),
     (re.compile(r"(?i)(?<![\w-])station (?P<name>[\w.-]{1,64})"), "host"),
     (re.compile(r"(?<![\w-])SSID '(?P<name>[^']{1,64})'"), "ssid"),
     (re.compile(r'(?<![\w-])SSID "(?P<name>[^"]{1,64})"'), "ssid"),
@@ -230,6 +243,8 @@ _COMMON_LABELS = frozenset(
         "www",
     }
 )
+#: Marks a scrub replacement that applies only to a capitalised match.
+_CAPITAL_ONLY = "\x00"
 #: Values that name a product, not a device or a person.
 PRODUCT_VALUES = frozenset({"SFW"})
 #: Built-in account names: they name a role that every installation has,
@@ -574,7 +589,13 @@ class Anonymizer:
             at = match.start()
             if any(start <= at < end for start, end in kept):
                 return match.group(0)
-            return replacements[match.group(0).lower()]
+            found = match.group(0)
+            replacement = replacements[found.lower()]
+            if replacement.startswith(_CAPITAL_ONLY):
+                # A part of a display name: only where it is written as a
+                # name (``Mark``), not the word (``mark``).
+                return replacement[1:] if found[:1].isupper() else found
+            return replacement
 
         return pattern.sub(replace, text)
 
@@ -592,7 +613,9 @@ class Anonymizer:
             for variant in _variants(kind, original, replacement):
                 key = variant[0].lower()
                 if len(key) >= MIN_SCRUB and not key.isdigit() and key not in replacements:
-                    replacements[key] = variant[1]
+                    replacements[key] = (
+                        variant[1] if len(variant) == 2 else _CAPITAL_ONLY + variant[1]
+                    )
         pattern = None
         if replacements:
             alternatives = "|".join(
@@ -786,13 +809,14 @@ def _v6_span(text: str, *, word_before: bool) -> tuple[int, int] | None:
     return None
 
 
-def _variants(kind: str, original: str, replacement: str) -> list[tuple[str, str]]:
+def _variants(kind: str, original: str, replacement: str) -> list[tuple[str, ...]]:
     """Spellings of a replaced value to scrub elsewhere, with their stand-ins."""
-    variants = [(original, replacement)]
+    variants: list[tuple[str, ...]] = [(original, replacement)]
     if kind == "user" and " " in original:
-        # A display name's parts name the person on their own too.
+        # A display name's parts name the person on their own too, where
+        # they are written as names (marked by a third item).
         variants += [
-            (part, replacement)
+            (part, replacement, "capital")
             for part in original.split()
             if len(part) >= 3 and part.isalpha() and part.lower() not in GENERIC_ACCOUNTS
         ]

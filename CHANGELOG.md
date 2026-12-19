@@ -24,7 +24,9 @@ what a full independent review of the library found after it.
   (`fields_repeated`): a value can swallow the real pair after it. In
   legacy lines, a standard name beside the legacy field it stands for,
   with another value, is marked too. Keys past the field limit are
-  marked as well, and rules that read them give ambiguous events.
+  marked as well, and rules that read them give ambiguous events. A
+  value left out (a repeated key, a key too long to keep) still marks
+  the pairs it names.
 - `strip_control` removes only whole escape sequences and never a double
   quote or a space: an unfinished `ESC ]` took up to 1,024 characters of
   the line with it, and an escape could join a value to the next pair.
@@ -37,14 +39,19 @@ what a full independent review of the library found after it.
   back within five minutes drops the template for five minutes
   (`templates_conflicted`, its data counts as `missing_template`). A
   full store refuses a newcomer rather than push out a template in use
-  of another address (netflume patch 0012). Options records (sampling
-  rate, start time) follow the same rules; a sampler record no longer
-  changes the process rate once one is known.
+  of another address (netflume patch 0012). Only a template that
+  decoded data is quarantined, at most 32 per address and 256 in all. A
+  template loaded after a restart is protected once it decodes data.
+  Options records (sampling rate, start time) follow the same rules; a
+  sampler record no longer changes the process rate once one is known,
+  and the options state of samplers is bounded and expires.
 - NetFlow sequence numbers: a jump of more than 4,096, or a restart,
   counts only once exports have followed on from it for 10 s with none
   on the old numbering between; otherwise the jumped export is an
-  outlier (`sequence_outliers`). A late export fills a gap only within
-  10 s of it.
+  outlier (`sequence_outliers`, part of the health problem
+  `exporters_sharing`). A late export fills a gap only within 10 s of
+  it, and an export cut short leaves the next number unknown only if it
+  followed on from the numbering.
 - A malformed or unsupported NetFlow datagram is a loss
   (`malformed`, `unsupported_version`) of its exporter's subscriptions
   only, not of every subscription on the port.
@@ -54,9 +61,13 @@ what a full independent review of the library found after it.
 - Kernel drops are added up from the differences of the kernel's 32-bit
   counter, so it may wrap.
 - Tools: the anonymiser replaces the names in SFOS gateway lines, VPN
-  connection names and quoted users in free text, display names and
-  access points, and zero-padded addresses; dumps replace names in
-  `app_name`, `procid` and `msgid`.
+  connection names, users (quoted or by display name), DHCP host names,
+  stations and SSIDs in free text, display names and access points, and
+  zero-padded addresses; dumps replace names in `app_name`, `procid`
+  and `msgid`. Common first labels (vpn, www, ...) are no longer
+  scrubbed from other text.
+- Diagnose integration: events carry the line's text without control
+  sequences and cut to 500 characters.
 
 ### Fixed
 

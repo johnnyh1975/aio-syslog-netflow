@@ -49,6 +49,16 @@ def test_a_template_changing_back_is_churn_and_a_conflict() -> None:
     assert decoder.store.churned == 1
 
 
+def test_a_third_layout_soon_after_a_change_is_churn_but_no_conflict() -> None:
+    decoder = TemplateDecoder()
+    at = float(EXPORT_SECS)
+    churned(decoder, V4, at)
+    churned(decoder, V6, at + 1)
+    assert churned(decoder, [(8, 4), (12, 4), (7, 2)], at + 2) == 1
+    assert decoder.store.conflicted == 0
+    assert decoder.store.templates
+
+
 def test_a_change_long_after_the_last_is_not_churn() -> None:
     decoder = TemplateDecoder()
     at = float(EXPORT_SECS)

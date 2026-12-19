@@ -159,18 +159,20 @@ async def test_sophos_events_reach_the_bus(hass: HomeAssistant, udp_port: int) -
     await hass.async_block_till_done()
 
 
-async def test_diagnostics_count_lines_left_out_for_a_repeated_key(
+async def test_diagnostics_count_lines_with_a_repeated_key(
     hass: HomeAssistant, udp_port: int
 ) -> None:
-    """A second src_ip may be injected: the rule leaves the line out."""
+    """A second src_ip may be injected: the line makes its own event,
+    marked ambiguous."""
     fired: list[Event] = []
     hass.bus.async_listen(f"{DOMAIN}_event", fired.append)
     entry = await add_entry(hass, udp_port, ["127.0.0.1"], sfos=True, sfos_events=True)
     send(udp_port, IDP + b' src_ip="198.51.100.99"')
     send(udp_port, IDP)
-    await until(lambda: len(fired) == 1)
+    await until(lambda: len(fired) == 2)
+    assert sorted(event.data["ambiguous"] for event in fired) == [False, True]
     found = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
-    assert found["listener"]["events_fired"] == 1
+    assert found["listener"]["events_fired"] == 2
     assert found["listener"]["events_ambiguous"] == 1
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -195,6 +197,7 @@ async def test_gateway_events_carry_the_state_and_each_minute_prunes(
     assert fired[0].data["key"] == "WAN1"
     assert fired[0].data["state"] == "Down"
     assert fired[0].data["previous"] is None
+    assert fired[0].data["ambiguous"] is False
 
     detector = probe(entry).detector
     assert detector is not None

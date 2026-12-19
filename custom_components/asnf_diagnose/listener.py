@@ -172,6 +172,7 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
                     "count": event.count,
                     "state": event.state,
                     "previous": event.previous,
+                    "ambiguous": event.ambiguous,
                     "host": event.sample.hostname,
                     "message": event.sample.msg,
                 },

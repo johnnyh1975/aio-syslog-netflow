@@ -279,3 +279,81 @@ def test_a_full_store_of_templates_in_use_refuses_a_newcomer() -> None:
     assert decoder.store.evicted == 0
     first = decoder.decode(ipfix([a_set(256, flow())]), exporter=addresses[0], received_at=NOW)
     assert len(first.records) == 1
+
+
+def sampler_options(sampler: int, rate: int) -> bytes:
+    """An options record of one sampler: samplerId and samplingInterval."""
+    return ipfix(
+        [
+            options_template(301, [(48, 1)], [(34, 4)]),
+            a_set(301, sampler.to_bytes(1) + rate.to_bytes(4)),
+        ]
+    )
+
+
+def flipped(decoder: TemplateDecoder) -> float:
+    """Flip the process rate and template 256 back; returns the time."""
+    decode(decoder, REAL)
+    decode(decoder, rate_options(100))
+    decode(decoder, rate_options(200))
+    forged = ipfix([template(256, SWAPPED)])
+    decode(decoder, forged)
+    later = NOW + CONFIRM_SPACING
+    decode(decoder, rate_options(200), later)
+    decode(decoder, forged, later)
+    decode(decoder, rate_options(100), later + 1)
+    decode(decoder, REAL, later + 1)
+    assert (decoder.options_conflicted, decoder.store.conflicted) == (1, 1)
+    return later + 1
+
+
+def test_the_quarantines_end_and_move_with_the_clock() -> None:
+    decoder = TemplateDecoder()
+    at = flipped(decoder)
+    key = (EXPORTER, 0)
+    context = decoder._contexts[key]
+    template_until = decoder.store.quarantined[(EXPORTER, 0, 256)]
+    rate_until = context.quarantined["rate"]
+    decode(decoder, rate_options(300), at + 1)  # a change held back
+    pending_at = context.pending.get("rate", (0, 0, None))[2]
+    decoder.shift(60.0)
+    assert decoder.store.quarantined[(EXPORTER, 0, 256)] == template_until + 60
+    assert context.quarantined["rate"] == rate_until + 60
+    assert pending_at is None or context.pending["rate"][2] == pending_at + 60
+    # expire() forgets template quarantines that are over.
+    decoder.expire(template_until + 61)
+    assert not decoder.store.quarantined
+
+
+def test_a_held_back_rate_and_the_last_change_move_with_the_clock() -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, REAL)
+    decode(decoder, rate_options(100))
+    decode(decoder, rate_options(200))
+    decode(decoder, rate_options(200), NOW + CONFIRM_SPACING)
+    decode(decoder, rate_options(300), NOW + CONFIRM_SPACING + 1)
+    context = decoder._contexts[(EXPORTER, 0)]
+    assert context.previous["rate"] == (100, NOW + CONFIRM_SPACING)
+    assert context.pending["rate"][2] == NOW + CONFIRM_SPACING + 1
+    decoder.shift(60.0)
+    assert context.previous["rate"] == (100, NOW + CONFIRM_SPACING + 60)
+    assert context.pending["rate"][2] == NOW + CONFIRM_SPACING + 61
+
+
+def test_a_sampler_rate_that_flips_back_is_dropped_for_a_while() -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, REAL)
+    decode(decoder, sampler_options(1, 10))
+    decode(decoder, sampler_options(1, 20))
+    later = NOW + CONFIRM_SPACING
+    decode(decoder, sampler_options(1, 20), later)
+    context = decoder._contexts[(EXPORTER, 0)]
+    assert context.samplers == {1: 20}
+    decode(decoder, sampler_options(1, 10), later + 1)
+    assert context.samplers == {}
+    # The process rate came from the first sampler and stays.
+    assert context.sampling_rate == 10
+    end = later + 1 + CONFLICT_QUARANTINE
+    decode(decoder, sampler_options(1, 10), end)
+    assert context.samplers == {1: 10}
+    assert 1 not in context.quarantined

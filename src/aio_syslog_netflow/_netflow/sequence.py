@@ -294,11 +294,12 @@ class SequenceTracker:
             del state.gaps[:-OPEN_GAPS]
             state.expected, state.behind = following, 0
             return Gap(missing=ahead, numbering=numbering)
-        if -REORDER_WINDOW <= ahead < 0:
-            state.behind += 1
-            if state.behind < RESTART_STREAK:
-                recovered = _fill(state.gaps, sequence, _span(numbering, count))
-                return Gap(recovered=recovered, out_of_order=True, numbering=numbering)
+        # Behind, within REORDER_WINDOW: late, or a restart once
+        # RESTART_STREAK exports in a row are.
+        state.behind += 1
+        if state.behind < RESTART_STREAK:
+            recovered = _fill(state.gaps, sequence, _span(numbering, count))
+            return Gap(recovered=recovered, out_of_order=True, numbering=numbering)
         # A restarted exporter may come back configured differently: its
         # rule is learned again unless the caller fixed it.
         fresh = self._fresh(sequence, count)

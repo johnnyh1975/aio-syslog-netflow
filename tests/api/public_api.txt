@@ -33,7 +33,8 @@ class Event(object)
   field sample: SyslogMessage
   field state: str | None
   field previous: str | None
-  init(rule: 'str', key: 'str | None', count: 'int', first: 'float', last: 'float', sample: 'SyslogMessage', state: 'str | None' = None, previous: 'str | None' = None) -> None
+  field ambiguous: bool
+  init(rule: 'str', key: 'str | None', count: 'int', first: 'float', last: 'float', sample: 'SyslogMessage', state: 'str | None' = None, previous: 'str | None' = None, ambiguous: 'bool' = False) -> None
 class EventDetector(object)
   init(rules: 'Iterable[EventRule]', *, max_keys: 'int' = 1024) -> 'None'
   property ambiguous

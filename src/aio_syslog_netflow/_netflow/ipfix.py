@@ -331,9 +331,8 @@ class _Store(TemplateStore):
                 # The exporter's own copy of a loaded template.
                 self.provisional.discard(key)
                 self.redefined = redefined
-        if self.redefined != redefined:
-            if old is not None:
-                self.previous[key] = old
+        if self.redefined != redefined and old is not None:
+            self.previous[key] = old
             last = self.changed_at.get(key)
             if last is not None and self.now - last < CHURN_WINDOW:
                 self.churned += 1

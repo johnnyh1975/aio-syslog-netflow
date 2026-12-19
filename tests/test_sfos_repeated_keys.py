@@ -1,7 +1,8 @@
 """Repeated keys in SFOS lines: Sophos escapes no quote, so text it logs
 (a user name from a failed login) can carry pairs of its own. The first
 value of a key wins; the message names such keys in ``fields_repeated``,
-and event rules that read one leave the line out."""
+and event rules that read one count the line apart, in events marked
+``ambiguous``."""
 
 from __future__ import annotations
 
@@ -67,12 +68,32 @@ def _logins(text: str, times: int = 5) -> list[asnf.SyslogMessage]:
     ]
 
 
-def test_failed_logins_with_injected_pairs_make_no_event() -> None:
+def test_failed_logins_with_injected_pairs_make_an_ambiguous_event() -> None:
+    # The injected pairs cannot hide the failed logins: they count with
+    # the first values, apart from clean lines, in an event marked so.
     detector = asnf.EventDetector(SFOS.rules)
-    assert detector.feed(_logins(INJECTED)) == []
+    events = detector.feed(_logins(INJECTED))
+    assert [(e.rule, e.key, e.count, e.ambiguous) for e in events] == [
+        ("user_login_failed", "198.51.100.99", 5, True)
+    ]
     assert detector.ambiguous == 5
     plain = asnf.EventDetector(SFOS.rules).feed(_logins(PLAIN))
-    assert [(event.rule, event.key) for event in plain] == [("user_login_failed", "203.0.113.50")]
+    assert [(e.rule, e.key, e.ambiguous) for e in plain] == [
+        ("user_login_failed", "203.0.113.50", False)
+    ]
+
+
+def test_ambiguous_lines_count_apart_from_clean_ones() -> None:
+    # Four clean and four injected failures from the same address: neither
+    # reaches the five that make an event, and neither hides the other.
+    rule = asnf.EventRule(
+        "logins", match={"status": "Failed"}, key="auth_client", count=5, within=60
+    )
+    detector = asnf.EventDetector([rule])
+    lines = _logins(PLAIN, times=4) + _logins(INJECTED, times=4)
+    assert detector.feed(lines) == []
+    events = detector.feed(_logins(INJECTED, times=1)) + detector.feed(_logins(PLAIN, times=1))
+    assert [(e.count, e.ambiguous) for e in events] == [(5, True), (5, False)]
 
 
 def test_a_rule_that_trusts_repeated_fields_counts_them() -> None:
@@ -90,10 +111,10 @@ def test_a_rule_that_reads_no_repeated_field_still_counts() -> None:
     assert detector.ambiguous == 0
 
 
-def test_a_rule_with_a_function_key_leaves_any_repeated_line_out() -> None:
+def test_a_rule_with_a_function_key_marks_any_repeated_line() -> None:
     rule = asnf.EventRule("vpn", match={"auth_client": "IPSec"}, key=lambda m: m.source)
     detector = asnf.EventDetector([rule])
-    assert detector.feed(_logins(INJECTED, times=1)) == []
+    assert [e.ambiguous for e in detector.feed(_logins(INJECTED, times=1))] == [True]
     assert detector.ambiguous == 1
 
 

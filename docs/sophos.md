@@ -70,8 +70,13 @@ What the tokenizer accepts:
   the firewall logs can carry pairs of its own: a failed VPN or portal
   login with the user name `x" src_ip="198.51.100.99` gives a line whose
   first `src_ip` is the injected one, ahead of the real one further on.
-  Do not act on a field named in `fields_repeated`; event rules leave
-  such lines out (`EventDetector.ambiguous`) unless a rule sets
+  A key named inside a value counts as repeated too: an injected open
+  quote can make a value swallow the real pair after it. In legacy
+  lines, a standard name that appears as a pair of its own beside the
+  legacy field it stands for, with another value, is marked the same way.
+  Do not act on a field named in `fields_repeated`; event rules count
+  such lines apart, in events marked `ambiguous`
+  (`EventDetector.ambiguous` counts the lines), unless a rule sets
   `trust_repeated=True`
 - at most 256 fields, keys of 64 and values of 65,536 characters
 

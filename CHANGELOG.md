@@ -5,6 +5,50 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Fixes for forged log and flow content that got past the threat model's
+protections (security advisory, reported by Tim (hdcoffeeboy)).
+
+### Added
+
+- `Event.ambiguous`: lines that repeated a field the rule reads now
+  count, with the fields' first values, apart from the other lines, in
+  events marked `ambiguous`. Before, the rule left them out, so a pair
+  injected into a logged user name could hide a failed login.
+- Counters `tls_crl_unreadable`, `sequence_outliers`,
+  `templates_conflicted`, `options_held_back` and `options_conflicted`.
+
+### Changed
+
+- SFOS: a key named inside a value counts as repeated
+  (`fields_repeated`): a value can swallow the real pair after it. In
+  legacy lines, a standard name beside the legacy field it stands for,
+  with another value, is marked too.
+- `strip_control` removes only whole escape sequences and never a double
+  quote: an unfinished `ESC ]` took up to 1,024 characters of the line
+  with it.
+- TLS: a revocation list that cannot be read for open connections (not
+  PEM, over 100,000 entries) closes them all and is counted; open
+  connections are checked along their verified chain, so a newly
+  revoked intermediate CA closes them too.
+- NetFlow v9 and IPFIX: a new layout for a template in use needs a
+  second datagram at least 10 s after the first; a layout that flips
+  back within five minutes drops the template for five minutes
+  (`templates_conflicted`, its data counts as `missing_template`). A
+  full store refuses a newcomer rather than push out a template in use
+  of another address (netflume patch 0012). Options records (sampling
+  rate, start time) follow the same rules; a sampler record no longer
+  changes the process rate once one is known.
+- NetFlow sequence numbers: a jump of more than 4,096, or a restart,
+  counts only once the next export follows on from it; otherwise the
+  jumped export is an outlier (`sequence_outliers`).
+
+### Fixed
+
+- TCP and TLS framing: a frame start split by a read after six or more
+  digits made the next frames one long frame.
+- `RepeatFilter` and limits.md give the real memory per run (about 9 KB
+  for a real SFOS line, up to about 38 KB for a hostile one).
+
 ## [1.2.0] - 2026-12-18
 
 The rest of the input-path review: hardening against forged NetFlow

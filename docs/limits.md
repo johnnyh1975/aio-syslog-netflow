@@ -75,6 +75,7 @@ an issue.
 | `_netflow.sequence.OPEN_GAPS` | 4 | gaps per exporter that late exports may still fill, also after a late export splits one | older gaps stay counted as missing |
 | `_netflow.sequence.MAX_GAP` | 2^20 | a forward jump still counted as loss, in the exporter's unit (flows or exports) | larger jumps are a restart, `exporter_restarts` |
 | `_netflow.sequence.REORDER_WINDOW` | 4,096 | how far behind a late export may be, in the exporter's unit | further behind is a restart |
+| `_netflow.sequence.CONFIRM_JUMP` | 4,096 | a jump ahead believed at once, in the exporter's unit | a larger jump, or a restart, waits for the next export: if that one follows on from it (within 4,096, or within 2^20 after an export whose flows were not all counted), the loss or restart counts; otherwise the jumped export was an outlier, `sequence_outliers` |
 | `_netflow.sequence.RESTART_STREAK` | 3 | late exports in a row | the third is a restart; the exporter's numbering is learned again |
 | `_netflow.sequence.LEARN_AFTER`, `LEARN_AFTER_SAME_COUNT` | 3, 8 | exports in a row that must fit one numbering rule, of differing sizes or all the same size | the rule is learned; until then no gap is reported (`exporters_learning`) |
 | `_netflow.sequence.UNLEARNED_AFTER` | 32 | exports of one exporting process whose numbering is still not learned | each further export counts in `exports_unlearned` and the health problem `exporters_sharing`: most likely two processes share an address and observation domain |

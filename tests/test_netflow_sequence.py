@@ -123,17 +123,23 @@ def test_an_export_in_step_ends_a_streak_behind() -> None:
 def test_the_edges_of_gap_and_reordering() -> None:
     tracker = flows()
     tracker.observe(A, 0, 0, 0)
+    # Far jumps are believed once the next export follows on from them.
+    assert tracker.observe(A, 0, MAX_GAP, 0) == G()
     assert tracker.observe(A, 0, MAX_GAP, 0) == G(missing=MAX_GAP)
     assert tracker.observe(A, 0, MAX_GAP - REORDER_WINDOW, 0) == G(out_of_order=True)
-    assert tracker.observe(A, 0, MAX_GAP - REORDER_WINDOW - 1, 0) == G(restarted=True)
-    assert tracker.observe(A, 0, MAX_GAP - REORDER_WINDOW - 1 + MAX_GAP + 1, 0) == G(restarted=True)
+    back = MAX_GAP - REORDER_WINDOW - 1
+    assert tracker.observe(A, 0, back, 0) == G()
+    assert tracker.observe(A, 0, back, 0) == G(restarted=True)
+    assert tracker.observe(A, 0, back + MAX_GAP + 1, 0) == G()
+    assert tracker.observe(A, 0, back + MAX_GAP + 1, 0) == G(restarted=True)
 
 
 def test_a_restarted_exporter_starts_over_without_a_loss() -> None:
     tracker = flows()
     tracker.observe(A, 0, 50_000, 30)
-    assert tracker.observe(A, 0, 0, 30) == G(restarted=True)
-    assert tracker.observe(A, 0, 30, 30) == G()
+    assert tracker.observe(A, 0, 0, 30) == G()
+    assert tracker.observe(A, 0, 30, 30) == G(restarted=True)
+    assert tracker.observe(A, 0, 60, 30) == G()
 
 
 def test_exporters_and_domains_are_tracked_apart() -> None:
@@ -356,9 +362,10 @@ def test_a_loss_that_happens_to_fit_the_other_rule_once_changes_nothing() -> Non
 def test_a_restarted_exporter_is_learned_again() -> None:
     tracker = SequenceTracker()
     teach(tracker, Numbering.EXPORTS, start=100)
-    assert tracker.observe(A, 0, 50_000_000, 5) == Gap(restarted=True)
+    assert tracker.observe(A, 0, 50_000_000, 5) == Gap(numbering=Numbering.EXPORTS)
+    assert tracker.observe(A, 0, 50_000_005, 5) == Gap(restarted=True)
     assert tracker.numbering(A, 0) is None
-    teach(tracker, Numbering.FLOWS, start=50_000_005)
+    teach(tracker, Numbering.FLOWS, start=50_000_010)
 
 
 def test_a_fixed_rule_survives_a_restart_and_is_never_replaced() -> None:
@@ -367,7 +374,8 @@ def test_a_fixed_rule_survives_a_restart_and_is_never_replaced() -> None:
     for sequence in range(1, 2 + RELEARN_AFTER):  # fits "exports" every time
         tracker.observe(A, 0, sequence, 2)
     assert tracker.numbering(A, 0) is Numbering.FLOWS
-    assert tracker.observe(A, 0, 50_000_000, 5) == G(restarted=True)
+    assert tracker.observe(A, 0, 50_000_000, 5) == G()
+    assert tracker.observe(A, 0, 50_000_005, 5) == G(restarted=True)
 
 
 def test_learning_takes_as_many_exports_as_promised() -> None:
@@ -456,8 +464,11 @@ def test_an_incomplete_export_teaches_nothing() -> None:
     tracker.observe(A, 0, 1, 2)
     assert tracker.numbering(A, 0) is None
     sequence = teach(tracker, Numbering.FLOWS, start=100)
+    # A restart in an incomplete export: its flows were not all counted,
+    # so the next export may follow on from it by more than its count.
+    assert not tracker.observe(A, 0, sequence + 2**30, 2, complete=False).restarted
     # Incomplete right after a restart: the fresh state is the one marked.
-    assert tracker.observe(A, 0, sequence + 2**30, 2, complete=False).restarted
+    assert tracker.observe(A, 0, sequence + 2**30 + 900, 2, complete=False).restarted
     assert tracker._states[A, 0].unsure
     assert tracker.observe(A, 0, 7, 2) == Gap()
 
@@ -514,3 +525,42 @@ def test_fill_takes_only_what_the_gap_holds() -> None:
     gaps = [(100, 10)]
     assert _fill(gaps, 105, 10) == 5
     assert gaps == [(100, 5)]
+
+
+# --- a far jump waits for the next export ---------------------------------
+
+
+def test_one_forged_far_jump_reports_no_loss_and_keeps_the_numbering() -> None:
+    tracker = flows()
+    tracker.observe(A, 0, 0, 10)
+    # One forged export a million flows ahead ...
+    assert tracker.observe(A, 0, 1_000_000, 10) == G()
+    # ... and the real ones go on where they were: no loss, no restart.
+    assert tracker.observe(A, 0, 10, 10) == G(outlier=True)
+    assert tracker.observe(A, 0, 25, 10) == G(missing=5)
+
+
+def test_a_forged_export_far_behind_restarts_nothing() -> None:
+    tracker = flows()
+    tracker.observe(A, 0, 1_000_000, 10)
+    assert tracker.observe(A, 0, 5, 10) == G()
+    assert tracker.observe(A, 0, 1_000_010, 10) == G(outlier=True)
+    assert tracker.observe(A, 0, 1_000_020, 10) == G()
+
+
+def test_a_real_large_loss_is_reported_with_the_next_export() -> None:
+    tracker = flows()
+    tracker.observe(A, 0, 0, 10)
+    assert tracker.observe(A, 0, 100_000, 10) == G()
+    # The next one follows on, a little further on still: both gaps count.
+    assert tracker.observe(A, 0, 100_013, 10) == G(missing=100_000 - 10 + 3)
+    assert tracker.observe(A, 0, 100_010, 3) == G(out_of_order=True, recovered=3)
+
+
+def test_a_small_jump_is_believed_at_once() -> None:
+    from aio_syslog_netflow._netflow.sequence import CONFIRM_JUMP  # noqa: PLC0415
+
+    tracker = flows()
+    tracker.observe(A, 0, 0, 10)
+    assert tracker.observe(A, 0, 10 + CONFIRM_JUMP, 10) == G(missing=CONFIRM_JUMP)
+    assert tracker.observe(A, 0, 30 + 2 * CONFIRM_JUMP + 1, 10) == G()

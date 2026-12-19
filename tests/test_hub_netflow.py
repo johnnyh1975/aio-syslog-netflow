@@ -222,7 +222,14 @@ async def test_reordered_and_restarted_exporters_are_counted(udp_port: int) -> N
         # The subscription hears of both: missing first, recovered later.
         assert got.missing() == {"127.0.0.1": 10}
         assert sum(b.recovered.get("127.0.0.1", 0) for b in got.batches) == 10
+        # One far export that the next does not follow is an outlier.
+        send_udp(udp_port, v5_export(records, sequence=2**30))
+        send_udp(udp_port, v5_export(records, sequence=sequence + 20))
+        await until(lambda: stats(handle)["sequence_outliers"] == 1)
+        assert (stats(handle)["exporter_restarts"], stats(handle)["flows_missing"]) == (0, 10)
+        # A restart counts once the next export follows on from it.
         send_udp(udp_port, v5_export(records, sequence=2**31))
+        send_udp(udp_port, v5_export(records, sequence=2**31 + 10))
         await until(lambda: stats(handle)["exporter_restarts"] == 1)
     finally:
         await handle.close()

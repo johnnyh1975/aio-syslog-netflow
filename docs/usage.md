@@ -487,7 +487,10 @@ exporter, and `flows_missing` or `exports_missing` in the statistics. It
 is an estimate: an export that arrives late was counted missing first and is
 then counted in `flows_recovered` (`exports_recovered`); `out_of_order` and
 `exporter_restarts` (a large jump, or three exports in a row behind)
-count the rest. Up to 256 exporting processes are tracked per port, 16
+count the rest. A jump of more than 4,096 (in the exporter's unit,
+ahead or behind) counts only once the next export follows on from it;
+otherwise the jumped export was an outlier, perhaps forged, and the
+numbering goes on where it was (`sequence_outliers`). Up to 256 exporting processes are tracked per port, 16
 per sender address. The listener's counters count datagrams, except
 those named `flows…` and `exports_…`; a subscription's `delivered`, `filtered` and
 `discarded_on_close` count flows. Syslog options (`max_severity`, `include_no_pri`,

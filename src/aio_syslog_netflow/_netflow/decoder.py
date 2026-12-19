@@ -55,6 +55,9 @@ class Export:
     unlearned: bool = False
     #: The exporting process: :func:`sequence.stream` of version and domain.
     stream: int = 0
+    #: The export before this one jumped far and this one did not follow
+    #: on from it: that sequence number was not believed.
+    outlier: bool = False
 
 
 class NetflowDecoder:
@@ -99,6 +102,7 @@ class NetflowDecoder:
             clock_is_off(header, received_at),
             unlearned=gap.unlearned,
             stream=process,
+            outlier=gap.outlier,
         )
 
     def _decode_templated(self, data: bytes, exporter: str, received_at: float) -> Export | Refusal:
@@ -138,4 +142,5 @@ class NetflowDecoder:
             export.templates_churned,
             gap.unlearned,
             process,
+            gap.outlier,
         )

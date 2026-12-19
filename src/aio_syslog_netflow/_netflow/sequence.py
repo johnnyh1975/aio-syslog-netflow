@@ -29,8 +29,8 @@ counted as recovered, so missing minus recovered is the best estimate.
 An export slightly behind that fills no gap is a duplicate.
 
 An exporter that starts counting again (reboot, configuration reload)
-is recognised by a large jump, or by three exports in a row that are
-all behind: a few late exports in a row are rare, a restart is not.
+is recognised by a large jump that the next export confirms, or by three
+exports in a row that are all behind: a few late exports in a row are rare, a restart is not.
 The windows for both are in the exporter's own unit: for an exporter
 that numbers exports they span about thirty times as many flows.
 
@@ -38,6 +38,13 @@ An export whose flows could not all be counted (NetFlow v9 or IPFIX
 data before its template arrived) still says what went missing before
 it, but not where the next export starts: for an exporter that numbers
 flows, the next export's number is taken as it comes, without a gap.
+
+A jump ahead by more than :data:`CONFIRM_JUMP` (a large loss, or a
+restart) is believed only once the next export follows on from it. One
+forged export with a far number would otherwise report a million lost
+flows, or have the rule learned again, and hide the real losses after
+it; such an export is an outlier (``Gap.outlier`` on the export after
+it) and the numbering goes on where it was.
 
 Each exporting process (sender address and observation domain) is
 tracked on its own. Their number is bounded, per address and in all, so
@@ -62,6 +69,9 @@ MAX_GAP = 1 << 20
 #: An export this many flows behind the expected number arrived late;
 #: further behind, the exporter restarted.
 REORDER_WINDOW = 1 << 12
+#: A jump ahead by more than this (in the exporter's unit) is believed only
+#: once the next export follows on from it, by at most this much again.
+CONFIRM_JUMP = REORDER_WINDOW
 #: This many exports in a row behind the expected number: a restart.
 RESTART_STREAK = 3
 #: Gaps remembered per exporting process, for late exports to fill.
@@ -105,6 +115,9 @@ class Gap:
     numbering: Numbering | None = None
     #: The rule is still not known after UNLEARNED_AFTER exports.
     unlearned: bool = False
+    #: The export before this one jumped far ahead and this one did not
+    #: follow on from it: that number was not believed (CONFIRM_JUMP).
+    outlier: bool = False
 
 
 @dataclass(slots=True)
@@ -120,6 +133,10 @@ class _State:
     gaps: list[tuple[int, int]] = field(default_factory=list)  # (start, length)
     unsure: bool = False  # the last export's flows were not all counted
     exports: int = 0  # exports seen while learning
+    #: A far jump waiting for the next export: (the number that export
+    #: should have, how far the jump went or None for a restart, whether
+    #: the jumped export's flows were not all counted).
+    pending: tuple[int, int | None, bool] | None = None
 
 
 _V9_STREAM = 1 << 32
@@ -191,6 +208,8 @@ class SequenceTracker:
             # The state judged may have been replaced by a fresh one.
             state = self._states[key]
             state.unsure, state.count = True, 0
+            if state.pending is not None:
+                state.pending = (*state.pending[:2], True)
         return gap
 
     def _fresh(self, sequence: int, count: int) -> _State:
@@ -211,12 +230,65 @@ class SequenceTracker:
             unlearned = state.numbering is None and state.exports >= UNLEARNED_AFTER
             return Gap(numbering=state.numbering, unlearned=unlearned)
         following = (sequence + _span(numbering, count)) % _WRAP
+        outlier = False
+        if state.pending is not None:
+            pending, state.pending = state.pending, None
+            confirmed = self._confirm(key, state, pending, sequence, count, following)
+            if confirmed is not None:
+                return confirmed
+            outlier = True
+        gap = self._follow(key, state, numbering, sequence, count, following)
+        gap.outlier = outlier
+        return gap
+
+    def _confirm(  # noqa: PLR0913 -- the export and what it is judged by
+        self,
+        key: tuple[str, int],
+        state: _State,
+        pending: tuple[int, int | None, bool],
+        sequence: int,
+        count: int,
+        following: int,
+    ) -> Gap | None:
+        """The gap or restart a far jump before this export said, if this
+        export follows on from it; None if it does not (an outlier)."""
+        after_jump, jumped, loose = pending
+        beyond = (sequence - after_jump + _HALF) % _WRAP - _HALF
+        # Flows not counted move the next number on by as many.
+        if not 0 <= beyond <= (MAX_GAP if loose else CONFIRM_JUMP):
+            return None
+        numbering = state.numbering
+        if jumped is None:
+            fresh = self._fresh(sequence, count)
+            self._states[key] = fresh
+            return Gap(restarted=True, numbering=fresh.numbering)
+        state.gaps.append((state.expected, jumped))
+        if beyond:
+            state.gaps.append((after_jump, beyond))
+        del state.gaps[:-OPEN_GAPS]
+        state.expected, state.behind = following, 0
+        return Gap(missing=jumped + beyond, numbering=numbering)
+
+    def _follow(  # noqa: PLR0913 -- the export and what it is judged by
+        self,
+        key: tuple[str, int],
+        state: _State,
+        numbering: Numbering,
+        sequence: int,
+        count: int,
+        following: int,
+    ) -> Gap:
         if sequence == state.expected:
             state.expected, state.behind, state.agreed = following, 0, 0
             return Gap(numbering=numbering)
         if self._fixed is None and _relearn(state, sequence, count):
             return Gap(numbering=state.numbering)
         ahead = (sequence - state.expected + _HALF) % _WRAP - _HALF
+        if ahead > CONFIRM_JUMP or ahead < -REORDER_WINDOW:
+            # A large loss or a restart: believed once the next export
+            # follows on from it.
+            state.pending = (following, ahead if 0 < ahead <= MAX_GAP else None, False)
+            return Gap(numbering=numbering)
         if 0 < ahead <= MAX_GAP:
             state.gaps.append((state.expected, ahead))
             del state.gaps[:-OPEN_GAPS]

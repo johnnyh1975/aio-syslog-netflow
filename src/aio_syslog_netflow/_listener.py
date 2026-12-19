@@ -257,6 +257,7 @@ _NETFLOW_COUNTERS = (
     "flows_discarded_on_close",
     "out_of_order",
     "exporter_restarts",
+    "sequence_outliers",
     "trailing_bytes",
     "exporter_clock_off",
     "option_records",
@@ -937,6 +938,7 @@ class Listener:
         counters[f"{unit}_recovered"] += export.recovered
         counters["out_of_order"] += export.out_of_order
         counters["exporter_restarts"] += export.restarted
+        counters["sequence_outliers"] += export.outlier
         counters["trailing_bytes"] += bool(export.trailing_bytes)
         counters["exporter_clock_off"] += export.clock_off
         counters["option_records"] += export.options

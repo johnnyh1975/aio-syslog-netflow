@@ -58,6 +58,8 @@ class Export:
     #: The export before this one jumped far and this one did not follow
     #: on from it: that sequence number was not believed.
     outlier: bool = False
+    #: Its address had too many proven exporting processes to track it.
+    crowded: bool = False
 
 
 class NetflowDecoder:
@@ -105,6 +107,7 @@ class NetflowDecoder:
             unlearned=gap.unlearned,
             stream=process,
             outlier=gap.outlier,
+            crowded=gap.crowded,
         )
 
     def _decode_templated(self, data: bytes, exporter: str, received_at: float) -> Export | Refusal:
@@ -146,4 +149,5 @@ class NetflowDecoder:
             gap.unlearned,
             process,
             gap.outlier,
+            gap.crowded,
         )

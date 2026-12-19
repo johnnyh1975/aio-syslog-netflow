@@ -269,6 +269,7 @@ _NETFLOW_COUNTERS = (
     "out_of_order",
     "exporter_restarts",
     "sequence_outliers",
+    "exporters_crowded",
     "trailing_bytes",
     "exporter_clock_off",
     "option_records",
@@ -964,6 +965,7 @@ class Listener:
         counters["out_of_order"] += export.out_of_order
         counters["exporter_restarts"] += export.restarted
         counters["sequence_outliers"] += export.outlier
+        counters["exporters_crowded"] += export.crowded
         counters["trailing_bytes"] += bool(export.trailing_bytes)
         counters["exporter_clock_off"] += export.clock_off
         counters["option_records"] += export.options
@@ -993,7 +995,7 @@ class Listener:
             member.missing_template_total += export.missing_template
             member.churned_total += export.templates_churned
             member.unlearned_total += export.unlearned
-            member.outlier_total += export.outlier
+            member.outlier_total += export.outlier + export.crowded
             if export.missing:
                 missing = member.missing_exports if by_exports else member.missing
                 missing[exporter] = missing.get(exporter, 0) + export.missing

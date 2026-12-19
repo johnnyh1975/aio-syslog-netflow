@@ -575,7 +575,11 @@ start time are taken from them. Like a template's layout, a changed rate
 or start time counts only from a second options record at least 10
 seconds after the first (`options_held_back` counts the first), and one
 that flips back within five minutes is not believed for five minutes
-(`options_conflicted`; flows then have no rate). After that, the next
+(`options_conflicted`; flows then have no rate). For an exporter that
+resends its options less often than every 150 seconds, both times are
+twice its resend interval instead (a day at most): a change waits for
+the next resend, and a forged pair between two resends shows as a
+conflict when the real value comes back. After that, the next
 value also needs a second record, and a different one within five
 minutes is a conflict again. The old value coming back while a change
 waits is counted as `options_churned`. Conflicts and churn of options

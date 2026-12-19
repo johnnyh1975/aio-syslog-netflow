@@ -242,6 +242,15 @@ class _Context:
     #: process has no one value for them (``options_scoped``).
     offered: dict[object, tuple[int, int, float]] = field(default_factory=dict)
     scoped: dict[object, float] = field(default_factory=dict)
+    #: Per name, the seconds between the last two datagrams that offered
+    #: the believed value: how often the exporter resends it.
+    resend: dict[object, float] = field(default_factory=dict)
+
+    def window(self, name: object) -> float:
+        """Seconds a change waits for its second datagram, and within
+        which a value coming back is a flip: CHURN_WINDOW, or twice the
+        exporter's resend interval if that is longer (a day at most)."""
+        return max(CHURN_WINDOW, min(2 * self.resend.get(name, 0.0), MAX_OPTIONS_AGE))
 
 
 _NO_CONTEXT: Final = _Context()
@@ -745,6 +754,11 @@ class TemplateDecoder:
         message = self.store.message
         last = context.offered.get(name)
         context.offered[name] = (message, offered, now)
+        if last is not None and last[0] != message:
+            # Measured on the believed value, as a forger sending often
+            # must not make the window short; the first gap otherwise.
+            if last[1] == offered == current or name not in context.resend:
+                context.resend[name] = now - last[2]
         if last is not None and last[0] == message and last[1] != offered:
             if context.scoped.get(name) != now:
                 self.options_scoped += 1
@@ -773,8 +787,9 @@ class TemplateDecoder:
                 self.options_churned += 1
             return offered
         before = context.previous.get(name)
-        if before is not None and before[0] == offered and now - before[1] < CHURN_WINDOW:
+        if before is not None and before[0] == offered and now - before[1] < context.window(name):
             context.pending.pop(name, None)
+            del context.previous[name]
             context.quarantined[name] = now + CONFLICT_QUARANTINE
             self.options_conflicted += 1
             self.store.churned += 1
@@ -826,17 +841,22 @@ def _samplers_tracked(context: _Context) -> set[object]:
 
 
 def _forget_old(context: _Context, now: float) -> None:
-    for name in [n for n, (_, at) in context.previous.items() if now - at >= CHURN_WINDOW]:
+    # A change waits, and a flip back counts, for twice the exporter's
+    # resend interval: one that resends its options every 10 minutes
+    # must still confirm a change, and a forged pair between two of its
+    # resends must still show when the real value comes back.
+    for name in [n for n, (_, at) in context.previous.items() if now - at >= context.window(n)]:
         del context.previous[name]
-    for name in [n for n, (_, _, at) in context.pending.items() if now - at >= CHURN_WINDOW]:
+    for name in [n for n, (_, _, at) in context.pending.items() if now - at >= context.window(n)]:
         del context.pending[name]
     for name, until in [(n, u) for n, u in context.quarantined.items() if u <= now]:
         del context.quarantined[name]
         context.reconfirm[name] = until
     for name in [n for n, at in context.reconfirm.items() if now - at >= CHURN_WINDOW]:
         del context.reconfirm[name]
-    for name in [n for n, (_, _, at) in context.offered.items() if now - at >= CHURN_WINDOW]:
+    for name in [n for n, (_, _, at) in context.offered.items() if now - at >= MAX_OPTIONS_AGE]:
         del context.offered[name]
+        context.resend.pop(name, None)
     for name in [n for n, at in context.scoped.items() if now - at >= CHURN_WINDOW]:
         del context.scoped[name]
 

@@ -9,6 +9,8 @@ RFC 5737.
 
 from __future__ import annotations
 
+import pytest
+
 from aio_syslog_netflow._netflow.ipfix import (
     CHURN_WINDOW,
     CONFIRM_SPACING,
@@ -292,6 +294,39 @@ def test_a_value_taking_turns_with_a_waiting_change_is_churn() -> None:
     assert decoder.options_churned == 1
 
 
+@pytest.mark.parametrize("resend", [600.0, 1800.0])
+def test_an_exporter_resending_rarely_confirms_a_change(resend: float) -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, REAL)
+    for n in range(2):
+        decode(decoder, rate_options(100), NOW + n * resend)
+    for n in range(2, 4):
+        decoder.expire(NOW + n * resend - 1)
+        decode(decoder, rate_options(200), NOW + n * resend)
+    assert rates(decoder, NOW + 3 * resend) == [200]
+    assert (decoder.options_conflicted, decoder.store.churned) == (0, 0)
+
+
+@pytest.mark.parametrize("resend", [600.0, 1800.0])
+def test_a_forged_pair_between_rare_resends_shows(resend: float) -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, REAL)
+    for n in range(2):
+        decode(decoder, rate_options(100), NOW + n * resend)
+    forged = NOW + resend + 5
+    decode(decoder, rate_options(1), forged)
+    decode(decoder, rate_options(1), forged + CONFIRM_SPACING + 1)
+    decoder.expire(NOW + 2 * resend - 1)
+    # The real rate coming back is a flip, so the forgery is seen.
+    decode(decoder, rate_options(100), NOW + 2 * resend)
+    assert decoder.options_conflicted == 1
+    assert decoder.store.churned == 1
+    for n in range(3, 5):
+        decoder.expire(NOW + n * resend - 1)
+        decode(decoder, rate_options(100), NOW + n * resend)
+    assert rates(decoder, NOW + 4 * resend) == [100]
+
+
 def interface_rate_options(*rates: int) -> bytes:
     """Options records scoped to interfaces 1, 2, ...: samplingInterval
     each, no sampler ID."""
@@ -326,7 +361,8 @@ def test_scoped_names_expire_and_move_with_the_clock() -> None:
     assert context.scoped == {"rate": NOW - 10}
     assert context.offered["rate"][2] == NOW - 10
     decoder.expire(NOW + CHURN_WINDOW)
-    assert (context.scoped, context.offered) == ({}, {})
+    assert context.scoped == {}
+    assert "rate" in context.offered  # kept to learn the resend interval
 
 
 def test_a_full_store_of_templates_in_use_refuses_a_newcomer() -> None:

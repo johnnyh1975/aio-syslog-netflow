@@ -52,7 +52,9 @@ what a full independent review of the library found after it.
   towards `exporters_sharing`; after a quarantine the next value needs a
   second record. Two rates in one datagram for one name (records scoped
   to interfaces, no sampler ID) are no churn: no rate is believed for
-  five minutes after the last such datagram (`options_scoped`).
+  five minutes after the last such datagram (`options_scoped`). For an
+  exporter that resends its options rarely, a change waits, and a flip
+  back counts, for twice its resend interval.
 - NetFlow sequence numbers: a jump of more than 4,096, or a restart,
   counts only once exports have followed on from it for 10 s with none
   on the old numbering between; otherwise the jumped export is an

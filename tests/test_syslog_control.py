@@ -21,9 +21,11 @@ EMOJI = "emoji \U0001f468\u200d\U0001f469 and caf\u00e9"
         ("tab\tstays", "tab\tstays"),
         (f"{ESC}[31mred{ESC}[0m", "red"),
         (f"{ESC}[1;38;5;196mbold{ESC}[m", "bold"),
-        (f"{ESC}]0;window title\x07after", "after"),
+        (f"{ESC}]0;window-title\x07after", "after"),
+        # A space ends a sequence: it may be the line's own separator.
+        (f"{ESC}]0;window title\x07after", "\ufffd]0;window title\ufffdafter"),
         (f"{ESC}]8;;https://example.org{ESC}\\link{ESC}]8;;{ESC}\\", "link"),
-        (f"{ESC}Pdevice control{ESC}\\x", "x"),
+        (f"{ESC}Pdevice-control{ESC}\\x", "x"),
         (f"move{ESC}[2Jclear", "moveclear"),
         (f"two{ESC}7chars", "twochars"),
         (f"lone escape at the end{ESC}", "lone escape at the end"),
@@ -144,3 +146,9 @@ async def test_two_subscriptions_on_one_port_get_their_own_text(udp_port: int) -
 )
 def test_no_sequence_takes_a_double_quote(sequence: str) -> None:
     assert '"' in clean_control(f"a{sequence}b")
+
+
+@pytest.mark.parametrize("sequence", [f"{ESC} ", f"{ESC}[ ", "\x9b ", f"{ESC}[1 q"])
+def test_no_sequence_takes_a_space(sequence: str) -> None:
+    # A bare value that ends in ESC must not swallow the next pair.
+    assert " " in clean_control(f"a{sequence}b")

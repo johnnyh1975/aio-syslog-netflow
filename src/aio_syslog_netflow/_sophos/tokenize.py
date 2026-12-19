@@ -30,8 +30,8 @@ A line that starts with pairs but breaks a rule further on is not thrown
 away, as syslog-ng's key=value scanner never fails: a line cut short (an
 unterminated quote, the rest of the line is its value), a key over
 MAX_KEY (left out), a value over MAX_VALUE (cut) or pairs beyond
-MAX_FIELDS (left out) give the pairs that could be read, marked
-``partial``.
+MAX_FIELDS (left out, but their keys count as repeated) give the pairs
+that could be read, marked ``partial``.
 
 The scan is linear in the length of the line: every character is looked
 at a bounded number of times, whatever a sender puts in it.
@@ -135,8 +135,13 @@ def tokenize(text: str) -> Tokens:
             duplicates += 1
             repeated.add(key)
         elif len(fields) == MAX_FIELDS:
+            # Left out, but still a key the line carries: a pair injected
+            # ahead of it may have taken its place, so it counts as
+            # repeated, and what its value names too.
             partial = True
-            break
+            repeated.add(key)
+            if "=" in value:
+                repeated.update(_INNER_KEY.findall(value))
         else:
             fields[key] = value
         while at < end and text[at] == _SPACE:

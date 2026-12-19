@@ -6,6 +6,7 @@ and event rules that read one count the line apart, in events marked
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import UTC
 
 import pytest
@@ -180,3 +181,28 @@ def test_a_legacy_field_beside_its_standard_name_of_the_same_value_is_fine() -> 
         UTC,
     )
     assert parsed.repeated == frozenset()
+
+
+def test_keys_past_the_field_limit_still_count_as_repeated() -> None:
+    from aio_syslog_netflow._sophos.tokenize import MAX_FIELDS  # noqa: PLC0415
+
+    # Pairs injected ahead push the real src_ip past MAX_FIELDS.
+    filler = " ".join(f"p{n}=1" for n in range(MAX_FIELDS))
+    tokens = tokenize(
+        f'device_name="SFW" user_name="x" src_ip="198.51.100.99" {filler} '
+        'src_ip="203.0.113.50" q=" a=1"'
+    )
+    assert tokens.partial
+    assert {"src_ip", "a", "q"} <= tokens.repeated
+
+
+def test_a_partial_line_makes_an_ambiguous_event() -> None:
+    # Cut short (an open quote, or max_message on TCP): its rest may have
+    # repeated any field the rule reads.
+    rule = asnf.EventRule("logins", match={"status": "Failed"}, key="src_ip")
+    detector = asnf.EventDetector([rule])
+    line = PLAIN + ' message="cut short'
+    events = detector.feed(_logins(line, times=1))
+    assert [(e.key, e.ambiguous) for e in events] == [("203.0.113.50", True)]
+    trusting = asnf.EventDetector([dataclasses.replace(rule, trust_repeated=True)])
+    assert [e.ambiguous for e in trusting.feed(_logins(line, times=1))] == [False]

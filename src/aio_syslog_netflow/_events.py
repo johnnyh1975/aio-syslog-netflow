@@ -143,7 +143,8 @@ class EventRule:
 
     A message whose line repeated a field the rule reads (a name in
     ``match``, ``key`` or ``state``; any field when ``key`` or ``state``
-    is a function) counts with the fields' first values, apart from the
+    is a function), or whose fields are partial (a line cut short cannot
+    show what its rest repeated), counts with the fields' first values, apart from the
     other messages, in events marked :attr:`Event.ambiguous`;
     :attr:`EventDetector.ambiguous` counts such messages (see
     :attr:`SyslogMessage.fields_repeated`). ``trust_repeated=True``
@@ -214,10 +215,16 @@ class EventRule:
             raise ConfigError("trust_repeated", f"{self.trust_repeated!r} is not True or False")
 
     def reads_repeated(self, message: SyslogMessage) -> bool:
-        """Whether ``message`` repeated a field this rule reads, so that
-        it does not count (unless ``trust_repeated``)."""
+        """Whether ``message`` repeated a field this rule reads, or is
+        partial (a cut line cannot show that its fields did not repeat
+        further on), so that it counts as ambiguous (unless
+        ``trust_repeated``)."""
+        if self.trust_repeated:
+            return False
+        if message.fields_partial:
+            return True
         repeated = message.fields_repeated
-        if not repeated or self.trust_repeated:
+        if not repeated:
             return False
         for what in (self.key, self.state):
             if callable(what):
@@ -427,7 +434,9 @@ class EventDetector:
         for message in messages:
             for rule, state in rules:
                 if rule.matches(message):
-                    ambiguous = bool(message.fields_repeated) and rule.reads_repeated(message)
+                    ambiguous = bool(
+                        message.fields_repeated or message.fields_partial
+                    ) and rule.reads_repeated(message)
                     self._ambiguous += ambiguous
                     event = self._count(rule, state, message, ambiguous=ambiguous)
                     if event is not None:

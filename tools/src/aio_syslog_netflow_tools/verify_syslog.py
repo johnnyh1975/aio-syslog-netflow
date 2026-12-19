@@ -486,10 +486,13 @@ async def receive(
         await handle.close()
         await digesting
     seconds = max(time.monotonic() - started, 1e-3)
-    assess(report, capture, handle.stats(), seconds, udp=spec.transport is asnf.Transport.UDP)
+    written = None
     if dump is not None and capture.samples:
+        # First, so that the names it learns are hidden in the report too.
         # In a thread: a caller's event loop (Home Assistant) must not block.
         written = await asyncio.to_thread(write_dump, dump, capture.samples, report.anonymizer)
+    assess(report, capture, handle.stats(), seconds, udp=spec.transport is asnf.Transport.UDP)
+    if dump is not None and written is not None:
         report.fact("capture", f"{written} anonymised lines in {dump.name}; review before sharing")
 
 

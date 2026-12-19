@@ -197,14 +197,17 @@ _PHRASES = (
     # SFOS names a user by display name, unquoted, before what happened.
     (
         re.compile(
-            r"(?<![\w-])User (?P<name>[^'\"=@\s][^'\"=@]{0,62}?) "
+            r"(?<![\w-])User (?P<name>[^'\"=@\s][^\"=@]{0,62}?) "
             r"(?=(?:failed|logged|authenticated|connected|disconnected)\b)"
         ),
         "user",
     ),
     (re.compile(r"(?i)(?<![\w-])assigned to (?P<name>[\w.-]{1,64})"), "host"),
     (re.compile(r"(?i)(?<![\w-])station (?P<name>[\w.-]{1,64})"), "host"),
-    (re.compile(r"(?<![\w-])SSID ['\"]?(?P<name>[^\s'\"]{1,64})"), "ssid"),
+    (re.compile(r"(?<![\w-])SSID '(?P<name>[^']{1,64})'"), "ssid"),
+    (re.compile(r'(?<![\w-])SSID "(?P<name>[^"]{1,64})"'), "ssid"),
+    (re.compile(r"(?<![\w-])SSID (?P<name>[^\s'\"]{1,64})"), "ssid"),
+    (re.compile(r"(?<![\w-])(?:on|to|from) AP (?P<name>[\w.-]{1,64})"), "host"),
 )
 #: First labels of host names that are ordinary words: scrubbing them
 #: elsewhere would garble lines ("SSL VPN") and hint at the name.
@@ -786,6 +789,13 @@ def _v6_span(text: str, *, word_before: bool) -> tuple[int, int] | None:
 def _variants(kind: str, original: str, replacement: str) -> list[tuple[str, str]]:
     """Spellings of a replaced value to scrub elsewhere, with their stand-ins."""
     variants = [(original, replacement)]
+    if kind == "user" and " " in original:
+        # A display name's parts name the person on their own too.
+        variants += [
+            (part, replacement)
+            for part in original.split()
+            if len(part) >= 3 and part.isalpha() and part.lower() not in GENERIC_ACCOUNTS
+        ]
     if kind == "host" and "." in original and not _IPV4.fullmatch(original):
         labels = original.split(".")
         if labels[0].lower() not in _COMMON_LABELS:

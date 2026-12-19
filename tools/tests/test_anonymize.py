@@ -537,6 +537,8 @@ def test_a_bare_value_keeps_the_brackets_it_did_not_open() -> None:
         ("message=\"SSL VPN User 'Jane Doe' connected\"", ("Jane", "Doe")),
         ('message="DHCP lease assigned to JANES-IPHONE (x)"', ("JANES",)),
         ('message="Client x station JanesLaptop joined SSID MuellerHome"', ("Janes", "Mueller")),
+        ("message=\"joined SSID 'Mueller Family 5G' on AP Livingroom\"", ("Mueller", "Living")),
+        ('message="User O\'Brien failed to login"', ("Brien",)),
         ("dst_ip=00" + HOME_TWO, ("00" + HOME_TWO,)),
     ],
 )
@@ -564,3 +566,11 @@ def test_a_common_first_label_is_not_scrubbed_elsewhere() -> None:
     assert anonymizer.scrub('log_component="SSL VPN" message="SSL VPN up"') == (
         'log_component="SSL VPN" message="SSL VPN up"'
     )
+
+
+def test_the_parts_of_a_display_name_are_scrubbed_elsewhere() -> None:
+    anonymizer = Anonymizer()
+    anonymizer.text('message="User Jane Doe failed to login"')
+    out = anonymizer.scrub('message="Jane logged in, Doe too"')
+    assert "Jane" not in out
+    assert "Doe" not in out

@@ -320,9 +320,18 @@ class SequenceTracker:
         (the jump was an outlier)."""
         beyond = (sequence - pending.after + _HALF) % _WRAP - _HALF
         # Flows not counted move the next number on by as many.
+        numbering = state.numbering
+        if pending.jumped is not None and CONFIRM_JUMP < beyond <= MAX_GAP:
+            # A second far loss ahead of the first, before it was
+            # confirmed: an exporter losing much twice, not a stranger
+            # (exports behind the jump still make it an outlier, and a
+            # restart is never chained). The losses add up and wait.
+            total = pending.jumped + pending.further + beyond
+            pending.jumped = total if total <= MAX_GAP else None
+            pending.after, pending.further, pending.loose = following, 0, False
+            return Gap(numbering=numbering)
         if not 0 <= beyond <= CONFIRM_JUMP + (UNCOUNTED_JUMP if pending.loose else 0):
             return None
-        numbering = state.numbering
         now = self._now
         if now is not None and now - pending.since < CONFIRM_AFTER:
             pending.after, pending.loose = following, False

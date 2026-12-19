@@ -679,3 +679,25 @@ def test_a_far_jump_confirmed_by_an_incomplete_export_gives_no_false_loss() -> N
     assert tracker.observe(A, 0, sequence, 10, complete=False, at=11.0).missing == 10_000
     sequence += 50
     assert tracker.observe(A, 0, sequence, 5, at=12.0).missing == 0
+
+
+def test_two_far_losses_within_the_wait_add_up_without_an_outlier() -> None:
+    tracker = SequenceTracker()
+    sequence = teach(tracker, Numbering.FLOWS, start=1000)
+    at, missing, outliers = 0.0, 0, 0
+
+    def send(count: int) -> None:
+        nonlocal sequence, at, missing, outliers
+        gap = tracker.observe(A, 0, sequence, count, at=at)
+        missing += gap.missing - gap.recovered
+        outliers += gap.outlier
+        sequence += count
+        at += 1.0
+
+    sequence += 5000
+    for _ in range(4):
+        send(10)
+    sequence += 5000  # a second far loss before the first was confirmed
+    for _ in range(20):
+        send(10)
+    assert (missing, outliers) == (10_000, 0)

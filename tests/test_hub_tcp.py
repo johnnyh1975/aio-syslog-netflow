@@ -86,10 +86,16 @@ async def test_a_long_message_is_cut_and_the_connection_stays_open(
     limit = MAX_MESSAGE
     try:
         _, writer = await connect(tcp_port)
+        _, framed = await connect(tcp_port)
         long = b"<14>" + b"x" * (limit + 100)
         with caplog.at_level(logging.WARNING, logger="aio_syslog_netflow"):
-            writer.write(long + b"\n" + str(len(long)).encode() + b" " + long + b"<14>after\n")
+            writer.write(long + b"\n")
             await writer.drain()
+            await until(lambda: len(got.messages) == 1)
+            # Octet counting on a connection of its own: on one that framed
+            # lines, so long a frame is a line that began with digits.
+            framed.write(str(len(long)).encode() + b" " + long + b"<14>after\n")
+            await framed.drain()
             await until(lambda: len(got.messages) == 3)
         assert [len(m.msg) for m in got.messages[:2]] == [limit - 4, limit - 4]
         assert got.messages[2].msg == "after"
@@ -97,10 +103,11 @@ async def test_a_long_message_is_cut_and_the_connection_stays_open(
         assert (stats["messages_cut"], stats["framing_errors"], stats["connections_open"]) == (
             2,
             0,
-            1,
+            2,
         )
         assert f"a message longer than {limit} bytes was cut" in caplog.text
         writer.close()
+        framed.close()
     finally:
         await handle.close()
 

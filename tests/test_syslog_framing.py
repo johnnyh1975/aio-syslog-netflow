@@ -546,6 +546,20 @@ def test_skipped_bytes_do_not_depend_on_how_reads_split_the_stream() -> None:
     assert _framed(stream, [1] * len(stream)) == whole
 
 
+def test_a_long_length_after_a_line_feed_in_logged_text_takes_no_real_lines() -> None:
+    # The logged text fills the kept part without a line end: only the
+    # kept part could be checked, so so long a frame is refused outright.
+    lines = [b"<14>line %d\n" % n for n in range(300)]
+    stream = b'<14>user_name="x\n99999 ' + b"y" * 9000 + b'"\n' + b"".join(lines)
+    for size in (1, 7, 4096, len(stream)):
+        framer = TcpFramer(8192)
+        messages = []
+        for at in range(0, len(stream), size):
+            messages += framer.feed(stream[at : at + size])
+        assert messages[1:] == [line.rstrip(b"\n") for line in lines], size
+        assert (framer.resyncs, framer.cut) == (1, 0)
+
+
 def test_a_counted_frame_after_lines_still_counts() -> None:
     framer = TcpFramer()
     assert framer.feed(b"<14>a line\n10 <14>framed") == [b"<14>a line", b"<14>framed"]

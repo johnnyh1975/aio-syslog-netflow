@@ -61,8 +61,8 @@ what a full independent review of the library found after it.
   digits made the next frames one long frame.
 - TCP and TLS framing: on a connection that framed lines, a line that
   starts with digits and a space (text a device logged after a line
-  feed) is taken for a length only if it is a whole frame without a
-  line end; otherwise it is skipped and counted (`framing_errors`).
+  feed) is taken for a length only if it is a whole frame of at most
+  `max_message` bytes without a line end; otherwise it is skipped and counted (`framing_errors`).
   Before, it could make the next 99,999 bytes of real lines one frame,
   cut and dropped without a count.
 - `bytes_skipped` no longer depends on how reads split the stream.

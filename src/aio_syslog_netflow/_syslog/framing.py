@@ -89,6 +89,7 @@ class TcpFramer:
         "_scanned",
         "_skip",
         "_skip_line",
+        "_skip_to_lf",
         "cut",
         "max_message",
         "resyncs",
@@ -108,6 +109,9 @@ class TcpFramer:
         # The rest of a cut line, or of a bad frame, is skipped up to the
         # next line feed or NUL.
         self._skip_line = False
+        # The line skipped is one that began with digits: it ends at its
+        # line feed or NUL, not at a frame start inside it.
+        self._skip_to_lf = False
         #: Messages cut to ``max_message`` so far.
         self.cut = 0
         #: Bad frames skipped so far.
@@ -182,10 +186,15 @@ class TcpFramer:
                             # search for the next frame start would find
                             # this one again.
                             found = _LINE_END.search(buffer)
-                            end = found.start() if found else len(buffer) - 1  # pragma: no branch
                             self.resyncs += 1
-                            self.skipped += end + 1
-                            del buffer[: end + 1]
+                            if found is None:
+                                # Its end has not come yet.
+                                self.skipped += len(buffer)
+                                buffer.clear()
+                                self._skip_line = self._skip_to_lf = True
+                                break
+                            self.skipped += found.end()
+                            del buffer[: found.end()]
                             continue
                     message = self._octet_counted()
                 except FramingError:
@@ -218,7 +227,7 @@ class TcpFramer:
             self.skipped += len(self._buffer)
         self._buffer.clear()
         self._scanned = self._skip = 0
-        self._skip_line = self._more = self._octets = False
+        self._skip_line = self._skip_to_lf = self._more = self._octets = False
         if skipping or not buffered:
             return None, False
         line = buffered.rstrip(_SEPARATORS)
@@ -238,7 +247,7 @@ class TcpFramer:
         # One search that stops at the first line end (or frame start): a
         # NUL early and a line feed far away must not cost a scan of the
         # whole buffer per skip.
-        if self._octets:
+        if self._octets and not self._skip_to_lf:
             found = _SKIP_END_OCTETS.search(buffer)
             # A bad frame never matches where it starts: it would be a good one.
             if found is not None and found.group("end") is None:
@@ -251,23 +260,23 @@ class TcpFramer:
         end = -1 if found is None else found.start()
         if end == -1:
             # A frame start cut by the read: its first bytes are kept.
-            keep = _partial_frame_start(buffer) if self._octets else 0
+            keep = _partial_frame_start(buffer) if self._octets and not self._skip_to_lf else 0
             self.skipped += len(buffer) - keep
             del buffer[: len(buffer) - keep]
             return False
         self.skipped += end + 1
         del buffer[: end + 1]
-        self._skip_line = False
+        self._skip_line = self._skip_to_lf = False
         return True
 
     def _looks_counted(self) -> bool | None:
         """Whether the digits that start the buffer, on a connection that
         framed lines before, begin an octet-counted frame rather than a
-        line: no line end inside the frame (or, for a frame over
-        ``max_message``, inside the part that is kept). A line ends at its
-        line feed, so a frame that holds one is a line that began with
-        digits, to be skipped as a bad frame (``framing_errors``). None
-        while that cannot be told yet."""
+        line: a frame of at most ``max_message`` bytes that holds no line
+        end. A line ends at its line feed, so a
+        frame that holds one (or is too long to check whole) is a line
+        that began with digits, to be skipped as a bad frame
+        (``framing_errors``). None while that cannot be told yet."""
         buffer = self._buffer
         space = buffer.find(b" ", 0, _MAX_LENGTH_DIGITS + 1)
         if space == -1:
@@ -277,7 +286,13 @@ class TcpFramer:
         if not digits.isdigit():
             return True  # a bad frame either way
         start = space + 1
-        end = start + min(int(digits), self.max_message)
+        length = int(digits)
+        if length > self.max_message:
+            # Only the kept part could be checked for a line end, and the
+            # rest would be dropped unseen: on a connection that framed
+            # lines, so long a frame is a line that began with digits.
+            return False
+        end = start + length
         if buffer.find(b"\n", start, end) != -1 or buffer.find(b"\x00", start, end) != -1:
             return False
         return None if len(buffer) < end else True

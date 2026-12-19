@@ -46,7 +46,10 @@ what a full independent review of the library found after it.
   loaded layout coming back is a conflict.
   Options records (sampling rate, start time) follow the same rules; a
   sampler record no longer changes the process rate once one is known,
-  and the options state of samplers is bounded and expires.
+  and the options state of samplers is bounded and expires. Options
+  values taking turns (`options_churned`) and options conflicts count
+  towards `exporters_sharing`; after a quarantine the next value needs a
+  second record.
 - NetFlow sequence numbers: a jump of more than 4,096, or a restart,
   counts only once exports have followed on from it for 10 s with none
   on the old numbering between; otherwise the jumped export is an
@@ -55,7 +58,12 @@ what a full independent review of the library found after it.
   it, and an export cut short leaves the next number unknown only if it
   followed on from the numbering (or confirmed a far jump). After an
   export cut short, a far jump may be followed on from by at most what
-  one datagram leaves uncounted.
+  one datagram leaves uncounted. Two far losses before the first is
+  confirmed add up instead of making an outlier.
+- NetFlow: new observation domains of an address no longer push out a
+  process whose numbering is proven (followed on twice, heard within 10
+  minutes); an address full of proven ones does not track a newcomer
+  (`exporters_crowded`, part of `exporters_sharing`).
 - A malformed or unsupported NetFlow datagram is a loss
   (`malformed`, `unsupported_version`) of its exporter's subscriptions
   only, not of every subscription on the port.
@@ -66,7 +74,8 @@ what a full independent review of the library found after it.
   counter, so it may wrap.
 - Tools: the anonymiser replaces the names in SFOS gateway lines, VPN
   connection names, users (quoted or by display name), DHCP host names,
-  stations, SSIDs and APs in free text (and the parts of display names), display names and access points, and
+  stations, clients, SSIDs and APs, users after "for user" and admins by
+  display name in free text (and the capitalised parts of display names), display names and access points, and
   zero-padded addresses; dumps replace names in `app_name`, `procid`
   and `msgid`. Common first labels (vpn, www, ...) are no longer
   scrubbed from other text.
@@ -80,7 +89,7 @@ what a full independent review of the library found after it.
 - TCP and TLS framing: on a connection that framed lines, a line that
   starts with digits and a space (text a device logged after a line
   feed) is taken for a length only if it is a whole frame of at most
-  `max_message` bytes without a line end; otherwise it is skipped and counted (`framing_errors`).
+  `max_message` bytes without a line end (but for its last byte); otherwise it is skipped and counted (`framing_errors`).
   Before, it could make the next 99,999 bytes of real lines one frame,
   cut and dropped without a count.
 - `bytes_skipped` no longer depends on how reads split the stream.

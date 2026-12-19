@@ -437,3 +437,15 @@ def test_a_change_that_never_came_again_is_forgotten() -> None:
     decoder.expire(NOW + 1 + CHURN_WINDOW)
     assert not context.pending
     assert context.samplers == {1: 100}
+
+
+def test_a_value_to_reconfirm_ages_with_the_clock() -> None:
+    decoder = TemplateDecoder()
+    key = (EXPORTER, 0)
+    decoder._learn(key, {"samplingInterval": 100}, NOW)
+    context = decoder._contexts[key]
+    context.reconfirm["rate"] = NOW
+    decoder.shift(60.0)
+    assert context.reconfirm["rate"] == NOW + 60
+    decoder.expire(NOW + 60 + CHURN_WINDOW)
+    assert not context.reconfirm

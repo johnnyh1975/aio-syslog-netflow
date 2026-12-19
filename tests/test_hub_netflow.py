@@ -204,7 +204,11 @@ async def test_bad_datagrams_are_losses_for_every_subscription(udp_port: int) ->
         await handle.close()
 
 
-async def test_reordered_and_restarted_exporters_are_counted(udp_port: int) -> None:
+async def test_reordered_and_restarted_exporters_are_counted(
+    udp_port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Far jumps are confirmed at once here, not CONFIRM_AFTER later.
+    monkeypatch.setattr("aio_syslog_netflow._netflow.sequence.CONFIRM_AFTER", 0.0)
     got = Flows()
     handle = await asnf.get_hub().subscribe(netflow(udp_port), sub(got))
     try:

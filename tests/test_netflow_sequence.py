@@ -405,7 +405,7 @@ def test_an_empty_late_export_fills_nothing() -> None:
     tracker.observe(A, 0, 0, 10)
     tracker.observe(A, 0, 40, 10)
     assert tracker.observe(A, 0, 20, 0) == G(out_of_order=True)
-    assert tracker._states[(A, 0)].gaps == [(10, 30)]
+    assert tracker._states[(A, 0)].gaps == [(10, 30, float("inf"))]
 
 
 @given(
@@ -519,12 +519,12 @@ def test_a_switched_rule_starts_afresh() -> None:
 
 
 def test_fill_takes_only_what_the_gap_holds() -> None:
-    gaps = [(100, 10), (110, 5)]
-    assert _fill(gaps, 110, 2) == 2  # starts where the first gap ends: the second
-    assert gaps == [(100, 10), (112, 3)]
-    gaps = [(100, 10)]
-    assert _fill(gaps, 105, 10) == 5
-    assert gaps == [(100, 5)]
+    gaps = [(100, 10, 0.0), (110, 5, 0.0)]
+    assert _fill(gaps, 110, 2, None) == 2  # starts where the first gap ends: the second
+    assert gaps == [(100, 10, 0.0), (112, 3, 0.0)]
+    gaps = [(100, 10, 0.0)]
+    assert _fill(gaps, 105, 10, None) == 5
+    assert gaps == [(100, 5, 0.0)]
 
 
 # --- a far jump waits for the next export ---------------------------------
@@ -554,7 +554,8 @@ def test_a_real_large_loss_is_reported_with_the_next_export() -> None:
     assert tracker.observe(A, 0, 100_000, 10) == G()
     # The next one follows on, a little further on still: both gaps count.
     assert tracker.observe(A, 0, 100_013, 10) == G(missing=100_000 - 10 + 3)
-    assert tracker.observe(A, 0, 100_010, 3) == G(out_of_order=True, recovered=3)
+    # A late export fills the jump itself.
+    assert tracker.observe(A, 0, 99_995, 3) == G(out_of_order=True, recovered=3)
 
 
 def test_a_small_jump_is_believed_at_once() -> None:
@@ -564,3 +565,40 @@ def test_a_small_jump_is_believed_at_once() -> None:
     tracker.observe(A, 0, 0, 10)
     assert tracker.observe(A, 0, 10 + CONFIRM_JUMP, 10) == G(missing=CONFIRM_JUMP)
     assert tracker.observe(A, 0, 30 + 2 * CONFIRM_JUMP + 1, 10) == G()
+
+
+# --- review 2: time between exports -----------------------------------------
+
+
+def test_forged_exports_back_to_back_do_not_confirm_a_far_jump() -> None:
+    from aio_syslog_netflow._netflow.sequence import CONFIRM_AFTER  # noqa: PLC0415
+
+    tracker = flows()
+    tracker.observe(A, 0, 0, 10, at=0.0)
+    assert tracker.observe(A, 0, 1_000_000, 2, at=1.0) == G()
+    assert tracker.observe(A, 0, 1_000_002, 2, at=1.1) == G()  # follows on, too soon
+    # The real exporter goes on: the jump was an outlier.
+    assert tracker.observe(A, 0, 10, 10, at=1.2) == G(outlier=True)
+    assert tracker.observe(A, 0, 20, 10, at=1.2 + CONFIRM_AFTER) == G()
+
+
+def test_a_real_far_jump_is_confirmed_once_exports_follow_on_long_enough() -> None:
+    from aio_syslog_netflow._netflow.sequence import CONFIRM_AFTER  # noqa: PLC0415
+
+    tracker = flows()
+    tracker.observe(A, 0, 0, 10, at=0.0)
+    assert tracker.observe(A, 0, 100_000, 10, at=1.0) == G()
+    assert tracker.observe(A, 0, 100_015, 10, at=2.0) == G()  # 5 more lost meanwhile
+    later = 1.0 + CONFIRM_AFTER
+    assert tracker.observe(A, 0, 100_025, 10, at=later) == G(missing=100_000 - 10 + 5)
+    assert tracker.observe(A, 0, 100_035, 10, at=later + 1) == G()
+
+
+def test_a_late_export_long_after_its_gap_fills_nothing() -> None:
+    from aio_syslog_netflow._netflow.sequence import RECOVER_WITHIN  # noqa: PLC0415
+
+    tracker = flows()
+    tracker.observe(A, 0, 0, 10, at=0.0)
+    assert tracker.observe(A, 0, 40, 10, at=1.0) == G(missing=30)
+    assert tracker.observe(A, 0, 10, 5, at=1.0 + RECOVER_WITHIN + 1) == G(out_of_order=True)
+    assert tracker.observe(A, 0, 15, 5, at=1.5) == G(out_of_order=True, recovered=5)

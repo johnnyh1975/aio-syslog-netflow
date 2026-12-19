@@ -72,6 +72,15 @@ REORDER_WINDOW = 1 << 12
 #: A jump ahead by more than this (in the exporter's unit) is believed only
 #: once the next export follows on from it, by at most this much again.
 CONFIRM_JUMP = REORDER_WINDOW
+#: Seconds after a far jump before exports that follow on from it confirm
+#: it: forged exports sent back to back are no exporter going on, and a
+#: real exporter's export on its old numbering in the meantime shows the
+#: jump false.
+CONFIRM_AFTER = 10.0
+#: Seconds after a loss within which a late export may still fill it: a
+#: late export is late by milliseconds or seconds, so a forged "late" one
+#: sent long after cannot cancel a real loss.
+RECOVER_WITHIN = 10.0
 #: This many exports in a row behind the expected number: a restart.
 RESTART_STREAK = 3
 #: Gaps remembered per exporting process, for late exports to fill.
@@ -130,13 +139,22 @@ class _State:
     agreed: int = 0  # exports in a row that fit ``candidate``
     counts: tuple[int, ...] = ()  # while learning: up to two flow counts behind ``agreed``
     behind: int = 0  # exports in a row behind ``expected``
-    gaps: list[tuple[int, int]] = field(default_factory=list)  # (start, length)
+    gaps: list[tuple[int, int, float]] = field(default_factory=list)  # (start, length, when)
     unsure: bool = False  # the last export's flows were not all counted
     exports: int = 0  # exports seen while learning
-    #: A far jump waiting for the next export: (the number that export
-    #: should have, how far the jump went or None for a restart, whether
-    #: the jumped export's flows were not all counted).
-    pending: tuple[int, int | None, bool] | None = None
+    #: A far jump waiting to be confirmed.
+    pending: _Jump | None = None
+
+
+@dataclass(slots=True)
+class _Jump:
+    """A far jump that exports following on from it confirm."""
+
+    after: int  # the number the next export on from it should have
+    jumped: int | None  # how far it went; None for a restart
+    since: float  # when it came
+    loose: bool = False  # its flows were not all counted
+    further: int = 0  # missed since, while following on
 
 
 _V9_STREAM = 1 << 32
@@ -162,13 +180,14 @@ class SequenceTracker:
     it, for a caller who knows its devices.
     """
 
-    __slots__ = ("_fixed", "_limit", "_states", "evicted")
+    __slots__ = ("_fixed", "_limit", "_now", "_states", "evicted")
 
     def __init__(self, limit: int = MAX_EXPORTERS, numbering: Numbering | None = None) -> None:
         self._states: OrderedDict[tuple[str, int], _State] = OrderedDict()
         self._limit = limit
         self._fixed = numbering
         self.evicted = 0
+        self._now: float | None = None
 
     def __len__(self) -> int:
         return len(self._states)
@@ -188,11 +207,22 @@ class SequenceTracker:
                 return state.numbering
         return None
 
-    def observe(
-        self, exporter: str, domain: int, sequence: int, count: int, *, complete: bool = True
+    def observe(  # noqa: PLR0913 -- the export and when it came
+        self,
+        exporter: str,
+        domain: int,
+        sequence: int,
+        count: int,
+        *,
+        complete: bool = True,
+        at: float | None = None,
     ) -> Gap:
         """Record an export of ``count`` flows starting at ``sequence``;
-        ``complete=False`` if it held more flows than ``count`` says."""
+        ``complete=False`` if it held more flows than ``count`` says.
+        ``at`` is when it came (seconds): far jumps are confirmed only
+        CONFIRM_AFTER later, late exports fill gaps only RECOVER_WITHIN
+        after them. Without it neither is waited for."""
+        self._now = at
         key = (exporter, domain)
         state = self._states.get(key)
         if state is None:
@@ -209,7 +239,7 @@ class SequenceTracker:
             state = self._states[key]
             state.unsure, state.count = True, 0
             if state.pending is not None:
-                state.pending = (*state.pending[:2], True)
+                state.pending.loose = True
         return gap
 
     def _fresh(self, sequence: int, count: int) -> _State:
@@ -232,10 +262,10 @@ class SequenceTracker:
         following = (sequence + _span(numbering, count)) % _WRAP
         outlier = False
         if state.pending is not None:
-            pending, state.pending = state.pending, None
-            confirmed = self._confirm(key, state, pending, sequence, count, following)
+            confirmed = self._confirm(key, state, state.pending, sequence, count, following)
             if confirmed is not None:
                 return confirmed
+            state.pending = None
             outlier = True
         gap = self._follow(key, state, numbering, sequence, count, following)
         gap.outlier = outlier
@@ -245,29 +275,40 @@ class SequenceTracker:
         self,
         key: tuple[str, int],
         state: _State,
-        pending: tuple[int, int | None, bool],
+        pending: _Jump,
         sequence: int,
         count: int,
         following: int,
     ) -> Gap | None:
-        """The gap or restart a far jump before this export said, if this
-        export follows on from it; None if it does not (an outlier)."""
-        after_jump, jumped, loose = pending
-        beyond = (sequence - after_jump + _HALF) % _WRAP - _HALF
+        """What a far jump before this export said, if this export follows
+        on from it: the gap or restart once CONFIRM_AFTER has passed, else
+        nothing yet (the jump still waits). None if it does not follow on
+        (the jump was an outlier)."""
+        beyond = (sequence - pending.after + _HALF) % _WRAP - _HALF
         # Flows not counted move the next number on by as many.
-        if not 0 <= beyond <= (MAX_GAP if loose else CONFIRM_JUMP):
+        if not 0 <= beyond <= (MAX_GAP if pending.loose else CONFIRM_JUMP):
             return None
         numbering = state.numbering
-        if jumped is None:
+        now = self._now
+        if now is not None and now - pending.since < CONFIRM_AFTER:
+            pending.after, pending.loose = following, False
+            pending.further += beyond
+            return Gap(numbering=numbering)
+        state.pending = None
+        if pending.jumped is None:
             fresh = self._fresh(sequence, count)
             self._states[key] = fresh
             return Gap(restarted=True, numbering=fresh.numbering)
-        state.gaps.append((state.expected, jumped))
-        if beyond:
-            state.gaps.append((after_jump, beyond))
+        missing = pending.jumped + pending.further + beyond
+        # Late exports may fill the jump itself; the losses after it lie
+        # between exports that followed on, and are only counted.
+        state.gaps.append((state.expected, pending.jumped, self._when()))
         del state.gaps[:-OPEN_GAPS]
         state.expected, state.behind = following, 0
-        return Gap(missing=jumped + beyond, numbering=numbering)
+        return Gap(missing=missing, numbering=numbering)
+
+    def _when(self) -> float:
+        return float("inf") if self._now is None else self._now
 
     def _follow(  # noqa: PLR0913 -- the export and what it is judged by
         self,
@@ -287,10 +328,11 @@ class SequenceTracker:
         if ahead > CONFIRM_JUMP or ahead < -REORDER_WINDOW:
             # A large loss or a restart: believed once the next export
             # follows on from it.
-            state.pending = (following, ahead if 0 < ahead <= MAX_GAP else None, False)
+            jumped = ahead if 0 < ahead <= MAX_GAP else None
+            state.pending = _Jump(following, jumped, self._when())
             return Gap(numbering=numbering)
         if 0 < ahead <= MAX_GAP:
-            state.gaps.append((state.expected, ahead))
+            state.gaps.append((state.expected, ahead, self._when()))
             del state.gaps[:-OPEN_GAPS]
             state.expected, state.behind = following, 0
             return Gap(missing=ahead, numbering=numbering)
@@ -298,7 +340,7 @@ class SequenceTracker:
         # RESTART_STREAK exports in a row are.
         state.behind += 1
         if state.behind < RESTART_STREAK:
-            recovered = _fill(state.gaps, sequence, _span(numbering, count))
+            recovered = _fill(state.gaps, sequence, _span(numbering, count), self._now)
             return Gap(recovered=recovered, out_of_order=True, numbering=numbering)
         # A restarted exporter may come back configured differently: its
         # rule is learned again unless the caller fixed it.
@@ -377,16 +419,22 @@ def _relearn(state: _State, sequence: int, count: int) -> bool:
     return True
 
 
-def _fill(gaps: list[tuple[int, int]], sequence: int, count: int) -> int:
+def _fill(gaps: list[tuple[int, int, float]], sequence: int, count: int, now: float | None) -> int:
     """Take the flows ``sequence`` to ``sequence + count`` out of the gap they
-    fall into; returns how many of them had been counted missing."""
+    fall into, if it opened RECOVER_WITHIN before ``now`` or later; returns
+    how many of them had been counted missing."""
     if not count:
         return 0
-    for index, (start, length) in enumerate(gaps):
+    for index, (start, length, when) in enumerate(gaps):
         offset = (sequence - start) % _WRAP
         if offset < length:
+            if now is not None and now - when > RECOVER_WITHIN:
+                return 0  # too late for a late export: a duplicate, or forged
             filled = min(count, length - offset)
-            rest = [(start, offset), ((sequence + filled) % _WRAP, length - offset - filled)]
+            rest = [
+                (start, offset, when),
+                ((sequence + filled) % _WRAP, length - offset - filled, when),
+            ]
             gaps[index : index + 1] = [gap for gap in rest if gap[1]]
             # Splitting a gap adds one: the bound holds after a fill too.
             del gaps[:-OPEN_GAPS]

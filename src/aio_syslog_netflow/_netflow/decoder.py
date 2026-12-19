@@ -89,7 +89,9 @@ class NetflowDecoder:
         except ParseError:
             return Refusal.MALFORMED
         process = stream(5, header.observation_domain)
-        gap = self._tracker.observe(exporter, process, header.flow_sequence, header.count)
+        gap = self._tracker.observe(
+            exporter, process, header.flow_sequence, header.count, at=received_at
+        )
         return Export(
             version,
             records,
@@ -120,6 +122,7 @@ class NetflowDecoder:
             header.sequence,
             len(export.records) + export.options,
             complete=not (export.missing_template or export.capped),
+            at=received_at,
         )
         return Export(
             header.version,

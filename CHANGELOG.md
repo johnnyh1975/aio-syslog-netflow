@@ -41,7 +41,9 @@ what a full independent review of the library found after it.
   full store refuses a newcomer rather than push out a template in use
   of another address (netflume patch 0012). Only a template that
   decoded data is quarantined, at most 32 per address and 256 in all. A
-  template loaded after a restart is protected once it decodes data.
+  template loaded after a restart is protected once it decodes data, and
+  a different layout before that is kept as its last change, so the
+  loaded layout coming back is a conflict.
   Options records (sampling rate, start time) follow the same rules; a
   sampler record no longer changes the process rate once one is known,
   and the options state of samplers is bounded and expires.
@@ -51,7 +53,9 @@ what a full independent review of the library found after it.
   outlier (`sequence_outliers`, part of the health problem
   `exporters_sharing`). A late export fills a gap only within 10 s of
   it, and an export cut short leaves the next number unknown only if it
-  followed on from the numbering.
+  followed on from the numbering (or confirmed a far jump). After an
+  export cut short, a far jump may be followed on from by at most what
+  one datagram leaves uncounted.
 - A malformed or unsupported NetFlow datagram is a loss
   (`malformed`, `unsupported_version`) of its exporter's subscriptions
   only, not of every subscription on the port.
@@ -62,7 +66,7 @@ what a full independent review of the library found after it.
   counter, so it may wrap.
 - Tools: the anonymiser replaces the names in SFOS gateway lines, VPN
   connection names, users (quoted or by display name), DHCP host names,
-  stations and SSIDs in free text, display names and access points, and
+  stations, SSIDs and APs in free text (and the parts of display names), display names and access points, and
   zero-padded addresses; dumps replace names in `app_name`, `procid`
   and `msgid`. Common first labels (vpn, www, ...) are no longer
   scrubbed from other text.

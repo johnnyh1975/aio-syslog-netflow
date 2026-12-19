@@ -533,7 +533,7 @@ def test_a_bare_value_keeps_the_brackets_it_did_not_open() -> None:
         ("message=\"User 'mmuster' logged out\"", ("mmuster",)),
         ('in_display_interface="Port2 - Wohnzimmer Mueller"', ("Mueller",)),
         ('ap="AP-Garten" clients=3', ("Garten",)),
-        ("dst_ip=0010.0.0.1", ("0010.0.0.1",)),
+        ("dst_ip=00" + HOME_TWO, ("00" + HOME_TWO,)),
     ],
 )
 def test_names_in_known_phrases_and_padded_octets_are_replaced(
@@ -545,7 +545,8 @@ def test_names_in_known_phrases_and_padded_octets_are_replaced(
 
 def test_a_padded_octet_is_the_same_address() -> None:
     anonymizer = Anonymizer()
-    assert anonymizer.text("a=0010.0.0.1") == anonymizer.text("a=10.0.0.1")
+    padded = "00" + HOME_TWO
+    assert anonymizer.text(f"a={padded}") == anonymizer.text(f"a={HOME_TWO}")
 
 
 def test_generic_accounts_in_phrases_stay() -> None:

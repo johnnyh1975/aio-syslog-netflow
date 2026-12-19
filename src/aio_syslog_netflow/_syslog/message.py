@@ -328,10 +328,11 @@ def decode_syslog(
 #: (a space ends a bare value). Each part is bounded or a plain
 #: character class, so the pattern is linear.
 _ESCAPE = re.compile(
-    r"\x1b\[[0-?]{0,64}[!#-/]{0,16}[@-~]"
+    # Intermediate bytes 0x21-0x2F but the double quote, written out.
+    r"\x1b\[[0-?]{0,64}[!#$%&'()*+,\-./]{0,16}[@-~]"
     r'|\x1b[\]P^_X][^\x07\x1b" ]{0,1024}(?:\x07|\x1b\\)'
     r"|\x1b(?![\[\]P^_X])[!#-~]?"
-    r"|\x9b[0-?]{0,64}[!#-/]{0,16}[@-~]"
+    r"|\x9b[0-?]{0,64}[!#$%&'()*+,\-./]{0,16}[@-~]"
 )
 #: Control characters left after escapes are gone: C0 but tab, DEL, C1;
 #: and the Unicode characters that change how text around them reads

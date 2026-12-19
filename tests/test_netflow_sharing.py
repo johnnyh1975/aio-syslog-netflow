@@ -34,15 +34,19 @@ def churned(decoder: TemplateDecoder, fields: list[tuple[int, int]], at: float) 
     return decoder.decode(message, exporter=EXPORTER, received_at=at).templates_churned
 
 
-def test_a_template_changing_back_and_forth_is_churn() -> None:
+def test_a_template_changing_back_is_churn_and_a_conflict() -> None:
     decoder = TemplateDecoder()
     at = float(EXPORT_SECS)
     assert churned(decoder, V4, at) == 0  # learned
     assert churned(decoder, V4, at + 1) == 0  # the same again
     assert churned(decoder, V6, at + 2) == 0  # changed once: a new configuration
     assert churned(decoder, V4, at + 3) == 1  # and back within the window
-    assert churned(decoder, V6, at + 4) == 1
-    assert decoder.store.churned == 2
+    # Two senders claim the template: it is refused for a while.
+    assert decoder.store.conflicted == 1
+    assert not decoder.store.templates
+    assert churned(decoder, V6, at + 4) == 0
+    assert not decoder.store.templates
+    assert decoder.store.churned == 1
 
 
 def test_a_change_long_after_the_last_is_not_churn() -> None:

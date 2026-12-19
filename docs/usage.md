@@ -524,10 +524,16 @@ when the port is full, templates that never decoded data go first, then
 the address holding the most gives one up. A template that decoded a
 record in the last 30 minutes is in use: new templates of its address do
 not push it out (they are refused, `templates_refused`), and a changed
-layout replaces it only when a second datagram brings it with no copy of
-the old one between (`templates_held_back` counts the first). A datagram
-forged with an exporter's address therefore cannot change how its flows
-are read; a real change on the exporter takes effect with its next
+layout replaces it only when a second datagram brings it, at least
+10 seconds after the first, with no copy of the old one between
+(`templates_held_back` counts the first). A layout that comes back
+within five minutes of being replaced means two senders claim the
+template, one of them perhaps forged: it is then dropped and refused for
+five minutes (`templates_conflicted`), and its data counts as
+`missing_template` rather than being read with the wrong layout. A
+datagram forged with an exporter's address therefore cannot change how
+its flows are read, and forgeries that keep at it cost counted data, not
+wrong flows; a real change on the exporter takes effect with its next
 template resend. Templates and sequence
 numbers are kept per sender address and observation domain, not per
 source port: two exporting processes on one address that use the same

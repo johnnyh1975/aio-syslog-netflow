@@ -143,6 +143,18 @@ CHURN_WINDOW: Final = 300.0
 #: first). One forged datagram can then no longer garble or empty an
 #: exporter's data; a real change takes effect one template resend later.
 IN_USE_WINDOW: Final = 1800.0
+#: Seconds that must lie between the two datagrams that bring a new layout
+#: for a template in use. Two forged copies sent close together are not
+#: an exporter's resend: exporters resend templates every few seconds at
+#: most.
+CONFIRM_SPACING: Final = 10.0
+#: Seconds a template is refused after its layout flipped back: a layout
+#: it had before its last change, again within CHURN_WINDOW. Two senders
+#: then claim the template (one of them forged, or two exporting
+#: processes sharing the ID), and neither can be told to be the real one,
+#: so its data is not decoded rather than decoded by the wrong layout
+#: (``templates_conflicted``; its data counts as ``missing_template``).
+CONFLICT_QUARANTINE: Final = CHURN_WINDOW
 #: The format of :meth:`TemplateDecoder.export_state`.
 STATE_VERSION: Final = 1
 _MAX_U32: Final = (1 << 32) - 1
@@ -242,9 +254,15 @@ class _Store(TemplateStore):
         # until a second datagram brings them (IN_USE_WINDOW).
         self.message = 0
         self.used_at: dict[_Key, float] = {}
-        self.held: dict[_Key, tuple[tuple[list[Any], bool], int]] = {}
+        self.held: dict[_Key, tuple[tuple[list[Any], bool], int, float]] = {}
         self.held_at: dict[_Key, float] = {}
         self.held_back = 0
+        # The layout each template had before its last change, templates
+        # refused until a time after a flip back (CONFLICT_QUARANTINE),
+        # and how often that happened.
+        self.previous: dict[_Key, tuple[list[Any], bool]] = {}
+        self.quarantined: dict[_Key, float] = {}
+        self.conflicted = 0
 
     def has_room(self, exporter: str, domain: int) -> bool:
         """Whether a template of this exporter and domain fits without
@@ -261,12 +279,28 @@ class _Store(TemplateStore):
         self, exporter: str, domain: int, tid: int, fields: list[Any], options: bool = False
     ) -> bool:
         key = (exporter, domain, tid)
+        until = self.quarantined.get(key)
+        if until is not None:
+            if self.now < until:
+                return False
+            del self.quarantined[key]
         old = self.templates.get(key)
         if old is not None and old != (fields, options):
+            if (
+                self.previous.get(key) == (fields, options)
+                and self.now - self.changed_at.get(key, float("-inf")) < CHURN_WINDOW
+            ):
+                # Back to the layout before the last change: two senders
+                # claim the template. Neither is believed.
+                self._drop(key)
+                self.quarantined[key] = self.now + CONFLICT_QUARANTINE
+                self.conflicted += 1
+                self.churned += 1
+                return False
             if key not in self.provisional and self._protected(key):
                 pending = self.held.get(key)
                 if pending is None or pending[0] != (fields, options):
-                    self.held[key] = ((fields, options), self.message)
+                    self.held[key] = ((fields, options), self.message, self.now)
                     self.held_back += 1
                     # Two processes sharing the ID send their layouts in
                     # turn: each turn counts as churn, as a change would.
@@ -275,7 +309,7 @@ class _Store(TemplateStore):
                         self.churned += 1
                     self.held_at[key] = self.now
                     return False
-                if pending[1] == self.message:
+                if pending[1] == self.message or self.now - pending[2] < CONFIRM_SPACING:
                     return False
             self.held.pop(key, None)
         elif old is not None and self.held.pop(key, None) is not None:
@@ -291,6 +325,8 @@ class _Store(TemplateStore):
                 self.provisional.discard(key)
                 self.redefined = redefined
         if self.redefined != redefined:
+            if old is not None:
+                self.previous[key] = old
             last = self.changed_at.get(key)
             if last is not None and self.now - last < CHURN_WINDOW:
                 self.churned += 1
@@ -306,6 +342,7 @@ class _Store(TemplateStore):
         self.used_at.pop(key, None)
         self.held.pop(key, None)
         self.held_at.pop(key, None)
+        self.previous.pop(key, None)
 
     def mark_used(self, key: _Key) -> None:
         super().mark_used(key)  # type: ignore[no-untyped-call]
@@ -474,6 +511,8 @@ class TemplateDecoder:
         for key in stale:
             store._drop(key)  # noqa: SLF001 -- our own subclass
         store.expired += len(stale)
+        for key in [k for k, until in store.quarantined.items() if until <= now]:
+            del store.quarantined[key]
         # What options said ages the same way: an exporter that stopped
         # sampling usually stops sending its sampler's options too, and its
         # flows must not be scaled by the old rate for ever.
@@ -492,6 +531,9 @@ class TemplateDecoder:
         changed = self.store.changed_at
         for key in changed:
             changed[key] += seconds
+        quarantined = self.store.quarantined
+        for key in quarantined:
+            quarantined[key] += seconds
         for context in self._contexts.values():
             context.seen_at += seconds
 

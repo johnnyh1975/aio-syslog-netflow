@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from aio_syslog_netflow._netflow.ipfix import (
     CHURN_WINDOW,
+    CONFIRM_SPACING,
+    CONFLICT_QUARANTINE,
     IN_USE_WINDOW,
     MAX_DOMAINS_PER_EXPORTER,
     MAX_TEMPLATES_PER_EXPORTER,
@@ -147,3 +149,51 @@ def test_marking_an_unknown_template_used_records_nothing() -> None:
     decoder = TemplateDecoder()
     decoder.store.mark_used((EXPORTER, 0, 256))
     assert decoder.store.used_at == {}
+
+
+# --- review 2: two quick copies, and the real exporter's resend afterwards ----
+
+
+def test_two_copies_close_together_change_nothing() -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, REAL)
+    forged = ipfix([template(256, SWAPPED)])
+    decode(decoder, forged)
+    decode(decoder, forged, NOW + CONFIRM_SPACING - 1)
+    assert decode(decoder, DATA, NOW + CONFIRM_SPACING - 1) == GOOD
+    assert decoder.store.redefined == 0
+
+
+def test_a_forged_layout_that_won_is_refused_once_the_real_one_returns() -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, REAL)
+    forged = ipfix([template(256, SWAPPED)])
+    decode(decoder, forged)
+    later = NOW + CONFIRM_SPACING
+    decode(decoder, forged, later)
+    assert decoder.store.redefined == 1
+    # The exporter sends its own layout again: two senders claim the
+    # template, and its data is no longer decoded by either layout.
+    export = decoder.decode(REAL, exporter=EXPORTER, received_at=later + 1)
+    assert (export.records, export.missing_template) == ([], 1)
+    assert decoder.store.conflicted == 1
+    assert decoder.store.held_back == 1  # only the forger's first copy
+    # Both are refused until the quarantine is over ...
+    for data in (forged, REAL):
+        assert decode(decoder, data, later + 2) == []
+    # ... then the next copy is learned.
+    after = later + 1 + CONFLICT_QUARANTINE
+    assert decode(decoder, REAL, after) == GOOD
+
+
+def test_a_change_back_long_after_is_no_conflict() -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, REAL)
+    changed = ipfix([template(256, SWAPPED)])
+    decode(decoder, changed)
+    decode(decoder, changed, NOW + CONFIRM_SPACING)
+    much_later = NOW + CONFIRM_SPACING + CHURN_WINDOW
+    decode(decoder, ipfix([template(256, FLOW_FIELDS)]), much_later)
+    decode(decoder, REAL, much_later + CONFIRM_SPACING)
+    assert decode(decoder, DATA, much_later + CONFIRM_SPACING) == GOOD
+    assert decoder.store.conflicted == 0

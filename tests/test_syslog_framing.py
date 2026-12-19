@@ -335,6 +335,20 @@ def test_a_frame_start_cut_by_the_read_is_kept_while_skipping() -> None:
     assert framer.skipped == len(b"0x junk ")
 
 
+@pytest.mark.parametrize("junk", [b"123456 <14>", b"12345678 <14>", b"999999999999 <14>"])
+def test_digits_before_a_cut_frame_start_are_not_lost(junk: bytes) -> None:
+    # Six or more digits before " <PRI>" are no frame start, wherever the
+    # reads split them; reading on from the five last would take the
+    # following frames as one long frame.
+    frame = b"9 <14>hello"
+    stream = frame + b"12x junk " + junk + frame * 50
+    for cut in range(len(frame), len(frame) + 9 + len(junk) + 1):
+        framer = TcpFramer()
+        messages = framer.feed(stream[:cut]) + framer.feed(stream[cut:])
+        assert messages == [b"<14>hello"] * 51, cut
+        assert framer.cut == 0
+
+
 def test_skipped_counts_the_rest_of_a_cut_line() -> None:
     framer = TcpFramer(max_message=10)
     assert framer.feed(b"<14>" + b"x" * 20 + b"\n") == [b"<14>xxxxxx"]

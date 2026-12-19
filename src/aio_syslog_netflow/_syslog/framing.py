@@ -306,13 +306,21 @@ _FRAME_START_HEAD = 10
 
 
 def _partial_frame_start(buffer: bytearray) -> int:
-    """How many bytes at the end of ``buffer`` could begin a frame start
-    that the next read completes (0 if none)."""
-    tail = bytes(buffer[-_FRAME_START_HEAD:])
+    """How many bytes at the end of ``buffer`` to keep for a frame start
+    that the next read completes (0 if none). A frame start follows no
+    digit, so the byte before it is kept too: without it the next search
+    could not tell ``123456 <14>`` (no frame start, six digits) from
+    ``23456 <14>``. For the same reason a run of digits at the end is
+    kept, up to one more than MSG-LEN may have: digits that the next read
+    continues are no frame start either."""
+    tail = bytes(buffer[-_FRAME_START_HEAD - 1 :])
+    digits = len(tail) - len(tail.rstrip(b"0123456789"))
     for at in range(len(tail)):
+        if at and 0x30 <= tail[at - 1] <= 0x39:  # noqa: PLR2004 -- a digit
+            continue
         if _could_begin(tail[at:]):
-            return len(tail) - at
-    return 0
+            return len(tail) - at + (1 if at else 0)
+    return min(digits, _MAX_LENGTH_DIGITS + 1)
 
 
 def _could_begin(text: bytes) -> bool:

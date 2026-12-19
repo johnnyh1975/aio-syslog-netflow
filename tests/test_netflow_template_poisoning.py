@@ -392,3 +392,16 @@ def test_samplers_that_flip_back_leave_bounded_state_that_expires() -> None:
     assert len(context.quarantined) <= MAX_SAMPLERS
     decoder.expire(at + CONFLICT_QUARANTINE)
     assert (context.previous, context.pending, context.quarantined) == ({}, {}, {})
+
+
+def test_a_change_that_never_came_again_is_forgotten() -> None:
+    decoder = TemplateDecoder()
+    key = (EXPORTER, 0)
+    decoder._learn(key, {"samplerId": 1, "samplingInterval": 100}, NOW)
+    decoder.store.message += 1
+    decoder._learn(key, {"samplerId": 1, "samplingInterval": 200}, NOW + 1)
+    context = decoder._contexts[key]
+    assert 1 in context.pending
+    decoder.expire(NOW + 1 + CHURN_WINDOW)
+    assert not context.pending
+    assert context.samplers == {1: 100}

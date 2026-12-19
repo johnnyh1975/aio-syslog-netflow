@@ -90,8 +90,11 @@ class RepeatFilter:
     stepping back, and ends the run instead of holding messages for the
     size of the step. A message repeats another when sender, host
     name, app name, process id, severity and text agree. Each run keeps
-    its first message: up to ``max_keys`` times ``max_message`` bytes.
-    Not thread-safe.
+    its first message, with its fields: about 9 KB for a real SFOS line
+    of 1 KB, up to about 38 KB for a line of 8 KiB (the default
+    ``max_message``) cut into 256 fields, and several times that for a
+    longer ``max_message``. So 1,024 runs take about 9 MB of real lines
+    and at most about 40 MB; 16,384 up to about 600 MB. Not thread-safe.
     """
 
     def __init__(

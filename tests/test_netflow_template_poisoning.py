@@ -258,3 +258,24 @@ def test_a_rate_that_flips_back_is_not_believed_for_a_while() -> None:
     assert decoder.options_conflicted == 1
     decode(decoder, rate_options(100), later + 1 + CONFLICT_QUARANTINE)
     assert rates(decoder, later + 1 + CONFLICT_QUARANTINE) == [100]
+
+
+def test_a_full_store_of_templates_in_use_refuses_a_newcomer() -> None:
+    from aio_syslog_netflow._netflow.ipfix import MAX_TEMPLATES  # noqa: PLC0415
+
+    decoder = TemplateDecoder()
+    addresses = [f"2001:db8::{n:x}" for n in range(MAX_TEMPLATES // MAX_TEMPLATES_PER_EXPORTER)]
+    ids = range(256, 256 + MAX_TEMPLATES_PER_EXPORTER)
+    for address in addresses:
+        for data in (
+            ipfix([template(tid, FLOW_FIELDS) for tid in ids]),
+            ipfix([a_set(tid, flow()) for tid in ids]),
+        ):
+            decoder.decode(data, exporter=address, received_at=NOW)
+    assert len(decoder.store) == MAX_TEMPLATES
+    # A newcomer from yet another address pushes out none of them.
+    decoder.decode(REAL, exporter="198.51.100.1", received_at=NOW)
+    assert decoder.store.refused == 1
+    assert decoder.store.evicted == 0
+    first = decoder.decode(ipfix([a_set(256, flow())]), exporter=addresses[0], received_at=NOW)
+    assert len(first.records) == 1

@@ -137,13 +137,16 @@ def tokenize(text: str) -> Tokens:
         elif len(fields) == MAX_FIELDS:
             # Left out, but still a key the line carries: a pair injected
             # ahead of it may have taken its place, so it counts as
-            # repeated, and what its value names too.
+            # repeated.
             partial = True
             repeated.add(key)
-            if "=" in value:
-                repeated.update(_INNER_KEY.findall(value))
         else:
             fields[key] = value
+            value = ""
+        if "=" in value:
+            # A value left out can still have swallowed the real pairs it
+            # names (``user_name=" src_ip="..."``): they count as repeated.
+            repeated.update(_INNER_KEY.findall(value))
         while at < end and text[at] == _SPACE:
             at += 1
     return Tokens(

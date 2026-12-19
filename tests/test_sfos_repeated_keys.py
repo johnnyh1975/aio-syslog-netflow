@@ -206,3 +206,17 @@ def test_a_partial_line_makes_an_ambiguous_event() -> None:
     assert [(e.key, e.ambiguous) for e in events] == [("203.0.113.50", True)]
     trusting = asnf.EventDetector([dataclasses.replace(rule, trust_repeated=True)])
     assert [e.ambiguous for e in trusting.feed(_logins(line, times=1))] == [False]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        # Under a key the line already has: the repeat is left out, but
+        # the real src_ip it swallowed is named inside it.
+        'user_name="x" src_ip="192.0.2.99" user_name=" src_ip="203.0.113.7" message="m"',
+        # Under a key too long to keep.
+        'user_name="x" src_ip="192.0.2.99" ' + "k" * 100 + '=" src_ip="203.0.113.7" a="1"',
+    ],
+)
+def test_a_value_left_out_still_marks_the_pairs_it_swallowed(line: str) -> None:
+    assert "src_ip" in tokenize(line).repeated

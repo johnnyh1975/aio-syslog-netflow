@@ -133,6 +133,7 @@ class Sample:
     missing_template: int
     templates_churned: int = 0
     exports_unlearned: int = 0
+    sequence_outliers: int = 0
 
 
 def assess(
@@ -185,8 +186,10 @@ def assess(
     templates = now.missing_template - then.missing_template
     if templates > 0 and now.at - started_at > TEMPLATE_GRACE:
         found[HealthProblem.MISSING_TEMPLATES] = templates
-    sharing = (now.templates_churned - then.templates_churned) + (
-        now.exports_unlearned - then.exports_unlearned
+    sharing = (
+        (now.templates_churned - then.templates_churned)
+        + (now.exports_unlearned - then.exports_unlearned)
+        + (now.sequence_outliers - then.sequence_outliers)
     )
     if sharing > 0:
         found[HealthProblem.EXPORTERS_SHARING] = sharing

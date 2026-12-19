@@ -417,6 +417,7 @@ class _Member:
     #: address and observation domain.
     churned_total: int = 0
     unlearned_total: int = 0
+    outlier_total: int = 0
     #: SENDER_LOSSES of the senders this subscription accepts.
     sender_losses: dict[str, int] = field(default_factory=dict)
     delivered: int = 0
@@ -981,6 +982,7 @@ class Listener:
             member.missing_template_total += export.missing_template
             member.churned_total += export.templates_churned
             member.unlearned_total += export.unlearned
+            member.outlier_total += export.outlier
             if export.missing:
                 missing = member.missing_exports if by_exports else member.missing
                 missing[exporter] = missing.get(exporter, 0) + export.missing
@@ -1620,6 +1622,7 @@ class Listener:
             missing_template=member.missing_template_total,
             templates_churned=member.churned_total,
             exports_unlearned=member.unlearned_total,
+            sequence_outliers=member.outlier_total,
         )
 
     def health(self, member: _Member, *, closed: bool) -> Health:

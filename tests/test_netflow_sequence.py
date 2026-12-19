@@ -602,3 +602,23 @@ def test_a_late_export_long_after_its_gap_fills_nothing() -> None:
     assert tracker.observe(A, 0, 40, 10, at=1.0) == G(missing=30)
     assert tracker.observe(A, 0, 10, 5, at=1.0 + RECOVER_WITHIN + 1) == G(out_of_order=True)
     assert tracker.observe(A, 0, 15, 5, at=1.5) == G(out_of_order=True, recovered=5)
+
+
+def test_a_far_off_incomplete_export_does_not_hide_the_next_gap() -> None:
+    # A forger who does not know the numbering sends an export that is cut
+    # short (capped records): far off, it must not make the next real
+    # export's number be taken as it comes.
+    tracker = SequenceTracker()
+    sequence = teach(tracker, Numbering.FLOWS, start=100)
+    forged = tracker.observe(A, 0, sequence + 2**31, 1100, complete=False)
+    assert not forged.missing
+    assert not tracker._states[A, 0].unsure
+    real = tracker.observe(A, 0, sequence + 50, 10)
+    assert (real.missing, real.outlier) == (50, True)
+
+
+def test_an_incomplete_export_that_follows_on_still_leaves_the_next_unknown() -> None:
+    tracker = SequenceTracker()
+    sequence = teach(tracker, Numbering.FLOWS, start=100)
+    tracker.observe(A, 0, sequence, 5, complete=False)
+    assert tracker.observe(A, 0, sequence + 40, 3).missing == 0

@@ -445,6 +445,8 @@ def test_exporters_sharing_an_address_and_domain_degrade() -> None:
     assert dict(churn.problems) == {P.EXPORTERS_SHARING: 2}
     unlearned = check(replace(ZERO, delivered=1, exports_unlearned=5))
     assert dict(unlearned.problems) == {P.EXPORTERS_SHARING: 5}
+    outliers = check(replace(ZERO, delivered=1, sequence_outliers=3))
+    assert dict(outliers.problems) == {P.EXPORTERS_SHARING: 3}
 
 
 def test_exporters_sharing_counts_only_what_changed_in_the_window() -> None:

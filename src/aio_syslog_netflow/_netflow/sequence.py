@@ -225,20 +225,30 @@ class SequenceTracker:
         self._now = at
         key = (exporter, domain)
         state = self._states.get(key)
+        follows = True
         if state is None:
             gap = Gap(numbering=self._fixed)
             self._remember(key, self._fresh(sequence, count))
         else:
             self._states.move_to_end(key)
+            follows = _near(state, sequence)
             try:
                 gap = self._judge(key, state, sequence, count)
             finally:
                 state.last, state.count = sequence, count
+        # An incomplete export leaves the next number unknown, but only if
+        # it followed on: one far off is a stranger's (or a jump still to
+        # be confirmed), and a forged one must not make the next real
+        # export's number be taken as it comes, hiding a real gap.
         if not complete:
-            # The state judged may have been replaced by a fresh one.
-            state = self._states[key]
-            state.unsure, state.count = True, 0
+            # The state judged may have been replaced by a fresh one (a
+            # restart): that one starts from this export.
+            judged, state = state, self._states[key]
+            if follows or state is not judged:
+                state.unsure, state.count = True, 0
             if state.pending is not None:
+                # A jump to be confirmed counted too few flows: the next
+                # export may follow on from it by more than its count.
                 state.pending.loose = True
         return gap
 
@@ -440,3 +450,13 @@ def _fill(gaps: list[tuple[int, int, float]], sequence: int, count: int, now: fl
             del gaps[:-OPEN_GAPS]
             return filled
     return 0
+
+
+def _near(state: _State, sequence: int) -> bool:
+    """Whether ``sequence`` follows on from the numbering, as far as the
+    far-jump rule tells: within CONFIRM_JUMP ahead or REORDER_WINDOW
+    behind of the next number. Before a numbering is learned, any does."""
+    if state.numbering is None or state.unsure:
+        return True
+    ahead = (sequence - state.expected + _HALF) % _WRAP - _HALF
+    return -REORDER_WINDOW <= ahead <= CONFIRM_JUMP

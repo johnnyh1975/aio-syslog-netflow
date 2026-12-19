@@ -16,7 +16,8 @@ what a full independent review of the library found after it.
   events marked `ambiguous`. Before, the rule left them out, so a pair
   injected into a logged user name could hide a failed login.
 - Counters `tls_crl_unreadable`, `sequence_outliers`,
-  `templates_conflicted`, `options_held_back` and `options_conflicted`.
+  `templates_conflicted`, `options_held_back`, `options_conflicted` and
+  `options_scoped`.
 
 ### Changed
 
@@ -49,7 +50,9 @@ what a full independent review of the library found after it.
   and the options state of samplers is bounded and expires. Options
   values taking turns (`options_churned`) and options conflicts count
   towards `exporters_sharing`; after a quarantine the next value needs a
-  second record.
+  second record. Two rates in one datagram for one name (records scoped
+  to interfaces, no sampler ID) are no churn: no rate is believed for
+  five minutes after the last such datagram (`options_scoped`).
 - NetFlow sequence numbers: a jump of more than 4,096, or a restart,
   counts only once exports have followed on from it for 10 s with none
   on the old numbering between; otherwise the jumped export is an

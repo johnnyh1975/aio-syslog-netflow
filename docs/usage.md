@@ -581,7 +581,11 @@ minutes is a conflict again. The old value coming back while a change
 waits is counted as `options_churned`. Conflicts and churn of options
 make the health problem `exporters_sharing`, as for templates: a sender
 that resends a forged rate more often than the exporter can still keep
-it, but not unseen. Flows that name no
+it, but not unseen. One datagram that brings two rates for the same
+sampler, or two for a process without a sampler ID (records scoped to an
+interface or line card), says the process has no one rate: none is
+believed until five minutes after the last such datagram
+(`options_scoped`, no health problem). Flows that name no
 sampler, or one not known, take the exporting process's own rate or,
 without one, its first sampler's. The rate is a whole number (one packet
 in N): a PSAMP `samplingProbability` of 0.4 becomes 2, so counts scaled

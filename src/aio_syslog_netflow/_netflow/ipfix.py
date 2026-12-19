@@ -236,6 +236,12 @@ class _Context:
     #: Values whose quarantine ended, and when: the next one offered is
     #: believed only from a second datagram, as a change is.
     reconfirm: dict[object, float] = field(default_factory=dict)
+    #: The last value offered per name (datagram, value, time), and the
+    #: names one datagram offered two values for, and when: records
+    #: scoped to an interface or line card that name no sampler. The
+    #: process has no one value for them (``options_scoped``).
+    offered: dict[object, tuple[int, int, float]] = field(default_factory=dict)
+    scoped: dict[object, float] = field(default_factory=dict)
 
 
 _NO_CONTEXT: Final = _Context()
@@ -434,6 +440,7 @@ class TemplateDecoder:
         "options_churned",
         "options_conflicted",
         "options_held_back",
+        "options_scoped",
         "store",
     )
 
@@ -460,6 +467,8 @@ class TemplateDecoder:
         self.options_held_back = 0
         self.options_conflicted = 0
         self.options_churned = 0
+        #: Datagrams that offered two values for one name.
+        self.options_scoped = 0
 
     def decode(self, data: bytes, *, exporter: str, received_at: float) -> TemplateExport:
         """The flows of one export. Raises :class:`ParseError`."""
@@ -607,6 +616,10 @@ class TemplateDecoder:
                 context.quarantined[name] += seconds
             for name in context.reconfirm:
                 context.reconfirm[name] += seconds
+            for name, (message, value, at) in context.offered.items():
+                context.offered[name] = (message, value, at + seconds)
+            for name in context.scoped:
+                context.scoped[name] += seconds
 
     def export_state(self, accepts: Callable[[str], str | None], now: float) -> dict[str, Any]:
         """The templates of the exporters that ``accepts`` takes, as data
@@ -713,7 +726,9 @@ class TemplateDecoder:
                 # The first sampler's rate is the process's too, for flows
                 # that name no sampler or one not known: a guess, and one
                 # that a forged sampler cannot change afterwards.
-                if context.sampling_rate is None and "rate" not in context.quarantined:
+                if context.sampling_rate is None and not (
+                    "rate" in context.quarantined or "rate" in context.scoped
+                ):
                     context.sampling_rate = believed
 
     def _settle(  # noqa: PLR0913 -- the value and where it is kept
@@ -723,7 +738,24 @@ class TemplateDecoder:
         offered ``offered``. Anyone can forge an options record, so a
         change is taken as a template's is: from a second datagram
         CONFIRM_SPACING later, and a value that flips back within
-        CHURN_WINDOW is not believed for CONFLICT_QUARANTINE."""
+        CHURN_WINDOW is not believed for CONFLICT_QUARANTINE. Two values
+        in one datagram are records of one process scoped to its parts
+        (interfaces, line cards): no value is believed for CHURN_WINDOW
+        after the last such datagram, and nothing counts as churn."""
+        message = self.store.message
+        last = context.offered.get(name)
+        context.offered[name] = (message, offered, now)
+        if last is not None and last[0] == message and last[1] != offered:
+            if context.scoped.get(name) != now:
+                self.options_scoped += 1
+            context.scoped[name] = now
+        if name in context.scoped:
+            if now - context.scoped[name] < CHURN_WINDOW:
+                for table in (context.pending, context.previous, context.quarantined):
+                    table.pop(name, None)
+                context.reconfirm.pop(name, None)
+                return None
+            del context.scoped[name]
         until = context.quarantined.get(name)
         if until is not None:
             if now < until:
@@ -748,7 +780,6 @@ class TemplateDecoder:
             self.store.churned += 1
             return None
         pending = context.pending.get(name)
-        message = self.store.message
         if name in context.reconfirm and (
             current is not None or (pending is not None and pending[0] != offered)
         ):
@@ -782,7 +813,14 @@ def _samplers_tracked(context: _Context) -> set[object]:
     against MAX_SAMPLERS together, so a sampler that is quarantined or
     flipped still takes its place."""
     names: set[object] = set(context.samplers)
-    for table in (context.pending, context.previous, context.quarantined, context.reconfirm):
+    for table in (
+        context.pending,
+        context.previous,
+        context.quarantined,
+        context.reconfirm,
+        context.offered,
+        context.scoped,
+    ):
         names.update(name for name in table if type(name) is int)
     return names
 
@@ -797,6 +835,10 @@ def _forget_old(context: _Context, now: float) -> None:
         context.reconfirm[name] = until
     for name in [n for n, at in context.reconfirm.items() if now - at >= CHURN_WINDOW]:
         del context.reconfirm[name]
+    for name in [n for n, (_, _, at) in context.offered.items() if now - at >= CHURN_WINDOW]:
+        del context.offered[name]
+    for name in [n for n, at in context.scoped.items() if now - at >= CHURN_WINDOW]:
+        del context.scoped[name]
 
 
 def _int(value: object) -> int | None:

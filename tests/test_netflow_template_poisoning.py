@@ -292,6 +292,43 @@ def test_a_value_taking_turns_with_a_waiting_change_is_churn() -> None:
     assert decoder.options_churned == 1
 
 
+def interface_rate_options(*rates: int) -> bytes:
+    """Options records scoped to interfaces 1, 2, ...: samplingInterval
+    each, no sampler ID."""
+    body = b"".join(
+        interface.to_bytes(4) + rate.to_bytes(4) for interface, rate in enumerate(rates, 1)
+    )
+    return ipfix([options_template(301, [(10, 4)], [(34, 4)]), a_set(301, body)])
+
+
+def test_rates_scoped_to_interfaces_are_not_churn() -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, REAL)
+    for minute in range(60):  # every minute for an hour
+        decode(decoder, interface_rate_options(100, 1000), NOW + 60 * minute)
+        decoder.expire(NOW + 60 * minute)
+    # The process has no one rate: none is believed, and nothing churns.
+    assert rates(decoder, NOW + 3600) == [None]
+    assert (decoder.options_churned, decoder.options_conflicted) == (0, 0)
+    assert decoder.store.churned == 0
+    assert decoder.options_scoped == 60
+    # Five minutes after the last such datagram one rate is believed again.
+    later = NOW + 59 * 60 + CHURN_WINDOW
+    decode(decoder, rate_options(100), later)
+    assert rates(decoder, later) == [100]
+
+
+def test_scoped_names_expire_and_move_with_the_clock() -> None:
+    decoder = TemplateDecoder()
+    decode(decoder, interface_rate_options(100, 1000))
+    decoder.shift(-10.0)
+    context = next(iter(decoder._contexts.values()))
+    assert context.scoped == {"rate": NOW - 10}
+    assert context.offered["rate"][2] == NOW - 10
+    decoder.expire(NOW + CHURN_WINDOW)
+    assert (context.scoped, context.offered) == ({}, {})
+
+
 def test_a_full_store_of_templates_in_use_refuses_a_newcomer() -> None:
     from aio_syslog_netflow._netflow.ipfix import MAX_TEMPLATES  # noqa: PLC0415
 

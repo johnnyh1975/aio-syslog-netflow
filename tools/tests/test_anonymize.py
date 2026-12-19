@@ -522,3 +522,32 @@ def test_a_bare_value_keeps_the_brackets_it_did_not_open() -> None:
     out = Anonymizer().text("session opened for user jdoe(uid=1000) by (uid=0) f(x)=a[1]")
     assert out.count("(") == out.count(")")
     assert out.count("[") == out.count("]")
+
+
+@pytest.mark.parametrize(
+    ("line", "gone"),
+    [
+        ('message="Gateway Vodafone_Mueller is Down"', ("Vodafone_Mueller",)),
+        ('message="IPSec connection Mueller-Home-VPN established"', ("Mueller",)),
+        ('message="Administrator "mmuster" logged in"', ("mmuster",)),
+        ("message=\"User 'mmuster' logged out\"", ("mmuster",)),
+        ('in_display_interface="Port2 - Wohnzimmer Mueller"', ("Mueller",)),
+        ('ap="AP-Garten" clients=3', ("Garten",)),
+        ("dst_ip=0010.0.0.1", ("0010.0.0.1",)),
+    ],
+)
+def test_names_in_known_phrases_and_padded_octets_are_replaced(
+    line: str, gone: tuple[str, ...]
+) -> None:
+    out = Anonymizer().text(line)
+    assert not any(word in out for word in gone), out
+
+
+def test_a_padded_octet_is_the_same_address() -> None:
+    anonymizer = Anonymizer()
+    assert anonymizer.text("a=0010.0.0.1") == anonymizer.text("a=10.0.0.1")
+
+
+def test_generic_accounts_in_phrases_stay() -> None:
+    line = "message=\"Administrator 'admin' logged in successfully to Web Admin Console\""
+    assert Anonymizer().text(line) == line

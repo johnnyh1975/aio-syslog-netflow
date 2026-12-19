@@ -869,3 +869,21 @@ def test_verify_syslog_over_udp_gives_a_udp_hint() -> None:
 def test_a_duration_that_is_not_a_number_is_refused(command: Callable[[list[str]], int]) -> None:
     with pytest.raises(SystemExit):
         command(["--duration", "nan", "--source", "192.0.2.1"])
+
+
+def test_a_dump_replaces_names_in_header_fields(tmp_path: Path) -> None:
+    from aio_syslog_netflow_tools.verify_syslog import write_dump
+
+    from aio_syslog_netflow.testing import message as received
+
+    message = received(
+        "<14>1 2026-12-10T10:00:00Z fw-keller.mueller.home vpn-mueller.home 4711 "
+        "user=jdoe - hello mueller.home",
+        keep_raw=True,
+    )
+    path = tmp_path / "dump.jsonl"
+    write_dump(path, [message])
+    text = path.read_text("utf-8")
+    record = json.loads(text.splitlines()[1])
+    assert "mueller" not in text
+    assert "jdoe" not in record["msgid"]

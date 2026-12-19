@@ -32,13 +32,16 @@ before the file is shared.
 
 from __future__ import annotations
 
+import functools
 import ipaddress
 import re
 
 # Digits and dots around it would make it part of a longer number; a
 # letter or "_" before it does not (``host_192.0.2.7``), and neither does
 # a full stop after it that ends a sentence (``from 192.0.2.7.``).
-_IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
+# Up to three leading zeros are read as the same address
+# (``0010.0.0.1``), as some devices write octets zero-padded.
+_IPV4 = re.compile(r"(?<![\d.])(?:0{0,3}\d{1,3}\.){3}0{0,3}\d{1,3}(?!\d|\.\d)")
 #: Runs of the characters an IPv6 address is written with. Each run is
 #: searched for an address by :meth:`Anonymizer._ipv6_in`, in linear time:
 #: a pattern that finds the address itself backtracks without bound on
@@ -174,6 +177,26 @@ _ISO_HEADER = re.compile(
 #: Sophos UTM's header after PRI: date and time joined by "-", then the
 #: host, then the program. The library reads no host name from it.
 _UTM_HEADER = re.compile(r"(?<=\d{4}:\d\d:\d\d-\d\d:\d\d:\d\d )(?P<host>[\w.-]+)(?= \S)")
+#: Names that firewalls write into free text in a fixed phrase: the
+#: gateway of an SFOS Gateway line (as ``parsers.sfos_gateway`` reads it),
+#: a VPN connection, and a user in quotes (SFOS does not escape quotes
+#: inside ``message``, so ``"Administrator "jdoe" logged in"`` is no pair).
+_PHRASES = (
+    (re.compile(r"(?<![\w-])Gateway (?P<name>\S(?:[^\"]{0,62}\S)?) is (?:Up|Down)\b"), "host"),
+    (
+        re.compile(
+            r"(?i)(?<![\w-])(?:IPsec|SSL VPN|L2TP|PPTP|RED|VPN) (?:connection|tunnel) "
+            r"['\"]?(?P<name>[\w.@-]{1,64})"
+        ),
+        "value",
+    ),
+    (
+        re.compile(
+            r"(?i)(?<![\w-])(?:User|Administrator|Admin) ['\"](?P<name>[^'\"\s]{1,64})['\"]"
+        ),
+        "user",
+    ),
+)
 #: Values that name a product, not a device or a person.
 PRODUCT_VALUES = frozenset({"SFW"})
 #: Built-in account names: they name a role that every installation has,
@@ -258,6 +281,7 @@ SENSITIVE_STEMS = (
     "iccid",
     "msisdn",
     "meid",
+    "display",
 )
 #: Short words that count only as a whole part (``to``, not ``total``):
 #: LDAP's dn/cn/ou, serial numbers, CEF's custom strings and NT domains.
@@ -312,7 +336,17 @@ SECRET_STEMS = (
 SECRET_WORDS = frozenset({"pass", "pwd", "pw", "psk", "key", "pin", "otp"})
 #: Whole keys that name someone or something, though no part says so.
 SENSITIVE_KEYS = frozenset(
-    {"remote_id", "ike_id", "nas_id", "red_id", "memberof", "flexstring1", "flexstring2"}
+    {
+        "remote_id",
+        "ike_id",
+        "nas_id",
+        "red_id",
+        "memberof",
+        "flexstring1",
+        "flexstring2",
+        "ap",
+        "ap_name",
+    }
 )
 #: Parts that start or end with a stem but name nothing identifying.
 _HARMLESS_PARTS = frozenset({"profile", "profiles", "domains_count"})
@@ -552,8 +586,26 @@ class Anonymizer:
             lambda m: m.group("lead") + self.value("device", m.group("number")), line
         )
         line = _COORDINATES.sub(lambda m: self.value("place", m.group(0)), line)
+        line = self.phrases(line)
         line = self._hosts_in(line)
         return self.addresses(line)
+
+    def phrases(self, line: str) -> str:
+        """``line`` with the names in known phrases replaced (a gateway, a
+        VPN connection, a quoted user); a report's own text goes through
+        this, as its key=value pairs are not a log line's."""
+        for phrase, kind in _PHRASES:
+            line = phrase.sub(functools.partial(self._phrase, kind=kind), line)
+        return line
+
+    def _phrase(self, match: re.Match[str], kind: str) -> str:
+        name = match.group("name")
+        if name in self._value_out:
+            return match.group(0)  # replaced already, as a pair's value
+        start = match.start("name") - match.start()
+        end = match.end("name") - match.start()
+        whole = match.group(0)
+        return whole[:start] + self._sensitive(kind, name) + whole[end:]
 
     def _hosts_in(self, line: str) -> str:
         """``line`` with host names in free text replaced, but not in the

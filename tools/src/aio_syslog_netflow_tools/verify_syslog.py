@@ -152,7 +152,7 @@ def write_dump(
     records = [_record(anonymizer, message) for message in samples]
     # Second pass: names learnt from any line, replaced in every line.
     for record in records:
-        for key in ("msg", "raw"):
+        for key in ("app_name", "procid", "msgid", "msg", "raw"):
             if record[key] is not None:
                 record[key] = anonymizer.scrub(record[key])
     with path.open("w", encoding="utf-8") as file:
@@ -181,12 +181,18 @@ def _record(anonymizer: Anonymizer, message: asnf.SyslogMessage) -> dict[str, An
         # The header's host name is learnt here, so that scrub() also
         # replaces it inside raw, where it appears again.
         "hostname": anonymizer.host(message.hostname),
-        "app_name": message.app_name,
-        "procid": message.procid,
-        "msgid": message.msgid,
+        # A sender may put a name in any header field, so they go
+        # through the same replacements as the text.
+        "app_name": _text(anonymizer, message.app_name),
+        "procid": _text(anonymizer, message.procid),
+        "msgid": _text(anonymizer, message.msgid),
         "msg": anonymizer.text(message.msg),
         "raw": anonymizer.text(message.raw) if message.raw is not None else None,
     }
+
+
+def _text(anonymizer: Anonymizer, value: str | None) -> str | None:
+    return anonymizer.text(value) if value is not None else None
 
 
 def connection_progress(listener: dict[str, Any]) -> str:

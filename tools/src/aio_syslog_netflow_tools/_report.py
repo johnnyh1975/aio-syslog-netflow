@@ -128,14 +128,15 @@ class Report:
         path.write_text(self.hide(json.dumps(data, indent=2, default=str)) + "\n", "utf-8")
 
     def hide(self, text: str) -> str:
-        """``text`` as it may be shared: addresses replaced, names learnt
-        from a capture replaced, and file paths cut to their last part."""
+        """``text`` as it may be shared: addresses and names in known
+        phrases replaced, names learnt from a capture replaced, and file
+        paths cut to their last part."""
         for path in self.paths:
             if path in text:
                 text = text.replace(path, "…/" + re.split(r"[\\/]", path.rstrip("\\/"))[-1])
         text = _HOME.sub("", text)  # what follows is cut below
         text = _PATH.sub(lambda m: "…/" + re.split(r"[\\/]", m.group(0))[-1], text)
-        return self.anonymizer.scrub(self.anonymizer.addresses(text))
+        return self.anonymizer.scrub(self.anonymizer.addresses(self.anonymizer.phrases(text)))
 
     def exit_code(self) -> int:
         return 1 if self.failed else 0

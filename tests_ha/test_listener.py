@@ -854,3 +854,65 @@ async def test_the_connection_log_is_written_every_few_seconds(
     await hass.async_block_till_done()
     assert "opened" in [e["what"] for e in runtime.connection_log]
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+class _Drops:
+    """A handle whose kernel drop count the test sets."""
+
+    def __init__(self, drops: int | None) -> None:
+        self.drops = drops
+
+    def stats(self) -> dict[str, Any]:
+        return {"listener": {"kernel_drops": self.drops}}
+
+
+def test_the_drop_log_shows_when_the_kernel_dropped_and_how_late_the_loop_ran() -> None:
+    handle = _Drops(0)
+    runtime = Listener(handle=handle, payload="syslog")  # type: ignore[arg-type]
+    start = dt_util.utcnow()
+    listener.watch_drops(runtime, start, 0.0)
+    handle.drops = 0
+    listener.watch_drops(runtime, start + timedelta(seconds=5), 2.5)
+    assert list(runtime.drop_log) == []  # late, but nothing dropped
+    handle.drops = 66
+    listener.watch_drops(runtime, start + timedelta(seconds=10), 0.01)
+    # The worst of the last looks: the stall 5 seconds earlier.
+    assert list(runtime.drop_log) == [
+        {
+            "at": (start + timedelta(seconds=10)).isoformat(timespec="seconds"),
+            "count": 66,
+            "loop_late_ms": 2500,
+        }
+    ]
+    # A loop that was on time for the last six looks: a burst.
+    for look in range(listener.LATENESS_LOOKS):
+        listener.watch_drops(runtime, start + timedelta(seconds=15 + 5 * look), -0.001)
+    handle.drops = 70
+    listener.watch_drops(runtime, start + timedelta(seconds=50), 0.0)
+    assert runtime.drop_log[-1]["count"] == 4  # noqa: PLR2004
+    assert runtime.drop_log[-1]["loop_late_ms"] == 0
+
+
+def test_the_drop_log_stays_empty_where_drops_are_unknown() -> None:
+    runtime = Listener(handle=_Drops(None), payload="syslog")  # type: ignore[arg-type]
+    listener.watch_drops(runtime, dt_util.utcnow(), 3.0)
+    assert list(runtime.drop_log) == []
+    assert runtime.drops_seen is None
+
+
+async def test_drops_are_looked_at_every_few_seconds_and_downloaded(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"])
+    runtime = probe(entry)
+    for _ in range(2):
+        async_fire_time_changed(hass, dt_util.utcnow() + listener.CONNECTIONS_EVERY)
+        await hass.async_block_till_done()
+    assert runtime.drops_seen == 0
+    assert runtime.last_look is not None
+    assert len(runtime.lateness) >= 1
+    runtime.drop_log.append({"at": "2026-12-20T06:00:00+00:00", "count": 1, "loop_late_ms": 0})
+    found = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    assert found["listener"]["drop_log"] == list(runtime.drop_log)
+    assert found["listener"]["stats"]["listener"]["rmem_max"] is not None
+    assert await hass.config_entries.async_unload(entry.entry_id)

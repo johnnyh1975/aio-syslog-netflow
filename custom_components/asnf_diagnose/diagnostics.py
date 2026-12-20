@@ -71,6 +71,9 @@ async def async_get_config_entry_diagnostics(
     # When connections ended and opened again: how long a sender stays
     # away when it reconnects (times to 5 seconds).
     data["listener"]["connection_log"] = list(listener.connection_log)
+    # When the kernel dropped datagrams and how late the event loop ran
+    # then: a burst from the sender, or Home Assistant busy elsewhere.
+    data["listener"]["drop_log"] = list(listener.drop_log)
     if listener.payload == "netflow":
         data["listener"]["exporters"] = len(listener.handle.exporters())
         # What kind of traffic, never who: protocols and the ten most

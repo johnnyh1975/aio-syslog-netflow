@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-20
+
 ### Changed
 
 - UDP ports ask for a 4 MiB receive buffer instead of 1 MiB: Linux

@@ -22,7 +22,7 @@ updates:
     groups:
       codeql-action:
         patterns:
-          - "github/codeql-action/*"
+          - "github/codeql-action*"
     # A new release waits a week before it is proposed: time for a broken
     # or malicious one to be found and pulled first.
     cooldown:

@@ -475,7 +475,7 @@ def test_secret_keys() -> None:
     for key in ("password", "passwd", "user_pass", "PSK", "apiKey", "auth_token", "key"):
         assert is_secret_key(key), key
         assert is_sensitive_key(key), key
-    for key in ("passed", "keys_total", "log_type", "monkey"):
+    for key in ("passed", "keys_total", "log_type", "monkey", "key_type", "key_param"):
         assert not is_secret_key(key), key
 
 

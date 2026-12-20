@@ -413,6 +413,12 @@ SAFE_KEYS = frozenset(
         "dst_country",
         "protocol",
         "app_name",
+        # SSL/TLS inspection: the certificate's key algorithm and size,
+        # such as KEY_TYPE__UNKNOWN and Unknown on SFOS 22
+        # (tests/corpus/sophos/sfos22-content-filtering-ssl-*.json), not
+        # a secret key.
+        "key_type",
+        "key_param",
         "application",
         "app_category",
         "app_risk",

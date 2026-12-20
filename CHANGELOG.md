@@ -12,6 +12,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   four times as many datagrams while the event loop is busy. On a Home
   Assistant VM the 1 MiB buffer dropped 66 of 726,000 legacy SFOS lines
   in 16 hours.
+- SFOS: a key repeated with the same value is no longer counted in
+  `duplicate_keys` nor named in `fields_repeated`: whichever pair came
+  first, the field holds what the firewall meant. A repeat with another
+  value still counts and still makes events `ambiguous`.
+- Tools: the anonymiser keeps `key_type` and `key_param` (the
+  certificate's key algorithm in SSL/TLS inspection lines, not a secret
+  key), so captures show whether a repeat had the same value.
 
 ### Added
 

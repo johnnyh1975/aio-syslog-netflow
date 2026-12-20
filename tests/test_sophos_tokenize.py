@@ -99,6 +99,19 @@ def test_repeated_keys_keep_the_first_value_and_are_counted() -> None:
     assert tokens.duplicates == 2
 
 
+def test_a_pair_repeated_with_the_same_value_is_no_duplicate() -> None:
+    """The same pair again changes nothing, whichever came first; a repeat
+    with another value still counts and is named (it can be injected)."""
+    tokens = tokenize('a="1" key_type=RSA b="2" key_type=RSA')
+    assert dict(tokens.fields) == {"a": "1", "key_type": "RSA", "b": "2"}
+    assert tokens.duplicates == 0
+    assert tokens.repeated == frozenset()
+    tokens = tokenize('a="1" key_type=RSA key_type="RSA" key_type=EC')
+    assert dict(tokens.fields) == {"a": "1", "key_type": "RSA"}
+    assert tokens.duplicates == 1
+    assert tokens.repeated == {"key_type"}
+
+
 def test_leading_spaces_and_trailing_line_ends_are_ignored() -> None:
     assert dict(tokenize(' a="1" \r\n\0').fields) == {"a": "1"}
 

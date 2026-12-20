@@ -1,5 +1,6 @@
 {
   "source": "SFOS 22.0.3, Device standard format (legacy), UDP; real capture 2026-12-12, anonymised by the Diagnose integration (asnf-verify-syslog)",
+  "note": "key_type comes twice; the anonymiser hid both values as [secret], so whether SFOS repeats the same value is not known. Equal values are not counted as duplicates.",
   "facility": 3,
   "severity": 6,
   "msg": "device=\"device1\" date=2026-12-12 time=21:11:33 timezone=\"CET\" device_name=\"device2\" device_id=device3 log_id=\"058534619004\" log_type=\"Content Filtering\" log_component=\"SSL\" log_subtype=\"Do not decrypt\" severity=Information user_name=\"\" src_ip=192.0.2.25 message=\"\" timestamp=1797106293 con_name=\"\" dst_ip=192.0.2.26 user_gp=\"\" src_country=R1 dst_country=DEU src_port=52900 dst_port=443 app_name=\"\" con_id=1598085220 rule_id=1 profile_id=1 rule_name=value3 by website or category profile_name=\"file1\" bitmask=Name mismatch key_type=[secret] fingerprint=\"\" resumed=0 cert_chain_served=TRUE cipher_suite=TLS_AES_256_GCM_SHA384 sni=host6 tls_version=TLS1.3 reason= exceptions=\"av,https,validation,policy,zero-day protection\" key_type=[secret] key_param=\"[secret]\" category=Information Technology",
@@ -45,5 +46,5 @@
     "key_param": "[secret]",
     "category": "Information Technology"
   },
-  "duplicates": 1
+  "duplicates": 0
 }

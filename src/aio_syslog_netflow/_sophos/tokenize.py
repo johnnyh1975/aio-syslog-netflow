@@ -72,7 +72,8 @@ class Tokens:
     """The pairs of one line, in their order, the first of a repeated key."""
 
     fields: MappingProxyType[str, str]
-    #: Pairs whose key had already been seen and were left out.
+    #: Pairs whose key had already been seen with another value, left out.
+    #: The same pair again is left out without being counted.
     duplicates: int
     #: The line broke a rule after its first pair: these are the pairs
     #: that could be read (see the module's text).
@@ -132,8 +133,11 @@ def tokenize(text: str) -> Tokens:
                 raise ParseError(f"the first key is longer than {MAX_KEY} characters")
             partial = True  # left out: no consumer expects such a key
         elif key in fields:
-            duplicates += 1
-            repeated.add(key)
+            if fields[key] != value:
+                # The same pair again changes nothing whichever comes
+                # first: only a different value can be injected text.
+                duplicates += 1
+                repeated.add(key)
         elif len(fields) == MAX_FIELDS:
             # Left out, but still a key the line carries: a pair injected
             # ahead of it may have taken its place, so it counts as

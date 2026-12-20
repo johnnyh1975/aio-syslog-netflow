@@ -5,6 +5,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- SFOS: lines with bare values that hold spaces (legacy
+  `ether_type=IPv4 (0x0800)`) now take the tokenizer's fast path: a
+  real legacy firewall line tokenizes in about 26 instead of 70 µs and
+  parses in about 44 instead of 100 µs. Results are unchanged (checked
+  against the long way on every real line and on random lines).
+
 ## [1.3.0] - 2026-12-19
 
 Fixes for forged log and flow content that got past the threat model's

@@ -299,3 +299,44 @@ def test_the_fast_path_and_the_scan_agree(text: str) -> None:
     finally:
         module._PLAIN_LINE = original
     assert fast == slow
+
+
+def test_real_lines_with_bare_values_with_spaces_take_the_fast_path() -> None:
+    """Legacy lines carry ``ether_type=IPv4 (0x0800)``; they went the long
+    way, about five times as slow (December 2026). Every real line of the
+    corpus is plain now, and reads the same both ways."""
+    import json
+    import re
+    from pathlib import Path
+
+    from aio_syslog_netflow._sophos import tokenize as module
+
+    corpus = Path(__file__).parent / "corpus"
+    lines = [
+        json.loads(path.read_text())["msg"]
+        for path in sorted([*corpus.glob("sophos/*.json"), *corpus.glob("sophos-legacy/*.json")])
+    ]
+    assert any("ether_type=IPv4 (0x0800)" in line for line in lines)
+    for line in lines:
+        assert module._PLAIN_LINE.fullmatch(line.strip()), line[:60]
+        fast = module.tokenize(line)
+        original = module._PLAIN_LINE
+        module._PLAIN_LINE = re.compile(r"(?!)")
+        try:
+            slow = module.tokenize(line)
+        finally:
+            module._PLAIN_LINE = original
+        assert (dict(fast.fields), fast.duplicates, fast.repeated) == (
+            dict(slow.fields),
+            slow.duplicates,
+            slow.repeated,
+        )
+
+
+def test_a_line_longer_than_a_value_may_be_goes_the_long_way() -> None:
+    from aio_syslog_netflow._sophos.tokenize import MAX_VALUE
+
+    tokens = tokenize("a=" + "x" * MAX_VALUE + " b=1")
+    assert len(tokens.fields["a"]) == MAX_VALUE
+    assert tokens.partial is False
+    assert tokens.fields["b"] == "1"

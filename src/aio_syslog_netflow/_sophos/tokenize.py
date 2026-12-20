@@ -55,14 +55,19 @@ MAX_VALUE: Final = 65536
 _KEY = re.compile(r"[A-Za-z0-9_]+=")
 _SPACE = " "
 #: The common line, in C: pairs with plain quoted values (no quote
-#: inside) or bare values without spaces, one or more spaces
-#: apart. Possessive quantifiers, so a line that is not of this shape
-#: fails in linear time and goes the long way.
-#: The limits are part of the pattern: a longer key or value is not plain.
-_PLAIN_VALUE = rf'(?:"[^"]{{0,{MAX_VALUE}}}+"|[^\s"]{{0,{MAX_VALUE}}}+)'
+#: inside) or bare values, one or more spaces apart. A bare value runs,
+#: as in _bare, to the next space that a ``key=`` follows, so legacy
+#: lines with ``ether_type=IPv4 (0x0800)`` stay plain: on the long way
+#: they took about five times as long (70 against 15 µs for a real
+#: firewall line, December 2026). Possessive quantifiers, so a line that
+#: is not of this shape fails in linear time and goes the long way.
+#: The key limit is part of the pattern; a line longer than MAX_VALUE
+#: goes the long way, so no plain value can exceed it.
+_PLAIN_BARE = r'[^\s"]*+(?: ++(?![A-Za-z0-9_]+=)[^\s"]++)*+'
+_PLAIN_VALUE = rf'(?:"[^"]*+"|{_PLAIN_BARE})'
 _PLAIN_PAIR = rf"[A-Za-z0-9_]{{1,{MAX_KEY}}}+={_PLAIN_VALUE}"
 _PLAIN_LINE = re.compile(rf"{_PLAIN_PAIR}(?: ++{_PLAIN_PAIR})*+")
-_PLAIN_PAIRS = re.compile(r'([A-Za-z0-9_]++)=(?:"([^"]*+)"|([^\s"]*+))')
+_PLAIN_PAIRS = re.compile(rf'([A-Za-z0-9_]++)=(?:"([^"]*+)"|({_PLAIN_BARE}))')
 #: A key named inside a value: a pair the value holds or swallowed.
 _INNER_KEY = re.compile(rf'[ "]([A-Za-z0-9_]{{1,{MAX_KEY}}})=')
 
@@ -105,7 +110,7 @@ def tokenize(text: str) -> Tokens:
         at += 1
     if at == end:
         raise ParseError("no key=value pairs")
-    if _PLAIN_LINE.fullmatch(text, at, end):
+    if end - at <= MAX_VALUE and _PLAIN_LINE.fullmatch(text, at, end):
         plain = _plain(text, at, end)
         if plain is not None:
             return plain

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import collections
 import logging
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -44,6 +45,13 @@ KEEP_CONNECTIONS = 200
 #: The library's counters for a connection that ends, and what the log
 #: calls it: closed by the sender, or broken off (reset, keepalive).
 CONNECTION_ENDS = {"connections_ended": "ended", "connections_broken": "broken"}
+
+#: Entries kept in the drop log (oldest dropped first).
+KEEP_DROPS = 200
+#: The looks whose lateness a drop entry reports: the library reads the
+#: kernel's count every 30 seconds, so a drop happened within the last
+#: six looks of five seconds.
+LATENESS_LOOKS = 6
 
 #: One memory sample an hour, kept for two weeks.
 MEMORY_EVERY = timedelta(hours=1)
@@ -83,6 +91,18 @@ class Listener:
     connection_counts: dict[str, int] = field(default_factory=dict)
     #: When the last connection ended, until one opens again.
     away_since: datetime | None = None
+    #: When the kernel dropped datagrams (see watch_drops).
+    drop_log: collections.deque[dict[str, Any]] = field(
+        default_factory=lambda: collections.deque(maxlen=KEEP_DROPS)
+    )
+    #: The kernel drops at the last look; None before the first.
+    drops_seen: int | None = None
+    #: How late the last looks ran, in seconds, and when the last one ran
+    #: (monotonic clock).
+    lateness: collections.deque[float] = field(
+        default_factory=lambda: collections.deque(maxlen=LATENESS_LOOKS)
+    )
+    last_look: float | None = None
 
 
 def watch_connections(listener: Listener, now: datetime) -> None:
@@ -118,6 +138,32 @@ def watch_connections(listener: Listener, now: datetime) -> None:
         listener.away_since = None
     for name in ("connections_accepted", *CONNECTION_ENDS):
         listener.connection_counts[name] = stats.get(name, 0)
+
+
+def watch_drops(listener: Listener, now: datetime, late: float) -> None:
+    """Log when the kernel dropped datagrams, with how late the event loop ran.
+
+    ``late`` is how much later than CONNECTIONS_EVERY this look came: a
+    loop that was blocked for seconds shows here. An entry carries the
+    drops since the last one (``count``) and ``loop_late_ms``, the worst
+    lateness of the last LATENESS_LOOKS looks. Drops with the loop on
+    time point to a burst from the sender; drops with a late loop to Home
+    Assistant being busy elsewhere. Times are as exact as the library's
+    reading of the kernel's count, every 30 seconds.
+    """
+    listener.lateness.append(max(late, 0.0))
+    drops = listener.handle.stats()["listener"].get("kernel_drops")
+    if drops is None:  # TCP, TLS, or a system that does not count them
+        return
+    if listener.drops_seen is not None and drops > listener.drops_seen:
+        listener.drop_log.append(
+            {
+                "at": now.isoformat(timespec="seconds"),
+                "count": drops - listener.drops_seen,
+                "loop_late_ms": round(max(listener.lateness) * 1000),
+            }
+        )
+    listener.drops_seen = drops
 
 
 def spec_for(hass: HomeAssistant, data: dict[str, Any]) -> asnf.ListenerSpec:
@@ -245,6 +291,12 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
     def look_at_connections(now: datetime) -> None:
         assert listener is not None  # noqa: S101 - set above
         watch_connections(listener, now)
+        at = time.monotonic()
+        late = 0.0
+        if listener.last_look is not None:
+            late = at - listener.last_look - CONNECTIONS_EVERY.total_seconds()
+        listener.last_look = at
+        watch_drops(listener, now, late)
 
     entry.async_on_unload(async_track_time_interval(hass, look_at_connections, CONNECTIONS_EVERY))
 

@@ -90,7 +90,13 @@ NetFlow*. Such an entry receives from the device all the time and
   `opened` after a look that found none open carries `away_seconds`, so
   it shows how long a sender stayed away when it reconnected (a Sophos
   Firewall opens its new TLS connection before it closes the old one,
-  every 45 minutes, and is never away);
+  every 45 minutes, and is never away); and `drop_log`, for UDP ports
+  the last 200 times the kernel dropped datagrams (`count`), each with
+  `loop_late_ms`, how late Home Assistant's event loop ran at the worst
+  of the last six 5-second looks: drops with a late loop mean Home
+  Assistant was busy elsewhere, drops with the loop on time a burst
+  from the sender (the library reads the kernel's count every 30
+  seconds, so times are that exact);
 - for Sophos Firewall lines, optionally fires the library's presets as
   `asnf_diagnose_event` on the event bus (`entry_id`, `rule`, `key`,
   `count`, `state` and `previous` for state rules such as

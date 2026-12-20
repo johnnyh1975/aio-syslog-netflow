@@ -14,6 +14,7 @@ import socket
 from pathlib import Path
 
 _TABLES = (Path("/proc/net/udp"), Path("/proc/net/udp6"))
+_RMEM_MAX = Path("/proc/sys/net/core/rmem_max")
 #: Columns: sl local rem st tx:rx tr:tm retrnsmt uid timeout inode ref pointer drops
 _INODE, _DROPS = 9, 12
 
@@ -54,3 +55,12 @@ def read_drops(inode: int, tables: tuple[Path, ...] = _TABLES) -> int | None:
         if drops is not None:
             return drops
     return None
+
+
+def read_rmem_max(path: Path = _RMEM_MAX) -> int | None:
+    """The largest receive buffer a socket may ask for (Linux), in bytes;
+    ``None`` where unknown. It bounds what DEFAULT_RCVBUF can get."""
+    try:
+        return int(path.read_text(encoding="ascii").strip())
+    except (OSError, ValueError):
+        return None

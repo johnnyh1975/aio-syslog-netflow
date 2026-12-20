@@ -17,8 +17,15 @@ import socket
 
 from .errors import AddressNotAvailableError, BindError, PermissionDeniedError, PortInUseError
 
-#: The receive buffer asked for; Linux doubles it and caps it at rmem_max.
-DEFAULT_RCVBUF = 1 << 20
+#: The receive buffer asked for; Linux caps it at net.core.rmem_max and
+#: doubles it. 4 MiB gives 8 MiB where rmem_max allows it, about 3,600
+#: datagrams of a Sophos Firewall (each takes about 2.3 KiB of buffer,
+#: whatever its size up to the MTU): half a minute at 100 lines a second
+#: while the event loop is busy elsewhere. With 1 MiB, 66 of 726,000
+#: legacy lines were dropped in 16 hours on a Home Assistant VM (2026-12-20).
+#: Where rmem_max is lower the kernel grants less, without an error;
+#: ``rcvbuf_effective`` and ``rmem_max`` in the statistics show it.
+DEFAULT_RCVBUF = 4 << 20
 
 
 def _ipv6_usable() -> bool:

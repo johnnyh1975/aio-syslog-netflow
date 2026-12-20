@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- UDP ports ask for a 4 MiB receive buffer instead of 1 MiB: Linux
+  grants 8 MiB where `net.core.rmem_max` allows it, so the kernel holds
+  four times as many datagrams while the event loop is busy. On a Home
+  Assistant VM the 1 MiB buffer dropped 66 of 726,000 legacy SFOS lines
+  in 16 hours.
 - SFOS: a key repeated with the same value is no longer counted in
   `duplicate_keys` nor named in `fields_repeated`: whichever pair came
   first, the field holds what the firewall meant. A repeat with another
@@ -14,6 +19,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Tools: the anonymiser keeps `key_type` and `key_param` (the
   certificate's key algorithm in SSL/TLS inspection lines, not a secret
   key), so captures show whether a repeat had the same value.
+
+### Added
+
+- Statistics key `rmem_max` (Linux, UDP): the largest receive buffer the
+  system allows, beside `rcvbuf_effective`.
+- Diagnose integration: `drop_log` in the download, when the kernel
+  dropped datagrams and how late the event loop ran then.
+- docs/sophos-log-settings.md: why the standard format is the safer one
+  over UDP (legacy lines often exceed one packet).
 
 ## [1.3.0] - 2026-12-19
 

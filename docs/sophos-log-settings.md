@@ -54,6 +54,14 @@ format") lines are read too, and get the standard names after their own
 ([sophos.md](sophos.md#two-formats)), but the standard format is what
 the presets were checked against first.
 
+Over UDP the standard format is also the safer one. Legacy lines are
+longer: on one SFOS 22.0.3 they averaged 1,480 bytes against 1,078 for
+the same traffic in the standard format (December 2026). A UDP datagram
+over 1,472 bytes does not fit one packet on a network with the usual
+MTU of 1,500 bytes; it travels as two IP fragments, and losing either
+loses the line. In 16 hours that firewall's legacy port had 66 kernel
+drops in 726,000 lines, its standard port none.
+
 ## Firewall rules need their own switch
 
 The *Firewall rules* row sends lines only for rules that have **Log

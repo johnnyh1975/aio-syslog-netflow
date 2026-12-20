@@ -58,7 +58,7 @@ from ._budget import ByteRing, WorkBudget
 from ._config import DEFAULT_CONNECTIONS, ListenerSpec, Payload, Subscription
 from ._exporters import ExporterStats, ExporterTable
 from ._health import HEALTH_WINDOW, Health, Sample, assess
-from ._kernel import counts_drops, read_drops, socket_inode
+from ._kernel import counts_drops, read_drops, read_rmem_max, socket_inode
 from ._localtime import LOCAL_TIME
 from ._netflow.decoder import NetflowDecoder, Refusal
 from ._netflow.ipfix import TemplateDecoder
@@ -492,6 +492,7 @@ class Listener:
             _NETFLOW_COUNTERS if self._netflow else _COUNTERS, 0
         )
         self._rcvbuf: int | None = None
+        self._rmem_max: int | None = None
         self._kernel_inode: int | None = None
         self._kernel_base = 0
         self._scheduled = False
@@ -549,6 +550,8 @@ class Listener:
                 # A fresh socket starts at zero, but read it so a reused
                 # inode number can never count someone else's drops.
                 self._kernel_base = (await self._read_kernel_drops() or 0) % _U32
+                if self._kernel_inode is not None:
+                    self._rmem_max = await self._loop.run_in_executor(None, read_rmem_max)
             except BaseException:
                 sock.close()
                 raise
@@ -1564,6 +1567,7 @@ class Listener:
         stats["ring_senders"] = self._ring.owners
         stats["ring_fair_share_refusals"] = self._ring.fair_refusals
         stats["rcvbuf_effective"] = self._rcvbuf
+        stats["rmem_max"] = self._rmem_max
         if self._kernel_inode is None:
             stats["kernel_drops"] = None
         if self._decoder is not None:

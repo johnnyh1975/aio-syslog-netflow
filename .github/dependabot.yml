@@ -18,6 +18,11 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    # Every step of codeql-action must run the same version: one PR for all.
+    groups:
+      codeql-action:
+        patterns:
+          - "github/codeql-action/*"
     # A new release waits a week before it is proposed: time for a broken
     # or malicious one to be found and pulled first.
     cooldown:

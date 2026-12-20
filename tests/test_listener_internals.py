@@ -14,7 +14,7 @@ import pytest
 
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow._budget import WorkBudget
-from aio_syslog_netflow._kernel import parse_drops, read_drops, socket_inode
+from aio_syslog_netflow._kernel import parse_drops, read_drops, read_rmem_max, socket_inode
 from aio_syslog_netflow._listener import Listener
 from aio_syslog_netflow._localtime import LOCAL_TIME, LocalTime
 
@@ -97,7 +97,9 @@ async def test_kernel_drops_complete_the_loss_invariant(udp_port: int) -> None:
     got = Collector()
     listener = await _listener(udp_port, got)
     try:
-        sent = 4000
+        # More than the largest buffer the kernel grants (8 MiB, about
+        # 3,600 of these datagrams), so it has to drop some.
+        sent = 12000
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
             # The loop is blocked while sending, so the socket buffer fills
             # and the kernel has to drop.
@@ -155,6 +157,33 @@ async def test_kernel_drops_are_none_for_tcp(tcp_port: int) -> None:
     try:
         assert handle.stats()["listener"]["kernel_drops"] is None
         assert handle.stats()["listener"]["rcvbuf_effective"] is None
+        assert handle.stats()["listener"]["rmem_max"] is None
+    finally:
+        await handle.close()
+
+
+def test_read_rmem_max_reads_the_limit_or_says_unknown(tmp_path: Path) -> None:
+    limit = tmp_path / "rmem_max"
+    limit.write_text("4194304\n", encoding="ascii")
+    assert read_rmem_max(limit) == 4194304  # noqa: PLR2004
+    limit.write_text("junk", encoding="ascii")
+    assert read_rmem_max(limit) is None
+    assert read_rmem_max(tmp_path / "missing") is None
+
+
+@linux_only
+async def test_udp_ports_ask_for_a_large_buffer_and_report_the_limit(udp_port: int) -> None:
+    """The buffer asked for is 4 MiB: where rmem_max allows it the kernel
+    grants twice that, else what rmem_max allows; both are reported."""
+    handle = await asnf.get_hub().subscribe(
+        asnf.ListenerSpec(asnf.Transport.UDP, udp_port), sub(Collector())
+    )
+    try:
+        stats = handle.stats()["listener"]
+        rmem_max = read_rmem_max()
+        assert stats["rmem_max"] == rmem_max
+        if rmem_max is not None:
+            assert stats["rcvbuf_effective"] == 2 * min(4 << 20, rmem_max)
     finally:
         await handle.close()
 

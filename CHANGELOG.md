@@ -19,6 +19,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Tools: the anonymiser keeps `key_type` and `key_param` (the
   certificate's key algorithm in SSL/TLS inspection lines, not a secret
   key), so captures show whether a repeat had the same value.
+- SFOS: lines with bare values that hold spaces (legacy
+  `ether_type=IPv4 (0x0800)`) now take the tokenizer's fast path: a
+  real legacy firewall line tokenizes in about 26 instead of 70 µs and
+  parses in about 44 instead of 100 µs. Results are unchanged (checked
+  against the long way on every real line and on random lines).
 
 ### Added
 

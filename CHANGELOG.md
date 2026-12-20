@@ -5,6 +5,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- SFOS: a key repeated with the same value is no longer counted in
+  `duplicate_keys` nor named in `fields_repeated`: whichever pair came
+  first, the field holds what the firewall meant. A repeat with another
+  value still counts and still makes events `ambiguous`.
+- Tools: the anonymiser keeps `key_type` and `key_param` (the
+  certificate's key algorithm in SSL/TLS inspection lines, not a secret
+  key), so captures show whether a repeat had the same value.
+
 ## [1.3.0] - 2026-12-19
 
 Fixes for forged log and flow content that got past the threat model's

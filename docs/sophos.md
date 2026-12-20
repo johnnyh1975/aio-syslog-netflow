@@ -66,7 +66,9 @@ What the tokenizer accepts:
   from the next pair
 - repeated keys (Sophos NC-118327): the first value wins, the
   subscription counts the others in `duplicate_keys`, and the message
-  names the keys in `fields_repeated`. Because nothing is escaped, text
+  names the keys in `fields_repeated`. A key repeated with the same value
+  is neither counted nor named: whichever pair came first, the field
+  holds what the firewall meant. Because nothing is escaped, text
   the firewall logs can carry pairs of its own: a failed VPN or portal
   login with the user name `x" src_ip="198.51.100.99` gives a line whose
   first `src_ip` is the injected one, ahead of the real one further on.
@@ -127,7 +129,9 @@ Real legacy lines (SFOS 22.0.3, December 2026, in
 `tests/corpus/sophos-legacy/`) differ from the documentation in three
 ways: `device=` does not hold `SFW` (so the value is not checked: a line
 is legacy when `date=` and `time=` follow `device=`); Content Filtering
-SSL lines repeat `key_type` (counted in `duplicates`); and the API login
+SSL lines carry `key_type` twice (the capture hid both values, so
+whether they differ is not known; a key repeated with the same value is
+not counted in `duplicates`); and the API login
 line has a word without a key after `src_ip` (`src_ip=192.0.2.3 N/A
 message=…`), which the bare-value rule reads as part of `src_ip`. The
 presets use names both formats share (`log_type`, `log_subtype`,

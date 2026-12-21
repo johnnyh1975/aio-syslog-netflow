@@ -131,7 +131,7 @@ _INTERFACE_EVENTS: Final = {
 #: The kernel: its own clock, the rule's log prefix (at most 127
 #: characters), then the packet.
 _PACKET: Final = re.compile(
-    r"(?:\[ {0,12}\d{1,12}\.\d{1,9}\] ?)?(?P<prefix>.{0,127}?)(?=IN=\S{0,15} OUT=)", re.ASCII
+    r"\A(?:\[ {0,12}\d{1,12}\.\d{1,9}\] ?)?(?P<prefix>.{0,127}?)(?=IN=\S{0,15} OUT=)", re.ASCII
 )
 #: What firewall4 (and, in capitals, the older firewall3) writes for a
 #: zone's policy; any other prefix is the name of a rule.

@@ -61,15 +61,17 @@ RULES: Final = (
         cooldown=600,
         max_per_minute=10,
     ),
-    # Intrusion prevention, "Threat Detected and Blocked", per source.
+    # Intrusion prevention, "Threat Detected and Blocked" (201), and
+    # detection alone, "Threat Detected" (200), per source.
     EventRule(
         "ips_alert",
-        match={"event_id": "201"},
+        match={"event_id": re.compile(r"\A20[01]\Z")},
         key=threat_source,
         cooldown=300,
         max_per_minute=10,
     ),
-    # Somebody signed in to UniFi Network, per address.
+    # Somebody opened UniFi Network, per address: an event for each visit,
+    # not only for a sign-in.
     EventRule(
         "admin_access",
         match={"event_id": "544"},

@@ -37,14 +37,14 @@ NAMES: Final = {
 _HEADER: Final = ("product", "product_version", "event_id", "event_name", "event_severity")
 
 
-def header(vendor: str, lead: str = "") -> re.Pattern[str]:
+def header(vendor: str, lead: str = "", parts: str = _PART * len(_HEADER)) -> re.Pattern[str]:
     """The pattern of a header of ``vendor``; ``lead`` may stand before it."""
-    return re.compile(rf"\A{lead}(?:CEF: ?)?+\d{{1,2}}\|{vendor}\|{_PART * 5}", re.ASCII)
+    return re.compile(rf"\A{lead}(?:CEF: ?)?+\d{{1,2}}\|{vendor}\|{parts}", re.ASCII)
 
 
-def add_header(pairs: Pairs, head: re.Match[str]) -> None:
-    """The header's five parts behind the vendor."""
-    for name, part in zip(_HEADER, head.groups(), strict=True):
+def add_header(pairs: Pairs, head: re.Match[str], names: tuple[str, ...] = _HEADER) -> None:
+    """The header's parts behind the vendor."""
+    for name, part in zip(names, head.groups(), strict=True):
         pairs.add(name, unescape(part))
 
 

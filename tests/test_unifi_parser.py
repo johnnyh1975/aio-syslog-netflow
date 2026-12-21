@@ -204,6 +204,11 @@ def test_a_mac_field_of_another_length_stays_whole() -> None:
     assert "src_mac" not in fields
 
 
+def test_a_mac_field_with_the_ip_header_behind_it() -> None:
+    """As a USG writes it."""
+    assert read(UDP.replace(MAC, f"{MAC}:45:00:00:3c")) == read(UDP)
+
+
 def test_a_line_cut_short_gives_what_it_holds() -> None:
     whole = UDP.rstrip()
     for end in range(whole.index("DESCR=") + len('DESCR="') + 1, len(whole)):
@@ -289,10 +294,30 @@ def test_what_may_stand_before_an_event() -> None:
         assert parse_unifi(lead + BLOCKED.removeprefix("CEF:"), UTC) == parse_unifi(BLOCKED, UTC)
 
 
-def test_the_sender_s_own_address_wins() -> None:
-    line = event("203", "Blocked by Firewall", "UNIFIsrcClientIp=192.0.2.8 src=203.0.113.8")
-    fields, _ = read(line)
-    assert (fields["src_ip"], fields["UNIFIsrcClientIp"]) == ("203.0.113.8", "192.0.2.8")
+def test_two_source_addresses_are_marked() -> None:
+    """The second may be part of a name: ``x src=203.0.113.8``."""
+    pairs = "UNIFIsrcClientHostname=x src=203.0.113.8 UNIFIsrcClientIp=192.0.2.8"
+    line = parse_unifi(event("203", "Blocked by Firewall", pairs), UTC)
+    assert line.fields["src_ip"] == "203.0.113.8"
+    assert (line.duplicates, line.repeated) == (0, frozenset({"src_ip"}))
+    same = event("203", "Blocked by Firewall", "src=192.0.2.8 UNIFIsrcClientIp=192.0.2.8")
+    assert read(same)[0]["src_ip"] == "192.0.2.8"
+
+
+def test_an_event_of_unifi_os_lacks_a_part_of_the_header() -> None:
+    fields, partial = read(
+        "CEF:0|Ubiquiti|UniFi OS|4.3.6|admins|1|msg=somebody accessed the UniFi OS | web"
+    )
+    assert not partial
+    assert fields == {
+        "product": "UniFi OS",
+        "product_version": "4.3.6",
+        "event_name": "admins",
+        "event_severity": "1",
+        "message": "somebody accessed the UniFi OS | web",
+    }
+    whole, _ = read("CEF:0|Ubiquiti|UniFi OS|9.9|7|Somebody|1|msg=x")
+    assert (whole["event_id"], whole["event_name"]) == ("7", "Somebody")
 
 
 def test_a_name_is_no_address() -> None:
@@ -388,7 +413,8 @@ def test_more_pairs_than_an_event_can_have() -> None:
         "Failed password for admin from 192.0.2.7 port 5454 ssh2",
         "[WAN_LOCAL-D-1] something else",
         "[WAN LOCAL] IN=eth0",
-        "one two three [WAN_LOCAL-D-1] IN=eth0",
+        "one two [WAN_LOCAL-D-1] IN=eth0",
+        "dnsmasq: [WAN_LOCAL-D-1] IN=eth0",
         "IN=eth0 OUT= SRC=192.0.2.1 DST=192.0.2.2",
         "CEF:0|Another|Product|1|2|Name|3|src=192.0.2.1",
         "CEF:0|Ubiquiti|UniFi Network|11.1.61|100|Internet Down",
@@ -417,6 +443,25 @@ def test_the_corpus_lines(name: str, timestamp: str) -> None:
     assert (message.parser, message.hostname) == ("unifi", "gateway")
     assert message.timestamp == datetime.fromisoformat(timestamp)
     assert message.msg == case["expected"]["msg"]
+
+
+EVENT = "CEF:0|Ubiquiti|UniFi Network|1|201|x|6|src=192.0.2.1 x="
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"dnsmasq[4797]: forwarded {EVENT} to 192.0.2.4",
+        f"sshd[45]: Invalid user {EVENT} from 198.51.100.9 port 5454",
+        "sshd[45]: Invalid user [W-D-1]IN= SRC=192.0.2.1 DST=192.0.2.2 PROTO=2 from 198.51.100.9",
+        f"sshd: {EVENT}",
+        f"gateway dnsmasq: {EVENT}",
+        f"gateway sshd[45]: {EVENT}",
+    ],
+)
+def test_text_that_strangers_choose_is_no_event(text: str) -> None:
+    """Another program logs it, and its name stands before."""
+    assert testing.message(f"<30>Dec 12 10:57:33 gateway {text}", parser=UNIFI).fields == {}
 
 
 async def test_a_subscription_counts_the_other_programs(udp_port: int) -> None:
@@ -464,6 +509,8 @@ def test_the_events_unifi_network_reports() -> None:
     assert events(
         message(event("201", threat, "src=203.0.113.9 act=blocked"), 1.0),
         message(event("201", threat, "UNIFIsrcClientMac=02:00:00:00:00:04"), 2.0),
+        # Detection alone: seen, not stopped.
+        message(event("200", "Threat Detected", "src=192.0.2.5 act=allowed"), 2.5),
         message(event("201", threat, "src=203.0.113.9 act=blocked"), 3.0),
         message(event("544", "Network Accessed", "src=192.0.2.5"), 4.0),
         message(event("545", "Config Created", "UNIFIsettingsSection=Network"), 5.0),
@@ -472,6 +519,7 @@ def test_the_events_unifi_network_reports() -> None:
     ) == [
         ("ips_alert", "203.0.113.9", None),
         ("ips_alert", "02:00:00:00:00:04", None),
+        ("ips_alert", "192.0.2.5", None),
         ("admin_access", "192.0.2.5", None),
         ("config_change", "Network", None),
         ("config_change", "Network", None),

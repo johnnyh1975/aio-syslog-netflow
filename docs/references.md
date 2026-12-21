@@ -37,7 +37,10 @@ guide also has a PDF under `/nsg/sophos-firewall/<version>/pdf/`.
 | Document | Used for |
 |---|---|
 | Ubiquiti, [UniFi System Logs & SIEM Integration](https://help.ui.com/hc/en-us/articles/33349041044119-UniFi-System-Logs) | Which events UniFi Network sends in CEF, with two examples. It does not describe the firewall's lines |
-| Real lines, anonymised, that other projects publish, read December 2026: [tapwatch](https://github.com/barnabys-drew/tapwatch) (`tests/test_syslog.py`, `docs/setup/router-syslog.md`; Network 10.6.106), [wazuh-unifi](https://github.com/Halino/wazuh-unifi) (`tests/sample_logs.txt`; 11.0.104 and 11.1.61), [CrowdSec's hub](https://github.com/crowdsecurity/hub) (`.tests/unifi-cef`, `.tests/unifi-logs`; 9.4.19 and 10.0.140) | The shape of both kinds of lines ([unifi.md](unifi.md)). `scripts/import_real_lines.py` copies them to `tests/corpus/unifi/`, with the projects' licences |
+| Real lines, anonymised, that other projects publish, read December 2026: [tapwatch](https://github.com/barnabys-drew/tapwatch) (`tests/test_syslog.py`, `docs/setup/router-syslog.md`; Network 10.6.106), [wazuh-unifi](https://github.com/Halino/wazuh-unifi) (`tests/sample_logs.txt`; 11.0.104 and 11.1.61), [CrowdSec's hub](https://github.com/crowdsecurity/hub) (`.tests/unifi-cef`, `.tests/unifi-logs`; 9.4.19 and 10.0.140) | The shape of both kinds of lines ([unifi.md](unifi.md)), and that event 544 comes with each visit of the console (tapwatch). `scripts/import_real_lines.py` copies them to `tests/corpus/unifi/`, with the projects' licences |
+| [unifi-wazuh](https://github.com/xcod3/unifi-wazuh) (its README) | Event 200, detection without blocking |
+| Mind the Log, [CEF, but not quite](https://mindthelog.blogspot.com/2025/08/cef-but-not-quite-unifi-os-events-break.html) | The header of UniFi OS events, one part short |
+| Graylog community, [a USG's lines](https://community.graylog.org/t/34475) | A `MAC=` with the start of the IP header behind it |
 | Linux, [`nf_log_syslog.c`](https://github.com/torvalds/linux/blob/master/net/netfilter/nf_log_syslog.c) | The rest of what a netfilter line can hold: fragments, ICMP errors, broken packets |
 
 ## OpenWrt

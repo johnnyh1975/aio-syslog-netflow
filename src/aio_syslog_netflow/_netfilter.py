@@ -154,14 +154,15 @@ def _inner_packet(pairs: Pairs, text: str) -> tuple[str, bool]:
 
 
 def _mac(pairs: Pairs, value: str) -> None:
-    """``MAC=`` is the Ethernet header: to, from, EtherType."""
+    """``MAC=`` is the Ethernet header: to, from, EtherType. Older kernels
+    write the start of the IP header behind it."""
     octets = value.split(":")
-    if len(octets) != _MAC_BYTES:
+    if len(octets) < _MAC_BYTES:
         pairs.add("mac", value)
         return
     pairs.add("dst_mac", ":".join(octets[:6]))
     pairs.add("src_mac", ":".join(octets[6:12]))
-    pairs.add("ether_type", "0x" + "".join(octets[12:]))
+    pairs.add("ether_type", "0x" + "".join(octets[12:_MAC_BYTES]))
 
 
 def _ends_early(fields: dict[str, str]) -> bool:

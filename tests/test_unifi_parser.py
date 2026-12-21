@@ -1,7 +1,7 @@
 """parsers.UNIFI: firewall lines and CEF events of UniFi gateways.
 
-The lines have the shape of real ones that other projects publish
-(docs/references.md), with invented values. None was captured here.
+The lines have the shape of real ones, with invented values; the real
+ones are in tests/test_unifi_real_lines.py.
 """
 
 from __future__ import annotations

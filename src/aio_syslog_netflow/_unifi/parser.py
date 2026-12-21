@@ -3,7 +3,8 @@
 A UniFi gateway sends two kinds of lines that say something about the
 network, both behind an RFC 3164 header (docs/unifi.md, sources in
 docs/references.md). The shapes below are those of real lines that
-other open-source projects publish; none was checked on a device here.
+other open-source projects publish (tests/corpus/unifi); none was
+checked on a device here.
 
 **Firewall lines** are what Linux's netfilter logs for a packet, behind a
 label the gateway writes::

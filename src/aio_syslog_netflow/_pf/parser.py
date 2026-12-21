@@ -26,8 +26,11 @@ differs between the two systems, or is easy to misread in the source:
   ``164``. It is taken off where the line's own length confirms it (an
   IPv4 header without options); elsewhere the last field is left out.
 - OPNsense writes ``datalength=`` for every protocol but TCP, UDP and
-  CARP; pfSense writes IPv6 extension headers as a list of their own,
-  without the ports behind them.
+  CARP; pfSense writes IPv6 extension headers as a list of their own, and
+  the ports behind them at its end, without the protocol.
+- A reason, action or direction pfSense has no word for is the text
+  ``unkn(%u)``: its source prints the format, not the number. Its Match
+  rules have such an action.
 - A packet shorter than its header says puts a note in the place of the
   next field.
 """
@@ -42,7 +45,7 @@ from typing import Final
 from .._parsed import DeviceLine
 from ..errors import ParseError
 
-_UNKNOWN = r"unkn(?:own)?\(\d{1,10}\)"
+_UNKNOWN = r"(?:unkn\(%u\)|unknown\(\d{1,10}\))"  # pfSense, OPNsense
 #: The part every line has. The lengths are generous: pf's own limits are
 #: 16 characters for an interface, 64 for a label, 1,024 for an anchor.
 _HEAD: Final = re.compile(
@@ -105,8 +108,11 @@ _BY_PROTOCOL: Final = {
     ),
 }
 _ICMP: Final = "1"
+_SCTP: Final = "132"
 #: ICMP messages that carry an identifier and a sequence number.
-_ICMP_WITH_ID: Final = frozenset({"request", "reply", "tstamp"})
+_ICMP_WITH_ID: Final = frozenset({"request", "reply", "tstamp", "tstampreply"})
+#: The lifetime follows the name without a comma.
+_ROUTER_ADVERTISEMENT: Final = re.compile(r"(routeradv)(\d[\d:]{0,15})", re.ASCII)
 #: How a note about a broken packet starts, where a field was due.
 _NOTES: Final = (
     "truncated-ip",
@@ -134,6 +140,9 @@ def parse_filterlog(text: str, _zone: tzinfo) -> DeviceLine:
         del fields["rule_id"]
     if fields.get("rule_number") == _NO_RULE:
         del fields["rule_number"]
+    # Under the names other parsers use, beside filterlog's own.
+    if fields["direction"] in ("in", "out"):
+        fields[f"{fields['direction']}_interface"] = fields["interface"]
     partial = _packet(fields, text[head.end() :].rstrip(" \t\r\n\0"))
     return DeviceLine(MappingProxyType(fields), partial)
 
@@ -142,7 +151,7 @@ def _packet(fields: dict[str, str], text: str) -> bool:
     """Add what the line says of the packet; True if it ends too early."""
     version = fields["ip_version"]
     if version not in ("4", "6"):
-        return False  # filterlog writes nothing more about other versions
+        return False  # what filterlog writes then is no such packet's
     parts = text.split(",", _MAX_PARTS)
     notes = 0
     while notes < len(parts) and parts[notes].lstrip().startswith(_NOTES):
@@ -171,6 +180,10 @@ def _payload(fields: dict[str, str], parts: list[str]) -> bool:
     if first.startswith(_NOTES):
         fields["error"] = ",".join(parts).rstrip(",")
         return False
+    if protocol == _SCTP and fields["ip_version"] == "6":
+        # pfSense goes on with more of the packet, without a comma between.
+        _add(fields, _PORTS[:2], parts)
+        return len(parts) < len(_PORTS)
     names = _BY_PROTOCOL.get(protocol)
     if names is not None:
         for at, part in enumerate(parts):
@@ -192,17 +205,25 @@ def _icmp(fields: dict[str, str], parts: list[str]) -> bool:
     length = fields.get("length", "")
     # The payload's length: 20 bytes less than the packet's.
     glued = str(int(length) - 20) if re.fullmatch(r"\d{1,5}", length, re.ASCII) else ""
-    if glued and parts[-1].endswith(glued):
+    cut = parts[0] in _ICMP_WITH_ID and len(parts) < 3  # noqa: PLR2004 -- name, id, sequence
+    if glued and parts[-1].endswith(glued) and not cut:
         parts = [*parts[:-1], parts[-1].removesuffix(glued)]
     else:
         parts = parts[:-1]
         unread = True
-    if parts:
-        fields["icmp_type"] = parts[0]
-    if parts and parts[0] in _ICMP_WITH_ID:
-        _add(fields, ("icmp_id", "icmp_seq"), parts[1:])
-    elif len(parts) > 1:
-        fields["icmp_data"] = ",".join(parts[1:]).strip()
+    if not parts:
+        return unread
+    kind, rest = parts[0], parts[1:]
+    advertisement = _ROUTER_ADVERTISEMENT.fullmatch(kind)
+    if advertisement is not None:
+        kind, rest = advertisement[1], [advertisement[2], *rest]
+    fields["icmp_type"] = kind
+    if kind in _ICMP_WITH_ID:
+        _add(fields, ("icmp_id", "icmp_seq"), [part.strip() for part in rest])
+        rest = rest[2:]
+    data = ",".join(rest).strip(" ,")
+    if data:
+        fields["icmp_data"] = data
     return unread
 
 

@@ -5,6 +5,7 @@ device yet."""
 
 from __future__ import annotations
 
+import re
 from typing import Final
 
 from .._events import EventRule
@@ -18,10 +19,11 @@ REPEAT_IGNORE: Final = ("ip_id", "flow_label", "tcp_seq", "tcp_ack", "tcp_window
 
 RULES: Final = (
     # Traffic the firewall dropped, per source address: a scan, or a
-    # misconfigured device. pf writes "block" for a reject too.
+    # misconfigured device. pf writes "block" for a reject too. What it
+    # blocks on the way out often has the firewall's own address.
     EventRule(
         "denied_traffic",
-        match={"action": "block"},
+        match={"action": "block", "direction": re.compile(r"\A(?!out\Z)")},
         key="src_ip",
         count=20,
         within=60,

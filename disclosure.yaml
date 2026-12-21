@@ -1,0 +1,91 @@
+# What the aio-syslog-netflow Diagnose integration (custom_components/asnf_diagnose)
+# connects to and handles. The library itself has no disclosure of its own: it runs
+# inside whatever integration uses it.
+# Format: Barkley's disclosure.yaml, version 1 (https://ha-barkley.github.io/disclosure/).
+# Fields starting with x- are proposals for a later version; Barkley ignores them today.
+version: 1
+
+# It only listens; it opens no connection to a device or to the internet.
+# ("Measure throughput" sends test traffic to itself over loopback, 127.0.0.1.)
+connections: []
+
+x-listeners:
+  - protocol: udp
+    port: 5140
+    port_set_by: setup
+    bind: all
+    accepts_from: setup_address
+    authenticated: never
+    receives: [logs]
+    when: setting
+    setting: Check a syslog device / Keep listening for syslog (UDP)
+    on_by_default: false
+    purpose: Syslog from the device being checked.
+    note: >-
+      Only the sender addresses entered in the form are parsed; everything else
+      is dropped and counted. UDP senders can be forged by someone on the
+      local network.
+  - protocol: tcp
+    port: 5140
+    port_set_by: setup
+    bind: all
+    accepts_from: setup_address
+    authenticated: never
+    receives: [logs]
+    when: setting
+    setting: Check a syslog device / Keep listening for syslog (TCP)
+    on_by_default: false
+    purpose: Syslog over TCP from the device being checked.
+  - protocol: tls
+    port: 6514
+    port_set_by: setup
+    bind: all
+    accepts_from: setup_address
+    authenticated: setting
+    receives: [logs]
+    when: setting
+    setting: Check a syslog device / Keep listening for syslog (TLS, optionally mutual TLS)
+    on_by_default: false
+    purpose: Syslog over TLS from the device being checked.
+  - protocol: udp
+    port: 2055
+    port_set_by: setup
+    bind: all
+    accepts_from: setup_address
+    authenticated: never
+    receives: [flow_records]
+    when: setting
+    setting: Check a NetFlow device / Keep listening for NetFlow
+    on_by_default: false
+    purpose: NetFlow v5/v9 and IPFIX from the device being checked.
+
+links:
+  - url: https://github.com/johnnyh1975/aio-syslog-netflow
+    purpose: Documentation and issue links.
+
+pages: []
+credentials: []
+login_tokens: []
+
+home_assistant_access:
+  - uses: storage_files
+    purpose: >-
+      Writes check reports, optional anonymised sample captures and uploaded
+      TLS files under asnf_diagnose/ in the configuration folder, and reads
+      TLS files from paths you give (for example ssl/syslog.pem).
+
+embedded_keys: []
+telemetry: []
+encoded_content: []
+compiled_code: []
+runtime_downloads: []
+
+generated_files:
+  - path: asnf_diagnose/
+    note: >-
+      Check reports (anonymised) and, only with "save anonymised sample
+      lines", capture files. Review a capture before sharing it.
+    x-contains: [network_logs]
+  - path: asnf_diagnose/tls/
+    note: Certificate, private key and client CA uploaded in the form, readable by Home Assistant's user only.
+    x-contains: [private_keys]

@@ -5,6 +5,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `disclosure.yaml` for the Diagnose integration, in Barkley's format
+  (version 1): it opens no connections, listens only on the ports you
+  set up for the senders you name, and writes reports, captures and
+  uploaded TLS files under `asnf_diagnose/`. Listeners and file contents
+  are given as `x-` fields, which version 1 does not have yet.
+
 ## [1.3.1] - 2026-12-20
 
 ### Changed

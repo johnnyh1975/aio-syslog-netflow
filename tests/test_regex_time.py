@@ -13,16 +13,19 @@ it catches the minutes a catastrophic pattern takes, not noise.
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import pkgutil
 import re
 import time
 from collections.abc import Iterator
+from datetime import UTC
 from typing import Any
 
 import pytest
 
 import aio_syslog_netflow
+from aio_syslog_netflow.errors import ParseError
 
 #: The largest syslog message (MAX_MESSAGE_LIMIT); NetFlow strings are shorter.
 SIZE = 65536
@@ -109,7 +112,7 @@ def _patterns() -> list[tuple[str, re.Pattern[Any]]]:
                     value,
                 )
     # The event rules a parser brings: their patterns run on every line.
-    for parser_name in ("SOPHOS_SFOS", "PF_FILTERLOG", "UNIFI", "OPENWRT"):
+    for parser_name in ("SOPHOS_SFOS", "PF_FILTERLOG", "UNIFI", "OPENWRT", "MIKROTIK"):
         parser = getattr(aio_syslog_netflow.parsers, parser_name)
         for rule in parser.rules:
             for field_name, condition in rule.match.items():
@@ -160,3 +163,55 @@ def test_no_pattern_backtracks_for_long(name: str, pattern: re.Pattern[Any]) -> 
         _run(name, pattern, subject)
         elapsed = time.perf_counter() - started
         assert elapsed < BOUND, (name, repr(text[:24]), len(text), elapsed)
+
+
+#: How lines begin that lead a parser into its longer patterns, which it
+#: tries in turn (some are kept in tuples the search above does not see).
+_LEADS = {
+    "sophos_sfos": ('device_name="', 'device="'),
+    "pf_filterlog": ("1,,,", "1,,,1,em0,match,block,in,4,"),
+    "unifi": ("[WAN_IN-D-1] IN=", '[WAN_IN-D-1] DESCR="', "CEF:0|Ubiquiti|"),
+    "openwrt": (
+        "hostapd: phy0-ap0: ",
+        "hostapd: phy0-ap0: STA ",
+        "hostapd: phy0-ap0: AP-STA-CONNECTED ",
+        "dnsmasq-dhcp[1]: DHCPACK(br-lan) ",
+        "netifd: Interface '",
+        "dropbear[1]: Bad password attempt for '",
+        "dropbear[1]: Pubkey auth succeeded for 'a' with a key ",
+        "dropbear[1]: Exit before auth from <192.0.2.1:1>: (user '",
+        "kernel: drop wan in: IN=",
+    ),
+    "mikrotik": (
+        "system,info ",
+        "login failure for user ",
+        "user ",
+        "changed ",
+        "a added by ",
+        "a: system,info ",
+        "dhcp alert on ",
+        "a assigned 192.0.2.1 for ",
+        "02:00:00:00:00:01@",
+        "02:00:00:00:00:01@a disconnected, ",
+        "input: in:",
+        "input: in:a out:",
+        "input: in:a out:b, connection-state:",
+        "input: in:a out:b, connection-mark:",
+        "input: in:a out:b, x ",
+        "input: in:a out:b, proto TCP, ",
+        "input: in:a out:b, proto TCP, 192.0.2.1->192.0.2.2, NAT ",
+        "CEF:0|MikroTik|",
+    ),
+}
+
+
+@pytest.mark.parametrize("parser", aio_syslog_netflow.parsers._PARSERS, ids=lambda one: one.name)
+def test_no_parser_takes_long_over_a_line(parser: aio_syslog_netflow.parsers.Parser) -> None:
+    for lead in ("", *_LEADS[parser.name]):
+        for text in _inputs():
+            line = lead + text[: SIZE - len(lead)]
+            started = time.perf_counter()
+            with contextlib.suppress(ParseError):
+                parser._parse(line, UTC)
+            elapsed = time.perf_counter() - started
+            assert elapsed < BOUND, (lead, repr(text[:24]), elapsed)

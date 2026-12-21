@@ -54,6 +54,19 @@ All read December 2026, on the main branch.
 | OpenWrt, [`firewall4`](https://github.com/openwrt/firewall4) (`templates/zone-verdict.uc`, `zone-drop-invalid.uc`, `fw4.uc`) and the older [`firewall3`](https://github.com/openwrt/firewall3) (`zones.c`) | What stands before a logged packet; the packet itself is Linux's (`nf_log_syslog.c` above) |
 | Lines from real routers: [ha-syslog-devtracker](https://github.com/Bun/ha-syslog-devtracker) (`syslog.py`), [CrowdSec's hub](https://github.com/crowdsecurity/hub) (`.tests/dropbear-logs`) | Tests. `scripts/import_real_lines.py` copies them to `tests/corpus/openwrt/`, with the projects' licences |
 
+## MikroTik
+
+All read December 2026.
+
+| Document | Used for |
+|---|---|
+| MikroTik, [Log](https://manual.mikrotik.com/docs/diagnostics-monitoring-and-troubleshooting/log/) | The formats (`default`, `syslog`, `cef`) with one login failure in each, `add-topics-string`, `prefix` ([mikrotik.md](mikrotik.md)) |
+| MikroTik, [Syslog with Elasticsearch](https://manual.mikrotik.com/docs/diagnostics-monitoring-and-troubleshooting/log/syslog-with-elasticsearch) | The messages about logins, DHCP, unknown DHCP servers and links, from the patterns of its pipeline |
+| MikroTik, [Wireless Debug Logs](https://help.mikrotik.com/docs/x/K4BLBw) | Wi-Fi clients of the older `wireless` package |
+| Kaspars Dambis, [Remote Logging for MikroTik RouterOS](https://kaspars.net/blog/remote-logging-mikrotik-routeros/md) | A changed setting in every format: ISO 8601 time, escaped `=` in CEF |
+| MikroTik forum: [NAT in a firewall line](https://forum.mikrotik.com/t/logging-only-src-on-nat-traslations/112910) and [with TCP flags](https://forum.mikrotik.com/t/connection-nat-state-srcnat/143538), [ICMP and `prio`](https://forum.mikrotik.com/t/no-snat-rules-applied-for-packets-from-vlan-interface/102676), [a line without interfaces](https://forum.mikrotik.com/t/firewall-is-dropping-traffic-on-ccr1009-8g-1s-1s-tile/173891), [DHCP](https://forum.mikrotik.com/t/assigned-deassigned-log/75222), [Wi-Fi clients](https://forum.mikrotik.com/t/wifi-clients-randomly-get-disconnected/183034), [a connection mark](https://forum.mikrotik.com/t/tool-using-splunk-to-analyse-mikrotik-logs-4-0-graphing-everything/153043?page=8), [a bridge filter](https://forum.mikrotik.com/t/bridge-filter-rules-not-working/173417), [the network's name](https://forum.mikrotik.com/t/hap-ax-frequent-wifi-disconnections/273204), [a login on the console](https://forum.mikrotik.com/t/login-failure-via-local/77612), [a change by a user alone](https://forum.mikrotik.com/t/strange-entries-in-logs/87465), [roaming](https://forum.mikrotik.com/t/finally-success-802-11r-k-v-fast-roaming-works-reliably-with-wifiwave2/169733) | Lines as routers wrote them |
+| Real lines, anonymised: [wazuh-mikrotik-decoder](https://github.com/H2FSpawn/wazuh-mikrotik-decoder) (`test-logs/test-logs.txt`; those its author marks as unconfirmed are left out), [CrowdSec's hub](https://github.com/crowdsecurity/hub) (`.tests/mikrotik-logs`) | Tests. `scripts/import_real_lines.py` copies them to `tests/corpus/mikrotik/`, with the projects' licences |
+
 ## Syslog
 
 | RFC | Title | Used for |

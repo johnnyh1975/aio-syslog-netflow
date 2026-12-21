@@ -12,6 +12,7 @@ answers in square brackets, with the same names.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Final
 
 from ._parsed import MAX_PAIRS, Pairs
@@ -123,8 +124,13 @@ def read_packet(pairs: Pairs, text: str) -> bool:
         elif token.startswith(_FRAGMENT):
             pairs.add("fragment", token.removeprefix(_FRAGMENT))
     pairs.add("ip_flags", "+".join(ip_flags))
-    pairs.add("tcp_flags", "".join(s for name, s in _TCP_FLAGS.items() if name in tcp_flags))
+    pairs.add("tcp_flags", flag_letters(tcp_flags))
     return partial or _ends_early(pairs.fields)
+
+
+def flag_letters(names: Collection[str]) -> str:
+    """``S`` for ``SYN``, ``SA`` for ``SYN`` and ``ACK``."""
+    return "".join(letter for name, letter in _TCP_FLAGS.items() if name in names)
 
 
 def _inner_packet(pairs: Pairs, text: str) -> tuple[str, bool]:

@@ -362,6 +362,7 @@ def test_parsers_are_ours_alone_and_equal_only_to_themselves() -> None:
         parsers.PF_FILTERLOG,
         parsers.UNIFI,
         parsers.OPENWRT,
+        parsers.MIKROTIK,
     )
 
 

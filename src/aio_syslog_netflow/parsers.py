@@ -22,6 +22,8 @@ from datetime import tzinfo
 from typing import NamedTuple
 
 from ._events import EventRule
+from ._mikrotik import presets as _mikrotik_presets
+from ._mikrotik.parser import parse_mikrotik
 from ._openwrt import presets as _openwrt_presets
 from ._openwrt.parser import parse_openwrt
 from ._parsed import ParsedLine
@@ -34,6 +36,7 @@ from ._unifi import presets as _unifi_presets
 from ._unifi.parser import parse_unifi
 
 __all__ = [
+    "MIKROTIK",
     "OPENWRT",
     "PF_FILTERLOG",
     "SOPHOS_SFOS",
@@ -204,14 +207,32 @@ OPENWRT = Parser(
     rules=_openwrt_presets.RULES,
 )
 
+#: MikroTik routers: the log of RouterOS in each format it can send
+#: (default, BSD syslog, CEF); docs/mikrotik.md lists the fields. Every
+#: entry with topics gets ``topics``; firewall lines, logins, changed
+#: settings, DHCP, links and Wi-Fi clients are read further. Read from
+#: MikroTik's documentation and lines other projects publish, not checked
+#: on a device yet, so ``rules_checked`` is empty.
+MIKROTIK = Parser(
+    "mikrotik",
+    parse_mikrotik,
+    _key=_BUILTIN,
+    header=True,
+    whole=True,
+    summary_fields=_mikrotik_presets.FIELDS,
+    repeat_ignore=_mikrotik_presets.REPEAT_IGNORE,
+    rules=_mikrotik_presets.RULES,
+)
+
 #: Every parser, by name; also what pickling refers to.
 _NAMES = {
     "sophos_sfos": "SOPHOS_SFOS",
     "pf_filterlog": "PF_FILTERLOG",
     "unifi": "UNIFI",
     "openwrt": "OPENWRT",
+    "mikrotik": "MIKROTIK",
 }
-_PARSERS: tuple[Parser, ...] = (SOPHOS_SFOS, PF_FILTERLOG, UNIFI, OPENWRT)
+_PARSERS: tuple[Parser, ...] = (SOPHOS_SFOS, PF_FILTERLOG, UNIFI, OPENWRT, MIKROTIK)
 
 
 class SfosLogId(NamedTuple):

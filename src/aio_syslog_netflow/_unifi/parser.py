@@ -40,8 +40,9 @@ from datetime import UTC, datetime, tzinfo
 from ipaddress import ip_address
 from typing import Final
 
+from .. import _cef as cef
 from .._netfilter import read_packet
-from .._parsed import MAX_PAIRS, DeviceLine, Pairs
+from .._parsed import DeviceLine, Pairs
 from ..errors import ParseError
 
 #: The host name again, or the program's name of a line without a header.
@@ -53,11 +54,7 @@ _LABEL: Final = re.compile(
 )
 _DESCRIPTION: Final = 'DESCR="'
 _DESCRIPTION_END: Final = '" IN='
-_PART = r"((?:[^|\\]++|\\.)*+)\|"
-_CEF: Final = re.compile(rf"\A{_LEAD}(?:CEF:)?+\d{{1,2}}\|Ubiquiti\|{_PART * 5}", re.ASCII)
-_CEF_KEY: Final = re.compile(r"(?:\A|[ \t])([A-Za-z][A-Za-z0-9_]{0,63}+)=", re.ASCII)
-_CEF_ESCAPE: Final = re.compile(r"\\([\\=|nr])")
-_ESCAPED: Final = {"n": "\n", "r": "\r"}
+_CEF: Final = cef.header("Ubiquiti", _LEAD)
 _UTC_TIME: Final = re.compile(
     r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)", re.ASCII
 )
@@ -72,21 +69,6 @@ _ACTIONS: Final = {
     "DNAT": "dnat",
 }
 
-#: CEF's own keys, by the names the other parsers use. UniFi's keys
-#: (UNIFI...) stay as they are sent.
-_CEF_NAMES: Final = {
-    "src": "src_ip",
-    "dst": "dst_ip",
-    "spt": "src_port",
-    "dpt": "dst_port",
-    "proto": "protocol",
-    "act": "action",
-    "app": "application",
-    "cnt": "count",
-    "msg": "message",
-    "deviceInboundInterface": "in_interface",
-    "deviceOutboundInterface": "out_interface",
-}
 _CEF_ACTIONS: Final = {"blocked": "block", "allowed": "allow"}
 #: In the name of an event about blocked traffic ("Threat Detected and
 #: Blocked", "Blocked by Firewall"); some versions send no ``act``.
@@ -157,33 +139,10 @@ def _label(pairs: Pairs, label: str) -> None:
 
 def _event(head: re.Match[str], text: str) -> DeviceLine:
     pairs = Pairs()
-    product, version, event_id, name, severity = (_unescape(part) for part in head.groups())
-    pairs.add("product", product)
-    pairs.add("product_version", version)
-    pairs.add("event_id", event_id)
-    pairs.add("event_name", name)
-    pairs.add("event_severity", severity)
-    keys = list(_CEF_KEY.finditer(text))
-    # Text before the first pair, or none at all, is not what UniFi writes.
-    partial = bool(text[: keys[0].start()].strip() if keys else text)
-    if len(keys) > MAX_PAIRS:
-        partial = True
-        # Left out, but still keys the line carries, perhaps the real ones.
-        pairs.repeated.update(_CEF_NAMES.get(key[1], key[1]) for key in keys[MAX_PAIRS:])
-        text = text[: keys[MAX_PAIRS].start()]
-        del keys[MAX_PAIRS:]
-    ends = [*(key.start() for key in keys), len(text)]
-    for key, end in zip(keys, ends[1:], strict=True):
-        value = _unescape(text[key.end() : end].strip())
-        pairs.add(_CEF_NAMES.get(key[1], key[1]), value)
+    cef.add_header(pairs, head)
+    partial = cef.add_pairs(pairs, text)
     _complete(pairs)
     return pairs.line(partial=partial, timestamp=_time(pairs))
-
-
-def _unescape(value: str) -> str:
-    if "\\" not in value:
-        return value
-    return _CEF_ESCAPE.sub(lambda found: _ESCAPED.get(found[1], found[1]), value)
 
 
 def _complete(pairs: Pairs) -> None:

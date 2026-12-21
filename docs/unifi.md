@@ -5,7 +5,7 @@ syslog, and what `parsers.UNIFI` makes of it.
 
 **Not checked on a device yet.** The formats are read from real lines
 that other projects publish, UniFi Network 9.4 to 11.1
-([references](references.md#unifi)). If you run a UniFi gateway, a
+([references](references.md#unifi)); the parser is tested against them. If you run a UniFi gateway, a
 [device report](https://github.com/johnnyh1975/aio-syslog-netflow/issues/85)
 would settle it.
 

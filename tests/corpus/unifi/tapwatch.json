@@ -1,0 +1,17 @@
+{
+ "source": "barnabys-drew/tapwatch, MIT, Copyright (c) 2026 the tapwatch contributors; UDM Pro, UniFi Network 10.6.106",
+ "files": [
+  "tests/test_syslog.py"
+ ],
+ "commit": "f06461b3441542eb0bee3b31bab71c46f2959962",
+ "changed": "private addresses and MAC addresses replaced by placeholders",
+ "lines": [
+  "Oct 15 19:29:37 gateway CEF:0|Ubiquiti|UniFi Network|10.6.106|401|WiFi Client Disconnected|2|UNIFIcategory=Client Devices UNIFIhost=UDM Pro UNIFIlastConnectedToDeviceName=U7 Pro UNIFIlastConnectedToDeviceIp=192.0.2.101 UNIFIlastConnectedToDeviceMac=02:00:00:00:00:01 UNIFIlastConnectedToDeviceModel=U7-Pro UNIFIlastConnectedToDeviceVersion=8.7.11 UNIFIclientAlias=speaker 0a UNIFIclientHostname=speaker UNIFIclientIp=192.0.2.102 UNIFIclientMac=02:00:00:00:00:02 UNIFIwifiChannel=40 UNIFIwifiChannelWidth=80 UNIFIwifiName=Home & Co UNIFIwifiBand=na UNIFIwifiAirtimeUtilization=32 UNIFIwifiInterference=19 UNIFIlastConnectedToWiFiRssi=-51 UNIFIduration=1d 11h UNIFIusageDown=1.19 MB UNIFIusageUp=1.50 MB UNIFInetworkName=Default UNIFInetworkSubnet=192.0.2.0/24 UNIFInetworkVlan=1 UNIFIutcTime=2026-10-16T00:29:37.902Z msg=speaker 0a disconnected from Home & Co",
+  "<13>Oct 15 19:25:16 gateway gateway [LAN_LOCAL-RET-2147483647] DESCR=\"no rule description\" IN=br0 OUT= MAC=02:00:00:00:00:03:02:00:00:00:00:02:08:00 SRC=192.0.2.102 DST=192.0.2.103 LEN=59 TOS=00 PREC=0x00 TTL=64 ID=1 DF PROTO=UDP SPT=61975 DPT=53 LEN=39 MARK=0 ",
+  "<13>Oct 15 19:27:03 gateway gateway [LAN_LOCAL-RET-2147483647] DESCR=\"no rule description\" IN=br0 OUT= MAC=02:00:00:00:00:03:02:00:00:00:00:04:08:00 SRC=192.0.2.104 DST=192.0.2.103 LEN=60 TOS=00 PREC=0x00 TTL=64 ID=62947 DF PROTO=TCP SPT=34348 DPT=53 SEQ=976532867 ACK=0 WINDOW=29200 SYN URGP=0 MARK=0 ",
+  "<13>Oct 15 19:27:39 gateway gateway [LAN_LOCAL-RET-2147483646] DESCR=\"no rule description\" IN=br0 OUT= MAC=02:00:00:00:00:05:02:00:00:00:00:06:86:dd SRC=fe80::1 DST=ff02::fb LEN=106 TC=0 HOPLIMIT=255 FLOWLBL=657152 PROTO=UDP SPT=5353 DPT=5353 LEN=66 MARK=1a0000 ",
+  "<13>Oct 15 20:09:47 gateway gateway [WAN_LOCAL-D-2147483647] DESCR=\"[WAN_LOCAL]Block All Other Tra\" IN=eth8 OUT= MAC=02:00:00:00:00:03:02:00:00:00:00:07:08:00 SRC=198.51.100.7 DST=203.0.113.5 LEN=103 TOS=00 PREC=0x00 TTL=58 ID=27807 DF PROTO=TCP SPT=443 DPT=38584 SEQ=658052053 ACK=589986118 WINDOW=281 ACK PSH URGP=0 MARK=1a0000 ",
+  "Oct 15 19:34:48 gateway CEF:0|Ubiquiti|UniFi Network|10.6.106|544|Network Accessed|4|UNIFIcategory=Audit UNIFIhost=UDM Pro UNIFIaccessMethod=web UNIFIadmin=Admin User src=192.0.2.105 UNIFIutcTime=2026-10-16T00:34:48.590Z msg=Admin User accessed UniFi Network using the web. Source IP: 192.0.2.105",
+  "<30>Oct 15 19:28:01 gateway gateway earlyoom[1024]: mem avail:  1679 of  3946 MiB (42.55%)"
+ ]
+}

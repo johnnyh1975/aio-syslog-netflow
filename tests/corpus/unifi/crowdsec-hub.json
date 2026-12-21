@@ -1,0 +1,18 @@
+{
+ "source": "crowdsecurity/hub, MIT, Copyright (c) 2025 CrowdSecurity; UniFi Network 9.4.19 and 10.0.140, gateway firewall lines of an unnamed version",
+ "files": [
+  ".tests/unifi-cef/cef-logs.log",
+  ".tests/unifi-logs/unifi-logs.log"
+ ],
+ "commit": "0692f96c2ff678a4b7ec748da681513658118fff",
+ "changed": "private addresses and MAC addresses replaced by placeholders",
+ "lines": [
+  "CEF:0|Ubiquiti|UniFi Network|9.4.19|544|Admin Accessed UniFi Network|1|UNIFIcategory=System UNIFIsubCategory=Admin UNIFIhost=Unifi Dream Machine UNIFIaccessMethod=web UNIFIadmin=Secure Admin src=192.0.2.101 UNIFIutcTime=2025-09-04T08:32:58.445Z msg=Secure Admin accessed UniFi Network using the web. Source IP: 192.0.2.101",
+  "0|Ubiquiti|UniFi Network|9.4.19|201|Threat Detected and Blocked|7|proto=TCP src=192.0.2.102 spt=52331 dst=192.0.2.103 dpt=443 UNIFIcategory=Security UNIFIsubCategory=Intrusion Prevention UNIFIhost=Express 7 UNIFIdeviceMac=02:00:00:00:00:01 UNIFIdeviceName=Express 7 UNIFIdeviceModel=UX7 UNIFIdeviceIp=192.0.2.104 UNIFIdeviceVersion=4.3.9 UNIFIrisk=medium UNIFIipsSessionId=54725290909450 UNIFIipsSignature=ET DROP Dshield Block Listed Source group 1 UNIFIipsSignatureId=2402000 UNIFIutcTime=2025-08-30T17:53:21.915Z msg=A network intrusion attempt has been detected and blocked.",
+  "Oct 26 20:01:31 Express-7 CEF:0|Ubiquiti|UniFi Network|10.0.140|201|Threat Detected and Blocked|7|proto=TCP src=198.51.100.10 spt=46621 dpt=80 act=blocked app=HTTP UNIFIcategory=Security UNIFIsubCategory=Intrusion Prevention UNIFIhost=Express 7 UNIFIrisk=medium UNIFIpolicyName=DShield Block List UNIFIpolicyType=IDS/IPS UNIFIdirection=incoming deviceInboundInterface=Internet 1 UNIFIdeviceMac=02:00:00:00:00:01 UNIFIdeviceName=Express 7 UNIFIdeviceModel=UX7 UNIFIdeviceIp=192.0.2.104 UNIFIdeviceVersion=4.4.6 UNIFIsrcZone=External UNIFIsrcRegion=GB UNIFIdstClientAlias=DS920+ macvlan UNIFIdstClientMac=02:00:00:00:00:02 UNIFIdstZone=Internal UNIFItotalBytes=58 UNIFItotalPackets=1 UNIFIpacketsReceived=0 UNIFIpacketsSent=1 UNIFIbytesReceived=0 UNIFIbytesSent=58 UNIFIflowCount=1 UNIFIflowId=null UNIFIflowStartTime=Oct 26, 2025 at 7:59:41.239 PM UNIFIipsSessionId=1018933471454856 UNIFIipsSignature=ET DROP Dshield Block Listed Source group 1 UNIFIipsSignatureId=2402000 UNIFIutcTime=2025-10-26T19:01:31.807Z msg=A network intrusion attempt from 198.51.100.10 to DS920+ macvlan has been detected and blocked.",
+  "Jun 13 23:29:15 UDMP-DTC [WAN_LOCAL-D-2147483647] DESCR=\"[WAN_LOCAL]Block All Traffic\" IN=eth8 OUT= MAC=02:00:00:00:00:03:02:00:00:00:00:04:08:00 SRC=192.0.2.105 DST=192.0.2.106 LEN=122 TOS=00 PREC=0x00 TTL=49 ID=45366 DF PROTO=UDP SPT=38451 DPT=54329 LEN=102 MARK=1a0000",
+  "Jun 13 23:29:15 UDMP-DTC UDMP-DTC [WAN_LOCAL-D-2147483647] DESCR=\"[WAN_LOCAL]Block All Traffic\" IN=eth8 OUT= MAC=02:00:00:00:00:03:02:00:00:00:00:04:08:00 SRC=192.0.2.105 DST=192.0.2.106 LEN=122 TOS=00 PREC=0x00 TTL=49 ID=45366 DF PROTO=UDP SPT=38451 DPT=54329 LEN=102 MARK=1a0000",
+  "Jun 13 23:29:15 UDMP-DTC [WAN_LOCAL-A-2147483647] DESCR=\"[WAN_LOCAL]Block All Traffic\" IN=eth8 OUT= MAC=02:00:00:00:00:03:02:00:00:00:00:04:08:00 SRC=192.0.2.107 DST=192.0.2.106 LEN=122 TOS=00 PREC=0x00 TTL=49 ID=45366 DF PROTO=UDP SPT=38451 DPT=54329 LEN=102 MARK=1a0000",
+  "Jun 27 09:02:22 Dream-Machine-Pro Dream-Machine-Pro sshd[454008]: Failed keyboard-interactive/pam for invalid user asdasf from 192.0.2.107 port 5454 ssh2"
+ ]
+}

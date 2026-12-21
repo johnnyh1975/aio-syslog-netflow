@@ -7,6 +7,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `parsers.PF_FILTERLOG` reads the firewall log of pfSense and OPNsense
+  (`filterlog`): action, interface, rule, addresses, ports, TCP flags and
+  the rest as named fields, with settings for summaries and repeats and a
+  `denied_traffic` event rule ([docs/pf.md](docs/pf.md)). Read from the source
+  both projects publish, not checked on a device yet.
+- `RepeatFilter` compares lines without `name=value` pairs, such as those
+  of pf, by their fields, so `ignore_fields` works for them too.
 - `disclosure.yaml` for the Diagnose integration, in Barkley's format
   (version 1): it opens no connections, listens only on the ports you
   set up for the senders you name, and writes reports, captures and

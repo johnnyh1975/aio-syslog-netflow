@@ -9,7 +9,8 @@ and each message then carries ``fields`` (the line's key=value pairs,
 values as text, in the line's order) and ``parser`` (the parser's name).
 A message the parser cannot read is delivered all the same, with empty
 ``fields`` and ``parser=None``, and counted in the subscription's
-``parse_errors``.
+``parse_errors``. A device that also sends other logs (pfSense, OPNsense)
+adds each of those lines to that count.
 
 There is no registry: the parsers are the objects below.
 """
@@ -21,11 +22,15 @@ from datetime import tzinfo
 from typing import NamedTuple
 
 from ._events import EventRule
+from ._parsed import ParsedLine
+from ._pf import presets as _pf_presets
+from ._pf.parser import parse_filterlog
 from ._sophos import presets as _sfos_presets
 from ._sophos.gateway import SfosGateway, sfos_gateway
-from ._sophos.parser import Parsed, SfosFormat, parse_sfos, sfos_kind
+from ._sophos.parser import SfosFormat, parse_sfos, sfos_kind
 
 __all__ = [
+    "PF_FILTERLOG",
     "SOPHOS_SFOS",
     "Parser",
     "SfosLogId",
@@ -50,10 +55,20 @@ class Parser:
     (``rules_checked`` names those matched against real lines).
     """
 
-    __slots__ = ("_parse", "name", "repeat_ignore", "rules", "rules_checked", "summary_fields")
+    __slots__ = (
+        "_header",
+        "_parse",
+        "name",
+        "repeat_ignore",
+        "rules",
+        "rules_checked",
+        "summary_fields",
+    )
 
     name: str
-    _parse: Callable[[str, tzinfo], Parsed]
+    #: The device's lines come behind a syslog header.
+    _header: bool
+    _parse: Callable[[str, tzinfo], ParsedLine]
     summary_fields: tuple[str, ...]
     repeat_ignore: tuple[str, ...]
     rules: tuple[EventRule, ...]
@@ -62,9 +77,10 @@ class Parser:
     def __init__(  # noqa: PLR0913 -- one keyword per preset
         self,
         name: str,
-        parse: Callable[[str, tzinfo], Parsed],
+        parse: Callable[[str, tzinfo], ParsedLine],
         *,
         _key: object,
+        header: bool = False,
         summary_fields: tuple[str, ...] = (),
         repeat_ignore: tuple[str, ...] = (),
         rules: tuple[EventRule, ...] = (),
@@ -75,6 +91,7 @@ class Parser:
         # Set once: the parsers are shared by every integration in the process.
         for slot, value in (
             ("name", name),
+            ("_header", header),
             ("_parse", parse),
             ("summary_fields", summary_fields),
             ("repeat_ignore", repeat_ignore),
@@ -128,9 +145,24 @@ SOPHOS_SFOS = Parser(
     rules_checked=_sfos_presets.CHECKED,
 )
 
+#: The firewall log of pfSense and OPNsense: the comma-separated lines
+#: their ``filterlog`` writes, one per logged packet. The lines have no
+#: field names; docs/pf.md lists those used here, and which of them each
+#: system fills. Read from the source both projects publish, not checked
+#: on a device yet, so ``rules_checked`` is empty.
+PF_FILTERLOG = Parser(
+    "pf_filterlog",
+    parse_filterlog,
+    _key=_BUILTIN,
+    header=True,
+    summary_fields=_pf_presets.FIELDS,
+    repeat_ignore=_pf_presets.REPEAT_IGNORE,
+    rules=_pf_presets.RULES,
+)
+
 #: Every parser, by name; also what pickling refers to.
-_NAMES = {"sophos_sfos": "SOPHOS_SFOS"}
-_PARSERS: tuple[Parser, ...] = (SOPHOS_SFOS,)
+_NAMES = {"sophos_sfos": "SOPHOS_SFOS", "pf_filterlog": "PF_FILTERLOG"}
+_PARSERS: tuple[Parser, ...] = (SOPHOS_SFOS, PF_FILTERLOG)
 
 
 class SfosLogId(NamedTuple):

@@ -1714,13 +1714,13 @@ def _parse(
     message: SyslogMessage, parser: parsers.Parser | None, zone: tzinfo, *, cut: bool = False
 ) -> _Decoded:
     """``message`` with what ``parser`` reads from it. A line the parser
-    cannot read, or one with a syslog header (device lines have none),
+    cannot read, or one with a syslog header where the device sends none,
     is delivered as it is and counted. A message the framer ``cut`` to
     the limit has its fields marked partial: its last value, or more,
     is missing."""
     if parser is None:
         return message, 0, 0, 0
-    if message.format is not Format.NONE:
+    if message.format is not Format.NONE and not parser._header:  # noqa: SLF001
         return message, 1, 0, 0
     try:
         parsed = parser._parse(message.msg, zone)  # noqa: SLF001 -- our own parsers
@@ -1731,8 +1731,8 @@ def _parse(
             message,
             parsed.fields,
             parser.name,
-            parsed.timestamp,
-            # A device line has no syslog header; the device names itself.
+            parsed.timestamp or message.timestamp,
+            # Without a syslog header, the device names itself.
             message.hostname or _device_name(parsed.fields),
             parsed.partial or cut,
             parsed.repeated,

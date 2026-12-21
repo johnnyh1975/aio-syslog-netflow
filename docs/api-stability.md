@@ -63,6 +63,7 @@ there, not in the package's `__all__`.
 | Field names | In `EventRule` and `SyslogAggregator`, a plain name means a parsed field (`message.fields`), a name with `@` the message's own attribute (`@source`, `@hostname`, `@app_name`, `@procid`, `@msgid`, `@msg`). Both rules stay |
 | Stored data | The format `export_templates()` writes carries a version. `import_templates()` reads every format an earlier 1.x wrote; a format from a newer version than its own is skipped (it returns 0), never misread. Malformed data raises `ValueError` |
 | Sophos | The attributes of `parsers.SOPHOS_SFOS` (`summary_fields`, `repeat_ignore`, `rules`, `rules_checked`, `rule()`), the names of its event rules, which of them follow a state (`gateway_status`) (see [Sophos](sophos.md#presets-summaries-repeats-and-events)) and the fields of `SfosLogId`. Legacy lines keep being renamed to the standard field names |
+| pfSense and OPNsense | The attributes of `parsers.PF_FILTERLOG`, the name of its event rule and the field names in [pf.md](pf.md). Not checked on a device yet: if real lines show that a value was read wrongly, correcting it is a bug fix |
 | Limits | Limits (see [limits](limits.md)) are only raised, never lowered. Defaults of `Subscription`, `ListenerSpec`, `TlsSettings` and the rest change only with a major version |
 
 ## What is not promised

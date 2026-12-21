@@ -40,7 +40,7 @@ _IFNAME = r"[^\s:()]{1,15}"
 #: The prefix may hold spaces. A program that is not read here does not
 #: pass for one: its process number stands before the colon.
 _PROGRAM: Final = re.compile(
-    r"(?:[^:\n]{0,63}[^:\n\]]: )??(?P<name>hostapd|dnsmasq-dhcp|dropbear|netifd|kernel)"
+    r"\A(?:[^:\n]{0,63}[^:\n\]]: )??(?P<name>hostapd|dnsmasq-dhcp|dropbear|netifd|kernel)"
     r"(?:\[\d{1,10}\])?: ",
     re.ASCII,
 )

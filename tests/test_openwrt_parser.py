@@ -175,6 +175,7 @@ def test_wifi(text: str, expected: dict[str, str]) -> None:
             "DHCPACK(br-lan) 192.0.2.10 <null> phone",
             {"client_ip": "192.0.2.10", "client_name": "phone"},
         ),
+        ("BOOTP(br-lan) disabled", {"message": "disabled"}),
         # As short as a MAC address, but DHCPv6 has none.
         (f"DHCPINFORMATION-REQUEST(br-lan) {CLIENT} ", {"client_duid": CLIENT}),
     ],

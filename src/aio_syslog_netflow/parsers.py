@@ -9,7 +9,7 @@ and each message then carries ``fields`` (the line's key=value pairs,
 values as text, in the line's order) and ``parser`` (the parser's name).
 A message the parser cannot read is delivered all the same, with empty
 ``fields`` and ``parser=None``, and counted in the subscription's
-``parse_errors``. A device that also sends other logs (pfSense, OPNsense)
+``parse_errors``. A device that also sends other logs (pfSense, OPNsense, UniFi)
 adds each of those lines to that count.
 
 There is no registry: the parsers are the objects below.
@@ -28,10 +28,13 @@ from ._pf.parser import parse_filterlog
 from ._sophos import presets as _sfos_presets
 from ._sophos.gateway import SfosGateway, sfos_gateway
 from ._sophos.parser import SfosFormat, parse_sfos, sfos_kind
+from ._unifi import presets as _unifi_presets
+from ._unifi.parser import parse_unifi
 
 __all__ = [
     "PF_FILTERLOG",
     "SOPHOS_SFOS",
+    "UNIFI",
     "Parser",
     "SfosLogId",
     "SfosFormat",
@@ -160,9 +163,25 @@ PF_FILTERLOG = Parser(
     rules=_pf_presets.RULES,
 )
 
+#: UniFi gateways: the firewall's lines and the events UniFi Network
+#: sends in the Common Event Format (CEF). Both get the field names of
+#: the other parsers where they mean the same; UniFi's own keys stay as
+#: sent, and docs/unifi.md lists them. ``timestamp`` of an event is its
+#: own time (``UNIFIutcTime``). Read from lines other projects publish,
+#: not checked on a device yet, so ``rules_checked`` is empty.
+UNIFI = Parser(
+    "unifi",
+    parse_unifi,
+    _key=_BUILTIN,
+    header=True,
+    summary_fields=_unifi_presets.FIELDS,
+    repeat_ignore=_unifi_presets.REPEAT_IGNORE,
+    rules=_unifi_presets.RULES,
+)
+
 #: Every parser, by name; also what pickling refers to.
-_NAMES = {"sophos_sfos": "SOPHOS_SFOS", "pf_filterlog": "PF_FILTERLOG"}
-_PARSERS: tuple[Parser, ...] = (SOPHOS_SFOS, PF_FILTERLOG)
+_NAMES = {"sophos_sfos": "SOPHOS_SFOS", "pf_filterlog": "PF_FILTERLOG", "unifi": "UNIFI"}
+_PARSERS: tuple[Parser, ...] = (SOPHOS_SFOS, PF_FILTERLOG, UNIFI)
 
 
 class SfosLogId(NamedTuple):

@@ -1,0 +1,21 @@
+{
+  "source": "Modelled on UniFi Network's CEF events as other projects publish them (docs/references.md): no PRI; values invented",
+  "received": "2026-12-12T11:00:00+00:00",
+  "zone": "UTC",
+  "input": "Dec 12 10:57:33 gateway CEF:0|Ubiquiti|UniFi Network|11.1.61|100|Internet Down|10|UNIFIcategory=Internet and WAN UNIFIhost=gateway UNIFIwanName=Internet 1 UNIFIwanId=WAN1 UNIFIwanPort=5 UNIFIwanIsp=Example ISP UNIFIutcTime=2026-12-12T10:57:33.190Z msg=Internet connection WAN1 (Example ISP) on port 5 is down.",
+  "expected": {
+    "facility": null,
+    "severity": null,
+    "format": "rfc3164",
+    "timestamp": "2026-12-12T10:57:33+00:00",
+    "hostname": "gateway",
+    "app_name": "CEF",
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "0|Ubiquiti|UniFi Network|11.1.61|100|Internet Down|10|UNIFIcategory=Internet and WAN UNIFIhost=gateway UNIFIwanName=Internet 1 UNIFIwanId=WAN1 UNIFIwanPort=5 UNIFIwanIsp=Example ISP UNIFIutcTime=2026-12-12T10:57:33.190Z msg=Internet connection WAN1 (Example ISP) on port 5 is down."
+  },
+  "problems": [
+    "no_pri"
+  ]
+}

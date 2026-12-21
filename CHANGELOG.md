@@ -12,6 +12,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   the rest as named fields, with settings for summaries and repeats and a
   `denied_traffic` event rule ([docs/pf.md](docs/pf.md)). Read from the source
   both projects publish, not checked on a device yet.
+- `parsers.UNIFI` reads what UniFi gateways send: the firewall's lines
+  and UniFi Network's events in the Common Event Format (CEF), with the
+  same field names as the other parsers where they mean the same, and event
+  rules for blocked traffic, detected threats, admin access, changed
+  settings and the internet connection ([docs/unifi.md](docs/unifi.md)). Built
+  after real lines other projects publish, not checked on a device yet.
 - `RepeatFilter` compares lines without `name=value` pairs, such as those
   of pf, by their fields, so `ignore_fields` works for them too.
 - `disclosure.yaml` for the Diagnose integration, in Barkley's format

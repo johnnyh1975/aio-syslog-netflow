@@ -8,8 +8,8 @@ from types import MappingProxyType
 from typing import Final, Protocol
 
 #: Parsers (by name) that name the fields themselves: the line has the
-#: values, but not as ``name=value`` pairs.
-OWN_NAMES: Final = frozenset({"pf_filterlog"})
+#: values, but not as pairs under those names.
+OWN_NAMES: Final = frozenset({"pf_filterlog", "unifi"})
 
 
 class ParsedLine(Protocol):

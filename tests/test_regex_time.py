@@ -109,7 +109,7 @@ def _patterns() -> list[tuple[str, re.Pattern[Any]]]:
                     value,
                 )
     # The event rules a parser brings: their patterns run on every line.
-    for parser_name in ("SOPHOS_SFOS", "PF_FILTERLOG"):
+    for parser_name in ("SOPHOS_SFOS", "PF_FILTERLOG", "UNIFI"):
         parser = getattr(aio_syslog_netflow.parsers, parser_name)
         for rule in parser.rules:
             for field_name, condition in rule.match.items():

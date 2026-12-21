@@ -54,6 +54,11 @@ PACKET_FIELDS = {
 }
 
 
+#: How OpenWrt marks the lines of each program.
+HOSTAPD, DNSMASQ, DROPBEAR = "hostapd: ", "dnsmasq-dhcp[1]: ", "dropbear[2811]: "
+NETIFD, KERNEL = "netifd: ", "kernel: "
+
+
 def read(text: str) -> Mapping[str, str]:
     """The fields of a whole line that repeats nothing."""
     line = parse_openwrt(text, UTC)
@@ -91,6 +96,17 @@ def read(text: str) -> Mapping[str, str]:
             "phy1-ap0: DFS-RADAR-DETECTED freq=5500 chan_width=3",
             {"event": "DFS-RADAR-DETECTED", "freq": "5500", "chan_width": "3"},
         ),
+        (
+            "phy1-ap0: DFS-CAC-START freq=5500 chan=100 sec_chan=1, width=1, cac_time=60s",
+            {
+                "event": "DFS-CAC-START",
+                "freq": "5500",
+                "chan": "100",
+                "sec_chan": "1",
+                "width": "1",
+                "cac_time": "60s",
+            },
+        ),
         # What is neither an address nor a pair stays readable.
         (
             f"phy1-ap0: BEACON-REQ-TX-STATUS {CLIENT} 3 ack=1 x",
@@ -116,7 +132,7 @@ def read(text: str) -> Mapping[str, str]:
     ],
 )
 def test_wifi(text: str, expected: dict[str, str]) -> None:
-    assert read(text) == {"interface": "phy1-ap0"} | expected
+    assert read(HOSTAPD + text) == {"interface": "phy1-ap0"} | expected
 
 
 # --- DHCP -------------------------------------------------------------------------
@@ -153,11 +169,18 @@ def test_wifi(text: str, expected: dict[str, str]) -> None:
                 "message": "phone",
             },
         ),
-        ("DHCPSOLICIT(br-lan) <null> ", {"message": "<null>"}),
+        # Neither a hardware address nor a DUID.
+        ("DHCPSOLICIT(br-lan) <null> ", {}),
+        (
+            "DHCPACK(br-lan) 192.0.2.10 <null> phone",
+            {"client_ip": "192.0.2.10", "client_name": "phone"},
+        ),
+        # As short as a MAC address, but DHCPv6 has none.
+        (f"DHCPINFORMATION-REQUEST(br-lan) {CLIENT} ", {"client_duid": CLIENT}),
     ],
 )
 def test_dhcp(text: str, expected: dict[str, str]) -> None:
-    fields = dict(read(text))
+    fields = dict(read(DNSMASQ + text))
     assert fields.pop("event") == text.split("(")[0].split()[-1]
     assert fields.pop("interface") == "br-lan"
     assert fields == expected
@@ -179,6 +202,10 @@ PASSWORD = {"method": "password", "user": "root"} | SOURCE
         ),
         (
             "Password auth succeeded for 'root' from 192.0.2.10:50122",
+            {"event": "login"} | PASSWORD,
+        ),
+        (
+            "PAM password auth succeeded for 'root' from 192.0.2.10:50122",
             {"event": "login"} | PASSWORD,
         ),
         (
@@ -250,7 +277,7 @@ PASSWORD = {"method": "password", "user": "root"} | SOURCE
     ],
 )
 def test_ssh(text: str, expected: dict[str, str]) -> None:
-    assert read(text) == expected
+    assert read(DROPBEAR + text) == expected
 
 
 # --- interfaces -------------------------------------------------------------------
@@ -265,10 +292,12 @@ def test_ssh(text: str, expected: dict[str, str]) -> None:
         ("Network device 'eth0' link is up", "link_up", "eth0"),
         ("Network device 'eth0' link is down", "link_down", "eth0"),
         ("VLAN 'br-lan.20' link is down", "link_down", "br-lan.20"),
+        ("bridge 'br-lan' link is up", "link_up", "br-lan"),
+        ("8021q 'eth0.2' link is up", "link_up", "eth0.2"),
     ],
 )
 def test_interfaces(text: str, event: str, interface: str) -> None:
-    assert read(text) == {"event": event, "interface": interface}
+    assert read(NETIFD + text) == {"event": event, "interface": interface}
 
 
 # --- the firewall -----------------------------------------------------------------
@@ -292,16 +321,16 @@ def test_interfaces(text: str, event: str, interface: str) -> None:
 )
 def test_the_prefix(prefix: str, expected: dict[str, str]) -> None:
     label = {"rule_description": prefix.rstrip(" :")}
-    assert read(prefix + PACKET) == expected | label | PACKET_FIELDS
-    assert read(f"[ 1234.567890] {prefix}{PACKET}") == expected | label | PACKET_FIELDS
+    assert read(KERNEL + prefix + PACKET) == expected | label | PACKET_FIELDS
+    assert read(f"{KERNEL}[ 1234.567890] {prefix}{PACKET}") == expected | label | PACKET_FIELDS
 
 
 def test_a_rule_without_a_prefix() -> None:
-    assert read(PACKET) == PACKET_FIELDS
+    assert read(KERNEL + PACKET) == PACKET_FIELDS
 
 
 def test_a_packet_cut_short_is_partial() -> None:
-    line = parse_openwrt("drop wan in: " + PACKET[: PACKET.index("PROTO")], UTC)
+    line = parse_openwrt(KERNEL + "drop wan in: " + PACKET[: PACKET.index("PROTO")], UTC)
     assert line.partial
     assert line.fields["src_ip"] == "198.51.100.7"
 
@@ -309,39 +338,84 @@ def test_a_packet_cut_short_is_partial() -> None:
 # --- which lines ------------------------------------------------------------------
 
 
+LINES = (
+    (HOSTAPD, f"phy1-ap0: AP-STA-DISCONNECTED {CLIENT}"),
+    (DNSMASQ, f"DHCPACK(br-lan) 192.0.2.10 {CLIENT} phone"),
+    (DROPBEAR, "Exit (root): Disconnect received"),
+    (NETIFD, "Interface 'wan' is now down"),
+    (KERNEL, "reject wan in: " + PACKET),
+)
+
+
+@pytest.mark.parametrize(("program", "text"), LINES)
+@pytest.mark.parametrize("prefix", ["site1", "my site"])
+def test_with_a_log_prefix(prefix: str, program: str, text: str) -> None:
+    """The header's reader takes one without spaces for the program's name."""
+    message = testing.message(f"<30>Dec 12 10:57:33 ap1 {prefix}: {program}{text}", parser=OPENWRT)
+    assert message.app_name == ("site1" if prefix == "site1" else None)
+    assert message.fields == read(program + text)
+
+
+@pytest.mark.parametrize(("own", "text"), LINES)
+@pytest.mark.parametrize("program", ["", "logger: ", *(program for program, _ in LINES)])
+def test_only_the_program_itself_is_believed(own: str, text: str, program: str) -> None:
+    """Other programs log what strangers choose, as dnsmasq does the names
+    they look up."""
+    if program != own:
+        with pytest.raises(ParseError):
+            parse_openwrt(program + text, UTC)
+
+
+FORGED = "IN=eth0 OUT= SRC=198.51.100.7 DST=192.0.2.1 PROTO=2 EVENT=login ACTION=block USER=root"
+
+
 @pytest.mark.parametrize(
-    ("program", "text"),
+    "text",
     [
-        ("hostapd: ", f"phy1-ap0: AP-STA-DISCONNECTED {CLIENT}"),
-        ("dnsmasq-dhcp[1]: ", f"DHCPACK(br-lan) 192.0.2.10 {CLIENT} phone"),
-        ("dropbear[2811]: ", "Exit (root): Disconnect received"),
-        ("netifd: ", "Interface 'wan' is now down"),
-        ("kernel: ", "reject wan in: " + PACKET),
+        f"dnsmasq[1]: possible DNS-rebind attack detected: {FORGED}",
+        f"dnsmasq[1]: possible DNS-rebind attack detected: kernel: {FORGED}",
+        f"dnsmasq[1]: kernel: {FORGED}",
+        f"dnsmasq-dhcp[1]: 3713124841 vendor class: {FORGED}",
+        f"dnsmasq-dhcp[1]: 3713124841 vendor class: hostapd: phy0-ap0: AP-STA-CONNECTED {CLIENT}",
     ],
 )
-def test_the_program_may_be_left_in_the_text(program: str, text: str) -> None:
-    """As with ``log_prefix``, which the header's reader takes for the
-    program's name."""
-    assert read(program + text) == read(text)
-    message = testing.message(f"<30>Dec 12 10:57:33 ap1 site1: {program}{text}", parser=OPENWRT)
-    assert (message.app_name, message.fields) == ("site1", read(text))
+def test_a_name_somebody_looks_up_is_no_packet(text: str) -> None:
+    assert testing.message(f"<30>Dec 12 10:57:33 ap1 {text}", parser=OPENWRT).fields == {}
+
+
+def test_a_packet_has_no_fields_but_the_kernels() -> None:
+    fields = read(f"{KERNEL}{FORGED}")
+    assert not fields.keys() & {"event", "action", "user"}
+    assert fields["src_ip"] == "198.51.100.7"
+
+
+def test_a_wps_device_cannot_choose_fields() -> None:
+    """It names itself in the brackets."""
+    device = "[x action=block src_ip=198.51.100.7 |maker|1-0050F204-1]"
+    fields = read(f"{HOSTAPD}phy0-ap0: WPS-PIN-NEEDED 12345678-9abc {CLIENT} {device}")
+    assert fields == {
+        "interface": "phy0-ap0",
+        "event": "WPS-PIN-NEEDED",
+        "message": f"12345678-9abc {CLIENT} {device}",
+    }
 
 
 @pytest.mark.parametrize(
     "text",
     [
         "",
-        "phy1-ap0: interface state ENABLED->DISABLED",
-        f"phy1-ap0: Prune association for {CLIENT}",
-        f"Beacon request: {CLIENT} is not connected",
-        "query[A] example.org from 192.0.2.10",
-        "read /etc/hosts - 12 names",
-        "User account 'root' is locked",
-        "Interface 'wan' is setting up now",
-        "[   13.508821] br-lan: port 1(lan1) entered forwarding state",
-        "someone wrote: Bad password attempt for 'root' from 192.0.2.10:50122",
-        "Bad password attempt for 'root' from 192.0.2.10:50122 or so",
-        "(root) CMD (/usr/bin/true)",
+        "hostapd: phy1-ap0: interface state ENABLED->DISABLED",
+        f"hostapd: phy1-ap0: Prune association for {CLIENT}",
+        f"hostapd: Beacon request: {CLIENT} is not connected",
+        "dnsmasq[1]: query[A] example.org from 192.0.2.10",
+        "dnsmasq-dhcp[1]: read /etc/hosts - 12 names",
+        "dropbear[1]: User account 'root' is locked",
+        "dropbear[1]: root login rejected",
+        "netifd: Interface 'wan' is setting up now",
+        "kernel: [   13.508821] br-lan: port 1(lan1) entered forwarding state",
+        "dropbear[1]: someone wrote: Bad password attempt for 'root' from 192.0.2.10:50122",
+        "dropbear[1]: Bad password attempt for 'root' from 192.0.2.10:50122 or so",
+        "crond[1]: (root) CMD (/usr/bin/true)",
     ],
 )
 def test_other_lines_are_refused(text: str) -> None:
@@ -359,7 +433,7 @@ def test_the_corpus_lines(program: str) -> None:
     message = testing.message(case["input"], parser=OPENWRT, received_at=received, timezone=UTC)
     assert message.parser == "openwrt"
     assert message.timestamp == datetime(2026, 12, 12, 10, 57, 33, tzinfo=UTC)
-    assert message.fields == read(case["expected"]["msg"])
+    assert message.fields == read(case["input"].partition(" 10:57:33 ")[2].partition(" ")[2])
 
 
 async def test_a_subscription_counts_the_other_programs(udp_port: int) -> None:
@@ -386,7 +460,7 @@ async def test_a_subscription_counts_the_other_programs(udp_port: int) -> None:
 
 
 def message(text: str, at: float) -> asnf.SyslogMessage:
-    return testing.message(text, parser=OPENWRT, received_at=at)
+    return testing.message(f"<30>Dec 12 10:57:33 ap1 {text}", parser=OPENWRT, received_at=at)
 
 
 def events(*messages: asnf.SyslogMessage) -> list[tuple[str, str | None, str | None]]:
@@ -395,29 +469,29 @@ def events(*messages: asnf.SyslogMessage) -> list[tuple[str, str | None, str | N
 
 
 def test_twenty_dropped_packets_from_one_source_make_one_event() -> None:
-    dropped = "drop wan in: " + PACKET
+    dropped = KERNEL + "drop wan in: " + PACKET
     assert events(*(message(dropped, 1000.0 + n) for n in range(25))) == [
         ("denied_traffic", "198.51.100.7", None)
     ]
-    assert events(*(message("web: " + PACKET, 1000.0 + n) for n in range(25))) == []
+    assert events(*(message(KERNEL + "web: " + PACKET, 1000.0 + n) for n in range(25))) == []
 
 
 def test_ssh_logins() -> None:
     assert events(
-        message("Child connection from 192.0.2.10:50122", 1.0),
-        message("Bad password attempt for 'root' from 192.0.2.10:50122", 2.0),
-        message("Bad password attempt for 'root' from 192.0.2.10:50122", 3.0),
-        message("Password auth succeeded for 'root' from 192.0.2.10:50122", 4.0),
+        message(f"{DROPBEAR}Child connection from 192.0.2.10:50122", 1.0),
+        message(f"{DROPBEAR}Bad password attempt for 'root' from 192.0.2.10:50122", 2.0),
+        message(f"{DROPBEAR}Bad password attempt for 'root' from 192.0.2.10:50122", 3.0),
+        message(f"{DROPBEAR}Password auth succeeded for 'root' from 192.0.2.10:50122", 4.0),
     ) == [("ssh_login_failed", "192.0.2.10", None), ("ssh_login", "192.0.2.10", None)]
 
 
 def test_a_client_that_moves_stays_connected_somewhere() -> None:
     assert events(
-        message(f"phy0-ap0: AP-STA-CONNECTED {CLIENT} auth_alg=open", 1.0),
-        message(f"phy1-ap0: AP-STA-CONNECTED {CLIENT} auth_alg=ft", 9.0),
-        message(f"phy0-ap0: AP-STA-DISCONNECTED {CLIENT}", 9.1),
-        message(f"phy1-ap0: AP-STA-CONNECTED {CLIENT} auth_alg=ft", 9.2),
-        message("phy1-ap0: AP-STA-CONNECTED", 9.3),
+        message(f"{HOSTAPD}phy0-ap0: AP-STA-CONNECTED {CLIENT} auth_alg=open", 1.0),
+        message(f"{HOSTAPD}phy1-ap0: AP-STA-CONNECTED {CLIENT} auth_alg=ft", 9.0),
+        message(f"{HOSTAPD}phy0-ap0: AP-STA-DISCONNECTED {CLIENT}", 9.1),
+        message(f"{HOSTAPD}phy1-ap0: AP-STA-CONNECTED {CLIENT} auth_alg=ft", 9.2),
+        message(f"{HOSTAPD}phy1-ap0: AP-STA-CONNECTED", 9.3),
     ) == [
         ("wifi_client", f"{CLIENT}@192.0.2.1/phy0-ap0", "connected"),
         ("wifi_client", f"{CLIENT}@192.0.2.1/phy1-ap0", "connected"),
@@ -427,14 +501,19 @@ def test_a_client_that_moves_stays_connected_somewhere() -> None:
 
 def test_an_interface_that_goes_and_comes_back() -> None:
     assert events(
-        message("Interface 'wan' has lost the connection", 1.0),
-        message("Interface 'wan' is now down", 2.0),
-        message("Interface 'wan' is now up", 3.0),
-        message("Network device 'eth0' link is up", 4.0),
+        message(f"{NETIFD}Interface 'wan' has lost the connection", 1.0),
+        message(f"{NETIFD}Interface 'wan' is now down", 2.0),
+        message(f"{NETIFD}Interface 'wan' is now up", 3.0),
+        message(f"{NETIFD}Network device 'eth0' link is up", 4.0),
     ) == [
         ("interface_status", "192.0.2.1/wan", "down"),
         ("interface_status", "192.0.2.1/wan", "up"),
     ]
+
+
+def test_a_start_with_many_interfaces_loses_none() -> None:
+    lines = [message(f"{NETIFD}Interface 'lan{n}' is now up", 1.0 + n / 10) for n in range(20)]
+    assert len(events(*lines)) == 20
 
 
 def test_the_presets_name_fields_the_parser_gives() -> None:
@@ -444,7 +523,7 @@ def test_the_presets_name_fields_the_parser_gives() -> None:
 
 
 def test_the_same_packet_again_is_a_repeat() -> None:
-    line = "drop wan in: " + PACKET
+    line = KERNEL + "drop wan in: " + PACKET
     repeats = asnf.RepeatFilter(ignore_fields=OPENWRT.repeat_ignore)
     first, second = message(line, 1.0), message(line.replace("ID=54321", "ID=54322"), 2.0)
     other = message(line.replace("DPT=22", "DPT=23"), 3.0)

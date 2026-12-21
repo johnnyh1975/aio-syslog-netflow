@@ -1723,7 +1723,7 @@ def _parse(
     if message.format is not Format.NONE and not parser._header:  # noqa: SLF001
         return message, 1, 0, 0
     try:
-        parsed = parser._parse(message.msg, zone)  # noqa: SLF001 -- our own parsers
+        parsed = parser._parse(_text(message, parser), zone)  # noqa: SLF001 -- our own parsers
     except ParseError:
         return message, 1, 0, 0
     return (
@@ -1741,6 +1741,14 @@ def _parse(
         parsed.duplicates,
         int(parsed.partial or cut),
     )
+
+
+def _text(message: SyslogMessage, parser: parsers.Parser) -> str:
+    """What the parser reads: the text, for some with the program's name."""
+    if message.app_name is None or not parser._whole:  # noqa: SLF001
+        return message.msg
+    procid = "" if message.procid is None else f"[{message.procid}]"
+    return f"{message.app_name}{procid}: {message.msg}"
 
 
 #: What a host name may be: printable ASCII without spaces, as in RFC 5424.

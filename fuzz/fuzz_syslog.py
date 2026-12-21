@@ -13,14 +13,12 @@ from zoneinfo import ZoneInfo
 from _common import instrumented, run, syslog_seeds
 
 with instrumented():
-    from aio_syslog_netflow._openwrt.parser import parse_openwrt
-    from aio_syslog_netflow._pf.parser import parse_filterlog
-    from aio_syslog_netflow._sophos.parser import parse_sfos
+    from aio_syslog_netflow._listener import _text
     from aio_syslog_netflow._syslog.framing import TcpFramer, strip_datagram
     from aio_syslog_netflow._syslog.message import decode_syslog
     from aio_syslog_netflow._transport import Transport
-    from aio_syslog_netflow._unifi.parser import parse_unifi
     from aio_syslog_netflow.errors import ParseError
+    from aio_syslog_netflow.parsers import _PARSERS
 
 MAX_MESSAGE = 512
 ZONES = (UTC, ZoneInfo("Europe/Berlin"), ZoneInfo("Pacific/Chatham"))
@@ -37,9 +35,9 @@ def decode(data: bytes, transport: Transport, options: int) -> None:
         legacy_encoding="cp1252" if options & 8 else None,
         strip_control=bool(options & 16),
     )
-    for parse in (parse_sfos, parse_filterlog, parse_unifi, parse_openwrt):
+    for parser in _PARSERS:
         try:
-            parse(message.msg, ZONES[options % len(ZONES)])
+            parser._parse(_text(message, parser), ZONES[options % len(ZONES)])
         except ParseError:
             pass
 

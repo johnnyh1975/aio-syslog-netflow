@@ -45,7 +45,12 @@ Here a rising count does not mean that something is wrong.
 ## Lines
 
 `parser` is `"openwrt"`, and `app_name` is the program, unless
-`log_prefix` is set: then it is the prefix.
+`log_prefix` is set: then it is the prefix, or empty if that has spaces.
+
+A line is read only behind the name of its program, as OpenWrt sends it.
+Other programs also log text that strangers choose, such as the names a
+client looks up, and such text could look like a login or a packet. A relay
+between device and library must keep these names.
 
 `event` says what happened. It is the program's own word where there is
 one (in capitals), otherwise one of those below in lower case.
@@ -62,8 +67,8 @@ one (in capitals), otherwise one of those below in lower case.
 | `interface` | The radio's interface; it stands for one Wi-Fi network on one band |
 | `event` | `AP-STA-CONNECTED`, `AP-STA-DISCONNECTED`, `AP-ENABLED`, `DFS-RADAR-DETECTED`, ... |
 | `client_mac` | Phones use another, random address for each network |
-| `auth_alg`, `keyid`, `vlanid`, `freq`, ... | The pairs behind the event, as sent. `auth_alg=ft` is fast roaming from another access point |
-| `module`, `message` | The second kind of line, which has no `event`: `IEEE 802.11`, `WPA`, `RADIUS` and its text, such as `deauthenticated due to inactivity (timer DEAUTH/REMOVE)`. In an event, `message` is what is neither address nor pair |
+| `auth_alg`, `keyid`, `vlanid`, `freq`, `chan`, `width`, ... | What hostapd says of the client or the channel. `auth_alg=ft` is fast roaming from another access point |
+| `module`, `message` | The second kind of line, which has no `event`: `IEEE 802.11`, `WPA`, `RADIUS` and its text, such as `deauthenticated due to inactivity (timer DEAUTH/REMOVE)`. In an event, `message` is the rest of its text; a device that asks for WPS can choose part of it |
 
 **Is a client at home?** A client that moves connects to the new radio
 before the old one reports it gone, sometimes minutes later. So it is
@@ -99,13 +104,14 @@ also get lost.
 
 Beside them `user`, `src_ip`, `src_port`, and for keys `key_type` and
 `key_fingerprint`. dropbear does not log the name of a user the device
-does not have.
+does not have. Two refusals name no address and are not read: `root login
+rejected` and `User 'root' has blank password, rejected`.
 
 ### Interfaces (netifd)
 
 `interface` with the `event` `interface_up`, `interface_down` or
 `interface_lost` ("has lost the connection") for networks such as `wan`,
-and `link_up` or `link_down` for devices such as `eth0`.
+and `link_up` or `link_down` for devices such as `eth0` or `br-lan`.
 
 ### Firewall
 
@@ -142,4 +148,7 @@ is empty: no line received here has confirmed them yet.
 | `denied_traffic` | 20 dropped or rejected packets from one address within a minute, then quiet for ten minutes |
 | `ssh_login`, `ssh_login_failed` | A login and a refused one, per address, then quiet for five minutes |
 | `wifi_client` | `connected` or `disconnected` per client and radio, key `<MAC address>@<sender>/<interface>`: every change, at most 120 a minute |
-| `interface_status` | `up` or `down` per network, key `<sender>/<interface>` (`192.0.2.2/wan`): every change |
+| `interface_status` | `up` or `down` per network, key `<sender>/<interface>` (`192.0.2.2/wan`): every change, at most 60 a minute |
+
+Changes beyond these limits are held back, not lost:
+[`EventDetector.due()`](usage.md) brings them.

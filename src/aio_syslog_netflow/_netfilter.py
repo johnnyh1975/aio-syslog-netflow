@@ -39,6 +39,37 @@ _PAYLOAD: Final = {
     "WINDOW": "tcp_window",
     "URGP": "tcp_urgent",
 }
+#: The other names the kernel writes; they become fields in lower case. Any
+#: other word with "=" is none of its own and is left out.
+_OTHERS: Final = frozenset(
+    {
+        "GATEWAY",
+        "GID",
+        "HTYPE",
+        "IPDST",
+        "IPSRC",
+        "MACDST",
+        "MACPROTO",
+        "MACSRC",
+        "MARK",
+        "MTU",
+        "OPCODE",
+        "PARAMETER",
+        "PHYSIN",
+        "PHYSOUT",
+        "POINTER",
+        "PREC",
+        "PTYPE",
+        "RES",
+        "SPI",
+        "TOS",
+        "TTL",
+        "TUNNEL",
+        "UID",
+        "VID",
+        "VPROTO",
+    }
+)
 _ICMP: Final = {
     "TYPE": "icmp_type",
     "CODE": "icmp_code",
@@ -79,8 +110,10 @@ def read_packet(pairs: Pairs, text: str) -> bool:
         if equals:
             if key == "MAC":
                 _mac(pairs, value)
-            else:
-                pairs.add(names.get(key) or key.lower(), value)
+            elif key in names:
+                pairs.add(names[key], value)
+            elif key in _OTHERS:
+                pairs.add(key.lower(), value)
             if key == "PROTO":
                 names = _ICMP if value.startswith("ICMP") else _PAYLOAD
         elif token in _TCP_FLAGS:

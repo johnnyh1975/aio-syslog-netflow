@@ -72,7 +72,12 @@ def test_every_project_has_expectations_and_a_licence() -> None:
 def test_the_lines(project: str) -> None:
     lines = json.loads((CORPUS / f"{project}.json").read_text(encoding="utf-8"))["lines"]
     messages = [
-        testing.message(line, parser=parsers.OPENWRT, received_at=RECEIVED, timezone=UTC)
+        testing.message(
+            line if line.startswith("<") else f"dropbear[1]: {line}",  # published without
+            parser=parsers.OPENWRT,
+            received_at=RECEIVED,
+            timezone=UTC,
+        )
         for line in lines
     ]
     assert [dict(message.fields) for message in messages] == EXPECTED[project]

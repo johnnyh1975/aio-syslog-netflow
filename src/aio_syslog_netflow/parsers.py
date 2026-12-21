@@ -64,6 +64,7 @@ class Parser:
     __slots__ = (
         "_header",
         "_parse",
+        "_whole",
         "name",
         "repeat_ignore",
         "rules",
@@ -75,6 +76,9 @@ class Parser:
     #: The device's lines come behind a syslog header.
     _header: bool
     _parse: Callable[[str, tzinfo], ParsedLine]
+    #: The parser gets what the syslog header's reader took for the
+    #: program's name in front of the text.
+    _whole: bool
     summary_fields: tuple[str, ...]
     repeat_ignore: tuple[str, ...]
     rules: tuple[EventRule, ...]
@@ -87,6 +91,7 @@ class Parser:
         *,
         _key: object,
         header: bool = False,
+        whole: bool = False,
         summary_fields: tuple[str, ...] = (),
         repeat_ignore: tuple[str, ...] = (),
         rules: tuple[EventRule, ...] = (),
@@ -99,6 +104,7 @@ class Parser:
             ("name", name),
             ("_header", header),
             ("_parse", parse),
+            ("_whole", whole),
             ("summary_fields", summary_fields),
             ("repeat_ignore", repeat_ignore),
             ("rules", rules),
@@ -192,6 +198,7 @@ OPENWRT = Parser(
     parse_openwrt,
     _key=_BUILTIN,
     header=True,
+    whole=True,
     summary_fields=_openwrt_presets.FIELDS,
     repeat_ignore=_openwrt_presets.REPEAT_IGNORE,
     rules=_openwrt_presets.RULES,

@@ -94,13 +94,14 @@ RULES: Final = (
         cooldown=300,
         max_per_minute=120,
     ),
-    # A network interface (wan, lan) going down or coming back.
+    # A network interface (wan, lan) going down or coming back. A start of
+    # the device brings one line for each.
     EventRule(
         "interface_status",
         match={"event": re.compile(r"\Ainterface_(?:up|down|lost)\Z")},
         key=device_interface,
         state=interface_state,
         cooldown=30,
-        max_per_minute=10,
+        max_per_minute=60,
     ),
 )

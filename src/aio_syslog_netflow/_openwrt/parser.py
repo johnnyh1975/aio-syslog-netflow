@@ -12,14 +12,15 @@ from its source (docs/references.md):
 - **netifd** (interfaces), ``Interface 'wan' is now down``;
 - the **kernel** (firewall), ``reject wan in: IN=eth0 OUT= ... SRC=...``.
 
-The parser sees the text behind the program's name, so each pattern
-starts at the beginning of the text and is one that only its program
-writes. The name may still be there: with ``log_prefix`` set, the header
-names the prefix instead.
-
-What a client chooses itself is only its DHCP name, and dnsmasq lets
-only letters, digits, ``-``, ``_`` and dots through. dropbear logs the
-name of a user only if the system has that user.
+Strangers choose parts of the text: dnsmasq writes the name a client asked
+for and its vendor class as they came, hostapd a WPS device's name. So
+the name of the program decides which patterns a line may match, and only
+the kernel writes packets. The listener leaves that name in the text
+(``Parser._whole``); with ``log_prefix`` set, the prefix stands before
+it. Within a program's own lines, dnsmasq lets only letters, digits,
+``-``, ``_`` and dots into a client's name, dropbear logs a user's name only
+if the system has that user, and of hostapd's pairs only those in
+``_PAIRS`` become fields.
 """
 
 from __future__ import annotations
@@ -36,8 +37,12 @@ _MAC = r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}"
 #: The kernel allows 15 characters.
 _IFNAME = r"[^\s:()]{1,15}"
 
+#: The prefix may hold spaces. A program that is not read here does not
+#: pass for one: its process number stands before the colon.
 _PROGRAM: Final = re.compile(
-    r"(?:hostapd|dnsmasq-dhcp|dropbear|netifd|kernel)(?:\[\d{1,10}\])?: ", re.ASCII
+    r"(?:[^:\n]{0,63}[^:\n\]]: )??(?P<name>hostapd|dnsmasq-dhcp|dropbear|netifd|kernel)"
+    r"(?:\[\d{1,10}\])?: ",
+    re.ASCII,
 )
 
 #: hostapd, wpa_ctrl.h: AP-STA-CONNECTED, DFS-RADAR-DETECTED, ...
@@ -52,12 +57,40 @@ _WIFI_CLIENT: Final = re.compile(
     r"(?P<module>IEEE 802\.11|IEEE 802\.1X|RADIUS|WPA|DRIVER|MLME): (?P<message>.*)",
     re.ASCII | re.DOTALL,
 )
-_PAIR: Final = re.compile(r"([a-z][a-z0-9_]{0,31})=(.*)", re.ASCII | re.DOTALL)
+#: What hostapd says of a client, a channel or a radar check.
+_PAIRS: Final = frozenset(
+    {
+        "ack",
+        "auth_alg",
+        "cac_time",
+        "cf1",
+        "cf2",
+        "ch_offset",
+        "ch_width",
+        "chan",
+        "chan_offset",
+        "chan_width",
+        "channel",
+        "dfs",
+        "dpp_pkhash",
+        "freq",
+        "ht_enabled",
+        "is_dfs0",
+        "keyid",
+        "sec_chan",
+        "seg0",
+        "seg1",
+        "success",
+        "timeout",
+        "vlanid",
+        "width",
+    }
+)
 
 #: dnsmasq, log_packet() and log6_packet(); with ``log-dhcp``, the
 #: transaction's number comes first.
 _DHCP: Final = re.compile(
-    r"(?:(?P<transaction_id>\d{1,10}) )?(?P<event>DHCP[A-Z]{3,16}|BOOTP|PXE|NOANSWER)"
+    r"(?:(?P<transaction_id>\d{1,10}) )?(?P<event>DHCP[A-Z]{3,16}(?:-REQUEST)?|BOOTP|PXE|NOANSWER)"
     r"\((?P<interface>[^\s()]{1,32})\) (?P<rest>.*)",
     re.ASCII | re.DOTALL,
 )
@@ -66,6 +99,19 @@ _ADDRESS: Final = re.compile(
 )
 _HEX: Final = re.compile(r"[0-9a-f]{2}(?::[0-9a-f]{2}){0,255}", re.ASCII)
 _ETHERNET: Final = 17  # characters of a MAC address
+#: Events only DHCPv6 has: it names a client by its DUID, of any length.
+_ONLY_V6: Final = frozenset(
+    {
+        "DHCPSOLICIT",
+        "DHCPADVERTISE",
+        "DHCPREPLY",
+        "DHCPCONFIRM",
+        "DHCPRENEW",
+        "DHCPREBIND",
+        "DHCPINFORMATION-REQUEST",
+    }
+)
+_NO_HARDWARE: Final = "<null>"  # dnsmasq, print_mac()
 
 #: dropbear, svr-session.c: ``192.0.2.10:50122`` or ``[2001:db8::10]:50122``.
 _FROM = (
@@ -78,7 +124,7 @@ _SSH: Final = tuple(
     (event, method, re.compile(pattern, re.ASCII | re.DOTALL))
     for event, method, pattern in (
         ("connection", "", rf"Child connection from {_FROM}"),
-        ("login", "password", rf"Password auth succeeded for {_USER} from {_FROM}"),
+        ("login", "password", rf"(?:PAM p|P)assword auth succeeded for {_USER} from {_FROM}"),
         ("login", "none", rf"Auth succeeded with blank password for {_USER} from {_FROM}"),
         (
             "login",
@@ -114,10 +160,11 @@ _SSH: Final = tuple(
     )
 )
 
-#: netifd, interface.c and device.c.
+#: netifd, interface.c and device.c; the latter begins with the kind of
+#: device (``bridge``, ``8021q``, ``Network device``).
 _INTERFACE: Final = re.compile(
     r"Interface '(?P<name>[^'\n]{1,64})' (?P<what>is now up|is now down|has lost the connection)"
-    rf"|[A-Z][A-Za-z0-9 ]{{0,31}} '(?P<device>{_IFNAME})' link is (?P<state>up|down)",
+    rf"|[A-Za-z0-9][A-Za-z0-9 ]{{0,31}} '(?P<device>{_IFNAME})' link is (?P<state>up|down)",
     re.ASCII,
 )
 #: Groups that say which event it is.
@@ -151,11 +198,10 @@ def parse_openwrt(text: str, _zone: tzinfo) -> DeviceLine:
     text = text.rstrip(" \t\r\n\0")
     program = _PROGRAM.match(text)
     if program is not None:
-        text = text[program.end() :]
-    for read in _READERS:
-        line = read(text)
-        if line is not None:
-            return line
+        for read in _READERS[program["name"]]:
+            line = read(text[program.end() :])
+            if line is not None:
+                return line
     raise ParseError("not an OpenWrt line this parser reads")
 
 
@@ -173,11 +219,11 @@ def _wifi_event(text: str) -> DeviceLine | None:
         pairs.add(name, found[name] or "")
     others = []
     for token in (found["rest"] or "").split():
-        pair = _PAIR.fullmatch(token)
-        if pair is None:
-            others.append(token)
+        name, equals, value = token.partition("=")
+        if equals and name in _PAIRS:
+            pairs.add(name, value.rstrip(","))
         else:
-            pairs.add(pair[1], pair[2])
+            others.append(token)
     pairs.add("message", " ".join(others))
     return pairs.line(partial=False)
 
@@ -197,7 +243,10 @@ def _dhcp(text: str) -> DeviceLine | None:
         rest = others
     first, _, others = rest.partition(" ")
     if _HEX.fullmatch(first) is not None:
-        pairs.add("client_mac" if len(first) == _ETHERNET else "client_duid", first)
+        is_mac = len(first) == _ETHERNET and found["event"] not in _ONLY_V6
+        pairs.add("client_mac" if is_mac else "client_duid", first)
+        rest = others
+    elif first == _NO_HARDWARE:
         rest = others
     # Only for DHCPACK is it always the client's name.
     pairs.add("client_name" if found["event"] == "DHCPACK" else "message", rest.strip())
@@ -248,6 +297,10 @@ def _line(found: re.Match[str], **own: str) -> DeviceLine:
     return pairs.line(partial=False)
 
 
-#: In the order of how often they come; the firewall's pattern is the
-#: widest and goes last.
-_READERS: Final = (_wifi_event, _wifi_client, _dhcp, _interface, _ssh, _firewall)
+_READERS: Final = {
+    "hostapd": (_wifi_event, _wifi_client),
+    "dnsmasq-dhcp": (_dhcp,),
+    "dropbear": (_ssh,),
+    "netifd": (_interface,),
+    "kernel": (_firewall,),
+}

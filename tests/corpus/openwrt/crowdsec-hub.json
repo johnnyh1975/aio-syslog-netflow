@@ -1,0 +1,14 @@
+{
+ "source": "crowdsecurity/hub, MIT, Copyright (c) 2025 CrowdSecurity; dropbear, the text without a syslog header",
+ "files": [
+  ".tests/dropbear-logs/dropbear-logs.log"
+ ],
+ "commit": "0692f96c2ff678a4b7ec748da681513658118fff",
+ "changed": "private addresses and MAC addresses replaced by placeholders",
+ "lines": [
+  "Exit (root): Disconnect received",
+  "Bad PAM password attempt for 'foobar' from 192.0.2.101:49242",
+  "Login attempt for nonexistent user from 192.0.2.101:49906",
+  "Exit before auth from <192.0.2.102:35928>: Bad buf_getptr"
+ ]
+}

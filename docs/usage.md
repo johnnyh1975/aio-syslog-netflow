@@ -105,6 +105,11 @@ where they mean the same (`action`, `src_ip`, `dst_port`, ...) and UniFi's
 own keys as sent (`UNIFIpolicyName`). See [unifi.md](unifi.md); not checked
 on a device yet either.
 
+`parser=asnf.parsers.OPENWRT` reads what an OpenWrt router or access
+point says about Wi-Fi clients, DHCP leases, SSH logins, its interfaces
+and dropped packets; `event` names what happened. See
+[openwrt.md](openwrt.md); not checked on a device yet.
+
 Batches reach a subscription at most ten times a second, earlier when
 1,000 messages or 1 MiB are waiting. The callback must be a plain
 function: it runs in the event loop and is never awaited, so a coroutine
@@ -265,8 +270,8 @@ For lines a parser read into fields, the text counts less the
 `name=value` pairs named in `ignore_fields`: a Sophos line carries its
 own time and a repeat count (`timestamp`, `log_occurrence`), which
 differ on every repeat; its `log_id` names the kind of event and stays.
-A pfSense, OPNsense or UniFi line has no pairs under those names and is
-compared by its fields, less the ignored ones.
+A pfSense, OPNsense, UniFi or OpenWrt line has no pairs under those names
+and is compared by its fields, less the ignored ones.
 Times are the messages' `received_at`, so the result does not depend on
 when the filter runs; a time more than 5 seconds before a run's start
 (the wall clock set back) ends the run. It costs about 3 µs per parsed

@@ -1,24 +1,29 @@
-"""Import real UniFi lines that other projects publish as a test corpus.
+"""Import real lines that other projects publish as a test corpus.
 
-    python scripts/import_unifi_lines.py TAPWATCH WAZUH_UNIFI CROWDSEC_HUB
+    python scripts/import_real_lines.py tapwatch=CLONE crowdsec-hub=CLONE ...
 
-The three arguments are clones of
+Each argument names a project and a clone of it; the corpora of the
+projects named are written, the others stay as they are:
 
-- https://github.com/barnabys-drew/tapwatch (tests/test_syslog.py, the
-  ``REAL_`` constants),
-- https://github.com/Halino/wazuh-unifi (tests/sample_logs.txt, the
-  sections its author marks as real) and
-- https://github.com/crowdsecurity/hub (.tests/unifi-cef, .tests/unifi-logs),
+- tapwatch: https://github.com/barnabys-drew/tapwatch
+  (tests/test_syslog.py, the ``REAL_`` constants),
+- wazuh-unifi: https://github.com/Halino/wazuh-unifi
+  (tests/sample_logs.txt, the sections its author marks as real),
+- ha-syslog-devtracker: https://github.com/Bun/ha-syslog-devtracker
+  (syslog.py, the example lines at its top) and
+- crowdsec-hub: https://github.com/crowdsecurity/hub (files in .tests),
 
 all under the MIT licence. The files are read from git as text; nothing
-in them is run. This writes ``tests/corpus/unifi/<project>.json`` and
+in them is run. This writes ``tests/corpus/<device>/<project>.json`` and
 the project's licence beside it.
 
 The projects have anonymised their lines, partly with private addresses.
 Those move to a documentation range here and every MAC address to
 02:00:00:00:00:NN, the same one for the same address throughout a file;
-nothing else changes. What each line must decode to is written by hand
-in tests/test_unifi_real_lines.py, not here.
+so does the one host name that names a person. Nothing else changes.
+What each line must decode to is written by hand in
+tests/test_unifi_real_lines.py and tests/test_openwrt_real_lines.py,
+not here.
 """
 
 from __future__ import annotations
@@ -32,7 +37,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TARGET = ROOT / "tests" / "corpus" / "unifi"
+CORPUS = ROOT / "tests" / "corpus"
 
 _OCTET = "[0-9A-Fa-f]{2}"
 _MAC = re.compile(rf"(?<![\w:])(?:{_OCTET}:){{5}}{_OCTET}(?:(?::{_OCTET}){{8}})?(?![\w:])")
@@ -74,13 +79,19 @@ def wazuh(source: str) -> list[str]:
     ]
 
 
+def devtracker(source: str) -> list[str]:
+    """The example lines at the top of the module, each with its PRI."""
+    return [line.strip() for line in source.splitlines() if line.startswith("    <")]
+
+
 def crowdsec(source: str) -> list[str]:
     return [line for line in source.splitlines() if line.strip()]
 
 
-#: Project, its files, how to find the lines, and what they come from.
-PROJECTS: tuple[tuple[str, tuple[str, ...], Callable[[str], list[str]], str], ...] = (
+#: Device, project, its files, how to find the lines, and what they come from.
+PROJECTS: tuple[tuple[str, str, tuple[str, ...], Callable[[str], list[str]], str], ...] = (
     (
+        "unifi",
         "tapwatch",
         ("tests/test_syslog.py",),
         tapwatch,
@@ -88,6 +99,7 @@ PROJECTS: tuple[tuple[str, tuple[str, ...], Callable[[str], list[str]], str], ..
         "UDM Pro, UniFi Network 10.6.106",
     ),
     (
+        "unifi",
         "wazuh-unifi",
         ("tests/sample_logs.txt",),
         wazuh,
@@ -95,13 +107,34 @@ PROJECTS: tuple[tuple[str, tuple[str, ...], Callable[[str], list[str]], str], ..
         "UniFi Network 11.0.104 and 11.1.61",
     ),
     (
+        "unifi",
         "crowdsec-hub",
         (".tests/unifi-cef/cef-logs.log", ".tests/unifi-logs/unifi-logs.log"),
         crowdsec,
         "crowdsecurity/hub, MIT, Copyright (c) 2025 CrowdSecurity; "
         "UniFi Network 9.4.19 and 10.0.140, gateway firewall lines of an unnamed version",
     ),
+    (
+        "openwrt",
+        "ha-syslog-devtracker",
+        ("syslog.py",),
+        devtracker,
+        "Bun/ha-syslog-devtracker, MIT, Copyright (c) 2017 Ben de Graaff; "
+        "hostapd and dnsmasq on a router with OpenWrt or LEDE; the client's name is changed",
+    ),
+    (
+        "openwrt",
+        "crowdsec-hub",
+        (".tests/dropbear-logs/dropbear-logs.log",),
+        crowdsec,
+        "crowdsecurity/hub, MIT, Copyright (c) 2025 CrowdSecurity; "
+        "dropbear, the text without a syslog header",
+    ),
 )
+
+
+#: A person's computer.
+_HOST_NAMES = {" leon-pc": " laptop"}
 
 
 class Placeholders:
@@ -112,6 +145,8 @@ class Placeholders:
         self._addresses: dict[str, str] = {}
 
     def replace(self, line: str) -> str:
+        for name, other in _HOST_NAMES.items():
+            line = line.replace(name, other)
         return _PRIVATE.sub(self._address, _MAC.sub(self._mac, line))
 
     def _mac(self, found: re.Match[str]) -> str:
@@ -131,12 +166,15 @@ class Placeholders:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
-    for name, *_ in PROJECTS:
-        parser.add_argument(name, type=Path, help=f"a clone of {name}")
-    checkouts = vars(parser.parse_args())
-    TARGET.mkdir(parents=True, exist_ok=True)
-    for name, files, find, source in PROJECTS:
-        checkout = checkouts[name]
+    parser.add_argument("clones", nargs="+", metavar="PROJECT=CLONE")
+    clones = dict(clone.split("=", 1) for clone in parser.parse_args().clones)
+    unknown = clones.keys() - {project for _, project, *_ in PROJECTS}
+    if unknown:
+        parser.error(f"unknown projects: {', '.join(sorted(unknown))}")
+    for device, project, files, find, source in PROJECTS:
+        if project not in clones:
+            continue
+        checkout = Path(clones[project])
         placeholders = Placeholders()
         lines = [
             placeholders.replace(line)
@@ -150,11 +188,13 @@ def main() -> None:
             "changed": "private addresses and MAC addresses replaced by placeholders",
             "lines": lines,
         }
+        target = CORPUS / device
+        target.mkdir(parents=True, exist_ok=True)
         text = json.dumps(document, indent=1, ensure_ascii=False)
-        (TARGET / f"{name}.json").write_text(text + "\n", encoding="utf-8")
+        (target / f"{project}.json").write_text(text + "\n", encoding="utf-8")
         licence = git(checkout, "show", "HEAD:LICENSE")
-        (TARGET / f"LICENSE.{name}").write_text(licence, encoding="utf-8")
-        print(f"{name}: {len(lines)} lines")
+        (target / f"LICENSE.{project}").write_text(licence, encoding="utf-8")
+        print(f"{device}/{project}: {len(lines)} lines")
 
 
 if __name__ == "__main__":

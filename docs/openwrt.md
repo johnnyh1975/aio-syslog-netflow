@@ -1,0 +1,154 @@
+# OpenWrt: Wi-Fi clients, DHCP, SSH, interfaces, firewall
+
+What an OpenWrt router or access point sends by syslog, and what
+`parsers.OPENWRT` makes of it.
+
+**Not checked on a device yet.** The formats are read from the source of
+the programs that write the lines ([references](references.md#openwrt)),
+and tested against ten real lines that other projects publish. If you run
+OpenWrt, a
+[device report](https://github.com/johnnyh1975/aio-syslog-netflow/issues/85)
+would settle it.
+
+## Use
+
+```python
+import aio_syslog_netflow as asnf
+from aio_syslog_netflow import parsers
+
+def on_batch(batch: asnf.Batch) -> None:
+    for message in batch.messages:
+        fields = message.fields  # empty for lines the parser does not read
+        if fields.get("event") == "AP-STA-CONNECTED":
+            print(message.source, fields["interface"], fields["client_mac"])
+
+subscription = asnf.Subscription(
+    "my_access_points", ["192.0.2.2", "192.0.2.3"], on_batch, parser=parsers.OPENWRT
+)
+```
+
+On the device, in LuCI under System > System > Logging, or by SSH:
+
+```sh
+uci set system.@system[0].log_ip='192.0.2.10'     # where the library listens
+uci set system.@system[0].log_port='5140'
+uci set system.@system[0].log_proto='udp'
+uci commit system
+service log restart
+```
+
+The device sends its whole system log. Lines of other programs, and lines
+of these programs that are not listed here, arrive as ordinary messages
+with empty `fields`, and each counts in the subscription's `parse_errors`.
+Here a rising count does not mean that something is wrong.
+
+## Lines
+
+`parser` is `"openwrt"`, and `app_name` is the program, unless
+`log_prefix` is set: then it is the prefix, or empty if that has spaces.
+
+A line is read only behind the name of its program, as OpenWrt sends it.
+Other programs also log text that strangers choose, such as the names a
+client looks up, and such text could look like a login or a packet. A relay
+between device and library must keep these names.
+
+`event` says what happened. It is the program's own word where there is
+one (in capitals), otherwise one of those below in lower case.
+
+### Wi-Fi (hostapd)
+
+```
+<29>Dec 12 10:57:33 ap1 hostapd: phy1-ap0: AP-STA-CONNECTED 02:00:00:00:00:0a auth_alg=ft
+<30>Dec 12 10:57:33 ap1 hostapd: phy1-ap0: STA 02:00:00:00:00:0a IEEE 802.11: associated (aid 1)
+```
+
+| Fields | Note |
+|---|---|
+| `interface` | The radio's interface; it stands for one Wi-Fi network on one band |
+| `event` | `AP-STA-CONNECTED`, `AP-STA-DISCONNECTED`, `AP-ENABLED`, `DFS-RADAR-DETECTED`, ... |
+| `client_mac` | Phones use another, random address for each network |
+| `auth_alg`, `keyid`, `vlanid`, `freq`, `chan`, `width`, ... | What hostapd says of the client or the channel. `auth_alg=ft` is fast roaming from another access point |
+| `module`, `message` | The second kind of line, which has no `event`: `IEEE 802.11`, `WPA`, `RADIUS` and its text, such as `deauthenticated due to inactivity (timer DEAUTH/REMOVE)`. In an event, `message` is the rest of its text; a device that asks for WPS can choose part of it |
+
+**Is a client at home?** A client that moves connects to the new radio
+before the old one reports it gone, sometimes minutes later. So it is
+connected as long as one interface of one access point has it. When an
+access point restarts, no `AP-STA-DISCONNECTED` comes for its clients;
+`AP-ENABLED` shows that a radio has started again. Over UDP a line can
+also get lost.
+
+### DHCP (dnsmasq)
+
+```
+<30>Dec 12 10:57:33 router dnsmasq-dhcp[1]: DHCPACK(br-lan) 192.0.2.10 02:00:00:00:00:0a phone
+```
+
+`event` (`DHCPDISCOVER`, `DHCPOFFER`, `DHCPREQUEST`, `DHCPACK`, `DHCPNAK`,
+`DHCPRELEASE`, ...), `interface`, `client_ip`, `client_mac` (DHCPv6:
+`client_duid`), `client_name` (only `DHCPACK`; the client chooses it),
+`message` (a reason; for DHCPv6 also the name) and `transaction_id`
+(with `log-dhcp`). OpenWrt's `odhcpd` is not read.
+
+### SSH (dropbear)
+
+```
+<28>Dec 12 10:57:33 router dropbear[2811]: Bad password attempt for 'root' from 192.0.2.10:50122
+```
+
+| `event` | |
+|---|---|
+| `connection` | Somebody connected |
+| `login`, `login_failed` | with `method`: `password`, `pubkey` or `none` (blank password). Missing if the line does not say |
+| `logout` | with the reason in `message` |
+| `login_aborted` | The connection ended without a login: `failed_attempts`, `message` |
+
+Beside them `user`, `src_ip`, `src_port`, and for keys `key_type` and
+`key_fingerprint`. dropbear does not log the name of a user the device
+does not have. Two refusals name no address and are not read: `root login
+rejected` and `User 'root' has blank password, rejected`.
+
+### Interfaces (netifd)
+
+`interface` with the `event` `interface_up`, `interface_down` or
+`interface_lost` ("has lost the connection") for networks such as `wan`,
+and `link_up` or `link_down` for devices such as `eth0` or `br-lan`.
+
+### Firewall
+
+```
+<4>Dec 12 10:57:33 router kernel: [ 1234.567890] reject wan in: IN=eth0 OUT= MAC=02:00:00:00:00:01:02:00:00:00:00:0d:08:00 SRC=198.51.100.7 DST=203.0.113.5 LEN=40 TOS=0x00 PREC=0x00 TTL=245 ID=54321 PROTO=TCP SPT=43210 DPT=22 WINDOW=1024 RES=0x00 SYN URGP=0
+```
+
+OpenWrt logs a packet only where logging is switched on, for a zone or a
+rule. These lines have no `event`.
+
+| Fields | Note |
+|---|---|
+| `rule_description` | What stands before the packet: `reject wan in`, or a rule's name |
+| `action`, `zone`, `direction` | For a zone's policy: `allow`, `block` (drop) or `reject`; `in`, `out` or `forward`. **Missing for rules**: their line has only the name. A rule whose name reads like a policy's (`drop wan in`) is taken for one |
+| `in_interface`, `src_ip`, `dst_port`, `tcp_flags`, ... | The packet, with the same names as in [unifi.md](unifi.md#firewall-lines) |
+
+A packet without its addresses, protocol or ports was cut short: the
+message has `fields_partial` and counts in `parse_partial`.
+
+## Presets
+
+`parsers.OPENWRT` carries settings like the Sophos parser
+([sophos.md](sophos.md#presets-summaries-repeats-and-events)). `rules_checked`
+is empty: no line received here has confirmed them yet.
+
+- `summary_fields` for `SyslogAggregator`: `event`, `module`, `interface`,
+  `action`, `zone`, `in_interface`, `protocol`
+- `repeat_ignore` for `RepeatFilter`: the values that change when the
+  same packet or DHCP request comes again
+- `rules` for `EventDetector`:
+
+| Rule | Event |
+|---|---|
+| `denied_traffic` | 20 dropped or rejected packets from one address within a minute, then quiet for ten minutes |
+| `ssh_login`, `ssh_login_failed` | A login and a refused one, per address, then quiet for five minutes |
+| `wifi_client` | `connected` or `disconnected` per client and radio, key `<MAC address>@<sender>/<interface>`: every change, at most 120 a minute |
+| `interface_status` | `up` or `down` per network, key `<sender>/<interface>` (`192.0.2.2/wan`): every change, at most 60 a minute |
+
+Changes beyond these limits are held back, not lost:
+[`EventDetector.due()`](usage.md) brings them.

@@ -565,9 +565,10 @@ __version__: str
 def get_hub() -> 'Hub'
 module parsers
 def protocol_name(number: 'int | None') -> 'str | None'
+parsers.OPENWRT: Parser
 parsers.PF_FILTERLOG: Parser
 class parsers.Parser(object)
-  init(name: 'str', parse: 'Callable[[str, tzinfo], ParsedLine]', *, _key: 'object', header: 'bool' = False, summary_fields: 'tuple[str, ...]' = (), repeat_ignore: 'tuple[str, ...]' = (), rules: 'tuple[EventRule, ...]' = (), rules_checked: 'frozenset[str]' = frozenset()) -> 'None'
+  init(name: 'str', parse: 'Callable[[str, tzinfo], ParsedLine]', *, _key: 'object', header: 'bool' = False, whole: 'bool' = False, summary_fields: 'tuple[str, ...]' = (), repeat_ignore: 'tuple[str, ...]' = (), rules: 'tuple[EventRule, ...]' = (), rules_checked: 'frozenset[str]' = frozenset()) -> 'None'
   attribute name: str
   attribute summary_fields: tuple[str, ...]
   attribute repeat_ignore: tuple[str, ...]

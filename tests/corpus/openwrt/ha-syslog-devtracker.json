@@ -1,0 +1,16 @@
+{
+ "source": "Bun/ha-syslog-devtracker, MIT, Copyright (c) 2017 Ben de Graaff; hostapd and dnsmasq on a router with OpenWrt or LEDE; the client's name is changed",
+ "files": [
+  "syslog.py"
+ ],
+ "commit": "c789679dee8d9e07616a9661ac05d3663eb0b4b9",
+ "changed": "private addresses and MAC addresses replaced by placeholders",
+ "lines": [
+  "<30>Dec 31 13:03:21 router hostapd: wlan1: STA 02:00:00:00:00:01 WPA: group key handshake completed (RSN)",
+  "<29>Dec 31 13:05:15 router hostapd: wlan0: AP-STA-CONNECTED 02:00:00:00:00:02",
+  "<30>Dec 31 13:15:22 router hostapd: wlan0: STA 02:00:00:00:00:02 IEEE 802.11: disassociated",
+  "<30>Dec 31 13:15:23 router hostapd: wlan0: STA 02:00:00:00:00:02 IEEE 802.11: deauthenticated due to inactivity (timer DEAUTH/REMOVE)",
+  "<29>Dec 31 13:20:15 router hostapd: wlan0: AP-STA-CONNECTED 02:00:00:00:00:02",
+  "<30>Dec 31 13:02:33 router dnsmasq-dhcp[1601]: DHCPACK(br-lan) 192.0.2.101 02:00:00:00:00:03 laptop"
+ ]
+}

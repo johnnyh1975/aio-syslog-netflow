@@ -1,0 +1,19 @@
+{
+  "source": "Modelled on the source of OpenWrt's logread and hostapd (docs/references.md); values invented",
+  "received": "2026-12-12T11:00:00+00:00",
+  "zone": "UTC",
+  "input": "<29>Dec 12 10:57:33 ap1 hostapd: phy1-ap0: AP-STA-CONNECTED 02:00:00:00:00:0a auth_alg=ft",
+  "expected": {
+    "facility": 3,
+    "severity": 5,
+    "format": "rfc3164",
+    "timestamp": "2026-12-12T10:57:33+00:00",
+    "hostname": "ap1",
+    "app_name": "hostapd",
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "phy1-ap0: AP-STA-CONNECTED 02:00:00:00:00:0a auth_alg=ft"
+  },
+  "problems": []
+}

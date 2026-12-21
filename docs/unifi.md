@@ -71,7 +71,8 @@ field.
 | `icmp_type`, `icmp_code`, `icmp_id`, `icmp_seq`, `inner_packet` | ICMP | `inner_packet` is the packet an ICMP error answers, unread |
 | `error` | a broken packet | `INCOMPLETE [8 bytes]` |
 
-Other pairs keep their key in lower case (`mark`, `mtu`).
+What else the kernel writes keeps its name in lower case (`mark`, `mtu`,
+`ttl`); pairs it does not write are left out.
 
 `return` means that the packet left the rule set without a verdict there.
 In the lines seen it was the default policy's accept.

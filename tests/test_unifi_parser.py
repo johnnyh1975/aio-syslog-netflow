@@ -16,7 +16,8 @@ import pytest
 
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow import parsers, testing
-from aio_syslog_netflow._unifi.parser import MAX_PAIRS, parse_unifi
+from aio_syslog_netflow._parsed import MAX_PAIRS
+from aio_syslog_netflow._unifi.parser import parse_unifi
 from aio_syslog_netflow.errors import ParseError
 
 from .conftest import send_udp
@@ -224,10 +225,17 @@ def test_a_key_that_comes_twice() -> None:
 
 def test_more_pairs_than_a_line_can_have() -> None:
     many = " ".join(f"K{n}=1" for n in range(MAX_PAIRS))
-    fields, partial = read(UDP + many)
+    fields, partial = read(f"{UDP}MTU=1500 {many} UID=0")
     assert partial
-    assert "k0" in fields
-    assert f"k{MAX_PAIRS - 1}" not in fields
+    assert fields["mtu"] == "1500"
+    assert "uid" not in fields
+
+
+def test_a_name_the_kernel_does_not_write_is_no_field() -> None:
+    """Its field would pass for one of the parser's own."""
+    line = parse_unifi(UDP + "EVENT=login USER=root", UTC)
+    assert not line.partial
+    assert not line.fields.keys() & {"event", "user"}
 
 
 # --- CEF events -------------------------------------------------------------------

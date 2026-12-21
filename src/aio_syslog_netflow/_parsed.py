@@ -9,7 +9,11 @@ from typing import Final, Protocol
 
 #: Parsers (by name) that name the fields themselves: the line has the
 #: values, but not as pairs under those names.
-OWN_NAMES: Final = frozenset({"pf_filterlog", "unifi"})
+OWN_NAMES: Final = frozenset({"openwrt", "pf_filterlog", "unifi"})
+
+#: More pairs than any line holds (the longest real one has about 50);
+#: what is beyond is left out and the line counts as partial.
+MAX_PAIRS: Final = 256
 
 
 class ParsedLine(Protocol):
@@ -40,3 +44,33 @@ class DeviceLine:
     duplicates: int = 0
     repeated: frozenset[str] = frozenset()
     timestamp: datetime | None = None
+
+
+class Pairs:
+    """The pairs of a line: the first value of a name wins."""
+
+    __slots__ = ("duplicates", "fields", "repeated")
+
+    def __init__(self) -> None:
+        self.fields: dict[str, str] = {}
+        self.duplicates = 0
+        self.repeated: set[str] = set()
+
+    def add(self, name: str, value: str) -> None:
+        """Keep a pair; an empty value gives no field, as in OUT=."""
+        if not value:
+            return
+        if name in self.fields:
+            self.repeated.add(name)
+            self.duplicates += self.fields[name] != value
+        else:
+            self.fields[name] = value
+
+    def line(self, *, partial: bool, timestamp: datetime | None = None) -> DeviceLine:
+        return DeviceLine(
+            MappingProxyType(self.fields),
+            partial,
+            self.duplicates,
+            frozenset(self.repeated),
+            timestamp,
+        )

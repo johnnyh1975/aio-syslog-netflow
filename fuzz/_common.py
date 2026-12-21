@@ -24,8 +24,10 @@ def syslog_seeds() -> list[bytes]:
         for path in sorted((CORPUS / folder).glob("*.json")):
             case = json.loads(path.read_text())
             seeds.append(case["msg"].encode())
-    for path in sorted((CORPUS / "unifi").glob("*.json")):
-        seeds += [line.encode() for line in json.loads(path.read_text(encoding="utf-8"))["lines"]]
+    for folder in ("unifi", "openwrt"):
+        for path in sorted((CORPUS / folder).glob("*.json")):
+            lines = json.loads(path.read_text(encoding="utf-8"))["lines"]
+            seeds += [line.encode() for line in lines]
     go = json.loads((CORPUS / "go-syslog" / "rfc5424.json").read_text())
     seeds += [case["input"].encode("latin-1") for case in go["cases"]]
     return seeds

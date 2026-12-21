@@ -18,6 +18,7 @@ with instrumented():
     from aio_syslog_netflow._syslog.framing import TcpFramer, strip_datagram
     from aio_syslog_netflow._syslog.message import decode_syslog
     from aio_syslog_netflow._transport import Transport
+    from aio_syslog_netflow._unifi.parser import parse_unifi
     from aio_syslog_netflow.errors import ParseError
 
 MAX_MESSAGE = 512
@@ -35,7 +36,7 @@ def decode(data: bytes, transport: Transport, options: int) -> None:
         legacy_encoding="cp1252" if options & 8 else None,
         strip_control=bool(options & 16),
     )
-    for parse in (parse_sfos, parse_filterlog):
+    for parse in (parse_sfos, parse_filterlog, parse_unifi):
         try:
             parse(message.msg, ZONES[options % len(ZONES)])
         except ParseError:

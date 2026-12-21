@@ -599,6 +599,7 @@ class parsers.SfosLogId(tuple)
   message_id: _tuplegetter
   severity: _tuplegetter
   __match_args__ = ('log_type', 'log_component', 'log_subtype', 'severity', 'message_id')
+parsers.UNIFI: Parser
 def parsers.sfos_gateway(fields: 'Mapping[str, str]') -> 'SfosGateway | None'
 def parsers.sfos_kind(fields: 'Mapping[str, str]') -> 'SfosFormat | None'
 def parsers.sfos_log_id(fields: 'Mapping[str, str]') -> 'SfosLogId | None'

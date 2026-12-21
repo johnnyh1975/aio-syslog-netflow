@@ -1,0 +1,19 @@
+{
+  "source": "Modelled on a UniFi gateway's firewall lines as other projects publish them (docs/references.md): the host name comes twice; values invented",
+  "received": "2026-12-12T11:00:00+00:00",
+  "zone": "UTC",
+  "input": "<13>Dec 12 10:57:33 gateway gateway [WAN_LOCAL-D-2147483647] DESCR=\"[WAN_LOCAL]Block All Other Tra\" IN=eth8 OUT= MAC=02:00:00:00:00:01:02:00:00:00:00:0d:08:00 SRC=198.51.100.7 DST=203.0.113.5 LEN=103 TOS=00 PREC=0x00 TTL=58 ID=27807 DF PROTO=TCP SPT=443 DPT=38584 SEQ=658052053 ACK=589986118 WINDOW=281 ACK PSH URGP=0 MARK=1a0000 ",
+  "expected": {
+    "facility": 1,
+    "severity": 5,
+    "format": "rfc3164",
+    "timestamp": "2026-12-12T10:57:33+00:00",
+    "hostname": "gateway",
+    "app_name": null,
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "gateway [WAN_LOCAL-D-2147483647] DESCR=\"[WAN_LOCAL]Block All Other Tra\" IN=eth8 OUT= MAC=02:00:00:00:00:01:02:00:00:00:00:0d:08:00 SRC=198.51.100.7 DST=203.0.113.5 LEN=103 TOS=00 PREC=0x00 TTL=58 ID=27807 DF PROTO=TCP SPT=443 DPT=38584 SEQ=658052053 ACK=589986118 WINDOW=281 ACK PSH URGP=0 MARK=1a0000 "
+  },
+  "problems": []
+}

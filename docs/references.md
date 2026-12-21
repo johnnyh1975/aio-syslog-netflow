@@ -31,6 +31,14 @@ guide also has a PDF under `/nsg/sophos-firewall/<version>/pdf/`.
 | pfSense, [`sysutils/filterlog`](https://github.com/pfsense/FreeBSD-ports/tree/devel/sysutils/filterlog/files) in its ports tree: `description.txt` and the source, read December 2026 | The filterlog line of pfSense ([pf.md](pf.md)) |
 | Netgate, [Raw Filter Log Format](https://docs.netgate.com/pfsense/en/latest/monitoring/logs/raw-filter-format.html) | The same as a grammar, by its own words not complete. It lists advbase before advskew for CARP; the source writes advskew first |
 
+## UniFi
+
+| Document | Used for |
+|---|---|
+| Ubiquiti, [UniFi System Logs & SIEM Integration](https://help.ui.com/hc/en-us/articles/33349041044119-UniFi-System-Logs) | Which events UniFi Network sends in CEF, with two examples. It does not describe the firewall's lines |
+| Real lines, anonymised, that other projects publish, read December 2026: [tapwatch](https://github.com/barnabys-drew/tapwatch) (`tests/test_syslog.py`, `docs/setup/router-syslog.md`; Network 10.6.106), [wazuh-unifi](https://github.com/Halino/wazuh-unifi) (`tests/sample_logs.txt`; 11.0.104 and 11.1.61), [CrowdSec's hub](https://github.com/crowdsecurity/hub) (`.tests/unifi-cef`, `.tests/unifi-logs`; 9.4.19 and 10.0.140) | The shape of both kinds of lines ([unifi.md](unifi.md)). The lines in our tests are modelled on them, with other values |
+| Linux, [`nf_log_syslog.c`](https://github.com/torvalds/linux/blob/master/net/netfilter/nf_log_syslog.c) | The rest of what a netfilter line can hold: fragments, ICMP errors, broken packets |
+
 ## Syslog
 
 | RFC | Title | Used for |

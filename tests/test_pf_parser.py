@@ -2,7 +2,7 @@
 
 Expectations follow the source of the two filterlog programs
 (docs/references.md); each line here is written the way its printf calls
-would, with invented values. None comes from a device.
+would, with invented values, except one a user posted.
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ HEAD_FIELDS = {
     "rule_number": "5",
     "rule_id": "1000000103",
     "interface": "igb1",
+    "in_interface": "igb1",
     "reason": "match",
     "action": "block",
     "direction": "in",
@@ -130,6 +131,11 @@ def read(text: str) -> tuple[Mapping[str, str], bool]:
             id="sctp-pfsense",
         ),
         pytest.param(
+            ip6(132, "SCTP", 100) + "5000,5001,8811,22,4833,44,8",
+            ip6_fields(132, "SCTP", 100) | {"src_port": "5000", "dst_port": "5001"},
+            id="sctp-ipv6-pfsense",
+        ),
+        pytest.param(
             ip4(112, "carp", 56) + "advertise,255,3,2,100,1",
             ip4_fields(112, "carp", 56)
             | {
@@ -183,6 +189,17 @@ def test_each_protocol(text: str, expected: dict[str, str]) -> None:
         ("reply,0,064", 84, {"icmp_type": "reply", "icmp_id": "0", "icmp_seq": "0"}),
         ("tstamp,9,720", 40, {"icmp_type": "tstamp", "icmp_id": "9", "icmp_seq": "7"}),
         (
+            "tstampreply, 9,7,08:00:00.000,08:00:00.001,08:00:00.00220",
+            40,
+            {
+                "icmp_type": "tstampreply",
+                "icmp_id": "9",
+                "icmp_seq": "7",
+                "icmp_data": "08:00:00.000,08:00:00.001,08:00:00.002",
+            },
+        ),
+        ("routeradv30:00,1,16", 36, {"icmp_type": "routeradv", "icmp_data": "30:00,1"}),
+        (
             "unreachport,203.0.113.7,UDP,5336",
             56,
             {"icmp_type": "unreachport", "icmp_data": "203.0.113.7,UDP,53"},
@@ -208,6 +225,8 @@ def test_icmp_of_pfsense(tail: str, length: int, expected: dict[str, str]) -> No
         # An IPv4 header with options is longer than 20 bytes, so where the
         # last field ends cannot be told: it is left out, not guessed.
         ("request,37728,160", {"icmp_type": "request", "icmp_id": "37728"}),
+        # Cut short: the end of the identifier, not the length.
+        ("request,3764", {"icmp_type": "request"}),
         ("router solicitation60", {}),
     ],
 )
@@ -244,14 +263,43 @@ def test_a_packet_no_rule_matched_has_no_rule_number(number: str) -> None:
     assert not partial
 
 
+@pytest.mark.parametrize("unknown", ["unkn(%u)", "unknown(99)"])  # pfSense, OPNsense
+def test_what_filterlog_has_no_word_for(unknown: str) -> None:
+    """pfSense prints the format instead of the number."""
+    rest = ip4(17, "udp").split(",in,", 1)[1] + "1,2,3"
+    fields, partial = read(f"5,,,7,igb1,match,{unknown},in,{rest}")
+    assert (fields["action"], fields["src_ip"], partial) == (unknown, "192.0.2.10", False)
+    fields, _ = read(f"5,,,7,igb1,{unknown},block,{unknown},{rest}")
+    assert (fields["reason"], fields["direction"]) == (unknown, unknown)
+    assert not fields.keys() & {"in_interface", "out_interface"}
+
+
+def test_a_match_rule_as_a_pfsense_wrote_it() -> None:
+    """A line from Netgate's forum (docs/references.md), other addresses."""
+    fields, partial = read(
+        "163,,,1745940852,vtnet1.50,match,unkn(%u),in,4,0x0,,128,32365,0,none,1,icmp,60,"
+        "192.0.2.10,198.51.100.5,request,3,1803940"
+    )
+    assert not partial
+    assert (fields["rule_id"], fields["action"]) == ("1745940852", "unkn(%u)")
+    assert (fields["src_ip"], fields["in_interface"]) == ("192.0.2.10", "vtnet1.50")
+    assert (fields["icmp_id"], fields["icmp_seq"]) == ("3", "18039")
+
+
+def test_the_interface_by_direction() -> None:
+    fields, _ = read(ip4(17, "udp").replace(",in,", ",out,") + "1,2,3")
+    assert (fields["interface"], fields["out_interface"]) == ("igb1", "igb1")
+    assert "in_interface" not in fields
+
+
 def test_a_rule_in_an_anchor_and_an_unknown_reason() -> None:
     line = (
-        "5,2,userrules/a,7,igb1.12,unkn(99),synproxy-drop,in/out,4,"
+        "5,2,userrules/a,7,igb1.12,unknown(99),synproxy-drop,in/out,4,"
         + ip4(17, "udp").split(",4,", 1)[1]
     )
     fields, _ = read(line + "1,2,3")
     assert (fields["sub_rule_number"], fields["anchor"]) == ("2", "userrules/a")
-    assert (fields["interface"], fields["reason"]) == ("igb1.12", "unkn(99)")
+    assert (fields["interface"], fields["reason"]) == ("igb1.12", "unknown(99)")
     assert (fields["action"], fields["direction"]) == ("synproxy-drop", "in/out")
 
 
@@ -384,6 +432,12 @@ def test_twenty_blocked_packets_from_one_source_make_one_event() -> None:
     assert [(event.rule, event.key) for event in events] == [("denied_traffic", "192.0.2.10")]
     passed = [blocked(1000.0 + n, "pass") for n in range(25)]
     assert asnf.EventDetector(PF.rules).feed(passed) == []
+
+
+def test_what_is_blocked_on_its_way_out_makes_no_event() -> None:
+    text = (ip4(6, "tcp") + "1,22,0,S,1,,1,,").replace(",in,", ",out,")
+    lines = [testing.message(text, parser=PF, received_at=1000.0 + n) for n in range(25)]
+    assert asnf.EventDetector(PF.rules).feed(lines) == []
 
 
 def test_the_same_connection_attempt_again_is_a_repeat() -> None:

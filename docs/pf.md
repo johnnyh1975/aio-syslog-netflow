@@ -55,18 +55,19 @@ text, and an empty value gives no field.
 |---|---|---|
 | `rule_number`, `sub_rule_number`, `anchor` | every line | The rule's place in the loaded rule set. It changes when rules are added: use `rule_id` to recognise a rule |
 | `rule_id` | every line | pfSense: the rule's tracker number. OPNsense: its label, 32 hex digits or a UUID. Missing if the firewall names none (`0`) |
-| `interface`, `reason`, `action`, `direction` | every line | The system's name of the interface (`igb1.12`), why it was logged (`match`), `pass` or `block` (also for a reject) and others for NAT, `in` or `out` |
+| `interface`, `reason`, `action`, `direction` | every line | The system's name of the interface (`igb1.12`), why it was logged (`match`), `pass` or `block` (also for a reject) and others for NAT, `in` or `out`. On pfSense a floating rule with the action Match has the action `unkn(%u)`, as filterlog has no word for it |
+| `in_interface` or `out_interface` | every line | `interface` again, by `direction`: the names the other parsers use |
 | `ip_version` | every line | `4` or `6` |
-| `tos`, `ecn`, `ttl`, `ip_id`, `ip_offset`, `ip_flags` | IPv4 | |
+| `tos`, `ecn`, `ttl`, `ip_id`, `ip_offset`, `ip_flags` | IPv4 | `ecn` is `0` for ECT(0), `1` for ECT(1) or `CE`, and missing without ECN |
 | `traffic_class`, `flow_label`, `hop_limit` | IPv6 | |
 | `protocol`, `protocol_id` | both | The name's spelling differs by system and IP version (`tcp`, `TCP`): compare `protocol_id` (`6`) |
 | `length` | both | The packet with its header for IPv4, without it for IPv6 |
 | `src_ip`, `dst_ip` | both | |
-| `src_port`, `dst_port`, `data_length` | TCP, UDP; pfSense also SCTP | `data_length` alone for other protocols |
+| `src_port`, `dst_port`, `data_length` | TCP, UDP; pfSense also SCTP | `data_length` alone for other protocols. For UDP it includes the header (8 bytes); missing for SCTP over IPv6 |
 | `tcp_flags`, `tcp_seq`, `tcp_ack`, `tcp_window`, `tcp_urgent`, `tcp_options` | TCP | Flags as letters: `S`, `SA`, `FA`, `R` |
-| `icmp_type`, `icmp_id`, `icmp_seq`, `icmp_data` | ICMP over IPv4, pfSense | `icmp_id` and `icmp_seq` for pings and timestamps, `icmp_data` is the text of the other types |
+| `icmp_type`, `icmp_id`, `icmp_seq`, `icmp_data` | ICMP over IPv4, pfSense | `icmp_id` and `icmp_seq` for pings and timestamps, `icmp_data` is the rest of the text |
 | `carp_type`, `carp_ttl`, `carp_vhid`, `carp_version`, `carp_advskew`, `carp_advbase` | CARP | |
-| `protocol_data` | pfSense | What it writes for IPv6 extension headers and tunnels, unread |
+| `protocol_data` | IPv6 extension headers, tunnels | What filterlog writes for them, unread |
 | `error` | a broken packet | What filterlog noted, such as `truncated-ip=60` |
 
 Worth knowing:
@@ -77,8 +78,13 @@ Worth knowing:
   bytes. The parser takes it off where the packet's length confirms it.
   Where it does not (an IPv4 header with options), the last value is left
   out and the message has `fields_partial`.
-- For an IPv6 packet with extension headers, pfSense writes neither the
-  protocol behind them nor its ports.
+- For an IPv6 packet with extension headers, pfSense does not write the
+  protocol behind them. Its ports stand at the end of `protocol_data`,
+  after the headers: `HBH,RTALERT,0x0000,PADN,546,547,40`.
+- OPNsense misreads IPv6 packets with a hop-by-hop header, such as the
+  multicast reports every network has: they come with the `protocol_id` `1`
+  or `0` and an `error` (`truncated-ip6=36`) or `INVALIDOPT` in
+  `protocol_data`. Nothing is wrong with these packets.
 - A line cut short gives the fields it holds, with `fields_partial` set
   and counted in `parse_partial`. A cut within the last value cannot be
   seen.
@@ -95,5 +101,8 @@ Worth knowing:
   `tcp_window`, `icmp_seq`). Another source port is another connection
   and no repeat
 - `rules` for `EventDetector`: `denied_traffic`, 20 blocked packets from one
-  address within a minute, then quiet for ten minutes. `rules_checked` is
-  empty: no real line has confirmed it yet
+  address within a minute, then quiet for ten minutes; not those blocked on
+  their way out, which often have the firewall's own address. The default
+  rule also logs what every network has (DHCP and multicast from any device,
+  late packets of closed connections), so an event need not be an attack.
+  `rules_checked` is empty: no real line has confirmed it yet

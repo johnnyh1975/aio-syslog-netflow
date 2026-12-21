@@ -23,6 +23,14 @@ captures ([sophos-log-settings.md](sophos-log-settings.md#firewall-rules-need-th
 There is no separate documentation for 19.5; use the 19.0 pages. Each
 guide also has a PDF under `/nsg/sophos-firewall/<version>/pdf/`.
 
+## pfSense and OPNsense
+
+| Document | Used for |
+|---|---|
+| OPNsense, [`opnsense/filterlog`](https://github.com/opnsense/ports/tree/master/opnsense/filterlog/files) in its ports tree: `description.txt` and the source, read December 2026 | The filterlog line of OPNsense ([pf.md](pf.md)) |
+| pfSense, [`sysutils/filterlog`](https://github.com/pfsense/FreeBSD-ports/tree/devel/sysutils/filterlog/files) in its ports tree: `description.txt` and the source, read December 2026 | The filterlog line of pfSense ([pf.md](pf.md)) |
+| Netgate, [Raw Filter Log Format](https://docs.netgate.com/pfsense/en/latest/monitoring/logs/raw-filter-format.html) | The same as a grammar, by its own words not complete. It lists advbase before advskew for CARP; the source writes advskew first |
+
 ## Syslog
 
 | RFC | Title | Used for |

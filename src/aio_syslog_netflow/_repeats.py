@@ -10,7 +10,9 @@ becomes the line and one count, and nothing is lost from the totals.
 "The same message" is the sender, the severity, the app name and the
 text. For lines a parser read into fields (a Sophos line carries its
 own time in them), the ``name=value`` pairs named in ``ignore_fields``
-are left out of the text first.
+are left out of the text first. A line that does not write its fields as
+such pairs (pf's log is a list of values) is compared by its fields, less
+the ignored ones.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from typing import Final
 
 from ._aggregate import MAX_ENTRIES, MIN_ENTRIES
 from ._batch import Batch
+from ._parsed import OWN_NAMES
 from ._syslog.message import SyslogMessage
 from .errors import ConfigError
 
@@ -165,10 +168,16 @@ class RepeatFilter:
             # The parser read the fields from the text: the text less the
             # ignored ``name=value`` pairs stands for them, and costs two
             # replacements instead of a tuple of every field.
-            for name in self._ignored:
-                value = fields.get(name)
-                if value is not None:
-                    text = _without(text, name, value)
+            if message.parser in OWN_NAMES and not message.fields_partial:
+                # The text names no field, so the fields stand for it.
+                text = "\n".join(
+                    f"{name}={value}" for name, value in fields.items() if name not in self._ignored
+                )
+            else:
+                for name in self._ignored:
+                    value = fields.get(name)
+                    if value is not None:
+                        text = _without(text, name, value)
         # A digest stands for a long text: a run's key is not a second
         # copy of a message as long as max_message.
         said: str | bytes = (

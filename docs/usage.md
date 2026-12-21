@@ -93,6 +93,12 @@ parser cannot read is delivered unchanged and counted in the
 subscription's `parse_errors`.
 See [sophos.md](sophos.md).
 
+pfSense and OPNsense log each packet as a list of values behind a syslog
+header. `parser=asnf.parsers.PF_FILTERLOG` names them (`action`,
+`src_ip`, `dst_port`, ...); header time and host name stay. Lines of the
+firewall's other programs have no `fields` and count in `parse_errors`.
+See [pf.md](pf.md); not checked on a device yet.
+
 Batches reach a subscription at most ten times a second, earlier when
 1,000 messages or 1 MiB are waiting. The callback must be a plain
 function: it runs in the event loop and is never awaited, so a coroutine
@@ -253,6 +259,8 @@ For lines a parser read into fields, the text counts less the
 `name=value` pairs named in `ignore_fields`: a Sophos line carries its
 own time and a repeat count (`timestamp`, `log_occurrence`), which
 differ on every repeat; its `log_id` names the kind of event and stays.
+A pfSense or OPNsense line has no such pairs and is compared by its
+fields, less the ignored ones.
 Times are the messages' `received_at`, so the result does not depend on
 when the filter runs; a time more than 5 seconds before a run's start
 (the wall clock set back) ends the run. It costs about 3 µs per parsed

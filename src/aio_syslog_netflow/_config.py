@@ -276,7 +276,8 @@ class Subscription:
     syslog header is ASCII.
 
     ``parser`` reads device lines into ``fields``: see
-    :mod:`aio_syslog_netflow.parsers`, e.g. ``parsers.SOPHOS_SFOS``.
+    :mod:`aio_syslog_netflow.parsers`, e.g. ``parsers.SOPHOS_SFOS`` or
+    ``parsers.PF_FILTERLOG``.
 
     ``silent_after`` (seconds, 60 to 86,400) makes silence a health
     problem: ``silent`` (failing) when nothing came from any sender for

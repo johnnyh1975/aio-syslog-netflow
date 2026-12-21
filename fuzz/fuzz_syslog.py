@@ -1,4 +1,4 @@
-"""Fuzz the syslog input path: TCP framing, decoding and the SFOS parser.
+"""Fuzz the syslog input path: TCP framing, decoding and the device parsers.
 
 The first byte picks the options; the rest is the stream, fed to the
 framer in chunks of the chosen size and also decoded as one datagram.
@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from _common import instrumented, run, syslog_seeds
 
 with instrumented():
+    from aio_syslog_netflow._pf.parser import parse_filterlog
     from aio_syslog_netflow._sophos.parser import parse_sfos
     from aio_syslog_netflow._syslog.framing import TcpFramer, strip_datagram
     from aio_syslog_netflow._syslog.message import decode_syslog
@@ -34,10 +35,11 @@ def decode(data: bytes, transport: Transport, options: int) -> None:
         legacy_encoding="cp1252" if options & 8 else None,
         strip_control=bool(options & 16),
     )
-    try:
-        parse_sfos(message.msg, ZONES[options % len(ZONES)])
-    except ParseError:
-        pass
+    for parse in (parse_sfos, parse_filterlog):
+        try:
+            parse(message.msg, ZONES[options % len(ZONES)])
+        except ParseError:
+            pass
 
 
 def test_one_input(data: bytes) -> None:

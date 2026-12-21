@@ -48,7 +48,8 @@ integrations.
 - **Device parsers.** Sophos Firewall (SFOS) key=value lines arrive
   split into fields, in the standard and the legacy format (legacy lines
   also get the standard field names), checked against real firewall
-  lines; other
+  lines. The firewall log of pfSense and OPNsense arrives with named
+  fields too, read from its source and not checked on a device yet. Other
   messages arrive as RFC 5424, RFC 3164 or plain text. RFC 3164 also in
   the forms real devices send: Cisco sequence numbers, years and
   fractions, RFC 3339 times (rsyslog forwarding), any-case months,
@@ -198,6 +199,7 @@ NetFlow v9 or IPFIX. [All device reports](https://github.com/johnnyh1975/aio-sys
 | [Usage](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/usage.md) | Everything a consumer can call and every counter: syslog, TLS, NetFlow, summaries, history, repeats and event rules |
 | [Integration guide](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/integration-guide.md) | Building it into a Home Assistant integration |
 | [Sophos Firewall](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos.md) | The SFOS parser, both formats, its fields and presets |
+| [pfSense and OPNsense](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/pf.md) | The parser for their firewall log, its fields and presets |
 | [Sophos Firewall over TLS](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-tls.md) | Certificates and firewall settings, step by step |
 | [Sophos Firewall: which logs to send](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-log-settings.md) | Which rows of the log settings to tick, what each gives and costs |
 | [API stability](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/api-stability.md) | What stays stable from 1.0, and what is not promised |

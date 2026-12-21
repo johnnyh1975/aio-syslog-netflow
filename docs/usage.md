@@ -110,6 +110,11 @@ point says about Wi-Fi clients, DHCP leases, SSH logins, its interfaces
 and dropped packets; `event` names what happened. See
 [openwrt.md](openwrt.md); not checked on a device yet.
 
+`parser=asnf.parsers.MIKROTIK` reads the log of RouterOS in each format
+it can send: its topics, and further what firewall lines, logins, changed
+settings, DHCP, links and Wi-Fi clients say. See
+[mikrotik.md](mikrotik.md); not checked on a device yet.
+
 Batches reach a subscription at most ten times a second, earlier when
 1,000 messages or 1 MiB are waiting. The callback must be a plain
 function: it runs in the event loop and is never awaited, so a coroutine
@@ -270,8 +275,8 @@ For lines a parser read into fields, the text counts less the
 `name=value` pairs named in `ignore_fields`: a Sophos line carries its
 own time and a repeat count (`timestamp`, `log_occurrence`), which
 differ on every repeat; its `log_id` names the kind of event and stays.
-A pfSense, OPNsense, UniFi or OpenWrt line has no pairs under those names
-and is compared by its fields, less the ignored ones.
+A pfSense, OPNsense, UniFi, OpenWrt or MikroTik line has no pairs under
+those names and is compared by its fields, less the ignored ones.
 Times are the messages' `received_at`, so the result does not depend on
 when the filter runs; a time more than 5 seconds before a run's start
 (the wall clock set back) ends the run. It costs about 3 µs per parsed

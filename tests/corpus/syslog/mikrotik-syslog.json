@@ -1,0 +1,19 @@
+{
+  "source": "Modelled on RouterOS's syslog format (docs/references.md): no topics, and the chain reads as a program's name; values invented",
+  "received": "2026-12-12T11:00:00+00:00",
+  "zone": "UTC",
+  "input": "<30>Dec 12 10:57:33 router input: in:ether1 out:(unknown 0), connection-state:new src-mac 02:00:00:00:00:0a, proto TCP (SYN), 203.0.113.7:59388->198.51.100.5:23, len 40",
+  "expected": {
+    "facility": 3,
+    "severity": 6,
+    "format": "rfc3164",
+    "timestamp": "2026-12-12T10:57:33+00:00",
+    "hostname": "router",
+    "app_name": "input",
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "in:ether1 out:(unknown 0), connection-state:new src-mac 02:00:00:00:00:0a, proto TCP (SYN), 203.0.113.7:59388->198.51.100.5:23, len 40"
+  },
+  "problems": []
+}

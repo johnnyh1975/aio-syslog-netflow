@@ -1,0 +1,30 @@
+{
+ "source": "H2FSpawn/wazuh-mikrotik-decoder, MIT, Copyright (c) 2026 Sandro Puccio; RouterOS 7, stored with a time and host name",
+ "files": [
+  "test-logs/test-logs.txt"
+ ],
+ "commit": "bc6c17d8862201e5ba26e1b7dc9fddbf2a050978",
+ "changed": "addresses and MAC addresses replaced by placeholders",
+ "lines": [
+  "Jun 14 03:12:44 mikrotik-router firewall,info global_drop_forw forward: in:vlan40-clients out:vlan10-servers, connection-state:new src-mac 02:00:00:00:00:01, proto TCP, 192.0.2.101:49152->192.0.2.102:445, len 52",
+  "Jun 14 03:13:05 mikrotik-router firewall,info drop-iot-wan forward: in:vlan55-iot out:ether1-wan, connection-state:new src-mac 02:00:00:00:00:02, proto TCP, 192.0.2.103:40112->192.0.2.80:443, len 60",
+  "Jun 14 03:14:18 mikrotik-router firewall,info vlan40-winbox input: in:vlan40-clients out:(unknown 0), connection-state:new src-mac 02:00:00:00:00:03, proto TCP, 192.0.2.101:51234->192.0.2.104:8291, len 64",
+  "Jun 14 03:15:33 mikrotik-router firewall,info input: in:vlan40-clients out:(unknown 0), connection-state:new src-mac 02:00:00:00:00:04, proto UDP, 192.0.2.105:58349->192.0.2.104:53, len 60",
+  "Jun 14 03:16:02 mikrotik-router firewall,info drop-wan forward: in:ether1-wan out:vlan10-servers, connection-state:new, proto TCP (SYN), 192.0.2.44:61200->192.0.2.106:22, len 60",
+  "Jun 14 07:04:12 mikrotik-router dhcp,warning dhcp-vlan20 offering lease 192.0.2.107 for 02:00:00:00:00:05 without success",
+  "Jun 14 09:15:44 mikrotik-router system,error,critical login failure for user admin from 192.0.2.77 via ssh",
+  "Jun 14 09:16:01 mikrotik-router system,error,critical login failure for user admin from 192.0.2.77 via winbox",
+  "Jun 14 09:16:18 mikrotik-router system,error,critical login failure for user admin from 192.0.2.77 via web",
+  "Jun 14 09:16:35 mikrotik-router system,error,critical login failure for user admin from 192.0.2.77 via ssh",
+  "Jun 14 09:16:52 mikrotik-router system,error,critical login failure for user admin from 192.0.2.77 via ssh",
+  "Jun 14 08:31:02 mikrotik-router system,info,account user admin logged in from 192.0.2.101 via winbox",
+  "Jun 14 08:45:10 mikrotik-router system,info,account user admin logged out from 192.0.2.101 via winbox",
+  "Jun 14 08:33:47 mikrotik-router system,info filter rule added by tcp-msg(winbox):admin@192.0.2.101/terminal (*48CC = /ip firewall filter add action=accept chain=forward)",
+  "Jun 14 08:35:12 mikrotik-router system,info changed scheduled script settings by ssh-cmd:admin@192.0.2.101/action:228 (/system scheduler set backup disabled=yes)",
+  "Jun 14 08:36:01 mikrotik-router system,info static dns entry added by dhcp-lease/script:dhcp-lease-script (*F524B = /ip dns static add address=192.0.2.108 name=sensor.lan ttl=5m)",
+  "Jun 14 08:40:00 mikrotik-router system,warning possible SYN flooding on tcp port 22",
+  "Jun 14 05:00:05 mikrotik-router script,info backup: saved backup-2026-06-14, 82 MiB free",
+  "Jun 14 05:00:06 mikrotik-router script,warning backup: less than 8 MiB free",
+  "Jun 14 05:00:07 mikrotik-router script,error executing script backup from scheduler failed, please check it manually"
+ ]
+}

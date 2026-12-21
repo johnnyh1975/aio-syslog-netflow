@@ -1,0 +1,21 @@
+{
+  "source": "Modelled on RouterOS's CEF format (docs/references.md): no PRI; values invented",
+  "received": "2026-12-12T11:00:00+00:00",
+  "zone": "UTC",
+  "input": "Dec 12 10:57:33 router CEF:0|MikroTik|hAP ac^2|7.18.2 (stable)|10|system,error,critical|High|dvchost=router dvc=192.0.2.1 msg=login failure for user guest from 203.0.113.7 via ssh app=ssh duser=guest outcome=failure src=203.0.113.7",
+  "expected": {
+    "facility": null,
+    "severity": null,
+    "format": "rfc3164",
+    "timestamp": "2026-12-12T10:57:33+00:00",
+    "hostname": "router",
+    "app_name": "CEF",
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "0|MikroTik|hAP ac^2|7.18.2 (stable)|10|system,error,critical|High|dvchost=router dvc=192.0.2.1 msg=login failure for user guest from 203.0.113.7 via ssh app=ssh duser=guest outcome=failure src=203.0.113.7"
+  },
+  "problems": [
+    "no_pri"
+  ]
+}

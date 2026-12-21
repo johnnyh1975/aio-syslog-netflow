@@ -6,6 +6,8 @@
     "src/aio_syslog_netflow/_allowlist.py",
     "src/aio_syslog_netflow/_budget.py",
     "src/aio_syslog_netflow/_netflow/*.py",
+    "src/aio_syslog_netflow/_cef.py",
+    "src/aio_syslog_netflow/_mikrotik/*.py",
     "src/aio_syslog_netflow/_netfilter.py",
     "src/aio_syslog_netflow/_openwrt/*.py",
     "src/aio_syslog_netflow/_pf/*.py",

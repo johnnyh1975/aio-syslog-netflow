@@ -10,7 +10,9 @@ projects named are written, the others stay as they are:
 - wazuh-unifi: https://github.com/Halino/wazuh-unifi
   (tests/sample_logs.txt, the sections its author marks as real),
 - ha-syslog-devtracker: https://github.com/Bun/ha-syslog-devtracker
-  (syslog.py, the example lines at its top) and
+  (syslog.py, the example lines at its top),
+- wazuh-mikrotik-decoder: https://github.com/H2FSpawn/wazuh-mikrotik-decoder
+  (test-logs/test-logs.txt, without the lines marked as not confirmed) and
 - crowdsec-hub: https://github.com/crowdsecurity/hub (files in .tests),
 
 all under the MIT licence. The files are read from git as text; nothing
@@ -20,10 +22,10 @@ the project's licence beside it.
 The projects have anonymised their lines, partly with private addresses.
 Those move to a documentation range here and every MAC address to
 02:00:00:00:00:NN, the same one for the same address throughout a file;
-so does the one host name that names a person. Nothing else changes.
-What each line must decode to is written by hand in
-tests/test_unifi_real_lines.py and tests/test_openwrt_real_lines.py,
-not here.
+so does the one host name that names a person, and the public addresses
+in the MikroTik lines, which are strangers'. Nothing else changes.
+What each line must decode to is written by hand in the
+tests/test_<device>_real_lines.py, not here.
 """
 
 from __future__ import annotations
@@ -44,6 +46,11 @@ _MAC = re.compile(rf"(?<![\w:])(?:{_OCTET}:){{5}}{_OCTET}(?:(?::{_OCTET}){{8}})?
 _PRIVATE = re.compile(
     r"(?<![\d.])(?:10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}"
     r"(?![\d.]*\d)"
+)
+#: Any address but those reserved for documentation.
+_ADDRESS = re.compile(
+    r"(?<![\d.])(?!192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)"
+    r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(?![\d.]*\d)"
 )
 _DATED = re.compile(r"[A-Z][a-z]{2} \d\d \d\d:\d\d:\d\d ")
 
@@ -82,6 +89,18 @@ def wazuh(source: str) -> list[str]:
 def devtracker(source: str) -> list[str]:
     """The example lines at the top of the module, each with its PRI."""
     return [line.strip() for line in source.splitlines() if line.startswith("    <")]
+
+
+def wazuh_mikrotik(source: str) -> list[str]:
+    """The lines whose comment does not say that the format is a guess."""
+    found: list[str] = []
+    comment = ""
+    for line in source.splitlines():
+        if line.startswith("#"):
+            comment = line
+        elif line and "not yet confirmed" not in comment:
+            found.append(line)
+    return found
 
 
 def crowdsec(source: str) -> list[str]:
@@ -130,6 +149,22 @@ PROJECTS: tuple[tuple[str, str, tuple[str, ...], Callable[[str], list[str]], str
         "crowdsecurity/hub, MIT, Copyright (c) 2025 CrowdSecurity; "
         "dropbear, the text without a syslog header",
     ),
+    (
+        "mikrotik",
+        "wazuh-mikrotik-decoder",
+        ("test-logs/test-logs.txt",),
+        wazuh_mikrotik,
+        "H2FSpawn/wazuh-mikrotik-decoder, MIT, Copyright (c) 2026 Sandro Puccio; "
+        "RouterOS 7, stored with a time and host name",
+    ),
+    (
+        "mikrotik",
+        "crowdsec-hub",
+        (".tests/mikrotik-logs/mikrotik-logs.log",),
+        crowdsec,
+        "crowdsecurity/hub, MIT, Copyright (c) 2025 CrowdSecurity; "
+        "RouterOS, stored by rsyslog with a time and host name",
+    ),
 )
 
 
@@ -140,14 +175,15 @@ _HOST_NAMES = {" leon-pc": " laptop"}
 class Placeholders:
     """The same placeholder for the same address, in order of appearance."""
 
-    def __init__(self) -> None:
+    def __init__(self, replaced: re.Pattern[str]) -> None:
+        self._replaced = replaced
         self._macs: dict[str, str] = {}
         self._addresses: dict[str, str] = {}
 
     def replace(self, line: str) -> str:
         for name, other in _HOST_NAMES.items():
             line = line.replace(name, other)
-        return _PRIVATE.sub(self._address, _MAC.sub(self._mac, line))
+        return self._replaced.sub(self._address, _MAC.sub(self._mac, line))
 
     def _mac(self, found: re.Match[str]) -> str:
         octets = found[0].lower().split(":")
@@ -175,7 +211,8 @@ def main() -> None:
         if project not in clones:
             continue
         checkout = Path(clones[project])
-        placeholders = Placeholders()
+        strangers = device == "mikrotik"
+        placeholders = Placeholders(_ADDRESS if strangers else _PRIVATE)
         lines = [
             placeholders.replace(line)
             for file in files
@@ -185,7 +222,8 @@ def main() -> None:
             "source": source,
             "files": files,
             "commit": git(checkout, "rev-parse", "HEAD").strip(),
-            "changed": "private addresses and MAC addresses replaced by placeholders",
+            "changed": f"{'' if strangers else 'private '}addresses and MAC addresses "
+            "replaced by placeholders",
             "lines": lines,
         }
         target = CORPUS / device

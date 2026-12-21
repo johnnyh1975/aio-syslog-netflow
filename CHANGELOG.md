@@ -24,6 +24,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   packets of the firewall, with event rules for each
   ([docs/openwrt.md](docs/openwrt.md)). Read from the source of these
   programs, not checked on a device yet.
+- `parsers.MIKROTIK` reads the log of MikroTik's RouterOS in its default,
+  syslog and CEF formats: topics, firewall lines with NAT, logins, changed
+  settings, DHCP, links and Wi-Fi clients, with event rules
+  ([docs/mikrotik.md](docs/mikrotik.md)). Read from MikroTik's documentation
+  and lines others publish, not checked on a device yet.
 - `RepeatFilter` compares lines without `name=value` pairs, such as those
   of pf, by their fields, so `ignore_fields` works for them too.
 - `disclosure.yaml` for the Diagnose integration, in Barkley's format

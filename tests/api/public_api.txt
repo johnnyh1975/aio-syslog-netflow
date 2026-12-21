@@ -565,6 +565,7 @@ __version__: str
 def get_hub() -> 'Hub'
 module parsers
 def protocol_name(number: 'int | None') -> 'str | None'
+parsers.MIKROTIK: Parser
 parsers.OPENWRT: Parser
 parsers.PF_FILTERLOG: Parser
 class parsers.Parser(object)

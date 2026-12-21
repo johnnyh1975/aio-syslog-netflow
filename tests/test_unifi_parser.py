@@ -16,7 +16,8 @@ import pytest
 
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow import parsers, testing
-from aio_syslog_netflow._unifi.parser import MAX_PAIRS, parse_unifi
+from aio_syslog_netflow._parsed import MAX_PAIRS
+from aio_syslog_netflow._unifi.parser import parse_unifi
 from aio_syslog_netflow.errors import ParseError
 
 from .conftest import send_udp

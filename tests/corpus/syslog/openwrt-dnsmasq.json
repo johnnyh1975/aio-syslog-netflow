@@ -1,0 +1,19 @@
+{
+  "source": "Modelled on the source of OpenWrt's logread and dnsmasq (docs/references.md); values invented",
+  "received": "2026-12-12T11:00:00+00:00",
+  "zone": "UTC",
+  "input": "<30>Dec 12 10:57:33 router dnsmasq-dhcp[1]: DHCPACK(br-lan) 192.0.2.10 02:00:00:00:00:0a phone",
+  "expected": {
+    "facility": 3,
+    "severity": 6,
+    "format": "rfc3164",
+    "timestamp": "2026-12-12T10:57:33+00:00",
+    "hostname": "router",
+    "app_name": "dnsmasq-dhcp",
+    "procid": "1",
+    "msgid": null,
+    "structured_data": {},
+    "msg": "DHCPACK(br-lan) 192.0.2.10 02:00:00:00:00:0a phone"
+  },
+  "problems": []
+}

@@ -36,8 +36,23 @@ guide also has a PDF under `/nsg/sophos-firewall/<version>/pdf/`.
 | Document | Used for |
 |---|---|
 | Ubiquiti, [UniFi System Logs & SIEM Integration](https://help.ui.com/hc/en-us/articles/33349041044119-UniFi-System-Logs) | Which events UniFi Network sends in CEF, with two examples. It does not describe the firewall's lines |
-| Real lines, anonymised, that other projects publish, read December 2026: [tapwatch](https://github.com/barnabys-drew/tapwatch) (`tests/test_syslog.py`, `docs/setup/router-syslog.md`; Network 10.6.106), [wazuh-unifi](https://github.com/Halino/wazuh-unifi) (`tests/sample_logs.txt`; 11.0.104 and 11.1.61), [CrowdSec's hub](https://github.com/crowdsecurity/hub) (`.tests/unifi-cef`, `.tests/unifi-logs`; 9.4.19 and 10.0.140) | The shape of both kinds of lines ([unifi.md](unifi.md)). `scripts/import_unifi_lines.py` copies them to `tests/corpus/unifi/`, with the projects' licences |
+| Real lines, anonymised, that other projects publish, read December 2026: [tapwatch](https://github.com/barnabys-drew/tapwatch) (`tests/test_syslog.py`, `docs/setup/router-syslog.md`; Network 10.6.106), [wazuh-unifi](https://github.com/Halino/wazuh-unifi) (`tests/sample_logs.txt`; 11.0.104 and 11.1.61), [CrowdSec's hub](https://github.com/crowdsecurity/hub) (`.tests/unifi-cef`, `.tests/unifi-logs`; 9.4.19 and 10.0.140) | The shape of both kinds of lines ([unifi.md](unifi.md)). `scripts/import_real_lines.py` copies them to `tests/corpus/unifi/`, with the projects' licences |
 | Linux, [`nf_log_syslog.c`](https://github.com/torvalds/linux/blob/master/net/netfilter/nf_log_syslog.c) | The rest of what a netfilter line can hold: fragments, ICMP errors, broken packets |
+
+## OpenWrt
+
+All read December 2026, on the main branch.
+
+| Document | Used for |
+|---|---|
+| OpenWrt, [`ubox`](https://github.com/openwrt/ubox/blob/master/log/logread.c) (`log/logread.c`) and [its init script](https://github.com/openwrt/openwrt/blob/main/package/system/ubox/files/log.init) | How the system log is sent: the header, `kernel:`, `log_prefix`, UDP and TCP |
+| OpenWrt, [patches for hostapd](https://github.com/openwrt/openwrt/tree/main/package/network/services/hostapd/patches) (`600-ubus_support.patch`) | `AP-STA-CONNECTED` with its pairs, `AP-STA-DISCONNECTED` ([openwrt.md](openwrt.md)) |
+| A [log in OpenWrt's forum](https://forum.openwrt.org/t/systematic-connection-drops-reception-problems-with-cudy-m1800/244288) | The other lines of hostapd as they arrive (2025) |
+| [dnsmasq](https://github.com/imp/dnsmasq/blob/master/src/rfc2131.c) (`log_packet` in `src/rfc2131.c`, `log6_packet` in `src/rfc3315.c`) | The DHCP lines |
+| [Dropbear](https://github.com/mkj/dropbear/tree/master/src) (`src/svr-auth*.c`, `src/svr-session.c`, `src/svr-main.c`) | The SSH lines |
+| OpenWrt, [`netifd`](https://github.com/openwrt/netifd) (`interface.c`, `device.c`) | The lines about interfaces |
+| OpenWrt, [`firewall4`](https://github.com/openwrt/firewall4) (`templates/zone-verdict.uc`, `zone-drop-invalid.uc`, `fw4.uc`) and the older [`firewall3`](https://github.com/openwrt/firewall3) (`zones.c`) | What stands before a logged packet; the packet itself is Linux's (`nf_log_syslog.c` above) |
+| Lines from real routers: [ha-syslog-devtracker](https://github.com/Bun/ha-syslog-devtracker) (`syslog.py`), [CrowdSec's hub](https://github.com/crowdsecurity/hub) (`.tests/dropbear-logs`) | Tests. `scripts/import_real_lines.py` copies them to `tests/corpus/openwrt/`, with the projects' licences |
 
 ## Syslog
 

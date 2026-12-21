@@ -1,0 +1,106 @@
+"""Ready-made settings for OpenWrt lines: fields worth summing per
+window, fields that differ on every repeat, and event rules. They follow
+the source of the programs that write the lines; none was checked on a
+device here yet.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Final
+
+from .._events import EventRule
+from .._syslog.message import SyslogMessage
+
+_WIFI: Final = {"AP-STA-CONNECTED": "connected", "AP-STA-DISCONNECTED": "disconnected"}
+_INTERFACE: Final = {"interface_up": "up", "interface_down": "down", "interface_lost": "down"}
+
+
+def wifi_link(message: SyslogMessage) -> str:
+    """A client on one radio, ``<MAC address>@<sender>/<interface>``. A
+    client that moves connects to the new radio before the old one lets
+    it go, so one state for the client alone would end in
+    "disconnected"; the interfaces have the same names on every device."""
+    fields = message.fields
+    return f"{fields['client_mac']}@{message.source}/{fields['interface']}"
+
+
+def wifi_state(message: SyslogMessage) -> str | None:
+    """ "connected" or "disconnected"."""
+    return _WIFI.get(message.fields.get("event", ""))
+
+
+def device_interface(message: SyslogMessage) -> str:
+    """``<sender>/<interface>``."""
+    return f"{message.source}/{message.fields['interface']}"
+
+
+def interface_state(message: SyslogMessage) -> str | None:
+    """ "up" or "down"; a lost connection is down too."""
+    return _INTERFACE.get(message.fields.get("event", ""))
+
+
+#: For :class:`SyslogAggregator`: what the lines are about.
+FIELDS: Final = ("event", "module", "interface", "action", "zone", "in_interface", "protocol")
+
+#: For :class:`RepeatFilter`: what changes when the same packet or DHCP
+#: request comes again. The source port stays in: another one is
+#: another connection.
+REPEAT_IGNORE: Final = (
+    "ip_id",
+    "flow_label",
+    "tcp_seq",
+    "tcp_ack",
+    "tcp_window",
+    "icmp_seq",
+    "transaction_id",
+)
+
+RULES: Final = (
+    # Traffic a zone's policy dropped or rejected, per source address: a
+    # scan, or a misconfigured device. Needs logging on that zone.
+    EventRule(
+        "denied_traffic",
+        match={"action": re.compile(r"\A(?:block|reject)\Z")},
+        key="src_ip",
+        count=20,
+        within=60,
+        cooldown=600,
+        max_per_minute=10,
+    ),
+    # Somebody signed in by SSH, per address.
+    EventRule(
+        "ssh_login",
+        match={"event": "login"},
+        key="src_ip",
+        cooldown=300,
+        max_per_minute=10,
+    ),
+    # A refused SSH login, per address.
+    EventRule(
+        "ssh_login_failed",
+        match={"event": "login_failed"},
+        key="src_ip",
+        cooldown=300,
+        max_per_minute=10,
+    ),
+    # A Wi-Fi client coming or going: a state per client and radio, so
+    # every change arrives. One access point's restart brings many.
+    EventRule(
+        "wifi_client",
+        match={"event": re.compile(r"\AAP-STA-(?:DIS)?CONNECTED\Z"), "client_mac": re.compile(":")},
+        key=wifi_link,
+        state=wifi_state,
+        cooldown=300,
+        max_per_minute=120,
+    ),
+    # A network interface (wan, lan) going down or coming back.
+    EventRule(
+        "interface_status",
+        match={"event": re.compile(r"\Ainterface_(?:up|down|lost)\Z")},
+        key=device_interface,
+        state=interface_state,
+        cooldown=30,
+        max_per_minute=10,
+    ),
+)

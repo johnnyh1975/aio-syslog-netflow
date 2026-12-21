@@ -1,0 +1,138 @@
+"""What Linux's netfilter logs for a packet, the same on every device whose
+firewall is Linux's (UniFi gateways, OpenWrt)::
+
+    IN=eth8 OUT= MAC=... SRC=... DST=... LEN=103 ... ID=1 DF PROTO=TCP SPT=443 ...
+
+Written by ``net/netfilter/nf_log_syslog.c`` (docs/references.md).
+``LEN`` and ``ID`` come twice, for the IP packet and for UDP or ICMP in
+it, and ``ACK`` is both a number and a flag: what stands behind
+``PROTO=`` belongs to the protocol. An ICMP error carries the packet it
+answers in square brackets, with the same names.
+"""
+
+from __future__ import annotations
+
+from typing import Final
+
+from ._parsed import MAX_PAIRS, Pairs
+
+#: Before PROTO=, what netfilter says of the interfaces and the IP header.
+_PACKET: Final = {
+    "IN": "in_interface",
+    "OUT": "out_interface",
+    "SRC": "src_ip",
+    "DST": "dst_ip",
+    "LEN": "length",
+    "ID": "ip_id",
+    "TC": "traffic_class",
+    "HOPLIMIT": "hop_limit",
+    "FLOWLBL": "flow_label",
+    "PROTO": "protocol",
+}
+#: From PROTO= on, what it says of the protocol.
+_PAYLOAD: Final = {
+    "SPT": "src_port",
+    "DPT": "dst_port",
+    "LEN": "data_length",
+    "SEQ": "tcp_seq",
+    "ACK": "tcp_ack",
+    "WINDOW": "tcp_window",
+    "URGP": "tcp_urgent",
+}
+_ICMP: Final = {
+    "TYPE": "icmp_type",
+    "CODE": "icmp_code",
+    "ID": "icmp_id",
+    "SEQ": "icmp_seq",
+}
+_IP_FLAGS: Final = frozenset({"DF", "MF", "CE"})
+#: TCP flags as pf writes them, in its order.
+_TCP_FLAGS: Final = {
+    "FIN": "F",
+    "SYN": "S",
+    "RST": "R",
+    "PSH": "P",
+    "ACK": "A",
+    "URG": "U",
+    "ECE": "E",
+    "CWR": "C",
+}
+_WITH_PORTS: Final = frozenset({"TCP", "UDP", "UDPLITE"})
+_FRAGMENT: Final = "FRAG:"
+_INCOMPLETE: Final = "INCOMPLETE"
+_MAC_BYTES: Final = 14  # destination, source, EtherType
+
+
+def read_packet(pairs: Pairs, text: str) -> bool:
+    """Add the packet's fields to ``pairs``; ``text`` starts at ``IN=``.
+    Returns whether the line was cut short."""
+    text, partial = _inner_packet(pairs, text)
+    tokens = text.split(None, MAX_PAIRS)
+    if len(tokens) > MAX_PAIRS:
+        del tokens[MAX_PAIRS:]
+        partial = True
+    names = _PACKET
+    ip_flags: list[str] = []
+    tcp_flags: set[str] = set()
+    for token in tokens:
+        key, equals, value = token.partition("=")
+        if equals:
+            if key == "MAC":
+                _mac(pairs, value)
+            else:
+                pairs.add(names.get(key) or key.lower(), value)
+            if key == "PROTO":
+                names = _ICMP if value.startswith("ICMP") else _PAYLOAD
+        elif token in _TCP_FLAGS:
+            tcp_flags.add(token)
+        elif token in _IP_FLAGS:
+            ip_flags.append(token)
+        elif token.startswith(_FRAGMENT):
+            pairs.add("fragment", token.removeprefix(_FRAGMENT))
+    pairs.add("ip_flags", "+".join(ip_flags))
+    pairs.add("tcp_flags", "".join(s for name, s in _TCP_FLAGS.items() if name in tcp_flags))
+    return partial or _ends_early(pairs.fields)
+
+
+def _inner_packet(pairs: Pairs, text: str) -> tuple[str, bool]:
+    """Take out what stands in square brackets: the packet an ICMP error
+    answers, or how much of a broken packet there was. Returns the rest,
+    and whether the line ends within the brackets."""
+    start = text.find("[")
+    if start < 0:
+        return text, False
+    end = text.rfind("]")
+    cut = end < start
+    if cut:
+        end = len(text)
+    before = text[:start]
+    inner = text[start + 1 : end].strip()
+    if before.endswith(_INCOMPLETE + " "):
+        pairs.add("error", f"{_INCOMPLETE} [{inner}]")
+    else:
+        pairs.add("inner_packet", inner)
+    return f"{before} {text[end + 1 :]}", cut
+
+
+def _mac(pairs: Pairs, value: str) -> None:
+    """``MAC=`` is the Ethernet header: to, from, EtherType."""
+    octets = value.split(":")
+    if len(octets) != _MAC_BYTES:
+        pairs.add("mac", value)
+        return
+    pairs.add("dst_mac", ":".join(octets[:6]))
+    pairs.add("src_mac", ":".join(octets[6:12]))
+    pairs.add("ether_type", "0x" + "".join(octets[12:]))
+
+
+def _ends_early(fields: dict[str, str]) -> bool:
+    """Whether a line lacks what netfilter always writes: the addresses,
+    the protocol, and the ports unless it is a later fragment."""
+    if "dst_ip" not in fields or "protocol" not in fields:
+        return True
+    return (
+        fields["protocol"] in _WITH_PORTS
+        and "dst_port" not in fields
+        and "fragment" not in fields
+        and "error" not in fields
+    )

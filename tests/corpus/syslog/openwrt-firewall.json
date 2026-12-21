@@ -1,0 +1,19 @@
+{
+  "source": "Modelled on the source of OpenWrt's logread and firewall4 (docs/references.md); values invented",
+  "received": "2026-12-12T11:00:00+00:00",
+  "zone": "UTC",
+  "input": "<4>Dec 12 10:57:33 router kernel: [ 1234.567890] reject wan in: IN=eth0 OUT= MAC=02:00:00:00:00:01:02:00:00:00:00:0d:08:00 SRC=198.51.100.7 DST=203.0.113.5 LEN=40 TOS=0x00 PREC=0x00 TTL=245 ID=54321 PROTO=TCP SPT=43210 DPT=22 WINDOW=1024 RES=0x00 SYN URGP=0 ",
+  "expected": {
+    "facility": 0,
+    "severity": 4,
+    "format": "rfc3164",
+    "timestamp": "2026-12-12T10:57:33+00:00",
+    "hostname": "router",
+    "app_name": "kernel",
+    "procid": null,
+    "msgid": null,
+    "structured_data": {},
+    "msg": "[ 1234.567890] reject wan in: IN=eth0 OUT= MAC=02:00:00:00:00:01:02:00:00:00:00:0d:08:00 SRC=198.51.100.7 DST=203.0.113.5 LEN=40 TOS=0x00 PREC=0x00 TTL=245 ID=54321 PROTO=TCP SPT=43210 DPT=22 WINDOW=1024 RES=0x00 SYN URGP=0 "
+  },
+  "problems": []
+}

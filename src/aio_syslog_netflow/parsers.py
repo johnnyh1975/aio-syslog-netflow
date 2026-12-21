@@ -9,8 +9,8 @@ and each message then carries ``fields`` (the line's key=value pairs,
 values as text, in the line's order) and ``parser`` (the parser's name).
 A message the parser cannot read is delivered all the same, with empty
 ``fields`` and ``parser=None``, and counted in the subscription's
-``parse_errors``. A device that also sends other logs (pfSense, OPNsense, UniFi)
-adds each of those lines to that count.
+``parse_errors``. A device that also sends other logs (pfSense, OPNsense, UniFi,
+OpenWrt) adds each of those lines to that count.
 
 There is no registry: the parsers are the objects below.
 """
@@ -22,6 +22,8 @@ from datetime import tzinfo
 from typing import NamedTuple
 
 from ._events import EventRule
+from ._openwrt import presets as _openwrt_presets
+from ._openwrt.parser import parse_openwrt
 from ._parsed import ParsedLine
 from ._pf import presets as _pf_presets
 from ._pf.parser import parse_filterlog
@@ -32,6 +34,7 @@ from ._unifi import presets as _unifi_presets
 from ._unifi.parser import parse_unifi
 
 __all__ = [
+    "OPENWRT",
     "PF_FILTERLOG",
     "SOPHOS_SFOS",
     "UNIFI",
@@ -179,9 +182,29 @@ UNIFI = Parser(
     rules=_unifi_presets.RULES,
 )
 
+#: OpenWrt routers and access points: the lines of hostapd (Wi-Fi
+#: clients), dnsmasq (DHCP), dropbear (SSH), netifd (interfaces) and the
+#: firewall; docs/openwrt.md lists the fields. ``event`` says what
+#: happened, except in firewall lines. Read from the source of these
+#: programs, not checked on a device yet, so ``rules_checked`` is empty.
+OPENWRT = Parser(
+    "openwrt",
+    parse_openwrt,
+    _key=_BUILTIN,
+    header=True,
+    summary_fields=_openwrt_presets.FIELDS,
+    repeat_ignore=_openwrt_presets.REPEAT_IGNORE,
+    rules=_openwrt_presets.RULES,
+)
+
 #: Every parser, by name; also what pickling refers to.
-_NAMES = {"sophos_sfos": "SOPHOS_SFOS", "pf_filterlog": "PF_FILTERLOG", "unifi": "UNIFI"}
-_PARSERS: tuple[Parser, ...] = (SOPHOS_SFOS, PF_FILTERLOG, UNIFI)
+_NAMES = {
+    "sophos_sfos": "SOPHOS_SFOS",
+    "pf_filterlog": "PF_FILTERLOG",
+    "unifi": "UNIFI",
+    "openwrt": "OPENWRT",
+}
+_PARSERS: tuple[Parser, ...] = (SOPHOS_SFOS, PF_FILTERLOG, UNIFI, OPENWRT)
 
 
 class SfosLogId(NamedTuple):

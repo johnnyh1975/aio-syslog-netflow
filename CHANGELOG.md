@@ -18,6 +18,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   rules for blocked traffic, detected threats, admin access, changed
   settings and the internet connection ([docs/unifi.md](docs/unifi.md)). Built
   after real lines other projects publish, not checked on a device yet.
+- `parsers.OPENWRT` reads what OpenWrt routers and access points log: Wi-Fi
+  clients that connect and leave (hostapd), DHCP leases (dnsmasq), SSH
+  logins (dropbear), interfaces going up and down (netifd) and logged
+  packets of the firewall, with event rules for each
+  ([docs/openwrt.md](docs/openwrt.md)). Read from the source of these
+  programs, not checked on a device yet.
 - `RepeatFilter` compares lines without `name=value` pairs, such as those
   of pf, by their fields, so `ignore_fields` works for them too.
 - `disclosure.yaml` for the Diagnose integration, in Barkley's format

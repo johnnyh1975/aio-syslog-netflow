@@ -1,5 +1,5 @@
 """Real UniFi lines, as other projects publish them (tests/corpus/unifi,
-imported by scripts/import_unifi_lines.py), and what they must decode to.
+imported by scripts/import_real_lines.py), and what they must decode to.
 
 The expectations are written by hand from the lines. For events there
 is a second check that does not depend on them: the pairs, put together

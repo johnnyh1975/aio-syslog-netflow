@@ -357,7 +357,12 @@ def test_parsers_are_ours_alone_and_equal_only_to_themselves() -> None:
         parsers.Parser("sophos_sfos", parse_sfos, _key=object())
     assert parsers.SOPHOS_SFOS == parsers.SOPHOS_SFOS
     assert repr(parsers.SOPHOS_SFOS) == "<Parser sophos_sfos>"
-    assert parsers._PARSERS == (parsers.SOPHOS_SFOS, parsers.PF_FILTERLOG, parsers.UNIFI)
+    assert parsers._PARSERS == (
+        parsers.SOPHOS_SFOS,
+        parsers.PF_FILTERLOG,
+        parsers.UNIFI,
+        parsers.OPENWRT,
+    )
 
 
 def test_a_parser_and_a_parsed_message_survive_pickling() -> None:

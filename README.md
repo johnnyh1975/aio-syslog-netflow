@@ -50,8 +50,9 @@ integrations.
   also get the standard field names), checked against real firewall
   lines. The firewall log of pfSense and OPNsense arrives with named
   fields too, read from its source, and so do the firewall lines and
-  CEF events of UniFi gateways; neither is checked on a device yet. Other
-  messages arrive as RFC 5424, RFC 3164 or plain text. RFC 3164 also in
+  CEF events of UniFi gateways, and what OpenWrt logs about Wi-Fi
+  clients, DHCP, SSH, interfaces and dropped packets; none of these is
+  checked on a device yet. Other messages arrive as RFC 5424, RFC 3164 or plain text. RFC 3164 also in
   the forms real devices send: Cisco sequence numbers, years and
   fractions, RFC 3339 times (rsyslog forwarding), any-case months,
   tags such as `%ASA-6-302013` or UniFi's `U7PG2,a1b2c3,v6.6.55`.
@@ -189,7 +190,7 @@ against it for a few minutes (step by step in
 [file a device report](https://github.com/johnnyh1975/aio-syslog-netflow/issues/new?template=device_report.yml),
 whether it worked or not. Every report adds a row here, and its
 anonymised capture becomes a test. What is wanted most: firewalls and
-routers (OPNsense, pfSense, MikroTik, UniFi, Cisco, Juniper), Linux
+routers (OPNsense, pfSense, MikroTik, OpenWrt, UniFi, Cisco, Juniper), Linux
 hosts forwarding with rsyslog or syslog-ng, and anything that exports
 NetFlow v9 or IPFIX. [All device reports](https://github.com/johnnyh1975/aio-syslog-netflow/issues?q=label%3A%22device+report%22).
 
@@ -202,6 +203,7 @@ NetFlow v9 or IPFIX. [All device reports](https://github.com/johnnyh1975/aio-sys
 | [Sophos Firewall](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos.md) | The SFOS parser, both formats, its fields and presets |
 | [pfSense and OPNsense](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/pf.md) | The parser for their firewall log, its fields and presets |
 | [UniFi](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/unifi.md) | The parser for UniFi gateways: firewall lines and CEF events, fields and presets |
+| [OpenWrt](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/openwrt.md) | The parser for OpenWrt routers and access points: Wi-Fi clients, DHCP, SSH, interfaces and the firewall |
 | [Sophos Firewall over TLS](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-tls.md) | Certificates and firewall settings, step by step |
 | [Sophos Firewall: which logs to send](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-log-settings.md) | Which rows of the log settings to tick, what each gives and costs |
 | [API stability](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/api-stability.md) | What stays stable from 1.0, and what is not promised |

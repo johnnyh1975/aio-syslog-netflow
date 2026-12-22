@@ -2,13 +2,15 @@
 the firewall.
 
 OpenWrt's ``logread`` sends the system log on behind an RFC 3164 header.
-Each program there writes lines of its own; those of five are read, each
+Each program there writes lines of its own; those of six are read, each
 from its source (docs/references.md):
 
 - **hostapd** (Wi-Fi), ``phy0-ap0: AP-STA-CONNECTED 02:... auth_alg=ft`` and
   ``phy0-ap0: STA 02:... IEEE 802.11: associated (aid 1)``;
 - **dnsmasq** (DHCP), ``DHCPACK(br-lan) 192.0.2.10 02:... phone``;
 - **dropbear** (SSH), ``Bad password attempt for 'root' from 192.0.2.10:50122``;
+- **LuCI** (web interface), named ``dispatcher.uc``,
+  ``luci: failed login on / for root from 192.0.2.10``;
 - **netifd** (interfaces), ``Interface 'wan' is now down``;
 - the **kernel** (firewall), ``reject wan in: IN=eth0 OUT= ... SRC=...``.
 
@@ -19,8 +21,10 @@ the kernel writes packets. The listener leaves that name in the text
 (``Parser._whole``); with ``log_prefix`` set, the prefix stands before
 it. Within a program's own lines, dnsmasq lets only letters, digits,
 ``-``, ``_`` and dots into a client's name, dropbear logs a user's name only
-if the system has that user, and of hostapd's pairs only those in
-``_PAIRS`` become fields.
+if the system has that user, LuCI encodes the user's name and the path as in
+a URL, and of hostapd's pairs only those in ``_PAIRS`` become fields. Before
+OpenWrt 25.12 LuCI wrote through ``uhttpd``, at first without encoding, so a
+name with a line break in it made a line of its own: those are not read.
 """
 
 from __future__ import annotations
@@ -40,7 +44,8 @@ _IFNAME = r"[^\s:()]{1,15}"
 #: The prefix may hold spaces. A program that writes its process number does
 #: not pass for one; a script that logs without it (``logger "$text"``) does.
 _PROGRAM: Final = re.compile(
-    r"\A(?:[^:\n]{0,63}[^:\n\]]: )??(?P<name>hostapd|dnsmasq-dhcp|dropbear|netifd|kernel)"
+    r"\A(?:[^:\n]{0,63}[^:\n\]]: )??"
+    r"(?P<name>hostapd|dnsmasq-dhcp|dropbear|dispatcher\.uc|netifd|kernel)"
     r"(?:\[\d{1,10}\])?: ",
     re.ASCII,
 )
@@ -173,6 +178,15 @@ _SSH: Final = tuple(
     )
 )
 
+#: LuCI, dispatcher.uc, session_setup(). ``?`` stands for what it does not
+#: know; a question mark somebody typed is ``%3F``.
+_WEB: Final = re.compile(
+    r"luci: (?P<result>accepted|failed) login on (?P<path>/\S{0,1024}) "
+    r"for (?:(?P<user>[^\s?]{1,1024})|\?) from (?:(?P<src_ip>[0-9A-Fa-f:.]{2,45})|\?)",
+    re.ASCII,
+)
+_WEB_EVENTS: Final = {"accepted": "web_login", "failed": "web_login_failed"}
+
 #: netifd, interface.c and device.c; the latter begins with the kind of
 #: device (``bridge``, ``8021q``, ``Network device``).
 _INTERFACE: Final = re.compile(
@@ -181,7 +195,7 @@ _INTERFACE: Final = re.compile(
     re.ASCII,
 )
 #: Groups that say which event it is.
-_HELPERS: Final = frozenset({"name", "what", "device", "state"})
+_HELPERS: Final = frozenset({"name", "what", "device", "state", "result"})
 _INTERFACE_EVENTS: Final = {
     "is now up": "interface_up",
     "is now down": "interface_down",
@@ -276,6 +290,11 @@ def _ssh(text: str) -> DeviceLine | None:
     return None
 
 
+def _web(text: str) -> DeviceLine | None:
+    found = _WEB.fullmatch(text)
+    return None if found is None else _line(found, event=_WEB_EVENTS[found["result"]])
+
+
 def _interface(text: str) -> DeviceLine | None:
     found = _INTERFACE.fullmatch(text)
     if found is None:
@@ -316,6 +335,7 @@ _READERS: Final = {
     "hostapd": (_wifi_event, _wifi_client),
     "dnsmasq-dhcp": (_dhcp,),
     "dropbear": (_ssh,),
+    "dispatcher.uc": (_web,),
     "netifd": (_interface,),
     "kernel": (_firewall,),
 }

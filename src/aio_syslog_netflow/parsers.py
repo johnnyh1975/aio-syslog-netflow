@@ -194,10 +194,11 @@ UNIFI = Parser(
 )
 
 #: OpenWrt routers and access points: the lines of hostapd (Wi-Fi
-#: clients), dnsmasq (DHCP), dropbear (SSH), netifd (interfaces) and the
-#: firewall; docs/openwrt.md lists the fields. ``event`` says what
-#: happened, except in firewall lines. Read from the source of these
-#: programs; the lines of hostapd are checked on an access point.
+#: clients), dnsmasq (DHCP), dropbear (SSH), LuCI (web interface), netifd
+#: (interfaces) and the firewall; docs/openwrt.md lists the fields.
+#: ``event`` says what happened, except in firewall lines. Read from the
+#: source of these programs; the lines of hostapd and a login to LuCI are
+#: checked on an access point.
 OPENWRT = Parser(
     "openwrt",
     parse_openwrt,

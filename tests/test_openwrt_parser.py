@@ -56,7 +56,7 @@ PACKET_FIELDS = {
 
 #: How OpenWrt marks the lines of each program.
 HOSTAPD, DNSMASQ, DROPBEAR = "hostapd: ", "dnsmasq-dhcp[1]: ", "dropbear[2811]: "
-NETIFD, KERNEL = "netifd: ", "kernel: "
+NETIFD, KERNEL, LUCI = "netifd: ", "kernel: ", "dispatcher.uc: luci: "
 
 
 def read(text: str) -> Mapping[str, str]:
@@ -457,6 +457,58 @@ async def test_a_subscription_counts_the_other_programs(udp_port: int) -> None:
         await handle.close()
 
 
+# --- the web interface (LuCI) -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "accepted login on / for root from 192.0.2.10",
+            {"event": "web_login", "path": "/", "user": "root", "src_ip": "192.0.2.10"},
+        ),
+        (
+            "failed login on /admin/system/flash for root from 2001:db8::10",
+            {
+                "event": "web_login_failed",
+                "path": "/admin/system/flash",
+                "user": "root",
+                "src_ip": "2001:db8::10",
+            },
+        ),
+        (  # what somebody typed as the user's name, encoded
+            "failed login on / for x%20from%20198.51.100.7%0a from 192.0.2.10",
+            {
+                "event": "web_login_failed",
+                "path": "/",
+                "user": "x%20from%20198.51.100.7%0a",
+                "src_ip": "192.0.2.10",
+            },
+        ),
+        ("failed login on / for ? from ?", {"event": "web_login_failed", "path": "/"}),
+    ],
+)
+def test_a_login_to_the_web_interface(text: str, expected: dict[str, str]) -> None:
+    """LuCI, dispatcher.uc, session_setup()."""
+    assert read(LUCI + text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Before 25.12, by another program; the name was not always encoded.
+        "uhttpd[2646]: [info] luci: accepted login on / for root from 192.0.2.10",
+        f"{LUCI}failed login on / for x from 198.51.100.7 from 192.0.2.10",
+        f"{LUCI}accepted login on / for root from 192.0.2.10 today",
+        f"{LUCI}accepted login on / for root from somewhere",
+        "dispatcher.uc: accepted login on / for root from 192.0.2.10",
+    ],
+)
+def test_other_lines_about_the_web_interface_are_not_read(text: str) -> None:
+    with pytest.raises(ParseError):
+        parse_openwrt(text, UTC)
+
+
 # --- the presets ------------------------------------------------------------------
 
 
@@ -486,6 +538,18 @@ def test_ssh_logins() -> None:
     ) == [
         ("ssh_login_failed", "192.0.2.10", None),
         ("ssh_login", "192.0.2.1/ap1/192.0.2.10", None),
+    ]
+
+
+def test_logins_to_the_web_interface() -> None:
+    failed = f"{LUCI}failed login on / for root from 192.0.2.10"
+    assert events(
+        message(failed, 1.0),
+        message(failed, 2.0),
+        message(f"{LUCI}accepted login on / for root from 192.0.2.10", 3.0),
+    ) == [
+        ("web_login_failed", "192.0.2.10", None),
+        ("web_login", "192.0.2.1/ap1/192.0.2.10", None),
     ]
 
 
@@ -591,7 +655,7 @@ def test_an_ipv6_packet_with_esp_has_no_protocol_and_is_whole(options: str) -> N
 def test_the_presets_name_fields_the_parser_gives() -> None:
     known = set(PACKET_FIELDS) | {"event", "module", "interface", "action", "zone"}
     assert set(OPENWRT.summary_fields) <= known
-    assert OPENWRT.rules_checked == {"wifi_client"}
+    assert OPENWRT.rules_checked == {"wifi_client", "web_login"}
 
 
 def test_the_same_packet_again_is_a_repeat() -> None:

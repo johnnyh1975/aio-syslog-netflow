@@ -55,6 +55,7 @@ All read December 2026, on the main branch.
 | A [log in OpenWrt's forum](https://forum.openwrt.org/t/systematic-connection-drops-reception-problems-with-cudy-m1800/244288) | The other lines of hostapd as they arrive (2025) |
 | [dnsmasq](https://github.com/imp/dnsmasq/blob/master/src/rfc2131.c) (`log_packet` in `src/rfc2131.c`, `log6_packet` in `src/rfc3315.c`) | The DHCP lines |
 | [Dropbear](https://github.com/mkj/dropbear/tree/master/src) (`src/svr-auth*.c`, `src/svr-session.c`, `src/svr-main.c`) | The SSH lines |
+| OpenWrt, [LuCI](https://github.com/openwrt/luci/blob/openwrt-25.12/modules/luci-base/ucode/dispatcher.uc) (`session_setup` in `modules/luci-base/ucode/dispatcher.uc`, branches 21.02 to 25.12) | The lines about logins to the web interface, and why older versions' are not read |
 | OpenWrt, [`netifd`](https://github.com/openwrt/netifd) (`interface.c`, `device.c`) | The lines about interfaces |
 | OpenWrt, [`firewall4`](https://github.com/openwrt/firewall4) (`templates/zone-verdict.uc`, `zone-drop-invalid.uc`, `fw4.uc`) and the older [`firewall3`](https://github.com/openwrt/firewall3) (`zones.c`) | What stands before a logged packet; the packet itself is Linux's (`nf_log_syslog.c` above) |
 | Lines of an access point with OpenWrt 25.12, received 22 December 2026, addresses and names replaced (`tests/corpus/openwrt-device/`) | Tests: a phone leaves the Wi-Fi and joins again ([openwrt.md](openwrt.md)) |

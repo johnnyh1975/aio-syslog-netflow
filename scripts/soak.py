@@ -338,9 +338,11 @@ class Port:
 
     async def close(self) -> None:
         self.add_stats()
-        for handle in self.handles:
+        # Taken off first: a sample while they close must not count a
+        # subscription the run itself has closed as unhealthy.
+        handles, self.handles = self.handles, []
+        for handle in handles:
             await handle.close()
-        self.handles.clear()
 
     def health(self) -> list[str]:
         return [handle.health().status.value for handle in self.handles]

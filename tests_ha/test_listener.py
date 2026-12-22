@@ -299,6 +299,19 @@ async def test_health_becomes_a_repair_issue_and_goes_away(
     assert issues.async_get_issue(DOMAIN, f"health_{entry.entry_id}") is None
 
 
+async def test_diagnostics_say_that_events_are_on_before_the_first_one(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    """A detector without groups has length 0: it still counts as on, so
+    the count is 0 and not None, which means that events are off."""
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"], device="openwrt", events=True)
+    found = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    assert found["listener"]["events_fired"] == 0
+    assert found["listener"]["events_ambiguous"] == 0
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
 async def test_diagnostics_hide_the_sources(hass: HomeAssistant, udp_port: int) -> None:
     entry = await add_entry(hass, udp_port, ["127.0.0.1"])
     send(udp_port, LINE)

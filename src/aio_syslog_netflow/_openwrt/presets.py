@@ -1,7 +1,8 @@
 """Ready-made settings for OpenWrt lines: fields worth summing per
 window, fields that differ on every repeat, and event rules. They follow
-the source of the programs that write the lines; none was checked on a
-device here yet.
+the source of the programs that write the lines. Rules named in CHECKED
+were matched against lines of a real access point with OpenWrt 25.12
+(tests/corpus/openwrt-device).
 """
 
 from __future__ import annotations
@@ -110,3 +111,6 @@ RULES: Final = (
         max_per_minute=60,
     ),
 )
+
+#: Rules matched against lines of a real device.
+CHECKED: Final = frozenset({"wifi_client"})

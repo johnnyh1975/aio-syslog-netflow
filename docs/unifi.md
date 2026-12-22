@@ -131,7 +131,9 @@ marks its events `ambiguous`. Listed there too are:
   another address, and `action`, if it contradicts the event's name.
 
 A pair under one of UniFi's own keys that comes only once cannot be told from
-a real one. Do not block or unlock anything on an event alone.
+a real one. That holds for `src_ip` and `dst_ip` too where they come from such
+a key: an event about a blocked threat that names the client's MAC address
+alone can get its address from the client's name. Do not block or unlock anything on an event alone.
 
 ## Presets
 
@@ -149,7 +151,7 @@ is empty: no line received here has confirmed them yet.
 |---|---|
 | `denied_traffic` | 20 blocked or rejected packets or connections from one address within a minute, then quiet for ten minutes. A packet logged both as a line and as event 203 counts twice |
 | `ips_alert` | ID 200 and 201, per source address (or the client's MAC address), then quiet for five minutes |
-| `admin_access` | ID 544, per address: UniFi sends it for each visit of the console, not only for a sign-in, then quiet for five minutes |
+| `admin_access` | ID 544, per gateway and address, key `<sender>/<host name>/<address>`: UniFi sends it for each visit of the console, not only for a sign-in, then quiet for five minutes |
 | `config_change` | ID 545 to 549, every one; the key is the section of the settings |
 | `internet_status` | ID 100 and 107, with the state `down` or `up` per connection, key `<sender>/<host name>/<UNIFIwanId>`: every change |
 

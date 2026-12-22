@@ -12,6 +12,7 @@ answers in square brackets, with the same names.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection
 from typing import Final
 
@@ -90,6 +91,7 @@ _TCP_FLAGS: Final = {
     "CWR": "C",
 }
 _WITH_PORTS: Final = frozenset({"TCP", "UDP", "UDPLITE"})
+_FLOW_LABEL: Final = re.compile(r"FLOWLBL=\d{1,7}", re.ASCII)
 _FRAGMENT: Final = "FRAG:"
 _INCOMPLETE: Final = "INCOMPLETE"
 _MAC_BYTES: Final = 14  # destination, source, EtherType
@@ -167,16 +169,17 @@ def _mac(pairs: Pairs, value: str) -> None:
 
 def _ends_early(fields: dict[str, str], last: str) -> bool:
     """Whether a line lacks what netfilter always writes: the addresses,
-    the protocol, and the ports unless it is a later fragment."""
+    the protocol, and the ports unless it is a later fragment. Of a TCP
+    packet it writes the window behind them."""
     if "dst_ip" not in fields:
         return True
     if "protocol" not in fields:
         # Of an IPv6 packet with ESP it writes only the header, and with
         # its options logged "OPT ( ESP SPI=0x1 )".
-        return not (last.startswith("FLOWLBL=") or (last == ")" and "spi" in fields))
+        return not (_FLOW_LABEL.fullmatch(last) or (last == ")" and "spi" in fields))
     return (
         fields["protocol"] in _WITH_PORTS
-        and "dst_port" not in fields
+        and ("tcp_window" if fields["protocol"] == "TCP" else "dst_port") not in fields
         and "fragment" not in fields
         and "error" not in fields
     )

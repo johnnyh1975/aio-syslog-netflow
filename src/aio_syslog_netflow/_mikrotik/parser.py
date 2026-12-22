@@ -60,6 +60,8 @@ _DHCP_SERVER = r"(?P<dhcp_server>[^\n:,]{1,64}?)"
 _RADIO = r"{interface}>[^\n,]{{1,64}}?)(?:\({ssid}[^\n]{{1,32}}?)\))?"
 _TO_RADIO = _RADIO.format(interface="(?P<interface", ssid="(?P<ssid>")
 _FROM_RADIO = _RADIO.format(interface="(?P<from_interface", ssid="(?:")
+#: ``local`` is the router's own console, which has no address.
+_FROM_ADDRESS = r"from (?P<source>\S{1,64}) via (?P<service>(?!local\Z)\S{1,32})"
 _BY = r"(?P<changed_by>\S{1,255})(?: \((?P<command>.*)\))?"
 
 #: The topic a line must have if it has any, and its patterns by event.
@@ -70,8 +72,7 @@ _MESSAGES: Final = tuple(
         (
             {"system"},
             "login_failed",
-            r"login failure for user (?P<user>.*) from (?P<source>\S{1,64})"
-            r" via (?P<service>\S{1,32})",
+            rf"login failure for user (?P<user>.*) {_FROM_ADDRESS}",
         ),
         # On the router's own console.
         (
@@ -82,15 +83,15 @@ _MESSAGES: Final = tuple(
         (
             {"system"},
             "login",
-            r"user (?P<user>.{1,255}) logged in from (?P<source>\S{1,64})"
-            r" via (?P<service>\S{1,32})",
+            rf"user (?P<user>.{{1,255}}) logged in {_FROM_ADDRESS}",
         ),
+        ({"system"}, "login", r"user (?P<user>.{1,255}) logged in via (?P<service>local)"),
         (
             {"system"},
             "logout",
-            r"user (?P<user>.{1,255}) logged out from (?P<source>\S{1,64})"
-            r" via (?P<service>\S{1,32})",
+            rf"user (?P<user>.{{1,255}}) logged out {_FROM_ADDRESS}",
         ),
+        ({"system"}, "logout", r"user (?P<user>.{1,255}) logged out via (?P<service>local)"),
         (
             {"system"},
             "syn_flood",
@@ -136,7 +137,7 @@ _MESSAGES: Final = tuple(
         (
             {"system"},
             "config_change",
-            rf"(?P<object>[^\n:]{{1,100}}?) (?P<change>added|changed|removed) by {_BY}",
+            rf"(?P<object>[^\n:]{{1,100}}?) (?P<change>added|changed|moved|removed) by {_BY}",
         ),
         (
             {"system"},
@@ -191,8 +192,8 @@ _IP: Final = frozenset({"", "0800", "86dd"})
 #: No interface: the router itself.
 _NO_INTERFACE: Final = frozenset({"(unknown 0)", "(none)"})
 _ICMP: Final = re.compile(r"type (\d{1,3}), code (\d{1,3})", re.ASCII)
-#: Source NAT: ``(old->new)->destination``.
-_SOURCE_NAT: Final = re.compile(rf"\({_END}->({_END})\)->{_END}", re.ASCII)
+#: Source NAT: ``(old->new)->destination``, which may be a pair too.
+_SOURCE_NAT: Final = re.compile(rf"\({_END}->({_END})\)->(?:{_END}|\({_END}->{_END}\))", re.ASCII)
 
 
 def parse_mikrotik(text: str, _zone: tzinfo) -> DeviceLine:

@@ -95,6 +95,8 @@ Rules log only where `log=yes` is set.
 | `nat`, `nat_src_ip`, `nat_src_port` | `nat` as sent, `(192.0.2.10:5655->203.0.113.2:5655)->198.51.100.5:443`; the other two for source NAT |
 | `priority` | `2->0` |
 
+A packet mark (`packet-mark:`) is not read.
+
 **There is no `action`**: RouterOS does not say whether a rule dropped or
 accepted the packet. Give each rule that drops a `log-prefix` that begins
 with `drop`, `block`, `reject` or `deny`; the `denied_traffic` rule below
@@ -107,8 +109,8 @@ short: it has `fields_partial` and counts in `parse_partial`.
 
 | `event` | Fields |
 |---|---|
-| `login`, `logout`, `login_failed` | `user`, `src_ip` (or `src_mac`, WinBox without IP), `service` (`winbox`, `ssh`, `web`, ...; for a failed login also `local`, the console, which has no address). **The name of a failed login is chosen by whoever tried**, and `user` is missing if it was empty |
-| `config_change` | `object` (`filter rule`), `change` (`added`, `changed`, `removed`), `changed_by` as sent, and from it `user`, `src_ip`, `service`; some versions name only the `user`, and a script has none. `service` is longer here than at a login (`tcp-msg(winbox)`, `ssh-cmd`). `command` is what stands in brackets, the setting as a command; treat it as confidential |
+| `login`, `logout`, `login_failed` | `user`, `src_ip` (or `src_mac`, WinBox without IP), `service` (`winbox`, `ssh`, `web`, ...; `local` is the router's own console, which has no address). **The name of a failed login is chosen by whoever tried**, and `user` is missing if it was empty |
+| `config_change` | `object` (`filter rule`), `change` (`added`, `changed`, `moved`, `removed`), `changed_by` as sent, and from it `user`, `src_ip`, `service`; some versions name only the `user`, and a script has none. `service` is longer here than at a login (`tcp-msg(winbox)`, `ssh-cmd`). `command` is what stands in brackets, the setting as a command; treat it as confidential |
 | `syn_flood` | `dst_port` |
 | `dhcp_assigned`, `dhcp_deassigned`, `dhcp_offer_failed` | `dhcp_server`, `client_ip`, `client_mac`, `client_name` (the client chooses it) |
 | `dhcp_unknown_server` | `interface`, `src_mac`, `src_ip`. Needs `/ip dhcp-server alert` |
@@ -132,12 +134,13 @@ is empty: no line received here has confirmed them yet.
 
 | Rule | Event |
 |---|---|
-| `denied_traffic` | 20 packets from one address within a minute whose `log-prefix` begins with `drop`, `block`, `reject` or `deny`, then quiet for ten minutes |
-| `login`, `login_failed` | Per address (MAC address for WinBox without IP), then quiet for five minutes |
-| `config_change` | Per user, then quiet for a minute; not what scripts change |
+| `denied_traffic` | 20 packets from one address within a minute whose `log-prefix` begins with `drop`, `block`, `reject` or `deny`, then quiet for ten minutes. Not what the router sends itself (chain `output`) |
+| `login` | Per router and address (MAC address for WinBox without IP, `local` for the console), key `<sender>/<host name>/<address>`, then quiet for five minutes |
+| `login_failed` | Per address alone, so somebody who tries several routers is one event, then quiet for five minutes. For the console the key is `<sender>/<host name>/local` |
+| `config_change` | Per router and user, key `<sender>/<host name>/<user>`, then quiet for a minute; not what scripts change |
 | `interface_status` | `up` or `down` per interface, key `<sender>/<host name>/<interface>` (the `default` format has no host name): every change, at most 60 a minute; [`EventDetector.due()`](usage.md) brings the rest |
 | `unknown_dhcp_server` | Per MAC address, then quiet for an hour |
-| `syn_flood` | Per router, then quiet for ten minutes |
+| `syn_flood` | Per router, key `<sender>/<host name>`, then quiet for ten minutes |
 
 There is no rule for Wi-Fi clients: the lines seen do not show whether the
 old radio still reports a client that has moved.

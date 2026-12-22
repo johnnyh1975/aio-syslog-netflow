@@ -185,31 +185,31 @@ def test_each_protocol(text: str, expected: dict[str, str]) -> None:
     ("tail", "length", "expected"),
     [
         # The payload's length (the packet's less 20) follows without a comma.
-        ("request,37728,164", 84, {"icmp_type": "request", "icmp_id": "37728", "icmp_seq": "1"}),
-        ("reply,0,064", 84, {"icmp_type": "reply", "icmp_id": "0", "icmp_seq": "0"}),
-        ("tstamp,9,720", 40, {"icmp_type": "tstamp", "icmp_id": "9", "icmp_seq": "7"}),
+        ("request,37728,164", 84, {"icmp_message": "request", "icmp_id": "37728", "icmp_seq": "1"}),
+        ("reply,0,064", 84, {"icmp_message": "reply", "icmp_id": "0", "icmp_seq": "0"}),
+        ("tstamp,9,720", 40, {"icmp_message": "tstamp", "icmp_id": "9", "icmp_seq": "7"}),
         (
             "tstampreply, 9,7,08:00:00.000,08:00:00.001,08:00:00.00220",
             40,
             {
-                "icmp_type": "tstampreply",
+                "icmp_message": "tstampreply",
                 "icmp_id": "9",
                 "icmp_seq": "7",
                 "icmp_data": "08:00:00.000,08:00:00.001,08:00:00.002",
             },
         ),
-        ("routeradv30:00,1,16", 36, {"icmp_type": "routeradv", "icmp_data": "30:00,1"}),
+        ("routeradv30:00,1,16", 36, {"icmp_message": "routeradv", "icmp_data": "30:00,1"}),
         (
             "unreachport,203.0.113.7,UDP,5336",
             56,
-            {"icmp_type": "unreachport", "icmp_data": "203.0.113.7,UDP,53"},
+            {"icmp_message": "unreachport", "icmp_data": "203.0.113.7,UDP,53"},
         ),
         (
             "paramprob, parameter problem - code 136",
             56,
-            {"icmp_type": "paramprob", "icmp_data": "parameter problem - code 1"},
+            {"icmp_message": "paramprob", "icmp_data": "parameter problem - code 1"},
         ),
-        ("router solicitation8", 28, {"icmp_type": "router solicitation"}),
+        ("router solicitation8", 28, {"icmp_message": "router solicitation"}),
     ],
 )
 def test_icmp_of_pfsense(tail: str, length: int, expected: dict[str, str]) -> None:
@@ -224,9 +224,9 @@ def test_icmp_of_pfsense(tail: str, length: int, expected: dict[str, str]) -> No
     [
         # An IPv4 header with options is longer than 20 bytes, so where the
         # last field ends cannot be told: it is left out, not guessed.
-        ("request,37728,160", {"icmp_type": "request", "icmp_id": "37728"}),
+        ("request,37728,160", {"icmp_message": "request", "icmp_id": "37728"}),
         # Cut short: the end of the identifier, not the length.
-        ("request,3764", {"icmp_type": "request"}),
+        ("request,3764", {"icmp_message": "request"}),
         ("router solicitation60", {}),
     ],
 )
@@ -344,7 +344,7 @@ def test_a_second_note_does_not_replace_the_first() -> None:
 
 
 def test_a_message_without_a_type_has_no_empty_field() -> None:
-    assert "icmp_type" not in read(ip4(1, "icmp", 84) + "64")[0]
+    assert "icmp_message" not in read(ip4(1, "icmp", 84) + "64")[0]
 
 
 def test_an_ipv6_packet_whose_headers_do_not_end() -> None:
@@ -493,3 +493,14 @@ def test_the_presets_name_fields_the_parser_gives() -> None:
 
 def test_the_parser_is_pickled_by_name() -> None:
     assert pickle.loads(pickle.dumps(PF)) is PF  # noqa: S301 -- our own bytes
+
+
+def test_an_address_read_as_a_programs_name_is_refused() -> None:
+    """Without "filterlog" in front, the header's reader can take the start
+    of a line up to the first colon for a program's name."""
+    line = (
+        "<134>Dec 12 10:57:33 fw 4,,,0,em0,match,block,in,6,0,0,1,udp,17,40,2001:db8::1,2001:db8::2"
+    )
+    found = testing.message(f"{line},1,2,20", parser=PF)
+    assert found.parser is None
+    assert found.fields == {}

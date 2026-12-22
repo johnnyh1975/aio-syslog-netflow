@@ -54,7 +54,9 @@ everything, and a stranger that should get nothing. Senders reconnect
 every minute, and every ten minutes the collector closes and reopens
 every listener. The main subscriptions with a parser also run its
 event rules and hold its repeats back. It fails on any lost message, any error counter, a
-health other than ok, growing library objects, or memory growing
+health other than ok, a parser's port without repeats or a device
+parser's without events, growing library objects (a repeat filter that
+keeps more than the lines sent counts as growth), or memory growing
 faster than 5 MB an hour.
 
 ```

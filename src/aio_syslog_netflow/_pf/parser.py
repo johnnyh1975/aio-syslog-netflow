@@ -165,6 +165,9 @@ def _packet(fields: dict[str, str], text: str) -> bool:
             return False  # the note is all there is to say
     names = _IPV4 if version == "4" else _IPV6
     _add(fields, names, parts)
+    if " " in fields.get("src_ip", "") + fields.get("dst_ip", ""):
+        # The start of an IPv6 address was read as a program's name.
+        raise ParseError("not a filterlog line")
     rest = parts[len(names) :]
     # A comma follows the last address, so a line without one was cut.
     return not rest or _payload(fields, rest)
@@ -219,7 +222,7 @@ def _icmp(fields: dict[str, str], parts: list[str]) -> bool:
     advertisement = _ROUTER_ADVERTISEMENT.fullmatch(kind)
     if advertisement is not None:
         kind, rest = advertisement[1], [advertisement[2], *rest]
-    _add(fields, ("icmp_type",), [kind])
+    _add(fields, ("icmp_message",), [kind])
     if kind in _ICMP_WITH_ID:
         _add(fields, ("icmp_id", "icmp_seq"), [part.strip() for part in rest])
         rest = rest[2:]

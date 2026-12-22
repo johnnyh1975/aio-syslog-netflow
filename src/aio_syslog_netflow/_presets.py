@@ -11,3 +11,9 @@ def device(message: SyslogMessage) -> str:
     if message.hostname is None:
         return message.source
     return f"{message.source}/{message.hostname}"
+
+
+def device_address(message: SyslogMessage) -> str:
+    """``<sender>/<host name>/<address>``: somebody who signs in to several
+    devices gives an event for each."""
+    return f"{device(message)}/{message.fields.get('src_ip', '')}"

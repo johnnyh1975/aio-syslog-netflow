@@ -655,8 +655,77 @@ def test_logins_without_ip_are_told_apart() -> None:
     ) == [
         ("login_failed", "02:00:00:00:00:01", None),
         ("login_failed", "02:00:00:00:00:02", None),
-        ("login_failed", "local", None),
+        ("login_failed", "192.0.2.1/local", None),
     ]
+
+
+def test_the_routers_own_console() -> None:
+    """Forum thread 150934: "user admin logged in via local"."""
+    for text, event in (("logged in", "login"), ("logged out", "logout")):
+        assert read(f"user admin {text} via local") == {
+            "event": event,
+            "user": "admin",
+            "service": "local",
+        }
+    # "local" has no address: this one is part of the name.
+    assert read("login failure for user x from 192.0.2.66 via local") == {
+        "event": "login_failed",
+        "user": "x from 192.0.2.66",
+        "service": "local",
+    }
+
+
+def test_a_moved_rule_is_a_change() -> None:
+    """MikroTik's older manual, System/Log: its sample of a log."""
+    assert read("mangle rule moved by admin") == {
+        "event": "config_change",
+        "object": "mangle rule",
+        "change": "moved",
+        "changed_by": "admin",
+        "user": "admin",
+    }
+
+
+def test_source_and_destination_nat_together() -> None:
+    """The shape of forum thread 273402: a pair on both sides."""
+    line = (
+        "forward: in:br out:br, connection-state:established,snat,dnat proto TCP (ACK), "
+        "192.0.2.5:4000->192.0.2.10:80, "
+        "NAT (192.0.2.5:4000->203.0.113.2:4001)->(203.0.113.2:80->192.0.2.10:80), len 52"
+    )
+    found = read(line)
+    assert (found["nat_src_ip"], found["nat_src_port"]) == ("203.0.113.2", "4001")
+
+
+def test_each_router_has_its_own_events() -> None:
+    def syslog(router: str, text: str, at: float) -> asnf.SyslogMessage:
+        line = f"<30>Dec 12 10:57:33 {router} {text}"
+        return testing.message(line, parser=MIKROTIK, received_at=1000.0 + at)
+
+    texts = (
+        "user admin logged in from 192.0.2.10 via ssh",
+        "user admin logged in via local",
+        "filter rule changed by admin",
+        "possible SYN flooding on tcp port 22",
+    )
+    found = events(*(syslog(router, text, 1.0) for text in texts for router in ("r1", "r2")))
+    assert [(rule, key) for rule, key, _ in found] == [
+        (rule, f"192.0.2.1/{router}{rest}")
+        for rule, rest in (
+            ("login", "/192.0.2.10"),
+            ("login", "/local"),
+            ("config_change", "/admin"),
+            ("syn_flood", ""),
+        )
+        for router in ("r1", "r2")
+    ]
+
+
+def test_what_the_router_sends_itself_is_no_denied_traffic() -> None:
+    line = "firewall,info drop {}: in:(unknown 0) out:ether1, proto UDP, 192.0.2.1:5->{}:53, len 60"
+    for chain, found in (("output", []), ("output2", [("denied_traffic", "192.0.2.1", None)])):
+        text = line.format(chain, "198.51.100.2")
+        assert events(*(message(text, float(n)) for n in range(20))) == found
 
 
 def test_what_the_router_reports() -> None:
@@ -676,8 +745,8 @@ def test_what_the_router_reports() -> None:
         message("ether1 link up (speed 1G, full duplex)", 10.0),
     ) == [
         ("login_failed", "192.0.2.10", None),
-        ("login", "192.0.2.10", None),
-        ("config_change", "admin", None),
+        ("login", "192.0.2.1/192.0.2.10", None),
+        ("config_change", "192.0.2.1/admin", None),
         ("syn_flood", "192.0.2.1", None),
         ("unknown_dhcp_server", CLIENT, None),
         ("interface_status", "192.0.2.1/ether1", "down"),

@@ -34,6 +34,8 @@ NAMES: Final = {
     "deviceInboundInterface": "in_interface",
     "deviceOutboundInterface": "out_interface",
 }
+#: ``msg`` aside: it is written last.
+_BEFORE_CHOSEN: Final = frozenset(NAMES.values()) - {"message"}
 _HEADER: Final = ("product", "product_version", "event_id", "event_name", "event_severity")
 
 
@@ -48,8 +50,13 @@ def add_header(pairs: Pairs, head: re.Match[str], names: tuple[str, ...] = _HEAD
         pairs.add(name, unescape(part))
 
 
-def add_pairs(pairs: Pairs, text: str) -> bool:
-    """The pairs behind the header. Returns whether the line is not whole."""
+def add_pairs(pairs: Pairs, text: str, chosen: tuple[str, ...] = ()) -> bool:
+    """The pairs behind the header. Returns whether the line is not whole.
+
+    ``chosen`` are ends of keys whose value a stranger chooses, in a format
+    that has CEF's own keys before them: one of those that comes behind may
+    be part of such a value and is marked as repeated.
+    """
     keys = list(_KEY.finditer(text))
     # Text before the first pair, or none at all, is not what a device writes.
     partial = bool(text[: keys[0].start()].strip() if keys else text)
@@ -61,8 +68,16 @@ def add_pairs(pairs: Pairs, text: str) -> bool:
         text = text[: keys[MAX_PAIRS].start()]
         del keys[MAX_PAIRS:]
     ends = [*(key.start() for key in keys), len(text)]
+    behind = False
     for key, end in zip(keys, ends[1:], strict=True):
-        pairs.add(NAMES.get(key[1], key[1]), unescape(text[key.end() : end].strip()))
+        name, value = NAMES.get(key[1], key[1]), unescape(text[key.end() : end].strip())
+        if name in _HEADER and name not in pairs.fields:
+            pairs.repeated.add(name)  # only the header has these
+            continue
+        if behind and value and name in _BEFORE_CHOSEN:
+            pairs.repeated.add(name)
+        pairs.add(name, value)
+        behind = behind or key[1].endswith(chosen)
     return partial
 
 

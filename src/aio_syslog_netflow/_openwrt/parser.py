@@ -159,6 +159,12 @@ _SSH: Final = tuple(
             rf"\(user {_USER}, (?P<failed_attempts>[1-9]\d{{0,9}}) fails\): (?P<message>.*)",
         ),
         (
+            # The user does not exist, so it has no name to give.
+            "login_failed",
+            "",
+            rf"Exit before auth from <{_FROM}>: (?P<message>Max auth tries reached - .*)",
+        ),
+        (
             "login_aborted",
             "",
             rf"Exit before auth from <{_FROM}>: "

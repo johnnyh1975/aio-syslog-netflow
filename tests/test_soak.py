@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 import aio_syslog_netflow as asnf
+from aio_syslog_netflow import testing
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "soak.py"
 
@@ -75,15 +76,16 @@ async def test_a_sample_during_a_restart_sees_no_closed_subscription(udp_port: i
 
 class _Port:
     lost = 0
+    repeats = 3
+    events = 1
+    eventful = True
 
     def __init__(self, delivered: dict[str, int], totals: dict[str, float]) -> None:
         self.owners = list(delivered)
         self.delivered = delivered
         self.totals = totals
-        self.events = 0
-        total = next(iter(delivered.values()))
-        self.passed = 7 if self.lost else total
-        self.repeats = 2 if self.lost else 0
+        self.options = {"parser": asnf.parsers.UNIFI}
+        self.passed = next(iter(delivered.values())) - self.repeats - self.lost
 
 
 def _verdict(
@@ -116,7 +118,29 @@ def test_a_lost_message_fails() -> None:
 
 def test_a_repeat_nobody_counts_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_Port, "lost", 1)
-    assert _verdict()["failures"] == ["udp: 7 passed and 2 held back"]
+    assert _verdict()["failures"] == ["udp: 6 passed and 3 held back"]
+
+
+@pytest.mark.parametrize(
+    ("counter", "found"), [("events", "0 events, 3 repeats"), ("repeats", "1 events, 0 repeats")]
+)
+def test_a_parser_without_events_or_repeats_fails(
+    monkeypatch: pytest.MonkeyPatch, counter: str, found: str
+) -> None:
+    monkeypatch.setattr(_Port, counter, 0)
+    assert _verdict()["failures"] == [f"udp: {found}"]
+
+
+async def test_a_repeat_filter_that_keeps_too_much_counts_as_growth(udp_port: int) -> None:
+    soak = _script()
+    spec = asnf.ListenerSpec(asnf.Transport.UDP, udp_port, bind="127.0.0.1")
+    port = soak.Port("udp", spec, ["udp"], {"parser": asnf.parsers.UNIFI}, lines=2)
+    await port.open()
+    try:
+        port._filter.filter([testing.message(f"line {number}") for number in range(9)])
+        assert port.watched() == 4  # a run and a message for each of its two lines
+    finally:
+        await port.close()
 
 
 def test_an_error_counter_fails() -> None:

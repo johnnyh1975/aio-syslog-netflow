@@ -483,7 +483,30 @@ def test_ssh_logins() -> None:
         message(f"{DROPBEAR}Bad password attempt for 'root' from 192.0.2.10:50122", 2.0),
         message(f"{DROPBEAR}Bad password attempt for 'root' from 192.0.2.10:50122", 3.0),
         message(f"{DROPBEAR}Password auth succeeded for 'root' from 192.0.2.10:50122", 4.0),
-    ) == [("ssh_login_failed", "192.0.2.10", None), ("ssh_login", "192.0.2.10", None)]
+    ) == [
+        ("ssh_login_failed", "192.0.2.10", None),
+        ("ssh_login", "192.0.2.1/ap1/192.0.2.10", None),
+    ]
+
+
+def test_a_login_on_each_device_is_an_event() -> None:
+    line = "<28>Dec 12 10:57:33 {} dropbear[1]: Password auth succeeded for 'root' from {}"
+    assert events(
+        *(
+            testing.message(line.format(name, "192.0.2.10:50122"), parser=OPENWRT, received_at=at)
+            for at, name in enumerate(("ap1", "ap2", "ap1"), 1000)
+        )
+    ) == [
+        ("ssh_login", "192.0.2.1/ap1/192.0.2.10", None),
+        ("ssh_login", "192.0.2.1/ap2/192.0.2.10", None),
+    ]
+
+
+def test_too_many_logins_of_a_user_that_does_not_exist() -> None:
+    """dropbear, svr-auth.c, send_msg_userauth_failure()."""
+    text = "Max auth tries reached - user 'is invalid'"
+    line = message(f"{DROPBEAR}Exit before auth from <192.0.2.10:50122>: {text}", 1.0)
+    assert (line.fields["event"], line.fields["message"]) == ("login_failed", text)
 
 
 def test_a_client_that_moves_stays_connected_somewhere() -> None:

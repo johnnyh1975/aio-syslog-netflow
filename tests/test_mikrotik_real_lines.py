@@ -250,7 +250,7 @@ def test_the_event_rules() -> None:
     events = detector.feed(decode("wazuh-mikrotik-decoder"))
     assert [(event.rule, event.key) for event in events] == [
         ("login_failed", "192.0.2.77"),
-        ("login", "192.0.2.101"),
-        ("config_change", "admin"),
-        ("syn_flood", "192.0.2.1"),
+        ("login", "192.0.2.1/mikrotik-router/192.0.2.101"),
+        ("config_change", "192.0.2.1/mikrotik-router/admin"),
+        ("syn_flood", "192.0.2.1/mikrotik-router"),
     ]

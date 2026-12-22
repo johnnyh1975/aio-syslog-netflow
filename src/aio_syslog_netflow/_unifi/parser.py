@@ -44,7 +44,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime, tzinfo
-from ipaddress import ip_address
+from ipaddress import IPv4Address, IPv6Address, ip_address
 from typing import Final
 
 from .. import _cef as cef
@@ -91,21 +91,6 @@ _BLOCKED: Final = "Blocked"
 _VERDICTS: Final = frozenset({"block", "reject"})
 #: Ends of the keys whose value a device or a neighbour chooses.
 _CHOSEN: Final = ("Hostname", "Alias", "wifiName")
-#: CEF's own keys, ``msg`` aside: UniFi writes it last.
-_BEFORE_NAMES: Final = frozenset(
-    {
-        "src_ip",
-        "dst_ip",
-        "src_port",
-        "dst_port",
-        "protocol",
-        "action",
-        "application",
-        "count",
-        "in_interface",
-        "out_interface",
-    }
-)
 #: Where an address stands too, or alone when an event has no ``src`` or ``dst``.
 _ADDRESSES: Final = (
     ("src_ip", ("UNIFIsrcClientIp",)),
@@ -176,20 +161,15 @@ def _label(pairs: Pairs, label: str) -> None:
 def _event(head: re.Match[str], text: str) -> DeviceLine:
     pairs = Pairs()
     cef.add_header(pairs, head, *((_OS_HEADER,) if head.re is _OS_CEF else ()))
-    partial = cef.add_pairs(pairs, text)
+    partial = cef.add_pairs(pairs, text, _CHOSEN)
     _complete(pairs)
     return pairs.line(partial=partial, timestamp=_time(pairs))
 
 
 def _complete(pairs: Pairs) -> None:
     """Give ``action`` and the addresses their usual names where the event
-    has them under UniFi's own, and mark what may be part of a name."""
+    has them under UniFi's own, and mark what the event contradicts."""
     fields = pairs.fields
-    named = False
-    for name in fields:
-        if named and name in _BEFORE_NAMES:
-            pairs.repeated.add(name)
-        named = named or name.endswith(_CHOSEN)
     if "action" in fields:
         fields["action"] = _CEF_ACTIONS.get(fields["action"], fields["action"])
     if _BLOCKED in fields.get("event_name", "") and fields.get("action") not in _VERDICTS:
@@ -198,24 +178,22 @@ def _complete(pairs: Pairs) -> None:
             pairs.repeated.add("action")
         fields["action"] = "block"
     for name, others in _ADDRESSES:
-        found = [other for other in others if _is_address(fields.get(other, ""))]
-        if not found:
-            continue
+        found = [other for other in others if _address(fields.get(other, "")) is not None]
         if name not in fields:
-            fields[name] = fields[found[0]]
-            if found[0] in pairs.repeated:
-                pairs.repeated.add(name)
-        elif fields[name] not in [fields[other] for other in found]:
+            if found:
+                fields[name] = fields[found[0]]
+            if not pairs.repeated.isdisjoint(others):
+                pairs.repeated.add(name)  # also where a name hides the address
+        elif found and _address(fields[name]) not in [_address(fields[key]) for key in found]:
             # One of the two may be part of a client's name.
             pairs.repeated.add(name)
 
 
-def _is_address(value: str) -> bool:
+def _address(value: str) -> IPv4Address | IPv6Address | None:
     try:
-        ip_address(value)
+        return ip_address(value)
     except ValueError:
-        return False
-    return True
+        return None
 
 
 def _time(pairs: Pairs) -> datetime | None:

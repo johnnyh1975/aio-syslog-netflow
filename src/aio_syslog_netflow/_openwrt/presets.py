@@ -10,7 +10,7 @@ import re
 from typing import Final
 
 from .._events import EventRule
-from .._presets import device
+from .._presets import device, device_address
 from .._syslog.message import SyslogMessage
 
 _WIFI: Final = {"AP-STA-CONNECTED": "connected", "AP-STA-DISCONNECTED": "disconnected"}
@@ -73,15 +73,15 @@ RULES: Final = (
         cooldown=600,
         max_per_minute=10,
     ),
-    # Somebody signed in by SSH, per address.
+    # Somebody signed in by SSH, per device and address.
     EventRule(
         "ssh_login",
         match={"event": "login"},
-        key="src_ip",
+        key=device_address,
         cooldown=300,
         max_per_minute=10,
     ),
-    # A refused SSH login, per address.
+    # A refused SSH login, per address, whatever devices it tries.
     EventRule(
         "ssh_login_failed",
         match={"event": "login_failed"},

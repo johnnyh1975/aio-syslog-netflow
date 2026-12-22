@@ -13,7 +13,7 @@ import re
 from typing import Final
 
 from .._events import EventRule
-from .._presets import device
+from .._presets import device, device_address
 from .._syslog.message import SyslogMessage
 
 _INTERNET: Final = {"100": "down", "107": "up"}
@@ -76,12 +76,12 @@ RULES: Final = (
         cooldown=300,
         max_per_minute=10,
     ),
-    # Somebody opened UniFi Network, per address: an event for each visit,
-    # not only for a sign-in.
+    # Somebody opened UniFi Network, per gateway and address: an event for
+    # each visit, not only for a sign-in.
     EventRule(
         "admin_access",
         match={"event_id": "544"},
-        key="src_ip",
+        key=device_address,
         cooldown=300,
         max_per_minute=10,
     ),

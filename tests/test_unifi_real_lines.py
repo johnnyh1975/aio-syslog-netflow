@@ -463,7 +463,7 @@ def test_the_event_rules_on_the_real_events() -> None:
     detector = asnf.EventDetector(parsers.UNIFI.rules)
     events = detector.feed([decode(line) for line in lines("wazuh-unifi")])
     assert [(event.rule, event.key, event.state) for event in events] == [
-        ("admin_access", "192.0.2.204", None),
+        ("admin_access", "192.0.2.1/gw-example/192.0.2.204", None),
         ("config_change", "Network", None),
         ("config_change", "Device", None),
         ("config_change", "Content Filtering", None),

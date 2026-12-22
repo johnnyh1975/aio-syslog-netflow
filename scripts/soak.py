@@ -35,6 +35,8 @@ At the end it compares, per stream, what was sent with what arrived,
 and fails (exit code 1) on:
 
 - any message lost or any error counter above zero;
+- a parser's port without a single repeat, or whose repeats and passed
+  messages are not all that arrived, and a device parser's without an event;
 - a health other than "ok" at a sample;
 - the library's own objects growing between the first and last quarter;
 - RSS growing faster than ``--max-rss-growth`` MB per hour over the
@@ -308,6 +310,10 @@ class Port:
     #: Messages the repeat filter let through and held back.
     passed: int = 0
     repeats: int = 0
+    #: How many different lines its senders have.
+    lines: int = 0
+    #: Whether every pass of these lines has some an event rule reports.
+    eventful: bool = False
     _filter: asnf.RepeatFilter | None = None
 
     @property
@@ -379,9 +385,9 @@ class Port:
             self._filter = None
 
     def watched(self) -> int:
-        """Objects the repeat filter keeps: a run and its message for each
-        line of the corpus, once every one has come."""
-        return 0 if self._filter is None else 2 * len(self._filter)
+        """Objects the repeat filter may keep: a run and its message for
+        each line of the corpus. What it keeps beyond that counts as growth."""
+        return 0 if self._filter is None else 2 * min(len(self._filter), self.lines)
 
     def health(self) -> list[str]:
         return [handle.health().status.value for handle in self.handles]
@@ -477,6 +483,7 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
     for name, parser in devices.items():
         options = {"parser": parser, "timezone": UTC}
         ports[name] = make(name, asnf.Transport.UDP, syslog, options)
+        ports[name].eventful = True
     for port in ports.values():
         await port.open()
 
@@ -500,6 +507,8 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
     for name, parser in devices.items():
         hexes = [line.encode().hex() for line in _device_lines(parser)]
         senders.append((name, {"kind": "udp", "rate": rate / 4, "lines": hexes}))
+    for name, spec in senders:
+        ports[name].lines = len(set(spec["lines"]))
     cycles = max(1, round(args.minutes * 60 / (args.cycle + args.gap)))
     t0 = time.time() + 2
     processes = []
@@ -621,9 +630,10 @@ def _verdict(
         bad = {c: port.totals[c] for c in BAD_COUNTERS if port.totals.get(c)}
         if bad:
             failures.append(f"{name}: {bad}")
-        streams[port.owners[0]]["events"] = port.events
-        if port.passed:
-            streams[port.owners[0]]["repeats"] = port.repeats
+        if port.options.get("parser") is not None:
+            streams[port.owners[0]] |= {"events": port.events, "repeats": port.repeats}
+            if not port.repeats or (port.eventful and not port.events):
+                failures.append(f"{name}: {port.events} events, {port.repeats} repeats")
             if port.passed + port.repeats != port.delivered[port.owners[0]]:
                 failures.append(f"{name}: {port.passed} passed and {port.repeats} held back")
         streams[port.owners[0]]["counters"] = {k: v for k, v in sorted(port.totals.items()) if v}

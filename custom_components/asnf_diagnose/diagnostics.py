@@ -4,7 +4,8 @@ replaced as in the tools' reports, so the file can go into an issue."""
 
 from __future__ import annotations
 
-from typing import Any
+import re
+from typing import Any, Final
 
 from aio_syslog_netflow_tools import Report
 from homeassistant.components.diagnostics import async_redact_data
@@ -43,9 +44,8 @@ async def async_get_config_entry_diagnostics(
         "received": listener.received,
         "received_per_second": round(listener.received / seconds, 2) if seconds >= 1 else None,
         "events_fired": listener.events,
-        # Lines a Sophos event rule left out because a field it reads
-        # came more than once (a value may be injected); None without
-        # Sophos events.
+        # Lines of which an event rule reads a field that came more than
+        # once (a value may be injected); None without events.
         "events_ambiguous": listener.detector.ambiguous if listener.detector else None,
         "health": {
             "status": health.status.value,
@@ -53,7 +53,7 @@ async def async_get_config_entry_diagnostics(
         },
         "stats": _hidden(listener.handle.stats(), hide),
         "senders_seen": len(listener.handle.last_seen()),
-        # Formats, severities and the Sophos log kind only: message text
+        # Formats, severities and the kind of line only: message text
         # can name people and places that no anonymiser knows.
         # asnf-verify-syslog --dump (or the syslog check with a capture)
         # gives reviewed sample lines.
@@ -86,7 +86,11 @@ async def async_get_config_entry_diagnostics(
 
 
 #: Fields of a parsed line that name what kind of event it is, never who.
-_KIND_FIELDS = ("log_type", "log_component", "log_subtype")
+_KIND_FIELDS: Final = ("log_type", "log_component", "log_subtype")
+#: The same for the other devices, whose parsers pass some of these on as
+#: the device sent them: only a single word or number is shown.
+_WORD_FIELDS: Final = ("event", "event_id", "action")
+_WORD: Final = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 def _recent(message: asnf.SyslogMessage) -> dict[str, Any]:
@@ -94,6 +98,11 @@ def _recent(message: asnf.SyslogMessage) -> dict[str, Any]:
     if message.parser is not None:
         entry["parser"] = message.parser
         entry |= {name: message.fields[name] for name in _KIND_FIELDS if name in message.fields}
+        entry |= {
+            name: message.fields[name]
+            for name in _WORD_FIELDS
+            if _WORD.fullmatch(message.fields.get(name, ""))
+        }
     return entry
 
 

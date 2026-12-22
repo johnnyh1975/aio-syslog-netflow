@@ -18,12 +18,12 @@
         "title": "Dauerhaft Syslog empfangen",
         "description": "Empfängt ständig vom Gerät. Probleme (Verluste, abgelehntes TLS, ein verstummtes Gerät) erscheinen unter Reparaturen; der Diagnose-Download enthält die Zähler.",
         "data": {
+          "device": "Gerät",
           "source": "Adresse des Geräts (oder Netz)",
           "port": "Port",
           "transport": "Transport",
           "time_zone": "Zeitzone des Geräts (leer: die von Home Assistant)",
-          "sfos": "Zeilen kommen von einer Sophos Firewall",
-          "sfos_events": "Sophos-Firewall-Events auslösen (asnf_diagnose_event)",
+          "events": "Events des Geräts auslösen (asnf_diagnose_event)",
           "silent_minutes": "Minuten Stille bis zum Reparaturhinweis (0: nie)",
           "tls_cert_upload": "TLS-Zertifikat hochladen",
           "tls_key_upload": "TLS-Schlüssel hochladen",
@@ -33,7 +33,8 @@
           "tls_client_ca": "Client-CA-Datei (gegenseitiges TLS)"
         },
         "data_description": {
-          "sfos_events": "Die Vorlagen der Bibliothek, etwa wiederholt abgewiesener Verkehr oder fehlgeschlagene Anmeldungen, als Events für Automationen.",
+          "device": "Bestimmt, wie die Zeilen gelesen werden. „Anderes Gerät“ empfängt und zählt sie nur.",
+          "events": "Die Vorlagen der Bibliothek für das Gerät, etwa WLAN-Geräte, die kommen und gehen, Anmeldungen oder wiederholt abgewiesener Verkehr, als Events für Automationen. Nicht bei „Anderes Gerät“.",
           "tls_cert": "Nur für TLS: Pfad im Konfigurationsordner, z. B. ssl/syslog.pem.",
           "tls_cert_upload": "Nur für TLS: die PEM-Dateien hier hochladen oder unten ihre Pfade angeben. Hochgeladene Dateien landen in asnf_diagnose/tls/ im Konfigurationsordner und ersetzen den Pfad."
         }
@@ -51,12 +52,12 @@
         "title": "Dauerhaft Syslog empfangen: ändern",
         "description": "Ändert den Eintrag. Er wird danach neu geladen, die Zähler beginnen wieder bei null.",
         "data": {
+          "device": "Gerät",
           "source": "Adresse des Geräts (oder Netz)",
           "port": "Port",
           "transport": "Transport",
           "time_zone": "Zeitzone des Geräts (leer: die von Home Assistant)",
-          "sfos": "Zeilen kommen von einer Sophos Firewall",
-          "sfos_events": "Sophos-Firewall-Events auslösen (asnf_diagnose_event)",
+          "events": "Events des Geräts auslösen (asnf_diagnose_event)",
           "silent_minutes": "Minuten Stille bis zum Reparaturhinweis (0: nie)",
           "tls_cert_upload": "TLS-Zertifikat hochladen",
           "tls_key_upload": "TLS-Schlüssel hochladen",
@@ -66,7 +67,8 @@
           "tls_client_ca": "Client-CA-Datei (gegenseitiges TLS)"
         },
         "data_description": {
-          "sfos_events": "Die Vorlagen der Bibliothek, etwa wiederholt abgewiesener Verkehr oder fehlgeschlagene Anmeldungen, als Events für Automationen.",
+          "device": "Bestimmt, wie die Zeilen gelesen werden. „Anderes Gerät“ empfängt und zählt sie nur.",
+          "events": "Die Vorlagen der Bibliothek für das Gerät, etwa WLAN-Geräte, die kommen und gehen, Anmeldungen oder wiederholt abgewiesener Verkehr, als Events für Automationen. Nicht bei „Anderes Gerät“.",
           "tls_cert": "Nur für TLS: Pfad im Konfigurationsordner, z. B. ssl/syslog.pem.",
           "tls_cert_upload": "Nur für TLS: die PEM-Dateien hier hochladen oder unten ihre Pfade angeben. Hochgeladene Dateien landen in asnf_diagnose/tls/ im Konfigurationsordner und ersetzen den Pfad."
         }
@@ -166,6 +168,16 @@
     }
   },
   "selector": {
+    "device": {
+      "options": {
+        "sophos_sfos": "Sophos Firewall",
+        "openwrt": "OpenWrt",
+        "unifi": "UniFi",
+        "mikrotik": "MikroTik",
+        "pf_filterlog": "pfSense / OPNsense",
+        "other": "Anderes Gerät"
+      }
+    },
     "transport": {
       "options": {
         "udp": "UDP",

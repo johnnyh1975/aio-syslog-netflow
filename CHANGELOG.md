@@ -10,6 +10,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `parsers.OPENWRT` reads logins to the web interface (LuCI, from OpenWrt
   25.12 on): `event` `web_login` and `web_login_failed` with `user`,
   `src_ip` and `path`, and event rules of the same names.
+- Diagnose integration: a listening entry for syslog asks which device
+  sends the lines: Sophos Firewall, OpenWrt, UniFi, MikroTik, or pfSense
+  and OPNsense, each with its events for automations. Before, only a
+  Sophos Firewall could be named. Entries made before keep their setting.
 
 ### Changed
 

@@ -180,7 +180,7 @@ def _payload(fields: dict[str, str], parts: list[str]) -> bool:
     protocol = fields.get("protocol_id", "")
     first = parts[0]
     if first.startswith(_DATA_LENGTH):
-        fields["data_length"] = first.removeprefix(_DATA_LENGTH)
+        _add(fields, ("data_length",), [first.removeprefix(_DATA_LENGTH)])
         return False
     if first.startswith(_NOTES):
         _note(fields, parts)
@@ -200,7 +200,7 @@ def _payload(fields: dict[str, str], parts: list[str]) -> bool:
         return len(parts) < len(names)
     if protocol == _ICMP and fields["ip_version"] == "4":
         return _icmp(fields, parts)
-    fields["protocol_data"] = ",".join(parts).rstrip(",")
+    _add(fields, ("protocol_data",), [",".join(parts).rstrip(",")])
     return False
 
 

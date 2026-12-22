@@ -276,7 +276,8 @@ For lines a parser read into fields, the text counts less the
 own time and a repeat count (`timestamp`, `log_occurrence`), which
 differ on every repeat; its `log_id` names the kind of event and stays.
 A pfSense, OPNsense, UniFi, OpenWrt or MikroTik line has no pairs under
-those names and is compared by its fields, less the ignored ones.
+those names. If it has an ignored field, it is compared by its other
+fields and by the names in `fields_repeated`, otherwise by its text.
 Times are the messages' `received_at`, so the result does not depend on
 when the filter runs; a time more than 5 seconds before a run's start
 (the wall clock set back) ends the run. It costs about 3 µs per parsed
@@ -289,7 +290,10 @@ listener's `max_message`; a text over 256 characters is keyed by a
 line makes the real line count as its repeat, reported only when the
 run ends. Feed
 the `SyslogAggregator` the whole batch, before the filter, if its counts
-should include the repeats.
+should include the repeats. An `EventDetector` always needs the whole
+batch: behind the filter, "down, up, down" within the window ends in
+"up", as the second "down" is a repeat, and a rule that counts to 20 sees
+one.
 
 ## Events: EventRule and EventDetector
 

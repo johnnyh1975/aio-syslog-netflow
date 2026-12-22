@@ -10,20 +10,39 @@ import re
 from typing import Final
 
 from .._events import EventRule
+from .._presets import device
 from .._syslog.message import SyslogMessage
 
 _LINK: Final = {"link_up": "up", "link_down": "down"}
 
 
 def device_interface(message: SyslogMessage) -> str:
-    """``<sender>/<interface>``."""
-    return f"{message.source}/{message.fields['interface']}"
+    """``<sender>/<host name>/<interface>``; the default format has no host name."""
+    return f"{device(message)}/{message.fields['interface']}"
 
 
 def login_source(message: SyslogMessage) -> str:
-    """The address, or the MAC address of a WinBox without IP, or how."""
+    """The address, or the MAC address of a WinBox without IP, or
+    ``<sender>/<host name>/local`` for the router's own console."""
     fields = message.fields
-    return fields.get("src_ip") or fields.get("src_mac") or fields["service"]
+    return (
+        fields.get("src_ip")
+        or fields.get("src_mac")
+        or f"{device(message)}/{fields.get('service', '')}"
+    )
+
+
+def login_device(message: SyslogMessage) -> str:
+    """``<sender>/<host name>/<address>``: somebody who signs in to several
+    routers gives an event for each."""
+    fields = message.fields
+    source = fields.get("src_ip") or fields.get("src_mac") or fields.get("service", "")
+    return f"{device(message)}/{source}"
+
+
+def device_user(message: SyslogMessage) -> str:
+    """``<sender>/<host name>/<user>``: every router has an "admin"."""
+    return f"{device(message)}/{message.fields['user']}"
 
 
 def link_state(message: SyslogMessage) -> str | None:
@@ -52,7 +71,7 @@ RULES: Final = (
     EventRule(
         "denied_traffic",
         match={
-            "chain": re.compile("."),
+            "chain": re.compile(r"\A(?!output\Z)."),  # what the router sends itself
             "rule_description": re.compile(r"\A(?:drop|block|reject|deny)", re.IGNORECASE),
             "src_ip": re.compile("."),  # not in a line cut short
         },
@@ -62,15 +81,16 @@ RULES: Final = (
         cooldown=600,
         max_per_minute=10,
     ),
-    # Somebody signed in to the router (WinBox, SSH, web, API), per address.
+    # Somebody signed in to the router (WinBox, SSH, web, API), per router
+    # and address.
     EventRule(
         "login",
         match={"event": "login"},
-        key=login_source,
+        key=login_device,
         cooldown=300,
         max_per_minute=10,
     ),
-    # A refused login, per address.
+    # A refused login, per address, whatever routers it tries.
     EventRule(
         "login_failed",
         match={"event": "login_failed"},
@@ -82,7 +102,7 @@ RULES: Final = (
     EventRule(
         "config_change",
         match={"event": "config_change", "user": re.compile(".")},
-        key="user",
+        key=device_user,
         cooldown=60,
         max_per_minute=10,
     ),
@@ -107,6 +127,7 @@ RULES: Final = (
     EventRule(
         "syn_flood",
         match={"event": "syn_flood"},
+        key=device,
         cooldown=600,
         max_per_minute=10,
     ),

@@ -196,12 +196,14 @@ EXPECTED: dict[str, list[dict[str, str]]] = {
             "object": "filter rule",
             "change": "added",
             "changed_by": "tcp-msg(winbox):admin@192.0.2.101/terminal",
+            "command": "*48CC = /ip firewall filter add action=accept chain=forward",
         },
         login("config_change", "system,info", "ssh-cmd", "192.0.2.101")
         | {
             "object": "scheduled script settings",
             "change": "changed",
             "changed_by": "ssh-cmd:admin@192.0.2.101/action:228",
+            "command": "/system scheduler set backup disabled=yes",
         },
         {
             "topics": "system,info",
@@ -209,6 +211,7 @@ EXPECTED: dict[str, list[dict[str, str]]] = {
             "object": "static dns entry",
             "change": "added",
             "changed_by": "dhcp-lease/script:dhcp-lease-script",
+            "command": "*F524B = /ip dns static add address=192.0.2.108 name=sensor.lan ttl=5m",
         },
         {"topics": "system,warning", "event": "syn_flood", "dst_port": "22"},
         {"topics": "script,info", "message": "backup: saved backup-2026-06-14, 82 MiB free"},
@@ -247,7 +250,7 @@ def test_the_event_rules() -> None:
     events = detector.feed(decode("wazuh-mikrotik-decoder"))
     assert [(event.rule, event.key) for event in events] == [
         ("login_failed", "192.0.2.77"),
-        ("login", "192.0.2.101"),
-        ("config_change", "admin"),
-        ("syn_flood", "192.0.2.1"),
+        ("login", "192.0.2.1/mikrotik-router/192.0.2.101"),
+        ("config_change", "192.0.2.1/mikrotik-router/admin"),
+        ("syn_flood", "192.0.2.1/mikrotik-router"),
     ]

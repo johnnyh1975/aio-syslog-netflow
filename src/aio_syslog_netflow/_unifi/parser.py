@@ -17,6 +17,8 @@ label the gateway writes::
   missing: the description may say "Block", but the user can edit it.
 - Often the host name comes twice; the second one is left in the text by
   the syslog header's reader, as is a ``kernel:`` without a header.
+- Some labels have a letter on both sides of the number,
+  ``WAN_IN-B-4000000003-D``: the first is the verdict.
 - A line behind any other program's name is refused: sshd and dnsmasq
   log text that strangers choose, a whole label or event included.
 - The rest is Linux's own format, read by :mod:`.._netfilter`.
@@ -30,7 +32,8 @@ and then ``key=value`` pairs:
   name, a Wi-Fi network next door) are such values, and one that holds
   `` src=192.0.2.1`` reads as a pair of its own. UniFi writes these names
   more than once in most events, so a key that comes twice counts as
-  repeated even with the same value.
+  repeated even with the same value. UniFi writes CEF's own keys before
+  such a name, so one that first comes behind it counts as repeated too.
 - Without the listener, which puts the program's name back, the text can
   start with the ``0``: the header's reader takes ``CEF`` for that name.
 - UniFi OS, the console's own system, sends ``CEF:0|Ubiquiti|UniFi
@@ -41,7 +44,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime, tzinfo
-from ipaddress import ip_address
+from ipaddress import IPv4Address, IPv6Address, ip_address
 from typing import Final
 
 from .. import _cef as cef
@@ -73,17 +76,22 @@ _UTC_TIME: Final = re.compile(
 #: the calling chain does next, for the built-in rules mostly an accept.
 _ACTIONS: Final = {
     "A": "allow",
+    "B": "block",
     "D": "block",
     "R": "reject",
     "RET": "return",
     "DNAT": "dnat",
 }
 
+
 _CEF_ACTIONS: Final = {"blocked": "block", "allowed": "allow"}
 #: In the name of an event about blocked traffic ("Threat Detected and
 #: Blocked", "Blocked by Firewall"); some versions send no ``act``.
 _BLOCKED: Final = "Blocked"
-#: Where an address stands when an event has no ``src`` or ``dst``.
+_VERDICTS: Final = frozenset({"block", "reject"})
+#: Ends of the keys whose value a device or a neighbour chooses.
+_CHOSEN: Final = ("Hostname", "Alias", "wifiName")
+#: Where an address stands too, or alone when an event has no ``src`` or ``dst``.
 _ADDRESSES: Final = (
     ("src_ip", ("UNIFIsrcClientIp",)),
     ("dst_ip", ("UNIFIdstClientIp", "UNIFIdstDeviceIp")),
@@ -127,6 +135,9 @@ def _firewall(label: str, text: str) -> DeviceLine:
 def _label(pairs: Pairs, label: str) -> None:
     """Chain, verdict and rule of ``WAN_LOCAL-D-2147483647``, its older
     order ``WAN_LOCAL-default-D``, or ``GUEST_WAN-30004`` without a verdict."""
+    first, _, second = label.rpartition("-")
+    if second in _ACTIONS and re.search(r"-[ABDR]-\d+\Z", first, re.ASCII):
+        label = first  # a letter on both sides of the number
     chain, _, last = label.rpartition("-")
     before, _, middle = chain.rpartition("-")
     if before and middle in _ACTIONS:
@@ -150,40 +161,39 @@ def _label(pairs: Pairs, label: str) -> None:
 def _event(head: re.Match[str], text: str) -> DeviceLine:
     pairs = Pairs()
     cef.add_header(pairs, head, *((_OS_HEADER,) if head.re is _OS_CEF else ()))
-    partial = cef.add_pairs(pairs, text)
+    partial = cef.add_pairs(pairs, text, _CHOSEN)
     _complete(pairs)
     return pairs.line(partial=partial, timestamp=_time(pairs))
 
 
 def _complete(pairs: Pairs) -> None:
     """Give ``action`` and the addresses their usual names where the event
-    has them under UniFi's own."""
+    has them under UniFi's own, and mark what the event contradicts."""
     fields = pairs.fields
     if "action" in fields:
         fields["action"] = _CEF_ACTIONS.get(fields["action"], fields["action"])
-    elif _BLOCKED in fields.get("event_name", ""):
+    if _BLOCKED in fields.get("event_name", "") and fields.get("action") not in _VERDICTS:
+        # The name stands in the header, where no device writes.
+        if "action" in fields:
+            pairs.repeated.add("action")
         fields["action"] = "block"
-    client = fields.get("UNIFIsrcClientIp", "")
-    if _is_address(client) and fields.get("src_ip", client) != client:
-        # One of the two may be part of a client's name.
-        pairs.repeated.add("src_ip")
     for name, others in _ADDRESSES:
-        if name in fields:
-            continue
-        for other in others:
-            if _is_address(fields.get(other, "")):
-                fields[name] = fields[other]
-                if other in pairs.repeated:
-                    pairs.repeated.add(name)
-                break
+        found = [other for other in others if _address(fields.get(other, "")) is not None]
+        if name not in fields:
+            if found:
+                fields[name] = fields[found[0]]
+            if not pairs.repeated.isdisjoint(others):
+                pairs.repeated.add(name)  # also where a name hides the address
+        elif found and _address(fields[name]) not in [_address(fields[key]) for key in found]:
+            # One of the two may be part of a client's name.
+            pairs.repeated.add(name)
 
 
-def _is_address(value: str) -> bool:
+def _address(value: str) -> IPv4Address | IPv6Address | None:
     try:
-        ip_address(value)
+        return ip_address(value)
     except ValueError:
-        return False
-    return True
+        return None
 
 
 def _time(pairs: Pairs) -> datetime | None:

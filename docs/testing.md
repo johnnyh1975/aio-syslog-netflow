@@ -46,14 +46,23 @@ Addresses come from the documentation ranges (192.0.2.0/24,
 ## Soak
 
 `scripts/soak.py` runs every kind of port at once: syslog over UDP
-(Sophos lines and RFC 5424/3164), TCP (two senders, LF and
+(Sophos lines, RFC 5424/3164, and the lines of each other device
+parser), TCP (two senders, LF and
 octet-counted), TLS and mutual TLS, NetFlow v5 and IPFIX. Each port has
 three subscriptions: a main and a shared one that should get
 everything, and a stranger that should get nothing. Senders reconnect
 every minute, and every ten minutes the collector closes and reopens
-every listener. It fails on any lost message, any error counter, a
-health other than ok, growing library objects, or memory growing
-faster than 5 MB an hour.
+every listener. The main subscriptions with a parser also run its
+event rules and hold its repeats back. It fails on any lost message, any error counter, a
+health other than ok, a parser's port without repeats or a device
+parser's without events, growing library objects (a repeat filter that
+keeps more than the lines sent counts as growth), or memory in use
+growing faster than 5 MB or 20,000 of Python's blocks an hour. The
+process's RSS has a wider limit, 20 MB an hour in runs of an hour or
+more: it also holds freed memory the C library keeps, which differs from
+run to run. In a run of 22 minutes at 300 lines a second RSS grew from 50
+to 68 MB, all of it such freed memory; what was in use stayed at 7.5 to
+7.9 MB and 125,000 to 136,000 blocks.
 
 ```
 python scripts/soak.py --minutes 60

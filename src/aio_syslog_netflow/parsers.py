@@ -5,8 +5,8 @@ A parser is passed in the subscription::
     asnf.Subscription("sophos_firewall", ["192.0.2.1"], on_batch,
                       parser=asnf.parsers.SOPHOS_SFOS)
 
-and each message then carries ``fields`` (the line's key=value pairs,
-values as text, in the line's order) and ``parser`` (the parser's name).
+and each message then carries ``fields`` (the line's values by name, as
+text; the device's page in docs/ lists the names) and ``parser`` (the parser's name).
 A message the parser cannot read is delivered all the same, with empty
 ``fields`` and ``parser=None``, and counted in the subscription's
 ``parse_errors``. A device that also sends other logs (pfSense, OPNsense, UniFi,
@@ -123,7 +123,7 @@ class Parser:
 
     def rule(self, name: str) -> EventRule:
         """The preset event rule called ``name``; :class:`KeyError` if there
-        is none (the names are listed in docs/sophos.md)."""
+        is none (the device's page in docs/ lists the names)."""
         for rule in self.rules:
             if rule.name == name:
                 return rule
@@ -170,6 +170,7 @@ PF_FILTERLOG = Parser(
     parse_filterlog,
     _key=_BUILTIN,
     header=True,
+    whole=True,
     summary_fields=_pf_presets.FIELDS,
     repeat_ignore=_pf_presets.REPEAT_IGNORE,
     rules=_pf_presets.RULES,

@@ -520,9 +520,106 @@ def test_the_events_unifi_network_reports() -> None:
         ("ips_alert", "203.0.113.9", None),
         ("ips_alert", "02:00:00:00:00:04", None),
         ("ips_alert", "192.0.2.5", None),
-        ("admin_access", "192.0.2.5", None),
+        ("admin_access", "192.0.2.1/192.0.2.5", None),
         ("config_change", "Network", None),
         ("config_change", "Network", None),
+    ]
+
+
+def test_a_name_cannot_turn_a_blocked_event_into_an_allowed_one() -> None:
+    """The event's name stands before anything a device can write."""
+    line = event("203", "Blocked by Firewall", "UNIFIsrcClientAlias=x act=allowed src=192.0.2.5")
+    read = parse_unifi(line, UTC)
+    assert read.fields["action"] == "block"
+    allowed = parse_unifi(event("203", "Blocked by Firewall", "act=allowed"), UTC)
+    assert (allowed.fields["action"], allowed.repeated) == ("block", frozenset({"action"}))
+    assert {"action", "src_ip"} <= read.repeated
+    found = asnf.EventDetector(UNIFI.rules).feed(message(line, 1000.0 + n) for n in range(20))
+    assert [(one.rule, one.ambiguous) for one in found] == [("denied_traffic", True)]
+
+
+@pytest.mark.parametrize("name", ["UNIFIclientHostname", "UNIFIclientAlias", "UNIFIwifiName"])
+def test_an_address_first_named_behind_a_chosen_name_is_marked(name: str) -> None:
+    line = event("201", "Threat Detected", f"proto=TCP {name}=x src=198.51.100.66 msg=y")
+    assert parse_unifi(line, UTC).repeated == {"src_ip"}
+    [alert] = asnf.EventDetector(UNIFI.rules).feed([message(line, 1.0)])
+    assert (alert.rule, alert.key, alert.ambiguous) == ("ips_alert", "198.51.100.66", True)
+    # A name may begin with a space, which leaves it empty.
+    line = event("201", "Threat Detected", f"proto=TCP {name}= src=198.51.100.66 msg=y")
+    assert parse_unifi(line, UTC).repeated == {"src_ip"}
+    # As UniFi writes it.
+    before = event("201", "Threat Detected", f"src=198.51.100.66 {name}=x msg=y")
+    assert parse_unifi(before, UTC).repeated == frozenset()
+
+
+def test_a_name_cannot_hide_the_address() -> None:
+    """The name's own "address" comes first and is none."""
+    pairs = "UNIFIsrcClientHostname=x UNIFIsrcClientIp=z UNIFIsrcClientIp=192.0.2.104"
+    line = event("203", "Blocked by Firewall", pairs)
+    read = parse_unifi(line, UTC)
+    assert "src_ip" not in read.fields
+    assert read.repeated == {"UNIFIsrcClientIp", "src_ip"}
+    found = asnf.EventDetector(UNIFI.rules).feed(message(line, 1000.0 + n) for n in range(20))
+    assert [(one.rule, one.ambiguous) for one in found] == [("denied_traffic", True)]
+
+
+def test_a_pair_cannot_be_a_part_of_the_header() -> None:
+    header = "<13>Dec 12 10:57:33 gw CEF:0|Ubiquiti|UniFi OS|4.3.6|admins|5|"
+    line = message(f"{header}UNIFIadmin=x event_id=544 src=192.0.2.7 msg=y", 1.0)
+    assert "event_id" not in line.fields
+    assert line.fields_repeated == {"event_id"}
+    assert events(line) == []
+
+
+def test_two_spellings_of_an_address_are_the_same() -> None:
+    line = event("201", "x", "src=2001:db8::1 UNIFIsrcClientIp=2001:0db8::1")
+    assert parse_unifi(line, UTC).repeated == frozenset()
+
+
+def test_an_address_unifi_contradicts_is_marked() -> None:
+    line = event("203", "x", "dst=203.0.113.9 UNIFIdstClientIp=192.0.2.7 UNIFIdstDeviceIp={}")
+    assert parse_unifi(line.format("192.0.2.8"), UTC).repeated == {"dst_ip"}
+    assert parse_unifi(line.format("203.0.113.9"), UTC).repeated == frozenset()
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("WAN_IN-B-4000000003-D", {"chain": "WAN_IN", "action": "block", "rule_id": "4000000003"}),
+        ("WAN_IN-A-7-D", {"chain": "WAN_IN", "action": "allow", "rule_id": "7"}),
+        ("LAN_WAN-B-1", {"chain": "LAN_WAN", "action": "block", "rule_id": "1"}),
+    ],
+)
+def test_a_label_with_a_letter_on_both_sides(label: str, expected: dict[str, str]) -> None:
+    fields, _ = read(UDP.replace("LAN_LOCAL-RET-2147483647", label))
+    assert {name: fields[name] for name in ("chain", "action", "rule_id")} == expected
+
+
+def test_a_client_cannot_make_anothers_events_repeats_of_its_own() -> None:
+    """Its name brings the victim's values, so that the fields are the same."""
+    victim = "UNIFIsrcClientAlias=hub UNIFIsrcClientIp=192.0.2.104 msg=hub was blocked"
+    own = victim.removesuffix(" msg=hub was blocked")
+    attacker = f"{own} msg=hub was blocked UNIFIsrcClientIp=192.0.2.66 msg=was blocked"
+    lines = [
+        message(event("203", "Blocked by Firewall", f"{pairs} UNIFIutcTime={at}"), 1000.0 + at)
+        for at, pairs in enumerate([attacker, victim, victim])
+    ]
+    assert lines[0].fields["src_ip"] == lines[1].fields["src_ip"]
+    keep = asnf.RepeatFilter(ignore_fields=UNIFI.repeat_ignore)
+    assert keep.filter(lines)[0] == lines[:2]
+
+
+def test_two_gateways_have_a_connection_of_the_same_name_each() -> None:
+    down = event("100", "Internet Down", "UNIFIwanId=WAN1")
+    up = event("107", "Internet Restored", "UNIFIwanId=WAN1")
+    lines = [
+        message(f"<13>Dec 12 10:57:33 {host} {text}", at)
+        for at, (host, text) in enumerate([("gw1", down), ("gw2", down), ("gw2", up)])
+    ]
+    assert events(*lines) == [
+        ("internet_status", "192.0.2.1/gw1/WAN1", "down"),
+        ("internet_status", "192.0.2.1/gw2/WAN1", "down"),
+        ("internet_status", "192.0.2.1/gw2/WAN1", "up"),
     ]
 
 
@@ -530,9 +627,9 @@ def test_the_internet_connection_has_a_state() -> None:
     down = event("100", "Internet Down", "UNIFIwanId=WAN1")
     up = event("107", "Internet Restored", "UNIFIwanId=WAN1")
     assert events(message(down, 1.0), message(down, 2.0), message(up, 3.0), message(down, 4.0)) == [
-        ("internet_status", "WAN1", "down"),
-        ("internet_status", "WAN1", "up"),
-        ("internet_status", "WAN1", "down"),
+        ("internet_status", "192.0.2.1/WAN1", "down"),
+        ("internet_status", "192.0.2.1/WAN1", "up"),
+        ("internet_status", "192.0.2.1/WAN1", "down"),
     ]
 
 

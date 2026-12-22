@@ -37,8 +37,8 @@ _MAC = r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}"
 #: The kernel allows 15 characters.
 _IFNAME = r"[^\s:()]{1,15}"
 
-#: The prefix may hold spaces. A program that is not read here does not
-#: pass for one: its process number stands before the colon.
+#: The prefix may hold spaces. A program that writes its process number does
+#: not pass for one; a script that logs without it (``logger "$text"``) does.
 _PROGRAM: Final = re.compile(
     r"\A(?:[^:\n]{0,63}[^:\n\]]: )??(?P<name>hostapd|dnsmasq-dhcp|dropbear|netifd|kernel)"
     r"(?:\[\d{1,10}\])?: ",
@@ -152,10 +152,23 @@ _SSH: Final = tuple(
             rf"Exit \((?P<user>[^()\n]{{1,255}})\)(?: from <{_FROM}>)?: (?P<message>.*)",
         ),
         (
+            # Where passwords are switched off, the only line about them.
+            "login_failed",
+            "",
+            rf"Exit before auth from <{_FROM}>: "
+            rf"\(user {_USER}, (?P<failed_attempts>[1-9]\d{{0,9}}) fails\): (?P<message>.*)",
+        ),
+        (
+            # The user does not exist, so it has no name to give.
+            "login_failed",
+            "",
+            rf"Exit before auth from <{_FROM}>: (?P<message>Max auth tries reached - .*)",
+        ),
+        (
             "login_aborted",
             "",
             rf"Exit before auth from <{_FROM}>: "
-            rf"(?:\(user {_USER}, (?P<failed_attempts>\d{{1,10}}) fails\): )?(?P<message>.*)",
+            rf"(?:\(user {_USER}, (?P<failed_attempts>0) fails\): )?(?P<message>.*)",
         ),
     )
 )
@@ -218,9 +231,11 @@ def _wifi_event(text: str) -> DeviceLine | None:
     for name in ("interface", "event", "client_mac"):
         pairs.add(name, found[name] or "")
     others = []
+    # What a device that asks for WPS says of itself is no pair of hostapd's.
+    known = frozenset[str]() if found["event"].startswith("WPS-") else _PAIRS
     for token in (found["rest"] or "").split():
         name, equals, value = token.partition("=")
-        if equals and name in _PAIRS:
+        if equals and name in known:
             pairs.add(name, value.rstrip(","))
         else:
             others.append(token)

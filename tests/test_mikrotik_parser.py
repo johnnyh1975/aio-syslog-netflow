@@ -290,6 +290,7 @@ def test_a_line_cut_short_or_with_too_much_unknown_is_partial() -> None:
                 "object": "filter rule",
                 "change": "added",
                 "changed_by": "tcp-msg(winbox):admin@192.0.2.10/terminal",
+                "command": "*48CC = /ip ...",
                 "service": "tcp-msg(winbox)",
                 "user": "admin",
                 "src_ip": "192.0.2.10",
@@ -326,6 +327,7 @@ def test_a_line_cut_short_or_with_too_much_unknown_is_partial() -> None:
                 "object": "static dns entry",
                 "change": "removed",
                 "changed_by": "dhcp-lease/script:lease-script",
+                "command": "/ip dns ...",
             },
         ),
         (
@@ -653,8 +655,77 @@ def test_logins_without_ip_are_told_apart() -> None:
     ) == [
         ("login_failed", "02:00:00:00:00:01", None),
         ("login_failed", "02:00:00:00:00:02", None),
-        ("login_failed", "local", None),
+        ("login_failed", "192.0.2.1/local", None),
     ]
+
+
+def test_the_routers_own_console() -> None:
+    """Forum thread 150934: "user admin logged in via local"."""
+    for text, event in (("logged in", "login"), ("logged out", "logout")):
+        assert read(f"user admin {text} via local") == {
+            "event": event,
+            "user": "admin",
+            "service": "local",
+        }
+    # "local" has no address: this one is part of the name.
+    assert read("login failure for user x from 192.0.2.66 via local") == {
+        "event": "login_failed",
+        "user": "x from 192.0.2.66",
+        "service": "local",
+    }
+
+
+def test_a_moved_rule_is_a_change() -> None:
+    """MikroTik's older manual, System/Log: its sample of a log."""
+    assert read("mangle rule moved by admin") == {
+        "event": "config_change",
+        "object": "mangle rule",
+        "change": "moved",
+        "changed_by": "admin",
+        "user": "admin",
+    }
+
+
+def test_source_and_destination_nat_together() -> None:
+    """The shape of forum thread 273402: a pair on both sides."""
+    line = (
+        "forward: in:br out:br, connection-state:established,snat,dnat proto TCP (ACK), "
+        "192.0.2.5:4000->192.0.2.10:80, "
+        "NAT (192.0.2.5:4000->203.0.113.2:4001)->(203.0.113.2:80->192.0.2.10:80), len 52"
+    )
+    found = read(line)
+    assert (found["nat_src_ip"], found["nat_src_port"]) == ("203.0.113.2", "4001")
+
+
+def test_each_router_has_its_own_events() -> None:
+    def syslog(router: str, text: str, at: float) -> asnf.SyslogMessage:
+        line = f"<30>Dec 12 10:57:33 {router} {text}"
+        return testing.message(line, parser=MIKROTIK, received_at=1000.0 + at)
+
+    texts = (
+        "user admin logged in from 192.0.2.10 via ssh",
+        "user admin logged in via local",
+        "filter rule changed by admin",
+        "possible SYN flooding on tcp port 22",
+    )
+    found = events(*(syslog(router, text, 1.0) for text in texts for router in ("r1", "r2")))
+    assert [(rule, key) for rule, key, _ in found] == [
+        (rule, f"192.0.2.1/{router}{rest}")
+        for rule, rest in (
+            ("login", "/192.0.2.10"),
+            ("login", "/local"),
+            ("config_change", "/admin"),
+            ("syn_flood", ""),
+        )
+        for router in ("r1", "r2")
+    ]
+
+
+def test_what_the_router_sends_itself_is_no_denied_traffic() -> None:
+    line = "firewall,info drop {}: in:(unknown 0) out:ether1, proto UDP, 192.0.2.1:5->{}:53, len 60"
+    for chain, found in (("output", []), ("output2", [("denied_traffic", "192.0.2.1", None)])):
+        text = line.format(chain, "198.51.100.2")
+        assert events(*(message(text, float(n)) for n in range(20))) == found
 
 
 def test_what_the_router_reports() -> None:
@@ -674,13 +745,93 @@ def test_what_the_router_reports() -> None:
         message("ether1 link up (speed 1G, full duplex)", 10.0),
     ) == [
         ("login_failed", "192.0.2.10", None),
-        ("login", "192.0.2.10", None),
-        ("config_change", "admin", None),
+        ("login", "192.0.2.1/192.0.2.10", None),
+        ("config_change", "192.0.2.1/admin", None),
         ("syn_flood", "192.0.2.1", None),
         ("unknown_dhcp_server", CLIENT, None),
         ("interface_status", "192.0.2.1/ether1", "down"),
         ("interface_status", "192.0.2.1/ether1", "up"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("by", "own"),
+    [
+        ("winbox:john@corp@192.0.2.9/x", {"service": "winbox", "src_ip": "192.0.2.9"}),
+        ("john@corp", {}),
+    ],
+)
+def test_a_users_name_may_hold_an_at_sign(by: str, own: dict[str, str]) -> None:
+    """MikroTik's manual, User: "@" is one of the characters allowed."""
+    assert (
+        read(f"filter rule changed by {by}")
+        == {
+            "event": "config_change",
+            "object": "filter rule",
+            "change": "changed",
+            "changed_by": by,
+            "user": "john@corp",
+        }
+        | own
+    )
+    assert read(f"user bob@corp added by {by}")["object"] == "user bob@corp"
+
+
+def test_a_change_that_names_neither_user_nor_address_is_not_read() -> None:
+    line = "system,info filter rule changed by winbox:x@nowhere"
+    assert read(line) == {"topics": "system,info", "message": line.partition(" ")[2]}
+
+
+@pytest.mark.parametrize("tail", ["from 203.0.113.9 via ssh", "via local"])
+def test_a_long_name_does_not_hide_a_failed_login(tail: str) -> None:
+    """Whoever tries chooses it."""
+    name = "a" * 5000
+    fields = read(f"login failure for user {name} {tail}")
+    assert (fields["event"], fields["user"]) == ("login_failed", name)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "query from 192.0.2.10: #1 dhcp1 assigned 192.0.2.50 to 02:00:00:00:00:99 x. A",
+        "Router system,error,critical login failure for user dhcp1 assigned 192.0.2.50 "
+        "to 02:00:00:00:00:99 x from 198.51.100.7 via ssh",
+        "dns: dhcp1 offering lease 192.0.2.50 for 02:00:00:00:00:99 without success",
+    ],
+)
+def test_text_before_a_lease_is_no_servers_name(text: str) -> None:
+    with pytest.raises(ParseError):
+        parse_mikrotik(text, UTC)
+
+
+def test_two_changes_are_no_repeats() -> None:
+    line = "system,info filter rule changed by winbox:admin@192.0.2.9 (/ip firewall filter set *{})"
+    changes = [message(line.format(n), 1.0 + n) for n in (1, 7)]
+    assert [one.fields["command"][-2:] for one in changes] == ["*1", "*7"]
+    repeats = asnf.RepeatFilter(ignore_fields=MIKROTIK.repeat_ignore)
+    assert repeats.filter(changes)[0] == changes
+
+
+def test_what_the_parser_does_not_read_tells_lines_apart() -> None:
+    packet = "firewall,info forward: " + PACKET.replace("proto", "vlan-id {}, proto")
+    tagged = [message(packet.format(n), 1.0 + n / 10) for n in (6, 7)]
+    assert tagged[0].fields == tagged[1].fields
+    repeats = asnf.RepeatFilter(ignore_fields=MIKROTIK.repeat_ignore)
+    assert repeats.filter(tagged)[0] == tagged
+
+
+def test_a_client_that_roams_is_one_client() -> None:
+    other = CLIENT[:-1] + "b"
+    line = f"wireless,info {CLIENT}@wlan1 roamed to {other}@wlan2, signal strength -60"
+    assert "event" not in read(line)
+
+
+def test_many_pairs_name_few_repeated_keys() -> None:
+    """At most as many again as become fields."""
+    pairs = " ".join(f"k{n}=1" for n in range(2000))
+    line = parse_mikrotik(f"CEF:0|MikroTik|x|7|1|system,info|1|{pairs}", UTC)
+    assert line.partial
+    assert len(line.repeated) == 256
 
 
 def test_the_same_report_again_is_a_repeat() -> None:

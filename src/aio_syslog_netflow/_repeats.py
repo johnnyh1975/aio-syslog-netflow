@@ -10,9 +10,9 @@ becomes the line and one count, and nothing is lost from the totals.
 "The same message" is the sender, the severity, the app name and the
 text. For lines a parser read into fields (a Sophos line carries its
 own time in them), the ``name=value`` pairs named in ``ignore_fields``
-are left out of the text first. A line that does not write its fields as
-such pairs (pf's log is a list of values) is compared by its fields, less
-the ignored ones.
+are left out of the text first. A line that has an ignored field but does
+not write it as such a pair (pf's log is a list of values) is compared by
+its other fields and by which of them the line repeated.
 """
 
 from __future__ import annotations
@@ -92,12 +92,14 @@ class RepeatFilter:
     than 5 seconds before a run's start is taken as the wall clock
     stepping back, and ends the run instead of holding messages for the
     size of the step. A message repeats another when sender, host
-    name, app name, process id, severity and text agree. Each run keeps
+    name, app name, process id, severity and text agree (a parsed line
+    less ``ignore_fields``, see above). Each run keeps
     its first message, with its fields: about 9 KB for a real SFOS line
-    of 1 KB, up to about 38 KB for a line of 8 KiB (the default
-    ``max_message``) cut into 256 fields, and several times that for a
-    longer ``max_message``. So 1,024 runs take about 9 MB of real lines
-    and at most about 40 MB; 16,384 up to about 600 MB. Not thread-safe.
+    of 1 KB, up to about 150 KB for one of 8 KiB (the default
+    ``max_message``) made of nothing but short keys, and several times that
+    for a longer ``max_message``. So 1,024 runs take about 9 MB of real
+    lines and at most about 150 MB; 16,384 up to about 2.4 GB. Not
+    thread-safe.
     """
 
     def __init__(
@@ -168,11 +170,9 @@ class RepeatFilter:
             # The parser read the fields from the text: the text less the
             # ignored ``name=value`` pairs stands for them, and costs two
             # replacements instead of a tuple of every field.
-            if message.parser in OWN_NAMES and not message.fields_partial:
-                # The text names no field, so the fields stand for it.
-                text = "\n".join(
-                    f"{name}={value}" for name, value in fields.items() if name not in self._ignored
-                )
+            if message.parser in OWN_NAMES:
+                if not message.fields_partial and not self._ignored.isdisjoint(fields):
+                    text = self._by_fields(message)
             else:
                 for name in self._ignored:
                     value = fields.get(name)
@@ -193,6 +193,18 @@ class RepeatFilter:
             message.severity,
             said,
         )
+
+    def _by_fields(self, message: SyslogMessage) -> str:
+        """What stands for a text in which the ignored fields have no name."""
+        # With each value's length, as a value may hold any text. A line that
+        # repeated fields is not the same as one with these values alone: a
+        # name a client chose may have brought them.
+        pairs = [
+            f"{name}={len(value)}:{value}"
+            for name, value in message.fields.items()
+            if name not in self._ignored
+        ]
+        return "\n".join([*pairs, *sorted(message.fields_repeated)])
 
     def filter(
         self, messages: Batch | Iterable[SyslogMessage]

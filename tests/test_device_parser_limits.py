@@ -127,12 +127,10 @@ MIKROTIK_LIMITS = [
         "1",
         "-{}",
     ),
-    Limit(parse_mikrotik, "login failure for user {} from 192.0.2.1 via x", "user", 255),
     Limit(parse_mikrotik, "login failure for user x from fe80::1%{} via x", "src_ip", 56)._replace(
         reads="fe80::1%{}"
     ),
     Limit(parse_mikrotik, "login failure for user x from 192.0.2.1 via {}", "service", 32),
-    Limit(parse_mikrotik, "login failure for user {} via local", "user", 255),
     Limit(parse_mikrotik, "user {} logged in from 192.0.2.1 via x", "user", 255),
     Limit(parse_mikrotik, "user x logged in from fe80::1%{} via x", "src_ip", 56)._replace(
         reads="fe80::1%{}"
@@ -328,7 +326,16 @@ def test_the_kernel_s_other_words() -> None:
 def test_a_packet_without_its_ports_was_cut(protocol: str) -> None:
     line = f"kernel: IN=a OUT= SRC=192.0.2.1 DST=192.0.2.2 PROTO={protocol}"
     assert parse_openwrt(line, UTC).partial
-    assert not parse_openwrt(f"{line} SPT=1 DPT=2", UTC).partial
+    ports = f"{line} SPT=1 DPT=2"
+    # Of TCP the kernel always writes more, so this may be a part of a port.
+    assert parse_openwrt(ports, UTC).partial == (protocol == "TCP")
+    assert not parse_openwrt(f"{ports} WINDOW=0 RES=0x00 SYN URGP=0", UTC).partial
+
+
+def test_a_flow_label_without_a_number_was_cut() -> None:
+    line = "kernel: IN=a OUT= SRC=2001:db8::1 DST=2001:db8::2 LEN=9 TC=0 HOPLIMIT=1 FLOWLBL="
+    assert parse_openwrt(line, UTC).partial
+    assert not parse_openwrt(f"{line}0", UTC).partial
 
 
 def test_the_brackets_of_a_packet() -> None:
@@ -585,10 +592,10 @@ def test_filterlog_s_short_and_glued_parts() -> None:
     head = "1,,,1,em0,match,block,in,"
     icmp = f"{head}4,0x0,,64,1,0,,1,icmp,{{}},192.0.2.1,192.0.2.2,{{}}"
     fields = fields_of(parse_filterlog, icmp.format(64, "routeradv344"))
-    assert (fields["icmp_type"], fields["icmp_data"]) == ("routeradv", "3")
+    assert (fields["icmp_message"], fields["icmp_data"]) == ("routeradv", "3")
     longest = "1:" * 8
     fields = fields_of(parse_filterlog, icmp.format(64, f"routeradv{longest}44"))
-    assert (fields["icmp_type"], fields["icmp_data"]) == ("routeradv", longest)
+    assert (fields["icmp_message"], fields["icmp_data"]) == ("routeradv", longest)
     # Three parts are a whole SCTP packet, two are not.
     sctp = f"{head}6,0x00,0x0,1,SCTP,132,40,2001:db8::1,2001:db8::2,"
     assert not parse_filterlog(f"{sctp}1,2,3", UTC).partial

@@ -46,9 +46,11 @@ from .._parsed import DeviceLine
 from ..errors import ParseError
 
 _UNKNOWN = r"(?:unkn\(%u\)|unknown\(\d{1,10}\))"  # pfSense, OPNsense
-#: The part every line has. The lengths are generous: pf's own limits are
+#: The part every line has, behind the program's name; behind any other
+#: name it is not read. The lengths are generous: pf's own limits are
 #: 16 characters for an interface, 64 for a label, 1,024 for an anchor.
 _HEAD: Final = re.compile(
+    r"(?:filterlog(?:\[\d{1,10}\])?: ?)?+"
     r"(?P<rule_number>\d{0,10}),(?P<sub_rule_number>\d{0,10}),(?P<anchor>[^,]{0,1024}),"
     r"(?P<rule_id>[^,]{0,64}),(?P<interface>[^,\s]{1,64}),"
     rf"(?P<reason>[a-z-]{{1,32}}|{_UNKNOWN}),(?P<action>[a-z-]{{1,32}}|{_UNKNOWN}),"
@@ -163,6 +165,9 @@ def _packet(fields: dict[str, str], text: str) -> bool:
             return False  # the note is all there is to say
     names = _IPV4 if version == "4" else _IPV6
     _add(fields, names, parts)
+    if " " in fields.get("src_ip", "") + fields.get("dst_ip", ""):
+        # The start of an IPv6 address was read as a program's name.
+        raise ParseError("not a filterlog line")
     rest = parts[len(names) :]
     # A comma follows the last address, so a line without one was cut.
     return not rest or _payload(fields, rest)
@@ -178,7 +183,7 @@ def _payload(fields: dict[str, str], parts: list[str]) -> bool:
         fields["data_length"] = first.removeprefix(_DATA_LENGTH)
         return False
     if first.startswith(_NOTES):
-        fields["error"] = ",".join(parts).rstrip(",")
+        _note(fields, parts)
         return False
     if protocol == _SCTP and fields["ip_version"] == "6":
         # pfSense goes on with more of the packet, without a comma between.
@@ -188,7 +193,7 @@ def _payload(fields: dict[str, str], parts: list[str]) -> bool:
     if names is not None:
         for at, part in enumerate(parts):
             if part.startswith(_NOTES):  # a TCP header that breaks off
-                fields["error"] = ",".join(parts[at:]).rstrip(",")
+                _note(fields, parts[at:])
                 _add(fields, names[:at], parts)
                 return False
         _add(fields, names, parts)
@@ -217,7 +222,7 @@ def _icmp(fields: dict[str, str], parts: list[str]) -> bool:
     advertisement = _ROUTER_ADVERTISEMENT.fullmatch(kind)
     if advertisement is not None:
         kind, rest = advertisement[1], [advertisement[2], *rest]
-    fields["icmp_type"] = kind
+    _add(fields, ("icmp_message",), [kind])
     if kind in _ICMP_WITH_ID:
         _add(fields, ("icmp_id", "icmp_seq"), [part.strip() for part in rest])
         rest = rest[2:]
@@ -225,6 +230,12 @@ def _icmp(fields: dict[str, str], parts: list[str]) -> bool:
     if data:
         fields["icmp_data"] = data
     return unread
+
+
+def _note(fields: dict[str, str], parts: list[str]) -> None:
+    """Behind a note about the IP header, if there was one."""
+    note = ",".join(parts).rstrip(",")
+    fields["error"] = f"{fields['error']},{note}" if "error" in fields else note
 
 
 def _add(fields: dict[str, str], names: tuple[str, ...], parts: list[str]) -> None:

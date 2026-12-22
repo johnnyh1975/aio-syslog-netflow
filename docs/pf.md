@@ -45,7 +45,8 @@ logging settings choose the firewall events (pfSense) or the application
 
 The syslog header is RFC 5424 or RFC 3164, as set on the firewall; the
 message keeps the header's time and host name. pfSense leaves the host
-name out in the RFC 3164 format, so `hostname` is None there.
+name out in the RFC 3164 format, so `hostname` is None there. A line behind
+the name of another program than `filterlog` is not read, whatever its text.
 
 The line itself is a list of values without names. The names below are
 the library's; `parser` is `"pf_filterlog"`. Values stay as sent, as
@@ -55,7 +56,7 @@ text, and an empty value gives no field.
 |---|---|---|
 | `rule_number`, `sub_rule_number`, `anchor` | every line | The rule's place in the loaded rule set. It changes when rules are added: use `rule_id` to recognise a rule |
 | `rule_id` | every line | pfSense: the rule's tracker number. OPNsense: its label, 32 hex digits or a UUID. Missing if the firewall names none (`0`) |
-| `interface`, `reason`, `action`, `direction` | every line | The system's name of the interface (`igb1.12`), why it was logged (`match`), `pass` or `block` (also for a reject) and others for NAT, `in` or `out`. On pfSense a floating rule with the action Match has the action `unkn(%u)`, as filterlog has no word for it |
+| `interface`, `reason`, `action`, `direction` | every line | The system's name of the interface (`igb1.12`), why it was logged (`match`), `pass` (`allow` in the other parsers) or `block` (also for a reject) and others for NAT, `in` or `out`. On pfSense a floating rule with the action Match has the action `unkn(%u)`, as filterlog has no word for it |
 | `in_interface` or `out_interface` | every line | `interface` again, by `direction`: the names the other parsers use |
 | `ip_version` | every line | `4` or `6` |
 | `tos`, `ecn`, `ttl`, `ip_id`, `ip_offset`, `ip_flags` | IPv4 | `ecn` is `0` for ECT(0), `1` for ECT(1) or `CE`, and missing without ECN |
@@ -65,7 +66,7 @@ text, and an empty value gives no field.
 | `src_ip`, `dst_ip` | both | |
 | `src_port`, `dst_port`, `data_length` | TCP, UDP; pfSense also SCTP | `data_length` alone for other protocols. For UDP it includes the header (8 bytes); missing for SCTP over IPv6 |
 | `tcp_flags`, `tcp_seq`, `tcp_ack`, `tcp_window`, `tcp_urgent`, `tcp_options` | TCP | Flags as letters: `S`, `SA`, `FA`, `R` |
-| `icmp_type`, `icmp_id`, `icmp_seq`, `icmp_data` | ICMP over IPv4, pfSense | `icmp_id` and `icmp_seq` for pings and timestamps, `icmp_data` is the rest of the text |
+| `icmp_message`, `icmp_id`, `icmp_seq`, `icmp_data` | ICMP over IPv4, pfSense | `icmp_message` is a word (`request`, `reply`, `unreachport`), not the number other parsers have as `icmp_type`; `icmp_id` and `icmp_seq` for pings and timestamps, `icmp_data` is the rest of the text |
 | `carp_type`, `carp_ttl`, `carp_vhid`, `carp_version`, `carp_advskew`, `carp_advbase` | CARP | |
 | `protocol_data` | IPv6 extension headers, tunnels | What filterlog writes for them, unread |
 | `error` | a broken packet | What filterlog noted, such as `truncated-ip=60` |
@@ -77,14 +78,17 @@ Worth knowing:
   without a comma: `request,37728,164` is sequence number 1 and 64
   bytes. The parser takes it off where the packet's length confirms it.
   Where it does not (an IPv4 header with options), the last value is left
-  out and the message has `fields_partial`.
+  out and the message has `fields_partial`, so events from such packets
+  are `ambiguous`.
 - For an IPv6 packet with extension headers, pfSense does not write the
   protocol behind them. Its ports stand at the end of `protocol_data`,
   after the headers: `HBH,RTALERT,0x0000,PADN,546,547,40`.
-- OPNsense misreads IPv6 packets with a hop-by-hop header, such as the
-  multicast reports every network has: they come with the `protocol_id` `1`
-  or `0` and an `error` (`truncated-ip6=36`) or `INVALIDOPT` in
-  `protocol_data`. Nothing is wrong with these packets.
+- OPNsense misreads IPv6 packets with an extension header. Those with a
+  hop-by-hop header, such as the multicast reports every network has, come
+  with the `protocol_id` `1` or `0` and an `error` (`truncated-ip6=36`) or
+  `INVALIDOPT` in `protocol_data`. For fragments and ESP or AH (VPNs) the
+  protocol is read from a byte that differs from packet to packet, mostly
+  without an `error`. Nothing is wrong with these packets.
 - A line cut short gives the fields it holds, with `fields_partial` set
   and counted in `parse_partial`. A cut within the last value cannot be
   seen.

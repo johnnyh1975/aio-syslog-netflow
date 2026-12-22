@@ -23,7 +23,11 @@ RULES: Final = (
     # blocks on the way out often has the firewall's own address.
     EventRule(
         "denied_traffic",
-        match={"action": "block", "direction": re.compile(r"\A(?!out\Z)")},
+        match={
+            "action": "block",
+            "direction": re.compile(r"\A(?!out\Z)"),
+            "src_ip": re.compile("."),  # not in a line about a broken header
+        },
         key="src_ip",
         count=20,
         within=60,

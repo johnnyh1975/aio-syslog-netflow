@@ -23,7 +23,7 @@ def on_batch(batch: asnf.Batch) -> None:
         if "event_id" in fields:
             print(fields["event_name"], fields.get("message"))
         elif fields.get("action") == "block":
-            print(fields["src_ip"], fields.get("dst_port"))
+            print(fields.get("src_ip"), fields.get("dst_port"))
 
 subscription = asnf.Subscription(
     "my_gateway", ["192.0.2.1"], on_batch, parser=parsers.UNIFI
@@ -60,7 +60,7 @@ field.
 | Fields | From | Note |
 |---|---|---|
 | `chain`, `rule_id` | the label | `WAN_LOCAL`, `2147483647` |
-| `action` | the label's letter | `allow` (A), `block` (D), `reject` (R), `return` (RET), `dnat`. **Missing if the label has no letter**, as for some zone rules |
+| `action` | the label's letter, the first if there are two (`WAN_IN-B-4000000003-D`) | `allow` (A), `block` (D, B), `reject` (R), `return` (RET), `dnat`. **Missing if the label has no letter**, as for some zone rules |
 | `rule_description` | `DESCR` | Cut short by the gateway; the user can edit it, so do not read a verdict from it |
 | `in_interface`, `out_interface` | `IN`, `OUT` | |
 | `dst_mac`, `src_mac`, `ether_type` | `MAC` | `mac` as sent if it is shorter than an Ethernet header |
@@ -81,7 +81,8 @@ In the lines seen it was the default policy's accept; on older gateways a
 rule of yours that accepts can have it too.
 
 A line without its addresses, protocol or ports was cut short: it has
-`fields_partial` and counts in `parse_partial`.
+`fields_partial` and counts in `parse_partial`. Only an IPv6 packet with ESP
+(a VPN) has no `protocol` and is whole.
 
 ## Events
 
@@ -93,7 +94,7 @@ Dec 12 10:57:33 gateway CEF:0|Ubiquiti|UniFi Network|11.1.61|100|Internet Down|1
 |---|---|
 | `product`, `product_version`, `event_id`, `event_name`, `event_severity` | the part between the bars; severity 0 to 10, 10 the worst. Events of UniFi OS itself (`product` is `UniFi OS`) have no `event_id`, and their `event_name` is a word such as `admins` |
 | `src_ip`, `dst_ip`, `src_port`, `dst_port`, `protocol` | `src`, `dst`, `spt`, `dpt`, `proto` |
-| `action` | `act`: `blocked` becomes `block`, `allowed` becomes `allow`. `block` too if there is no `act` and the event's name says "Blocked" |
+| `action` | `act`: `blocked` becomes `block`, `allowed` becomes `allow`. Always `block` if the event's name says "Blocked" |
 | `application`, `count`, `message` | `app`, `cnt`, `msg` |
 | `in_interface`, `out_interface` | `deviceInboundInterface`, `deviceOutboundInterface` (names of networks here) |
 | everything else | under UniFi's key: `UNIFIclientMac`, `UNIFIwifiName`, `UNIFIpolicyName`, ... |
@@ -121,9 +122,18 @@ in real lines:
 calls itself `x src=203.0.113.9` adds a pair to the event. UniFi mostly
 writes such a name several times; a key that comes more than once is
 listed in `message.fields_repeated`, and an event rule that reads it
-marks its events `ambiguous`. So is `src_ip` if it is not the
-address in `UNIFIsrcClientIp`. Any other name that comes only once cannot
-be told from a real pair. Do not block or unlock anything on an event alone.
+marks its events `ambiguous`. Listed there too are:
+
+- `src_ip`, `action` and the other fields under CEF's own keys (`src`,
+  `act`), if they first come behind a client's or a network's name: UniFi
+  writes them before it;
+- `src_ip` and `dst_ip`, if UniFi's own keys (`UNIFIsrcClientIp`) name
+  another address, and `action`, if it contradicts the event's name.
+
+A pair under one of UniFi's own keys that comes only once cannot be told from
+a real one. That holds for `src_ip` and `dst_ip` too where they come from such
+a key: an event about a blocked threat that names the client's MAC address
+alone can get its address from the client's name. Do not block or unlock anything on an event alone.
 
 ## Presets
 
@@ -141,6 +151,9 @@ is empty: no line received here has confirmed them yet.
 |---|---|
 | `denied_traffic` | 20 blocked or rejected packets or connections from one address within a minute, then quiet for ten minutes. A packet logged both as a line and as event 203 counts twice |
 | `ips_alert` | ID 200 and 201, per source address (or the client's MAC address), then quiet for five minutes |
-| `admin_access` | ID 544, per address: UniFi sends it for each visit of the console, not only for a sign-in, then quiet for five minutes |
+| `admin_access` | ID 544, per gateway and address, key `<sender>/<host name>/<address>`: UniFi sends it for each visit of the console, not only for a sign-in, then quiet for five minutes |
 | `config_change` | ID 545 to 549, every one; the key is the section of the settings |
-| `internet_status` | ID 100 and 107, with the state `down` or `up` per connection: every change |
+| `internet_status` | ID 100 and 107, with the state `down` or `up` per connection, key `<sender>/<host name>/<UNIFIwanId>`: every change |
+
+Events of UniFi OS itself, such as a sign-in to the console, have no
+`event_id` and so no rule.

@@ -10,8 +10,9 @@ it uses (SFOS 22 sends syslog over UDP reliably, over TCP and TLS
 hardly). This runs all of them side by side on loopback:
 
 - syslog over UDP: real SFOS 22 lines (standard and legacy), read by
-  the Sophos parser with its event presets; on another port RFC 5424
-  and RFC 3164 lines;
+  the Sophos parser with its event presets and its repeats held back; on
+  another port RFC 5424 and RFC 3164 lines;
+- the same for each other device parser, with the corpus lines it reads;
 - syslog over TCP from two senders at once, one LF-framed like SFOS,
   one octet-counted;
 - syslog over TLS (LF) and mutual TLS (octet-counted), every
@@ -34,10 +35,19 @@ At the end it compares, per stream, what was sent with what arrived,
 and fails (exit code 1) on:
 
 - any message lost or any error counter above zero;
+- a parser's port without a single repeat, or whose repeats and passed
+  messages are not all that arrived, and a device parser's without an event;
 - a health other than "ok" at a sample;
 - the library's own objects growing between the first and last quarter;
-- RSS growing faster than ``--max-rss-growth`` MB per hour over the
-  second half (only for runs of 20 minutes or more).
+- over the second half (only for runs of 20 minutes or more), growth per
+  hour of the memory in use: more than ``--max-growth`` MB that the C
+  library's malloc has handed out, or more than ``--max-block-growth``
+  blocks of Python's own allocator;
+- in runs of an hour or more, RSS growing faster than ``--max-rss-growth``
+  MB per hour over the second half. RSS also holds what malloc has got
+  back and keeps for later. That part differs by several MB an hour from
+  run to run, so this limit is wide: it is for memory neither allocator
+  knows of.
 
     python scripts/soak.py --minutes 60 --report soak.json
     python scripts/soak.py --minutes 2 --cycle 10 --gap 2     # quick look
@@ -50,6 +60,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import collections
+import ctypes
 import gc
 import json
 import socket
@@ -68,6 +79,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 import aio_syslog_netflow as asnf  # noqa: E402 -- after the path above
+from aio_syslog_netflow import testing  # noqa: E402
 
 #: Counters that must stay at zero for a run to pass.
 BAD_COUNTERS = (
@@ -190,6 +202,23 @@ def _sophos_lines() -> list[str]:
     return lines
 
 
+def _device_lines(parser: asnf.parsers.Parser) -> list[str]:
+    """The corpus lines ``parser`` reads whole, behind a syslog header or not."""
+    corpus = ROOT / "tests" / "corpus"
+    lines: list[str] = []
+    for path in corpus.glob("*/*.json"):
+        found = json.loads(path.read_text())
+        if isinstance(found, dict):
+            texts = [found.get("input"), *found.get("lines", ())]
+            lines += [text for text in texts if isinstance(text, str)]
+    messages = {line: testing.message(line, parser=parser) for line in sorted(set(lines))}
+    return [
+        line
+        for line, message in messages.items()
+        if message.parser is not None and not message.fields_partial
+    ]
+
+
 def _netflow_export() -> bytes:
     header = struct.pack("!HHIIIIBBH", 5, 30, 10_000, int(time.time()), 0, 0, 0, 0, 0)
     record = struct.pack(
@@ -286,6 +315,14 @@ class Port:
     totals: dict[str, float] = field(default_factory=dict)
     levels: dict[str, Any] = field(default_factory=dict)
     events: int = 0
+    #: Messages the repeat filter let through and held back.
+    passed: int = 0
+    repeats: int = 0
+    #: How many different lines its senders have.
+    lines: int = 0
+    #: Whether every pass of these lines has some an event rule reports.
+    eventful: bool = False
+    _filter: asnf.RepeatFilter | None = None
 
     @property
     def _callback(self) -> str:
@@ -293,8 +330,10 @@ class Port:
 
     async def open(self) -> None:
         detector = None
-        if self.options.get("parser") is asnf.parsers.SOPHOS_SFOS:
-            detector = asnf.EventDetector(asnf.parsers.SOPHOS_SFOS.rules)
+        parser = self.options.get("parser")
+        if parser is not None:
+            detector = asnf.EventDetector(parser.rules)
+            self._filter = asnf.RepeatFilter(ignore_fields=parser.repeat_ignore)
         for owner in self.owners:
             options = self.options if owner == self.owners[0] else self.shared
             sources = [STRANGER] if owner.endswith("-stranger") else ["127.0.0.1"]
@@ -311,6 +350,8 @@ class Port:
             )
 
     def _counter(self, owner: str, detector: asnf.EventDetector | None) -> Any:
+        repeats = self._filter
+
         def on_batch(batch: Any) -> None:
             if isinstance(batch, asnf.FlowBatch):
                 self.delivered[owner] += len(batch.flows)
@@ -318,6 +359,10 @@ class Port:
             self.delivered[owner] += len(batch.messages)
             if detector is not None and owner == self.owners[0]:
                 self.events += len(detector.feed(batch))
+            if repeats is not None and owner == self.owners[0]:
+                passed, ended = repeats.filter(batch)
+                self.passed += len(passed)
+                self.repeats += sum(repeat.repeats for repeat in ended)
 
         return on_batch
 
@@ -343,6 +388,14 @@ class Port:
         handles, self.handles = self.handles, []
         for handle in handles:
             await handle.close()
+        if self._filter is not None:
+            self.repeats += sum(repeat.repeats for repeat in self._filter.flush(float("inf")))
+            self._filter = None
+
+    def watched(self) -> int:
+        """Objects the repeat filter may keep: a run and its message for
+        each line of the corpus. What it keeps beyond that counts as growth."""
+        return 0 if self._filter is None else 2 * min(len(self._filter), self.lines)
 
     def health(self) -> list[str]:
         return [handle.health().status.value for handle in self.handles]
@@ -367,8 +420,38 @@ def _rss_mb() -> float | None:
     return None
 
 
+class _MallocInfo(ctypes.Structure):
+    """glibc's ``struct mallinfo2``."""
+
+    _fields_ = tuple(
+        (name, ctypes.c_size_t)
+        for name in ("arena", "ordblks", "smblks", "hblks", "hblkhd",
+                     "usmblks", "fsmblks", "uordblks", "fordblks", "keepcost")
+    )  # fmt: skip
+
+
+def _malloc_used_mb() -> float | None:
+    """What malloc has handed out and not got back; None without glibc
+    2.33 or later. Python's small objects are not in it."""
+    try:
+        mallinfo2 = ctypes.CDLL(None).mallinfo2
+    except (AttributeError, OSError, TypeError):
+        return None
+    mallinfo2.restype = _MallocInfo
+    info = mallinfo2()
+    return float(info.uordblks + info.hblkhd) / 1024 / 1024
+
+
+def _memory() -> dict[str, float | None]:
+    return {
+        "rss_mb": _rss_mb(),
+        "malloc_used_mb": _malloc_used_mb(),
+        "python_blocks": sys.getallocatedblocks(),
+    }
+
+
 def _slope_per_hour(points: list[tuple[float, float]]) -> float:
-    """Least-squares slope of (seconds, MB) points, in MB per hour."""
+    """Least-squares slope of (seconds, value) points, per hour."""
     n = len(points)
     if n < 3:
         return 0.0
@@ -416,6 +499,15 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
         owners = [name, f"{name}-shared", f"{name}-stranger"]
         return Port(name, spec, owners, options, shared)
 
+    devices = {
+        f"udp-{parser.name}": parser
+        for parser in (
+            asnf.parsers.MIKROTIK,
+            asnf.parsers.OPENWRT,
+            asnf.parsers.PF_FILTERLOG,
+            asnf.parsers.UNIFI,
+        )
+    }
     v5, v10 = {"netflow": asnf.NetFlowFilter([5])}, {"netflow": asnf.NetFlowFilter([10])}
     ports = {
         "udp": make("udp", asnf.Transport.UDP, syslog, sfos),
@@ -426,6 +518,10 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
         "netflow": make("netflow", asnf.Transport.UDP, flows, v5),
         "ipfix": make("ipfix", asnf.Transport.UDP, flows, v10),
     }  # fmt: skip
+    for name, parser in devices.items():
+        options = {"parser": parser, "timezone": UTC}
+        ports[name] = make(name, asnf.Transport.UDP, syslog, options)
+        ports[name].eventful = True
     for port in ports.values():
         await port.open()
 
@@ -446,6 +542,11 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
         ("netflow", {"kind": "netflow", "rate": flow_rate, "lines": [_netflow_export().hex()]}),
         ("ipfix", {"kind": "ipfix", "rate": flow_rate / 5, "lines": [_ipfix_export().hex()]}),
     ]  # fmt: skip
+    for name, parser in devices.items():
+        hexes = [line.encode().hex() for line in _device_lines(parser)]
+        senders.append((name, {"kind": "udp", "rate": rate / 4, "lines": hexes}))
+    for name, spec in senders:
+        ports[name].lines = len(set(spec["lines"]))
     cycles = max(1, round(args.minutes * 60 / (args.cycle + args.gap)))
     t0 = time.time() + 2
     processes = []
@@ -479,10 +580,11 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
         began = time.time()
         while True:
             objects = await loop.run_in_executor(None, _library_objects)
+            objects -= sum(port.watched() for port in ports.values())
             health = {name: port.health() for name, port in ports.items()}
             point = {
                 "minute": round((time.time() - began) / 60, 1),
-                "rss_mb": _rss_mb(),
+                **_memory(),
                 "library_objects": objects,
                 "worst_lateness_ms": round(worst * 1000, 1),
                 "received": sum(sum(p.delivered.values()) for p in ports.values()),
@@ -531,8 +633,9 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
         samples.append(
             {
                 "minute": round((time.time() - t0) / 60, 1),
-                "rss_mb": _rss_mb(),
-                "library_objects": await loop.run_in_executor(None, _library_objects),
+                **_memory(),
+                "library_objects": await loop.run_in_executor(None, _library_objects)
+                - sum(port.watched() for port in ports.values()),
                 "worst_lateness_ms": round(worst * 1000, 1),
                 "received": sum(sum(p.delivered.values()) for p in ports.values()),
             }
@@ -565,7 +668,12 @@ def _verdict(
         bad = {c: port.totals[c] for c in BAD_COUNTERS if port.totals.get(c)}
         if bad:
             failures.append(f"{name}: {bad}")
-        streams[port.owners[0]]["events"] = port.events
+        if port.options.get("parser") is not None:
+            streams[port.owners[0]] |= {"events": port.events, "repeats": port.repeats}
+            if not port.repeats or (port.eventful and not port.events):
+                failures.append(f"{name}: {port.events} events, {port.repeats} repeats")
+            if port.passed + port.repeats != port.delivered[port.owners[0]]:
+                failures.append(f"{name}: {port.passed} passed and {port.repeats} held back")
         streams[port.owners[0]]["counters"] = {k: v for k, v in sorted(port.totals.items()) if v}
     if unhealthy:
         failures.append(f"health not ok at {len(unhealthy)} samples: {unhealthy[:3]}")
@@ -577,14 +685,20 @@ def _verdict(
     if last > first * 1.2 + 50:
         failures.append(f"library objects grew from {first} to {last}")
     minutes = args.minutes
-    half = [
-        (s["minute"] * 60, s["rss_mb"])
-        for s in samples
-        if s["rss_mb"] is not None and s["minute"] >= minutes / 2
-    ]
-    growth = _slope_per_hour(half)
-    if minutes >= 20 and growth > args.max_rss_growth:
-        failures.append(f"RSS grew {growth:.1f} MB per hour over the second half")
+    growth = {}
+    for name, limit, needed in (
+        ("malloc_used_mb", args.max_growth, 20),
+        ("python_blocks", args.max_block_growth, 20),
+        ("rss_mb", args.max_rss_growth, 60),
+    ):
+        half = [
+            (s["minute"] * 60, s[name])
+            for s in samples
+            if s[name] is not None and s["minute"] >= minutes / 2
+        ]
+        growth[name] = round(_slope_per_hour(half), 2)
+        if minutes >= needed and growth[name] > limit:
+            failures.append(f"{name} grew {growth[name]:.1f} per hour over the second half")
     return {
         "minutes": minutes,
         "cycles": cycles,
@@ -593,7 +707,7 @@ def _verdict(
         "flow_rate": args.flow_rate,
         "python": sys.version.split()[0],
         "streams": streams,
-        "rss_growth_mb_per_hour_second_half": round(growth, 2),
+        "growth_per_hour_second_half": growth,
         "library_objects_first_quarter_max": first,
         "library_objects_last_quarter_max": last,
         "worst_lateness_ms": max(s["worst_lateness_ms"] for s in samples),
@@ -623,7 +737,11 @@ def main(argv: list[str] | None = None) -> int:
         "--restart-every", type=int, default=10, help="cycles between collector restarts"
     )
     parser.add_argument("--sample", type=float, default=60.0, help="seconds between samples")
-    parser.add_argument("--max-rss-growth", type=float, default=5.0, help="MB per hour")
+    parser.add_argument("--max-growth", type=float, default=5.0, help="MB per hour in malloc")
+    parser.add_argument(
+        "--max-block-growth", type=float, default=20_000, help="blocks per hour in Python"
+    )
+    parser.add_argument("--max-rss-growth", type=float, default=20.0, help="MB per hour")
     parser.add_argument("--report", type=Path, help="write the JSON report here")
     parser.add_argument("--verbose", action="store_true", help="print every sample")
     parser.add_argument("--sender", help=argparse.SUPPRESS)

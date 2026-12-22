@@ -151,7 +151,8 @@ def test_a_packet_cut_anywhere_gives_no_other_address(
         return
     for name in ("src_ip", "dst_ip", "in_interface", "out_interface", "protocol"):
         assert fields[name].startswith(line.fields.get(name, ""))
-    if "PROTO=" not in cut:
+    # An IPv6 packet with ESP ends in its flow label.
+    if "PROTO=" not in cut and "FLOWLBL=" not in cut:
         assert line.partial
 
 

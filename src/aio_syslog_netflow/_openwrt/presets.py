@@ -10,6 +10,7 @@ import re
 from typing import Final
 
 from .._events import EventRule
+from .._presets import device, device_address
 from .._syslog.message import SyslogMessage
 
 _WIFI: Final = {"AP-STA-CONNECTED": "connected", "AP-STA-DISCONNECTED": "disconnected"}
@@ -17,12 +18,12 @@ _INTERFACE: Final = {"interface_up": "up", "interface_down": "down", "interface_
 
 
 def wifi_link(message: SyslogMessage) -> str:
-    """A client on one radio, ``<MAC address>@<sender>/<interface>``. A
+    """A client on one radio, ``<MAC address>@<device>/<interface>``. A
     client that moves connects to the new radio before the old one lets
     it go, so one state for the client alone would end in
     "disconnected"; the interfaces have the same names on every device."""
     fields = message.fields
-    return f"{fields['client_mac']}@{message.source}/{fields['interface']}"
+    return f"{fields['client_mac']}@{device(message)}/{fields['interface']}"
 
 
 def wifi_state(message: SyslogMessage) -> str | None:
@@ -31,8 +32,8 @@ def wifi_state(message: SyslogMessage) -> str | None:
 
 
 def device_interface(message: SyslogMessage) -> str:
-    """``<sender>/<interface>``."""
-    return f"{message.source}/{message.fields['interface']}"
+    """``<sender>/<host name>/<interface>``."""
+    return f"{device(message)}/{message.fields['interface']}"
 
 
 def interface_state(message: SyslogMessage) -> str | None:
@@ -58,25 +59,29 @@ REPEAT_IGNORE: Final = (
 
 RULES: Final = (
     # Traffic a zone's policy dropped or rejected, per source address: a
-    # scan, or a misconfigured device. Needs logging on that zone.
+    # scan, or a misconfigured device. Needs logging on that zone. A packet
+    # of the router itself has no interface it came in by.
     EventRule(
         "denied_traffic",
-        match={"action": re.compile(r"\A(?:block|reject)\Z")},
+        match={
+            "action": re.compile(r"\A(?:block|reject)\Z"),
+            "in_interface": re.compile("."),
+        },
         key="src_ip",
         count=20,
         within=60,
         cooldown=600,
         max_per_minute=10,
     ),
-    # Somebody signed in by SSH, per address.
+    # Somebody signed in by SSH, per device and address.
     EventRule(
         "ssh_login",
         match={"event": "login"},
-        key="src_ip",
+        key=device_address,
         cooldown=300,
         max_per_minute=10,
     ),
-    # A refused SSH login, per address.
+    # A refused SSH login, per address, whatever devices it tries.
     EventRule(
         "ssh_login_failed",
         match={"event": "login_failed"},

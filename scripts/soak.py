@@ -39,8 +39,15 @@ and fails (exit code 1) on:
   messages are not all that arrived, and a device parser's without an event;
 - a health other than "ok" at a sample;
 - the library's own objects growing between the first and last quarter;
-- RSS growing faster than ``--max-rss-growth`` MB per hour over the
-  second half (only for runs of 20 minutes or more).
+- over the second half (only for runs of 20 minutes or more), growth per
+  hour of the memory in use: more than ``--max-growth`` MB that the C
+  library's malloc has handed out, or more than ``--max-block-growth``
+  blocks of Python's own allocator;
+- in runs of an hour or more, RSS growing faster than ``--max-rss-growth``
+  MB per hour over the second half. RSS also holds what malloc has got
+  back and keeps for later. That part differs by several MB an hour from
+  run to run, so this limit is wide: it is for memory neither allocator
+  knows of.
 
     python scripts/soak.py --minutes 60 --report soak.json
     python scripts/soak.py --minutes 2 --cycle 10 --gap 2     # quick look
@@ -53,6 +60,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import collections
+import ctypes
 import gc
 import json
 import socket
@@ -412,8 +420,38 @@ def _rss_mb() -> float | None:
     return None
 
 
+class _MallocInfo(ctypes.Structure):
+    """glibc's ``struct mallinfo2``."""
+
+    _fields_ = tuple(
+        (name, ctypes.c_size_t)
+        for name in ("arena", "ordblks", "smblks", "hblks", "hblkhd",
+                     "usmblks", "fsmblks", "uordblks", "fordblks", "keepcost")
+    )  # fmt: skip
+
+
+def _malloc_used_mb() -> float | None:
+    """What malloc has handed out and not got back; None without glibc
+    2.33 or later. Python's small objects are not in it."""
+    try:
+        mallinfo2 = ctypes.CDLL(None).mallinfo2
+    except (AttributeError, OSError, TypeError):
+        return None
+    mallinfo2.restype = _MallocInfo
+    info = mallinfo2()
+    return float(info.uordblks + info.hblkhd) / 1024 / 1024
+
+
+def _memory() -> dict[str, float | None]:
+    return {
+        "rss_mb": _rss_mb(),
+        "malloc_used_mb": _malloc_used_mb(),
+        "python_blocks": sys.getallocatedblocks(),
+    }
+
+
 def _slope_per_hour(points: list[tuple[float, float]]) -> float:
-    """Least-squares slope of (seconds, MB) points, in MB per hour."""
+    """Least-squares slope of (seconds, value) points, per hour."""
     n = len(points)
     if n < 3:
         return 0.0
@@ -546,7 +584,7 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
             health = {name: port.health() for name, port in ports.items()}
             point = {
                 "minute": round((time.time() - began) / 60, 1),
-                "rss_mb": _rss_mb(),
+                **_memory(),
                 "library_objects": objects,
                 "worst_lateness_ms": round(worst * 1000, 1),
                 "received": sum(sum(p.delivered.values()) for p in ports.values()),
@@ -595,7 +633,7 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
         samples.append(
             {
                 "minute": round((time.time() - t0) / 60, 1),
-                "rss_mb": _rss_mb(),
+                **_memory(),
                 "library_objects": await loop.run_in_executor(None, _library_objects)
                 - sum(port.watched() for port in ports.values()),
                 "worst_lateness_ms": round(worst * 1000, 1),
@@ -647,14 +685,20 @@ def _verdict(
     if last > first * 1.2 + 50:
         failures.append(f"library objects grew from {first} to {last}")
     minutes = args.minutes
-    half = [
-        (s["minute"] * 60, s["rss_mb"])
-        for s in samples
-        if s["rss_mb"] is not None and s["minute"] >= minutes / 2
-    ]
-    growth = _slope_per_hour(half)
-    if minutes >= 20 and growth > args.max_rss_growth:
-        failures.append(f"RSS grew {growth:.1f} MB per hour over the second half")
+    growth = {}
+    for name, limit, needed in (
+        ("malloc_used_mb", args.max_growth, 20),
+        ("python_blocks", args.max_block_growth, 20),
+        ("rss_mb", args.max_rss_growth, 60),
+    ):
+        half = [
+            (s["minute"] * 60, s[name])
+            for s in samples
+            if s[name] is not None and s["minute"] >= minutes / 2
+        ]
+        growth[name] = round(_slope_per_hour(half), 2)
+        if minutes >= needed and growth[name] > limit:
+            failures.append(f"{name} grew {growth[name]:.1f} per hour over the second half")
     return {
         "minutes": minutes,
         "cycles": cycles,
@@ -663,7 +707,7 @@ def _verdict(
         "flow_rate": args.flow_rate,
         "python": sys.version.split()[0],
         "streams": streams,
-        "rss_growth_mb_per_hour_second_half": round(growth, 2),
+        "growth_per_hour_second_half": growth,
         "library_objects_first_quarter_max": first,
         "library_objects_last_quarter_max": last,
         "worst_lateness_ms": max(s["worst_lateness_ms"] for s in samples),
@@ -693,7 +737,11 @@ def main(argv: list[str] | None = None) -> int:
         "--restart-every", type=int, default=10, help="cycles between collector restarts"
     )
     parser.add_argument("--sample", type=float, default=60.0, help="seconds between samples")
-    parser.add_argument("--max-rss-growth", type=float, default=5.0, help="MB per hour")
+    parser.add_argument("--max-growth", type=float, default=5.0, help="MB per hour in malloc")
+    parser.add_argument(
+        "--max-block-growth", type=float, default=20_000, help="blocks per hour in Python"
+    )
+    parser.add_argument("--max-rss-growth", type=float, default=20.0, help="MB per hour")
     parser.add_argument("--report", type=Path, help="write the JSON report here")
     parser.add_argument("--verbose", action="store_true", help="print every sample")
     parser.add_argument("--sender", help=argparse.SUPPRESS)

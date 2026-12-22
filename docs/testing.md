@@ -56,8 +56,13 @@ every listener. The main subscriptions with a parser also run its
 event rules and hold its repeats back. It fails on any lost message, any error counter, a
 health other than ok, a parser's port without repeats or a device
 parser's without events, growing library objects (a repeat filter that
-keeps more than the lines sent counts as growth), or memory growing
-faster than 5 MB an hour.
+keeps more than the lines sent counts as growth), or memory in use
+growing faster than 5 MB or 20,000 of Python's blocks an hour. The
+process's RSS has a wider limit, 20 MB an hour in runs of an hour or
+more: it also holds freed memory the C library keeps, which differs from
+run to run. In a run of 22 minutes at 300 lines a second RSS grew from 50
+to 68 MB, all of it such freed memory; what was in use stayed at 7.5 to
+7.9 MB and 125,000 to 136,000 blocks.
 
 ```
 python scripts/soak.py --minutes 60

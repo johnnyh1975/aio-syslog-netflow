@@ -92,18 +92,22 @@ def _verdict(
     delivered: int = 10,
     totals: dict[str, float] | None = None,
     objects: tuple[int, int] = (100, 100),
-    rss: tuple[float, float] = (100.0, 100.0),
+    memory: str = "rss_mb",
+    grown: float = 0.0,
     minutes: float = 60.0,
 ) -> dict[str, Any]:
     args = argparse.Namespace(minutes=minutes, restart_every=10, rate=1, flow_rate=1,
-                              max_rss_growth=5.0)  # fmt: skip
+                              max_growth=5.0, max_block_growth=20_000,
+                              max_rss_growth=20.0)  # fmt: skip
     ports = {"udp": _Port({"udp": delivered, "udp-stranger": 0}, totals or {})}
     samples = [
-        {"minute": minute, "rss_mb": rss[0] + (rss[1] - rss[0]) * minute / minutes,
+        {"minute": minute, "rss_mb": 100.0, "malloc_used_mb": 8.0, "python_blocks": 130_000,
          "library_objects": objects[0] if minute < minutes / 2 else objects[1],
          "worst_lateness_ms": 1.0}
         for minute in range(0, int(minutes) + 1, 5)
     ]  # fmt: skip
+    for sample in samples:
+        sample[memory] += grown * sample["minute"] / minutes
     result: dict[str, Any] = _script()._verdict(args, ports, {"udp": 10}, samples, [], 60)
     return result
 
@@ -151,9 +155,37 @@ def test_growing_library_objects_fail() -> None:
     assert "library objects grew" in _verdict(objects=(100, 400))["failures"][0]
 
 
-def test_growing_memory_fails_only_on_a_long_run() -> None:
-    assert "RSS grew" in _verdict(rss=(100.0, 120.0))["failures"][0]
-    assert _verdict(rss=(100.0, 120.0), minutes=10)["failures"] == []
+@pytest.mark.parametrize(
+    ("memory", "allowed", "grown"),
+    [("rss_mb", 19.0, 21.0), ("malloc_used_mb", 4.0, 6.0), ("python_blocks", 19_000, 21_000)],
+)
+def test_growing_memory_fails_only_on_a_long_run(memory: str, allowed: float, grown: float) -> None:
+    assert _verdict(memory=memory, grown=allowed)["failures"] == []
+    assert f"{memory} grew" in _verdict(memory=memory, grown=grown)["failures"][0]
+    short = 50 if memory == "rss_mb" else 10
+    assert _verdict(memory=memory, grown=grown, minutes=short)["failures"] == []
+
+
+def test_a_system_without_glibc_is_measured_by_the_rest(monkeypatch: pytest.MonkeyPatch) -> None:
+    soak = _script()
+
+    def no_library(_name: None) -> None:
+        raise OSError
+
+    monkeypatch.setattr(soak.ctypes, "CDLL", no_library)
+    assert soak._memory()["malloc_used_mb"] is None
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs glibc")
+def test_kept_memory_counts_as_used() -> None:
+    soak = _script()
+    before = soak._malloc_used_mb()
+    if before is None:
+        pytest.skip("needs glibc 2.33 or later")
+    kept = bytearray(50 * 1024 * 1024)
+    assert soak._malloc_used_mb() - before > 45
+    del kept
+    assert soak._malloc_used_mb() - before < 5
 
 
 def test_the_slope_is_in_mb_per_hour() -> None:

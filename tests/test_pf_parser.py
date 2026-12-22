@@ -504,3 +504,11 @@ def test_an_address_read_as_a_programs_name_is_refused() -> None:
     found = testing.message(f"{line},1,2,20", parser=PF)
     assert found.parser is None
     assert found.fields == {}
+
+
+@pytest.mark.parametrize("rest", [",", ",,", "datalength="])
+def test_an_empty_value_gives_no_field(rest: str) -> None:
+    line = f"{HEAD}4,0x0,,64,1,0,,47,gre,60,192.0.2.1,192.0.2.2,{rest}"
+    found = parse_filterlog(line, UTC)
+    assert found.fields["protocol"] == "gre"
+    assert all(found.fields.values())

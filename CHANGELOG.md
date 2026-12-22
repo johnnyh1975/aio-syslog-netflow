@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-22
+
 ### Added
 
 - `parsers.OPENWRT` reads logins to the web interface (LuCI, from OpenWrt

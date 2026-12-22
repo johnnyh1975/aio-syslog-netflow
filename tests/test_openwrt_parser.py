@@ -505,10 +505,12 @@ def test_an_interface_that_goes_and_comes_back() -> None:
         message(f"{NETIFD}Interface 'wan' has lost the connection", 1.0),
         message(f"{NETIFD}Interface 'wan' is now down", 2.0),
         message(f"{NETIFD}Interface 'wan' is now up", 3.0),
+        message(f"{NETIFD}Interface 'lan' is now down", 3.5),
         message(f"{NETIFD}Network device 'eth0' link is up", 4.0),
     ) == [
         ("interface_status", "192.0.2.1/wan", "down"),
         ("interface_status", "192.0.2.1/wan", "up"),
+        ("interface_status", "192.0.2.1/lan", "down"),
     ]
 
 

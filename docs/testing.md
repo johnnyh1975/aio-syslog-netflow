@@ -10,7 +10,7 @@ change keeps are in [CONTRIBUTING.md](../CONTRIBUTING.md).
 | --- | --- | --- |
 | Test suite (`tests/`, about 2,350 tests) | behaviour with real sockets on the loopback interface, no mocks for what is under test | every push and pull request, Python 3.13 and 3.14 |
 | Coverage floors (`scripts/coverage_floors.json`) | every library module 95 % of lines; modules that read untrusted input 100 % of lines and branches | with the test suite |
-| Property tests (`tests/test_properties.py`, Hypothesis) | parsers and decoders on generated input: no crash, no hang, round trips | 200 examples per test on every push; 20,000 every night (`nightly.yml`) |
+| Property tests (`tests/test_properties.py`, `tests/test_device_parser_properties.py`, Hypothesis) | parsers and decoders on generated input: no crash, no hang, round trips | 200 examples per test on every push; 20,000 every night (`nightly.yml`) |
 | Fuzzing (`fuzz/`, Atheris, [fuzzing.md](fuzzing.md)) | coverage-guided search for inputs that crash a parser, hang it or break a bound: the syslog path, NetFlow v5/v9/IPFIX across datagrams, loading saved templates | 60 seconds per target on every change to `src/`; 20 minutes per target every night (`fuzz.yml`); Python 3.13 and 3.14 |
 | Corpus (`tests/corpus/`) | real and documented lines and datagrams, expectations written by hand from the format's documentation | with the test suite |
 | Run-time bounds (`tests/test_regex_time.py`, `tests/test_linear_time.py`) | no input makes a parser or regex take more than linear time | with the test suite |

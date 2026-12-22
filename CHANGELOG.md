@@ -5,6 +5,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `asnf-verify-syslog --dump` and the syslog check of the Diagnose
+  integration keep samples of every wording a program uses (five of each,
+  40 per program). Until now a program gave five lines in all, unless it was
+  a Sophos firewall: an access point's capture could hold the lines of
+  clients that left and none of a client that joined.
+
 ## [1.4.0] - 2026-12-22
 
 ### Added

@@ -43,11 +43,16 @@ DEFAULT_PORT = 5140
 DEFAULT_DURATION = 120.0
 #: A device clock further off than this is reported.
 MAX_SKEW = 120.0
-#: At most this many samples share one kind (format, app, log type).
+#: At most this many samples share one kind: format, app and, for a Sophos
+#: line, the log type, for any other line its wording.
 SAMPLES_PER_KIND = 5
+#: At most this many samples come from one app of a device other than a
+#: Sophos firewall, so that a program with free text leaves room for others.
+SAMPLES_PER_APP = 40
 
 SEVERITIES = ("emerg", "alert", "crit", "err", "warning", "notice", "info", "debug")
 _SOPHOS_KIND = re.compile(r'\blog_(?:type|component|subtype)="([^"]*)"')
+_DIGIT = re.compile(r"\d")
 
 
 #: Messages looked at in one go between yields to the event loop.
@@ -79,6 +84,7 @@ class Capture:
         self.max_bytes = 0
         self.samples: list[asnf.SyslogMessage] = []
         self._kinds: Counter[tuple[str, ...]] = Counter()
+        self._apps_sampled: Counter[tuple[str, str]] = Counter()
         self._seen: set[str] = set()
         self._pending: deque[asnf.SyslogMessage] = deque()
         #: Messages counted but not analysed (more than MAX_PENDING waiting).
@@ -137,11 +143,23 @@ class Capture:
         elif looks_sophos:
             self.unread += 1
         if len(self.samples) < self.max_samples and message.msg not in self._seen:
-            kind = (str(message.format), message.app_name or "", *_SOPHOS_KIND.findall(message.msg))
+            app = (str(message.format), message.app_name or "")
+            sophos = _SOPHOS_KIND.findall(message.msg)
+            if not sophos and self._apps_sampled[app] >= SAMPLES_PER_APP:
+                return
+            kind = (*app, *(sophos or [_wording(message.msg)]))
             if self._kinds[kind] < SAMPLES_PER_KIND:
                 self._kinds[kind] += 1
+                self._apps_sampled[app] += 1
                 self._seen.add(message.msg)
                 self.samples.append(message)
+
+
+def _wording(text: str) -> str:
+    """``text`` without its values: two lines a program writes with the same
+    format string are alike here. A word with a digit is mostly a value: an
+    address, a port, an interface."""
+    return " ".join("#" if _DIGIT.search(word) else word for word in text.split())
 
 
 def write_dump(

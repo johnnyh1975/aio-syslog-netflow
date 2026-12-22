@@ -20,6 +20,7 @@ from aio_syslog_netflow_tools._cli import explain_bind_error, free_port, until
 from aio_syslog_netflow_tools._report import FAILED, OK, SKIPPED, WARN, Report
 
 import aio_syslog_netflow as asnf
+from aio_syslog_netflow import testing
 
 HOME = ".".join(("192", "168", "1", "20"))
 SOPHOS = (
@@ -887,3 +888,41 @@ def test_a_dump_replaces_names_in_header_fields(tmp_path: Path) -> None:
     record = json.loads(text.splitlines()[1])
     assert "mueller" not in text
     assert "jdoe" not in record["msgid"]
+
+
+def _hostapd(text: str) -> asnf.SyslogMessage:
+    return testing.message(f"<30>Dec 22 12:41:50 ap-1 hostapd: {text}")
+
+
+def test_a_capture_keeps_lines_of_every_wording() -> None:
+    """A program that says different things gives samples of each. An
+    access point writes several lines when a client leaves; the line of a
+    client that joins must still find room."""
+    capture = verify_syslog.Capture(samples=200)
+    lines = [
+        f"phy2-ap0: {text}"
+        for mac in (f"02:00:00:00:00:{number:02}" for number in range(8))
+        for text in (
+            f"AP-STA-DISCONNECTED {mac}",
+            f"STA {mac} IEEE 802.11: disassociated",
+            f"STA {mac} IEEE 802.11: authenticated",
+            f"STA {mac} IEEE 802.11: associated (aid 2)",
+        )
+    ]
+    joined = "phy2-ap0: AP-STA-CONNECTED 02:00:00:00:00:01 auth_alg=ft"
+    capture(asnf.Batch(tuple(_hostapd(line) for line in [*lines, joined]), {}))
+    capture.finish()
+    kept = [message.msg for message in capture.samples]
+    assert joined in kept
+    # Eight clients left; five lines of a wording are enough.
+    assert sum("DISCONNECTED" in line for line in kept) == verify_syslog.SAMPLES_PER_KIND
+
+
+def test_free_text_of_one_app_leaves_room_for_others() -> None:
+    capture = verify_syslog.Capture(samples=200)
+    chatty = [_hostapd("word " * count) for count in range(1, 301)]
+    other = testing.message("<30>Dec 22 12:41:50 ap-1 netifd: Interface 'lan' is now up")
+    capture(asnf.Batch((*chatty, other), {}))
+    capture.finish()
+    assert len(capture.samples) == verify_syslog.SAMPLES_PER_APP + 1
+    assert capture.samples[-1].app_name == "netifd"

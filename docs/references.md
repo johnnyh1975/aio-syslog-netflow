@@ -93,4 +93,6 @@ All read December 2026.
 | Cisco NetFlow version 5 export format (Cisco documentation; no RFC) | NetFlow v5, the only version SFOS exports |
 | [RFC 3954](https://www.rfc-editor.org/rfc/rfc3954) Cisco Systems NetFlow Services Export Version 9 | NetFlow v9 |
 | [RFC 7011](https://www.rfc-editor.org/rfc/rfc7011) IPFIX Protocol Specification | IPFIX |
+| softflowd 1.1.0, [`ipfix.c`](https://github.com/irino/softflowd/blob/softflowd-v1.1.0/ipfix.c) | How it numbers exports: v9 counts them; for IPFIX the header carries `records_sent` after this export's flows were added, options records left out |
+| Exports of softflowd 1.1.0 on an access point with OpenWrt 25.12, captured 22 December 2026, addresses replaced (`tests/corpus/netflow/softflowd/`, written by `scripts/import_softflowd_netflow.py`) | Tests: v9 and IPFIX, IPv4 and IPv6, ICMP |
 | [IANA IPFIX Information Elements](https://www.iana.org/assignments/ipfix/ipfix.xhtml) | Names of the IPFIX and v9 fields |

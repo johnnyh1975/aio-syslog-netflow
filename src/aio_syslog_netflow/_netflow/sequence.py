@@ -17,6 +17,12 @@ that happened to fit, or forged exports) is replaced once
 :data:`RELEARN_AFTER` exports in a row fit the other rule exactly, and a
 restarted exporter is learned again from scratch.
 
+Some exporters count flows but write the number they reach *with* the
+export into it, not before it (softflowd, for IPFIX), and leave options
+records out. That is a rule of its own, :attr:`_Rule.INCLUDED`: once it is
+learned, the start of an export is its number less its own flows, and all
+that follows is judged as for an exporter that numbers flows.
+
 Once the rule is known, the next export should start where this one
 ended; a higher number means exports went missing on the way, wherever
 they were lost (network, kernel buffer, this listener's ring). The count
@@ -56,7 +62,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from enum import StrEnum
+from enum import Enum, StrEnum
 
 _WRAP = 1 << 32
 _HALF = 1 << 31
@@ -119,6 +125,20 @@ class Numbering(StrEnum):
     EXPORTS = "exports"
 
 
+class _Rule(Enum):
+    """How an exporter fills in its sequence numbers."""
+
+    EXPORTS = "exports"
+    #: The flows sent before the export, options records among them.
+    FLOWS = "flows"
+    #: The flows sent up to and with the export, without options records.
+    INCLUDED = "included"
+
+    @property
+    def numbering(self) -> Numbering:
+        return Numbering.EXPORTS if self is _Rule.EXPORTS else Numbering.FLOWS
+
+
 @dataclass(slots=True)
 class Gap:
     """What one export says about the exports before it. ``missing`` and
@@ -143,10 +163,11 @@ class Gap:
 @dataclass(slots=True)
 class _State:
     last: int  # sequence number of the last export
-    count: int  # flows in the last export
+    count: int  # flows (and options records) in the last export
     numbering: Numbering | None = None
+    included: bool = False  # the rule is INCLUDED (``numbering`` is FLOWS)
     expected: int = 0  # once learned: the next sequence number
-    candidate: Numbering | None = None  # the rule seen last (learning) or the other one
+    candidate: _Rule | None = None  # the rule seen last (learning) or the other one
     agreed: int = 0  # exports in a row that fit ``candidate``
     counts: tuple[int, ...] = ()  # while learning: up to two flow counts behind ``agreed``
     behind: int = 0  # exports in a row behind ``expected``
@@ -179,6 +200,24 @@ def stream(version: int, domain: int) -> int:
     if version == 5:  # noqa: PLR2004 -- the version
         return domain | _V5_STREAM
     return domain | _V9_STREAM if version == 9 else domain  # noqa: PLR2004
+
+
+@dataclass(slots=True, frozen=True)
+class _Sent:
+    """An export as it was sent: its number, its flows with options
+    records, and without."""
+
+    sequence: int
+    count: int
+    flows: int
+
+    def start(self, state: _State) -> int:
+        """Where it starts, by the rule known for its exporter."""
+        return (self.sequence - self.flows) % _WRAP if state.included else self.sequence
+
+    def counted(self, state: _State) -> int:
+        """What it moves the numbering on by, if that counts flows."""
+        return self.flows if state.included else self.count
 
 
 def _span(numbering: Numbering, count: int) -> int:
@@ -227,11 +266,13 @@ class SequenceTracker:
         sequence: int,
         count: int,
         *,
+        options: int = 0,
         complete: bool = True,
         at: float | None = None,
     ) -> Gap:
-        """Record an export of ``count`` flows starting at ``sequence``;
-        ``complete=False`` if it held more flows than ``count`` says.
+        """Record an export numbered ``sequence`` with ``count`` flows,
+        ``options`` of them options records; ``complete=False`` if it held
+        more flows than ``count`` says.
         ``at`` is when it came (seconds): far jumps are confirmed only
         CONFIRM_AFTER later, late exports fill gaps only RECOVER_WITHIN
         after them. Without it neither is waited for."""
@@ -247,10 +288,11 @@ class SequenceTracker:
         else:
             state.heard_at = at
             self._states.move_to_end(key)
-            follows = _near(state, sequence)
+            sent = _Sent(sequence, count, count - options)
+            follows = _near(state, sent.start(state))
             had = state.pending
             try:
-                gap = self._judge(key, state, sequence, count)
+                gap = self._judge(key, state, sent, complete=complete)
             finally:
                 state.last, state.count = sequence, count
             # One that confirmed a far jump followed on from it.
@@ -263,7 +305,10 @@ class SequenceTracker:
             # The state judged may have been replaced by a fresh one (a
             # restart): that one starts from this export.
             judged, state = state, self._states[key]
-            if follows or state is not judged:
+            if state.included:
+                # Its number says where the next one starts all the same.
+                state.count = 0
+            elif follows or state is not judged:
                 state.unsure, state.count = True, 0
             if state.pending is not None and state.numbering is Numbering.FLOWS:
                 # A jump to be confirmed counted too few flows: the next
@@ -278,26 +323,33 @@ class SequenceTracker:
             state.expected = (sequence + _span(self._fixed, count)) % _WRAP
         return state
 
-    def _judge(self, key: tuple[str, int], state: _State, sequence: int, count: int) -> Gap:
+    def _judge(self, key: tuple[str, int], state: _State, sent: _Sent, *, complete: bool) -> Gap:
         numbering = state.numbering
+        sequence, count = sent.start(state), sent.counted(state)
         if state.unsure:
             state.unsure = False
             if numbering is Numbering.FLOWS:
                 state.expected = sequence
         if numbering is None:
-            _learn(state, sequence, count)
+            _learn(state, sent)
             state.exports += 1
             unlearned = state.numbering is None and state.exports >= UNLEARNED_AFTER
             return Gap(numbering=state.numbering, unlearned=unlearned)
         following = (sequence + _span(numbering, count)) % _WRAP
+        if state.included and not complete and state.pending is None:
+            # Flows not counted make it seem to start later than it did,
+            # by at most what one datagram leaves uncounted: no gap to tell.
+            if (sequence - state.expected) % _WRAP <= UNCOUNTED_JUMP:
+                state.expected, state.behind = following, 0
+                return Gap(numbering=numbering)
         outlier = False
         if state.pending is not None:
-            confirmed = self._confirm(key, state, state.pending, sequence, count, following)
+            confirmed = self._confirm(key, state, state.pending, sequence, sent, following)
             if confirmed is not None:
                 return confirmed
             state.pending = None
             outlier = True
-        gap = self._follow(key, state, numbering, sequence, count, following)
+        gap = self._follow(key, state, numbering, sequence, sent, following)
         gap.outlier = outlier
         return gap
 
@@ -307,7 +359,7 @@ class SequenceTracker:
         state: _State,
         pending: _Jump,
         sequence: int,
-        count: int,
+        sent: _Sent,
         following: int,
     ) -> Gap | None:
         """What a far jump before this export said, if this export follows
@@ -335,7 +387,7 @@ class SequenceTracker:
             return Gap(numbering=numbering)
         state.pending = None
         if pending.jumped is None:
-            fresh = self._fresh(sequence, count)
+            fresh = self._fresh(sent.sequence, sent.count)
             self._states[key] = fresh
             return Gap(restarted=True, numbering=fresh.numbering)
         missing = pending.jumped + pending.further + beyond
@@ -355,13 +407,13 @@ class SequenceTracker:
         state: _State,
         numbering: Numbering,
         sequence: int,
-        count: int,
+        sent: _Sent,
         following: int,
     ) -> Gap:
         if sequence == state.expected:
             state.expected, state.behind, state.agreed = following, 0, 0
             return Gap(numbering=numbering)
-        if self._fixed is None and _relearn(state, sequence, count):
+        if self._fixed is None and _relearn(state, sent):
             return Gap(numbering=state.numbering)
         ahead = (sequence - state.expected + _HALF) % _WRAP - _HALF
         if ahead > CONFIRM_JUMP or ahead < -REORDER_WINDOW:
@@ -379,11 +431,13 @@ class SequenceTracker:
         # RESTART_STREAK exports in a row are.
         state.behind += 1
         if state.behind < RESTART_STREAK:
-            recovered = _fill(state.gaps, sequence, _span(numbering, count), self._now)
+            recovered = _fill(
+                state.gaps, sequence, _span(numbering, sent.counted(state)), self._now
+            )
             return Gap(recovered=recovered, out_of_order=True, numbering=numbering)
         # A restarted exporter may come back configured differently: its
         # rule is learned again unless the caller fixed it.
-        fresh = self._fresh(sequence, count)
+        fresh = self._fresh(sent.sequence, sent.count)
         self._states[key] = fresh
         return Gap(restarted=True, numbering=fresh.numbering)
 
@@ -429,25 +483,53 @@ class SequenceTracker:
         return float("-inf") if state.heard_at is None else state.heard_at
 
 
-def _rule(state: _State, sequence: int) -> Numbering | None:
-    """The rule that ``sequence`` fits exactly after the last export, if
-    exactly one does. After an export of one flow both rules agree, and
-    after one of no flows a single lost one-flow export would look like
-    the other rule; neither says anything."""
+def _rule(state: _State, sent: _Sent) -> _Rule | None:
+    """The rule that an export's number fits exactly after the last one.
+    After an export of one flow the first two rules agree, and after one
+    of no flows a single lost one-flow export would look like the other
+    rule; neither says anything. Two exports of the same size fit FLOWS
+    and INCLUDED alike: that speaks for the rule seen before, else for the
+    one the standards name."""
     if state.count < 2:
         return None
-    if sequence == (state.last + 1) % _WRAP:
-        return Numbering.EXPORTS
-    if sequence == (state.last + state.count) % _WRAP:
-        return Numbering.FLOWS
-    return None
+    step = (sent.sequence - state.last) % _WRAP
+    fits = [
+        rule
+        for rule, expected in (
+            (_Rule.EXPORTS, 1),
+            (_Rule.FLOWS, state.count),
+            (_Rule.INCLUDED, sent.flows),
+        )
+        if step == expected > 0
+    ]
+    if not fits:
+        return None
+    before = _known(state) or state.candidate
+    return before if before in fits else fits[0]
 
 
-def _learn(state: _State, sequence: int, count: int) -> None:
+def _known(state: _State) -> _Rule | None:
+    """The rule learned (or fixed), if any."""
+    if state.numbering is None:
+        return None
+    if state.included:
+        return _Rule.INCLUDED
+    return _Rule.EXPORTS if state.numbering is Numbering.EXPORTS else _Rule.FLOWS
+
+
+def _believe(state: _State, rule: _Rule, sent: _Sent) -> None:
+    """Judge by ``rule`` from the next export on."""
+    state.numbering, state.included = rule.numbering, rule is _Rule.INCLUDED
+    state.agreed, state.candidate = 0, None
+    span = _span(rule.numbering, sent.counted(state))
+    state.expected = (sent.start(state) + span) % _WRAP
+
+
+def _learn(state: _State, sent: _Sent) -> None:
     """Fold one export into what is known about an exporter's rule."""
     if state.count < 2:
         return
-    rule = _rule(state, sequence)
+    rule = _rule(state, sent)
     if rule is None:
         state.candidate, state.agreed, state.counts = None, 0, ()
         return
@@ -459,22 +541,24 @@ def _learn(state: _State, sequence: int, count: int) -> None:
     if (state.agreed >= LEARN_AFTER and len(state.counts) > 1) or (
         state.agreed >= LEARN_AFTER_SAME_COUNT
     ):
-        state.numbering, state.agreed, state.candidate = rule, 0, None
-        state.expected = (sequence + _span(rule, count)) % _WRAP
+        _believe(state, rule, sent)
 
 
-def _relearn(state: _State, sequence: int, count: int) -> bool:
-    """Whether an export that misses the learned rule, and fits the other
-    one exactly for the RELEARN_AFTER-th time in a row, switches the rule."""
-    rule = _rule(state, sequence)
-    if rule is None or rule is state.numbering:
+def _relearn(state: _State, sent: _Sent) -> bool:
+    """Whether an export that misses the learned rule, and fits the same
+    other one exactly for the RELEARN_AFTER-th time in a row, switches the
+    rule."""
+    rule = _rule(state, sent)
+    if rule is None or rule is _known(state):
         state.agreed = 0
         return False
+    if rule is not state.candidate:
+        state.candidate, state.agreed = rule, 0
     state.agreed += 1
     if state.agreed < RELEARN_AFTER:
         return False
-    state.numbering, state.agreed, state.behind, state.gaps = rule, 0, 0, []
-    state.expected = (sequence + _span(rule, count)) % _WRAP
+    state.behind, state.gaps = 0, []
+    _believe(state, rule, sent)
     return True
 
 

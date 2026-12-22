@@ -124,6 +124,7 @@ class NetflowDecoder:
             process,
             header.sequence,
             len(export.records) + export.options,
+            options=export.options,
             complete=not (export.missing_template or export.capped),
             at=received_at,
         )

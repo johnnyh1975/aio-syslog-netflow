@@ -20,9 +20,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `parsers.OPENWRT`: the Wi-Fi lines, a web login and the rules `wifi_client`
   and `web_login` are checked on a real access point (OpenWrt 25.12);
   `rules_checked` names the rules.
+- NetFlow v9 and IPFIX are checked against a real exporter: softflowd 1.1.0
+  on an access point with OpenWrt 25.12. 22 of its exports are test data.
 
 ### Fixed
 
+- IPFIX from softflowd: lost exports are counted, and its health stays ok.
+  softflowd writes the number of flows *with* the export into it where the
+  standard wants the number before it, so its numbering was never learned:
+  after 32 exports health reported `exporters_sharing` ("two exporters
+  share an address"). `numbering` is now `flows` for it.
 - `asnf-verify-syslog --dump` and the syslog check of the Diagnose
   integration keep samples of every wording a program uses (five of each,
   40 per program). Until now a program gave five lines in all, unless it was

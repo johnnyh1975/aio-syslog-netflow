@@ -27,7 +27,8 @@ class ExporterStats:
     are the flows (``missing_exports``, ``recovered_exports``: datagrams)
     the sequence numbers say were lost or came late. ``numbering`` is what
     the exporter's sequence numbers count: :attr:`Numbering.FLOWS` (NetFlow
-    v5 and IPFIX by the standard; Sophos firewalls) or
+    v5 and IPFIX by the standard; Sophos firewalls; softflowd's
+    IPFIX, which counts each export's own flows in) or
     :attr:`Numbering.EXPORTS` (version 9 by the standard, and some v5
     exporters); None while it is being learned, or when the exporting
     processes of one address count differently. ``templates`` is how many version 9

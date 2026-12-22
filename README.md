@@ -15,7 +15,8 @@ integrations.
 > against a real Sophos Firewall (SFOS 22.0.3, both syslog formats) and
 > in a real Home Assistant (Home Assistant OS, through the Diagnose
 > integration). The API stays stable within 1.x
-> ([api-stability.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/api-stability.md)). Every other device is untested so far:
+> ([api-stability.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/api-stability.md)). An OpenWrt access point is checked in
+> part; every other device is untested so far:
 > [please report yours](https://github.com/johnnyh1975/aio-syslog-netflow/issues/85).
 
 ## Contents
@@ -185,6 +186,7 @@ Checked with the device itself, not only against its documentation:
 | Device | Firmware | Syslog | NetFlow | Notes |
 |---|---|---|---|---|
 | Sophos Firewall (SFOS) | 22.0.3 | UDP, TLS, TLS with client certificates; "Standard syslog protocol" and legacy "Device standard format", read by `parsers.SOPHOS_SFOS` | v5 (two flows per export, numbered per flow) | Over TLS, SFOS connects every 45 minutes or when its syslog server setting is saved, so a collector restart costs up to 45 minutes of logs ([docs/sophos-tls.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-tls.md)) |
+| OpenWrt access point | 25.12 | UDP (RFC 3164): Wi-Fi clients and web logins, read by `parsers.OPENWRT` | v9 and IPFIX from softflowd 1.1.0 (IPv4 and IPv6) | softflowd numbers IPFIX exports in its own way; both numberings show lost exports |
 
 **Your device is missing?** Run the two `asnf-verify-*` commands above
 against it for a few minutes (step by step in
@@ -222,16 +224,17 @@ NetFlow v9 or IPFIX. [All device reports](https://github.com/johnnyh1975/aio-sys
 
 ## Known gaps
 
-- Only Sophos Firewall has been checked with a real device; other
-  devices are covered by their documentation and the RFCs alone.
+- Only a Sophos Firewall and one OpenWrt access point have been checked
+  as real devices; others are covered by their documentation, lines other
+  projects publish, and the RFCs alone.
 - Sophos SFOS 22.0.3 opens its TLS connection every 45 minutes or when
   its syslog server setting is saved; after the receiver restarted it
   stays away until then, and the lines in between are lost
   ([docs/sophos-tls.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-tls.md)). UDP is not affected.
-- NetFlow v9 and IPFIX have not run against a live exporter yet. Their
-  decoding is checked against recorded datagrams of real exporters
-  (Cisco, nProbe and others, from Telegraf's test captures), with the
-  same flows as Telegraf decodes from them.
+- NetFlow v9 and IPFIX have run against one live exporter, softflowd on
+  OpenWrt, for minutes, not days. Other exporters (Cisco, nProbe and more)
+  are checked with recorded datagrams from Telegraf's test captures, with
+  the same flows as Telegraf decodes from them.
 - Of the ten Sophos event presets, only `denied_traffic` has matched
   real firewall lines; the others follow Sophos's documentation until a
   capture with a failover, VPN reconnect or failed login confirms them.

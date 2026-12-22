@@ -1,6 +1,7 @@
 """Lines of a real access point (tests/corpus/openwrt-device): a phone
 leaves the Wi-Fi and joins again, three times, then somebody signs in to
-the web interface. The expectations are written by hand from that."""
+the web interface and by SSH, once with a wrong password. The expectations
+are written by hand from that."""
 
 from __future__ import annotations
 
@@ -12,7 +13,10 @@ from aio_syslog_netflow import EventDetector, SyslogMessage, parsers, testing
 
 CORPUS = Path(__file__).parent / "corpus" / "openwrt-device" / "access-point.json"
 SENDER = "192.0.2.4"
+ADMIN = "192.0.2.50"
 PHONE = "02:00:00:00:00:01"
+#: How many lines of dropbear end the file.
+SSH_LINES = 5
 
 _EVENT = {"interface": "phy2-ap0", "client_mac": PHONE}
 _WIFI = _EVENT | {"module": "IEEE 802.11"}
@@ -42,7 +46,7 @@ def _messages() -> list[SyslogMessage]:
 
 
 def test_every_line_of_hostapd_is_read() -> None:
-    cron, *wifi, luci = _messages()
+    cron, *wifi, luci = _messages()[:-SSH_LINES]
     assert [dict(message.fields) for message in wifi] == _REJOIN * 3
     assert {message.app_name for message in wifi} == {"hostapd"}
     assert {message.hostname for message in wifi} == {"ap-1"}
@@ -55,14 +59,31 @@ def test_every_line_of_hostapd_is_read() -> None:
         "event": "web_login",
         "path": "/",
         "user": "root",
-        "src_ip": "192.0.2.50",
+        "src_ip": ADMIN,
     }
 
 
-def test_each_leaving_and_joining_is_an_event_and_so_is_the_login() -> None:
-    *wifi, login = EventDetector(parsers.OPENWRT.rules).feed(_messages())
+def test_every_line_of_dropbear_is_read() -> None:
+    ssh = _messages()[-SSH_LINES:]
+    root = {"user": "root", "src_ip": ADMIN}
+    ended = {"event": "logout", "message": "Disconnect received"}
+    assert [dict(message.fields) for message in ssh] == [
+        root | {"event": "login_failed", "method": "password", "src_port": "64550"},
+        root | ended | {"src_port": "64550"},
+        {"event": "connection", "src_ip": ADMIN, "src_port": "64601"},
+        root | {"event": "login", "method": "password", "src_port": "64601"},
+        root | ended | {"src_port": "64601"},
+    ]
+    assert {message.app_name for message in ssh} == {"dropbear"}
+    assert not any(message.fields_partial for message in ssh)
+
+
+def test_each_leaving_and_joining_is_an_event_and_so_is_each_login() -> None:
+    *wifi, web, refused, ssh = EventDetector(parsers.OPENWRT.rules).feed(_messages())
     assert {(event.rule, event.key) for event in wifi} == {
         ("wifi_client", f"{PHONE}@{SENDER}/ap-1/phy2-ap0")
     }
     assert [event.state for event in wifi] == ["disconnected", "connected"] * 3
-    assert (login.rule, login.key) == ("web_login", f"{SENDER}/ap-1/192.0.2.50")
+    assert (web.rule, web.key) == ("web_login", f"{SENDER}/ap-1/{ADMIN}")
+    assert (refused.rule, refused.key) == ("ssh_login_failed", ADMIN)
+    assert (ssh.rule, ssh.key) == ("ssh_login", f"{SENDER}/ap-1/{ADMIN}")

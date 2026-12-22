@@ -3,10 +3,12 @@
 What an OpenWrt router or access point sends by syslog, and what
 `parsers.OPENWRT` makes of it.
 
-**Wi-Fi and web logins are checked on a device, the rest not yet.** The lines of hostapd
-come out right on an access point with OpenWrt 25.12, a phone leaving and
-joining, and so does a login to the web interface. The formats of DHCP, SSH, interfaces and firewall are read from the
-source of the programs that write them
+**Wi-Fi, web and SSH logins are checked on a device, the rest not yet.** On
+an access point with OpenWrt 25.12 the lines of hostapd come out right, a
+phone leaving and joining, and so do a login to the web interface and SSH
+logins with a password, accepted and refused. SSH logins with a key, a
+refused web login, DHCP, interfaces and firewall are read from the source of
+the programs that write them
 ([references](references.md#openwrt)) and tested against real lines that
 other projects publish, where there are any. If you run an OpenWrt router, a
 [device report](https://github.com/johnnyh1975/aio-syslog-netflow/issues/85)
@@ -163,8 +165,8 @@ packet with ESP (a VPN) has no `protocol` and is whole.
 
 `parsers.OPENWRT` carries settings like the Sophos parser
 ([sophos.md](sophos.md#presets-summaries-repeats-and-events)). `rules_checked`
-holds `wifi_client` and `web_login`, the rules that lines of a real device
-have confirmed.
+holds `wifi_client`, `web_login`, `ssh_login` and `ssh_login_failed`, the
+rules that lines of a real device have confirmed.
 
 - `summary_fields` for `SyslogAggregator`: `event`, `module`, `interface`,
   `action`, `zone`, `in_interface`, `protocol`

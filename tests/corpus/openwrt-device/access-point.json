@@ -1,7 +1,7 @@
 {
- "source": "an access point with OpenWrt 25.12, 22 December 2026: a phone leaves the Wi-Fi and joins again, three times",
- "received": "Lines 2 to 6 as they arrived by UDP. The others are copied from the log page of LuCI, which shows the same text, with the header those five have",
- "changed": "the host name, the phone's MAC address and the address of the login are placeholders",
+ "source": "an access point with OpenWrt 25.12, 22 December 2026: a phone leaves the Wi-Fi and joins again, three times; somebody signs in to the web interface and by SSH, once with a wrong password",
+ "received": "Lines 2 to 6 as they arrived by UDP. The others are copied from the log page of LuCI or, for SSH, from logread, which show the same text, with the header those five have. The first SSH connection is not complete: its lines before the wrong password and after it, up to the end, were not copied",
+ "changed": "the host name, the phone's MAC address and the address of the logins are placeholders",
  "lines": [
   "<75>Dec 22 12:40:00 ap-1 crond[1200]: USER root pid 13654 cmd /root/arp-refresh.sh",
   "<29>Dec 22 12:41:50 ap-1 hostapd: phy2-ap0: AP-STA-DISCONNECTED 02:00:00:00:00:01",
@@ -28,6 +28,11 @@
   "<29>Dec 22 12:42:52 ap-1 hostapd: phy2-ap0: AP-STA-CONNECTED 02:00:00:00:00:01 auth_alg=open",
   "<30>Dec 22 12:42:52 ap-1 hostapd: phy2-ap0: STA 02:00:00:00:00:01 WPA: pairwise key handshake completed (RSN)",
   "<29>Dec 22 12:42:52 ap-1 hostapd: phy2-ap0: EAPOL-4WAY-HS-COMPLETED 02:00:00:00:00:01",
-  "<86>Dec 22 12:48:57 ap-1 dispatcher.uc: luci: accepted login on / for root from 192.0.2.50"
+  "<86>Dec 22 12:48:57 ap-1 dispatcher.uc: luci: accepted login on / for root from 192.0.2.50",
+  "<84>Dec 22 13:07:00 ap-1 dropbear[15465]: Bad password attempt for 'root' from 192.0.2.50:64550",
+  "<86>Dec 22 13:07:20 ap-1 dropbear[15465]: Exit (root) from <192.0.2.50:64550>: Disconnect received",
+  "<86>Dec 22 13:08:32 ap-1 dropbear[15536]: Child connection from 192.0.2.50:64601",
+  "<85>Dec 22 13:08:42 ap-1 dropbear[15536]: Password auth succeeded for 'root' from 192.0.2.50:64601",
+  "<86>Dec 22 13:08:42 ap-1 dropbear[15536]: Exit (root) from <192.0.2.50:64601>: Disconnect received"
  ]
 }

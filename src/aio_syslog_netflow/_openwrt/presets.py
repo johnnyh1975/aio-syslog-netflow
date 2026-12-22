@@ -129,4 +129,4 @@ RULES: Final = (
 )
 
 #: Rules matched against lines of a real device.
-CHECKED: Final = frozenset({"wifi_client", "web_login"})
+CHECKED: Final = frozenset({"wifi_client", "web_login", "ssh_login", "ssh_login_failed"})

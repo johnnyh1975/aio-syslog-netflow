@@ -197,8 +197,8 @@ UNIFI = Parser(
 #: clients), dnsmasq (DHCP), dropbear (SSH), LuCI (web interface), netifd
 #: (interfaces) and the firewall; docs/openwrt.md lists the fields.
 #: ``event`` says what happened, except in firewall lines. Read from the
-#: source of these programs; the lines of hostapd and a login to LuCI are
-#: checked on an access point.
+#: source of these programs; the lines of hostapd, logins to LuCI and
+#: SSH logins with a password are checked on an access point.
 OPENWRT = Parser(
     "openwrt",
     parse_openwrt,

@@ -1,0 +1,33 @@
+{
+ "source": "an access point with OpenWrt 25.12, 22 December 2026: a phone leaves the Wi-Fi and joins again, three times",
+ "received": "Lines 2 to 6 as they arrived by UDP. The others are copied from the log page of LuCI, which shows the same text, with the header those five have",
+ "changed": "the host name, the phone's MAC address and the address of the login are placeholders",
+ "lines": [
+  "<75>Dec 22 12:40:00 ap-1 crond[1200]: USER root pid 13654 cmd /root/arp-refresh.sh",
+  "<29>Dec 22 12:41:50 ap-1 hostapd: phy2-ap0: AP-STA-DISCONNECTED 02:00:00:00:00:01",
+  "<30>Dec 22 12:41:50 ap-1 hostapd: phy2-ap0: STA 02:00:00:00:00:01 IEEE 802.11: disassociated",
+  "<30>Dec 22 12:41:51 ap-1 hostapd: phy2-ap0: STA 02:00:00:00:00:01 IEEE 802.11: deauthenticated due to inactivity (timer DEAUTH/REMOVE)",
+  "<30>Dec 22 12:41:52 ap-1 hostapd: phy2-ap0: STA 02:00:00:00:00:01 IEEE 802.11: authenticated",
+  "<30>Dec 22 12:41:52 ap-1 hostapd: phy2-ap0: STA 02:00:00:00:00:01 IEEE 802.11: associated (aid 2)",
+  "<29>Dec 22 12:41:52 ap-1 hostapd: phy2-ap0: AP-STA-CONNECTED 02:00:00:00:00:01 auth_alg=open",
+  "<30>Dec 22 12:41:52 ap-1 hostapd: phy2-ap0: STA 02:00:00:00:00:01 WPA: pairwise key handshake completed (RSN)",
+  "<29>Dec 22 12:41:52 ap-1 hostapd: phy2-ap0: EAPOL-4WAY-HS-COMPLETED 02:00:00:00:00:01",
+  "<29>Dec 22 12:41:54 ap-1 hostapd: phy2-ap0: AP-STA-DISCONNECTED 02:00:00:00:00:01",
+  "<30>Dec 22 12:41:54 ap-1 hostapd: phy2-ap0: STA 02:00:00:00:00:01 IEEE 802.11: disassociated",
+  "<30>Dec 22 12:41:55 ap-1 hostapd: phy2-ap0: STA 02:00:00:00:00:01 IEEE 802.11: deauthenticated due to inactivity (timer DEAUTH/REMOVE)",
+  "<30>Dec 22 12:41:56 ap-1 hostapd: phy2-ap0: STA 02:00:00:00:00:01 IEEE 802.11: authenticated",
+  "<30>Dec 22 12:41:56 ap-1 hostapd: phy2-ap0: STA 02:00:00:00:00:01 IEEE 802.11: associated (aid 2)",
+  "<29>Dec 22 12:41:56 ap-1 hostapd: phy2-ap0: AP-STA-CONNECTED 02:00:00:00:00:01 auth_alg=open",
+  "<30>Dec 22 12:41:56 ap-1 hostapd: phy2-ap0: STA 02:00:00:00:00:01 WPA: pairwise key handshake completed (RSN)",
+  "<29>Dec 22 12:41:56 ap-1 hostapd: phy2-ap0: EAPOL-4WAY-HS-COMPLETED 02:00:00:00:00:01",
+  "<29>Dec 22 12:42:50 ap-1 hostapd: phy2-ap0: AP-STA-DISCONNECTED 02:00:00:00:00:01",
+  "<30>Dec 22 12:42:50 ap-1 hostapd: phy2-ap0: STA 02:00:00:00:00:01 IEEE 802.11: disassociated",
+  "<30>Dec 22 12:42:51 ap-1 hostapd: phy2-ap0: STA 02:00:00:00:00:01 IEEE 802.11: deauthenticated due to inactivity (timer DEAUTH/REMOVE)",
+  "<30>Dec 22 12:42:52 ap-1 hostapd: phy2-ap0: STA 02:00:00:00:00:01 IEEE 802.11: authenticated",
+  "<30>Dec 22 12:42:52 ap-1 hostapd: phy2-ap0: STA 02:00:00:00:00:01 IEEE 802.11: associated (aid 2)",
+  "<29>Dec 22 12:42:52 ap-1 hostapd: phy2-ap0: AP-STA-CONNECTED 02:00:00:00:00:01 auth_alg=open",
+  "<30>Dec 22 12:42:52 ap-1 hostapd: phy2-ap0: STA 02:00:00:00:00:01 WPA: pairwise key handshake completed (RSN)",
+  "<29>Dec 22 12:42:52 ap-1 hostapd: phy2-ap0: EAPOL-4WAY-HS-COMPLETED 02:00:00:00:00:01",
+  "<86>Dec 22 12:48:57 ap-1 dispatcher.uc: luci: accepted login on / for root from 192.0.2.50"
+ ]
+}

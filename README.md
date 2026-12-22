@@ -52,7 +52,8 @@ integrations.
   fields too, read from its source, and so do the firewall lines and
   CEF events of UniFi gateways, and what OpenWrt logs about Wi-Fi
   clients, DHCP, SSH, interfaces and dropped packets, and the log of
-  MikroTik's RouterOS; none of these is checked on a device yet. Other
+  MikroTik's RouterOS; of these only OpenWrt's Wi-Fi lines are checked
+  on a device yet. Other
   messages arrive as RFC 5424, RFC 3164 or plain text. RFC 3164 also in
   the forms real devices send: Cisco sequence numbers, years and
   fractions, RFC 3339 times (rsyslog forwarding), any-case months,

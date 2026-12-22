@@ -108,7 +108,7 @@ on a device yet either.
 `parser=asnf.parsers.OPENWRT` reads what an OpenWrt router or access
 point says about Wi-Fi clients, DHCP leases, SSH logins, its interfaces
 and dropped packets; `event` names what happened. See
-[openwrt.md](openwrt.md); not checked on a device yet.
+[openwrt.md](openwrt.md); only the Wi-Fi lines are checked on a device yet.
 
 `parser=asnf.parsers.MIKROTIK` reads the log of RouterOS in each format
 it can send: its topics, and further what firewall lines, logins, changed

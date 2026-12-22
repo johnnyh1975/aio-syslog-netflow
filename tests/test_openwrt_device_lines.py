@@ -1,0 +1,61 @@
+"""Lines of a real access point (tests/corpus/openwrt-device): a phone
+leaves the Wi-Fi and joins again, three times. The expectations are
+written by hand from what the phone did."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+from aio_syslog_netflow import EventDetector, SyslogMessage, parsers, testing
+
+CORPUS = Path(__file__).parent / "corpus" / "openwrt-device" / "access-point.json"
+SENDER = "192.0.2.4"
+PHONE = "02:00:00:00:00:01"
+
+_EVENT = {"interface": "phy2-ap0", "client_mac": PHONE}
+_WIFI = _EVENT | {"module": "IEEE 802.11"}
+
+#: Two seconds of hostapd: the phone goes and is back.
+_REJOIN: list[dict[str, str]] = [
+    _EVENT | {"event": "AP-STA-DISCONNECTED"},
+    _WIFI | {"message": "disassociated"},
+    _WIFI | {"message": "deauthenticated due to inactivity (timer DEAUTH/REMOVE)"},
+    _WIFI | {"message": "authenticated"},
+    _WIFI | {"message": "associated (aid 2)"},
+    _EVENT | {"event": "AP-STA-CONNECTED", "auth_alg": "open"},
+    _EVENT | {"module": "WPA", "message": "pairwise key handshake completed (RSN)"},
+    _EVENT | {"event": "EAPOL-4WAY-HS-COMPLETED"},
+]
+
+
+def _messages() -> list[SyslogMessage]:
+    lines = json.loads(CORPUS.read_text(encoding="utf-8"))["lines"]
+    received = datetime(2026, 12, 22, 12, 49, tzinfo=UTC).timestamp()
+    return [
+        testing.message(
+            line, source=SENDER, parser=parsers.OPENWRT, received_at=received, timezone=UTC
+        )
+        for line in lines
+    ]
+
+
+def test_every_line_of_hostapd_is_read() -> None:
+    cron, *wifi, luci = _messages()
+    assert [dict(message.fields) for message in wifi] == _REJOIN * 3
+    assert {message.app_name for message in wifi} == {"hostapd"}
+    assert {message.hostname for message in wifi} == {"ap-1"}
+    assert not any(message.fields_partial for message in wifi)
+    # Programs the parser does not read: ordinary messages.
+    assert (cron.app_name, luci.app_name) == ("crond", "dispatcher.uc")
+    assert not cron.fields
+    assert not luci.fields
+
+
+def test_each_leaving_and_joining_is_an_event() -> None:
+    events = EventDetector(parsers.OPENWRT.rules).feed(_messages())
+    assert {(event.rule, event.key) for event in events} == {
+        ("wifi_client", f"{PHONE}@{SENDER}/ap-1/phy2-ap0")
+    }
+    assert [event.state for event in events] == ["disconnected", "connected"] * 3

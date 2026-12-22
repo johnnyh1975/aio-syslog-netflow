@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- `parsers.OPENWRT`: the Wi-Fi lines and the rule `wifi_client` are checked
+  on a real access point (OpenWrt 25.12); `rules_checked` names the rule.
+
 ## [1.4.0] - 2026-12-22
 
 ### Added

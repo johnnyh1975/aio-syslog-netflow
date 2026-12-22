@@ -197,7 +197,7 @@ UNIFI = Parser(
 #: clients), dnsmasq (DHCP), dropbear (SSH), netifd (interfaces) and the
 #: firewall; docs/openwrt.md lists the fields. ``event`` says what
 #: happened, except in firewall lines. Read from the source of these
-#: programs, not checked on a device yet, so ``rules_checked`` is empty.
+#: programs; the lines of hostapd are checked on an access point.
 OPENWRT = Parser(
     "openwrt",
     parse_openwrt,
@@ -207,6 +207,7 @@ OPENWRT = Parser(
     summary_fields=_openwrt_presets.FIELDS,
     repeat_ignore=_openwrt_presets.REPEAT_IGNORE,
     rules=_openwrt_presets.RULES,
+    rules_checked=_openwrt_presets.CHECKED,
 )
 
 #: MikroTik routers: the log of RouterOS in each format it can send

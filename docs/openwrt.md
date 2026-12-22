@@ -3,12 +3,14 @@
 What an OpenWrt router or access point sends by syslog, and what
 `parsers.OPENWRT` makes of it.
 
-**Not checked on a device yet.** The formats are read from the source of
-the programs that write the lines ([references](references.md#openwrt)),
-and tested against ten real lines that other projects publish. If you run
-OpenWrt, a
+**Wi-Fi is checked on a device, the rest not yet.** The lines of hostapd
+come out right on an access point with OpenWrt 25.12, a phone leaving and
+joining. The formats of DHCP, SSH, interfaces and firewall are read from the
+source of the programs that write them
+([references](references.md#openwrt)) and tested against real lines that
+other projects publish, where there are any. If you run an OpenWrt router, a
 [device report](https://github.com/johnnyh1975/aio-syslog-netflow/issues/85)
-would settle it.
+would settle those.
 
 ## Use
 
@@ -147,7 +149,7 @@ packet with ESP (a VPN) has no `protocol` and is whole.
 
 `parsers.OPENWRT` carries settings like the Sophos parser
 ([sophos.md](sophos.md#presets-summaries-repeats-and-events)). `rules_checked`
-is empty: no line received here has confirmed them yet.
+holds `wifi_client`, the rule that lines of a real device have confirmed.
 
 - `summary_fields` for `SyslogAggregator`: `event`, `module`, `interface`,
   `action`, `zone`, `in_interface`, `protocol`

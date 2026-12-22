@@ -431,3 +431,40 @@ What survives is equivalent or not worth a test:
 | Error and log texts, `cast()` types (about 50) | Not behaviour. |
 | v5 flow times: `+ _HALF` for `- _HALF` | Modulo twice the half, both are the same. |
 | IPFIX state: `seen_at` default, store's initial `now` | Overwritten before it is read. |
+
+### The other device parsers before 1.4 (December 2026)
+
+`_unifi/`, `_openwrt/`, `_mikrotik/`, `_pf/`, `_cef.py`, `_netfilter.py`
+and `_parsed.py`, whole, with mutmut 3.10, every other module in
+`do_not_mutate` and only the parsers' own test files: 1,432 mutants, of
+which 1,296 were killed in the first run.
+
+mutmut changes functions only. Much of these parsers stands outside of
+them, in patterns and tables, so a script of its own changed those: each
+entry of a dictionary, set or tuple left out, each alternative and each
+optional part of a pattern taken away, each bound of a repetition moved
+by one, each `\A` and `\Z` dropped, each number of a rule raised by one.
+924 mutants, of which 428 survived: bounds no test came near,
+words of a program no test used, and the presets' numbers.
+
+`tests/test_device_parser_limits.py` closes the real gaps: every name at
+its longest and one character beyond, every word the programs write,
+packets with 256 words and one more, the presets as the docs have them,
+and rules that match whole words. Two findings in the MikroTik parser: a
+CEF event without a message had an empty `message` field, and a MAC
+address was mended anywhere in a text instead of at its start alone. One
+alternative of the address pattern repeated another and is gone.
+
+After that 1,340 of 1,420 function mutants and all but 24 of the others
+are killed. What survives is equivalent or not worth a test:
+
+| Where | Why |
+|---|---|
+| Defaults of `fields.get(name, "")` and `pop(name, "")` | Only compared with values that neither default is, or present in every line that gets there. |
+| `zip(strict=)`, `groupdict(default=None)`, error texts | Both sides have the same length; an empty value gives no field; not behaviour. |
+| `_cef.header` ("no tests") | Runs at import, before mutmut switches the mutant on; its pattern was changed by the script above. |
+| `find` results compared with `<= 0` or `< 1`, `end - 2` for `end + 2`, `rpartition` of an address | Something always stands before the bracket or the quote; the words there are none of the kernel's; the pattern allows one separator. |
+| `\A` of a pattern that only `match` or `fullmatch` runs | Both begin at the start anyway. |
+| Bounds of 40 characters in dnsmasq's address, one character of a source address, a user of 255 characters behind a service | No address is that long or that short; the whole is bounded by 255 already. |
+| Splitting a filterlog line without a limit or at 65 commas, `chain` in MikroTik's `denied_traffic` | The rest is joined again; only a packet has a `rule_description`. |
+| `OWN_NAMES`, `dst`, `cnt` | Killed by `tests/test_testing.py` and the real lines, which that run left out. |

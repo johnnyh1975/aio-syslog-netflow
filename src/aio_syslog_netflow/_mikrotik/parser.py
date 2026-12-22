@@ -48,7 +48,7 @@ _TOPICS: Final = re.compile(
 _SEVERITIES: Final = frozenset({"critical", "error", "warning", "info", "debug", "packet", "raw"})
 #: "02:00:..." read as a program called "02".
 _SPLIT_MAC: Final = re.compile(
-    r"([0-9A-Fa-f]{2}): (?=[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){4}@)", re.ASCII
+    r"\A([0-9A-Fa-f]{2}): (?=[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){4}@)", re.ASCII
 )
 
 _MAC = r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}"
@@ -160,9 +160,8 @@ _CHAIN: Final = re.compile(
     r"(?=in:|connection-(?:mark|state):|packet-mark:|src-mac|eth-proto |proto )",
     re.ASCII,
 )
-_END = (
-    r"(?:\[[0-9A-Fa-f:.]{2,45}\]:\d{1,5}|\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?|[0-9A-Fa-f:.]{2,45})"
-)
+#: ``[2001:db8::1]:53``, ``192.0.2.1:53`` or an address alone.
+_END = r"(?:\[[0-9A-Fa-f:.]{2,45}\]:\d{1,5}|[0-9A-Fa-f:.]{2,45})"
 #: In this order; each may be missing. ``dst-mac`` and ``eth-proto`` are the
 #: bridge filter's, which names the protocol without ``proto``.
 _PARTS: Final = tuple(
@@ -209,14 +208,13 @@ def parse_mikrotik(text: str, _zone: tzinfo) -> DeviceLine:
         _cef_names(pairs)
         topics, text = pairs.fields.get("topics", ""), pairs.fields.get("message", "")
     else:
-        text = _SPLIT_MAC.sub(r"\1:", text, count=1)
+        text = _SPLIT_MAC.sub(r"\1:", text)
         found = _TOPICS.match(text)
         topics = ""
         if found is not None and not _SEVERITIES.isdisjoint(found[1].split(",")):
             topics = found[1]
             text = text[found.end() :]
             pairs.add("topics", topics)
-    text = _SPLIT_MAC.sub(r"\1:", text, count=1)
     known = _message(text, frozenset(topics.split(",")) if topics else None)
     if known is not None:
         # CEF's own pairs win: a value there is told from text by its escapes.
@@ -225,7 +223,8 @@ def parse_mikrotik(text: str, _zone: tzinfo) -> DeviceLine:
         return pairs.line(partial=partial or known[1])
     if not topics:
         raise ParseError("not a RouterOS message this parser reads")
-    pairs.fields.setdefault("message", text)
+    if text:
+        pairs.fields.setdefault("message", text)
     return pairs.line(partial=partial)
 
 

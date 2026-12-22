@@ -13,12 +13,12 @@ memory beyond 2 GB, and broken bounds.
 
 | target | what goes in | what counts as a finding |
 | --- | --- | --- |
-| `fuzz/fuzz_syslog.py` | one byte of options, then a stream: decoded as one UDP datagram, and fed in chunks to the TCP framer, each message decoded (RFC 5424, RFC 3164, legacy encodings, control characters) and given to the SFOS parser | any exception but `ParseError` from the SFOS parser; a message over the framer's limit; the framer holding more than one message and its length prefix |
+| `fuzz/fuzz_syslog.py` | one byte of options, then a stream: decoded as one UDP datagram, and fed in chunks to the TCP framer, each message decoded (RFC 5424, RFC 3164, legacy encodings, control characters) and given to every device parser | any exception but `ParseError` from a device parser; a message over the framer's limit; the framer holding more than one message and its length prefix |
 | `fuzz/fuzz_netflow.py` | up to 16 datagrams, each with a two-byte length in front, from two exporters, decoded in order by one decoder, so templates of one datagram apply to the next; then the learned templates exported and imported again | any exception |
 | `fuzz/fuzz_template_state.py` | JSON, imported as saved templates, then the corpus datagrams decoded with them | any exception but the documented `ValueError` for data that is not template state at all |
 
-Seeds come from `tests/corpus/`: every syslog and Sophos line, and every
-NetFlow and IPFIX capture.
+Seeds come from `tests/corpus/`: every syslog line and every line of a
+device, and every NetFlow and IPFIX capture.
 
 ## Running it
 

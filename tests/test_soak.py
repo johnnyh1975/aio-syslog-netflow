@@ -4,6 +4,7 @@ fails on what a long run must not show."""
 from __future__ import annotations
 
 import argparse
+import asyncio
 import importlib.util
 import json
 import shutil
@@ -13,6 +14,8 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+
+import aio_syslog_netflow as asnf
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "soak.py"
 
@@ -42,6 +45,28 @@ def test_a_short_run_of_every_port_passes(tmp_path: Path) -> None:
         assert streams[name]["delivered"] == streams[name]["sent"]
         assert streams[f"{name}-shared"]["delivered"] == streams[name]["sent"]
         assert streams[f"{name}-stranger"]["delivered"] == 0
+
+
+async def test_a_sample_during_a_restart_sees_no_closed_subscription(udp_port: int) -> None:
+    """The run closes its ports itself; a sample may come between two of
+    a port's subscriptions."""
+    soak = _script()
+    spec = asnf.ListenerSpec(asnf.Transport.UDP, udp_port, bind="127.0.0.1")
+    port = soak.Port("udp", spec, ["udp", "udp-shared", "udp-stranger"])
+    await port.open()
+    assert port.health() == ["ok"] * 3
+    seen: list[str] = []
+
+    async def sample() -> None:
+        while True:
+            seen.extend(port.health())
+            await asyncio.sleep(0)
+
+    sampling = asyncio.create_task(sample())
+    await port.close()
+    sampling.cancel()
+    assert set(seen) <= {"ok"}
+    assert port.health() == []
 
 
 class _Port:

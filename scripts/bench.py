@@ -11,8 +11,9 @@ keeps the budget from being spent on nothing.
 WHAT IS MEASURED. Pure decoding, no sockets: a NetFlow v5 export of 30
 flows through ``NetflowDecoder`` (sequence tracking included), an RFC
 5424 and an RFC 3164 line through ``decode_syslog``, octet-counted TCP
-framing, and a real SFOS firewall line through the SFOS tokenizer. Each
-workload reports nanoseconds per unit (flow, message).
+framing, a real SFOS firewall line through the SFOS tokenizer, and a
+firewall line of each other device through its parser. Each workload
+reports nanoseconds per unit (flow, message).
 
     python scripts/bench.py run                     # this checkout
     python scripts/bench.py ab --base ../main/src   # base against this one
@@ -55,6 +56,10 @@ WORKLOADS = (
     "syslog_rfc3164",
     "tcp_framing",
     "sfos_tokenize",
+    "parse_unifi",
+    "parse_openwrt",
+    "parse_mikrotik",
+    "parse_pf_filterlog",
     "flow_aggregate",
     "flow_aggregate_churn",
     "flow_aggregate_fan_out",
@@ -74,6 +79,24 @@ _RFC3164 = b"<134>Dec 10 08:29:00 fw.example.org sshd[4242]: Accepted publickey 
 #: A firewall line of a real SFOS 22 capture (anonymised): 53 fields,
 #: the most frequent and longest kind a Sophos firewall sends.
 _SFOS = ROOT / "tests" / "corpus" / "sophos" / "sfos22-firewall-firewall-rule-allowed.json"
+_PACKET = (
+    "IN=eth8 OUT= MAC=02:00:00:00:00:01:02:00:00:00:00:0a:08:00 SRC=192.0.2.10 "
+    "DST=198.51.100.5 LEN=60 TOS=0x00 PREC=0x00 TTL=64 ID=4711 DF PROTO=TCP SPT=50123 DPT=443 "
+    "SEQ=1891286705 ACK=0 WINDOW=64240 RES=0x00 SYN URGP=0 "
+)
+#: A dropped TCP packet as each device logs it, by the parser's name.
+_FIREWALL_LINES = {
+    "UNIFI": f'[WAN_LOCAL-D-2147483647] DESCR="[WAN_LOCAL]Block All Traffic" {_PACKET}MARK=1a0000',
+    "OPENWRT": f"kernel: [ 1234.567890] drop wan in: {_PACKET}",
+    "MIKROTIK": (
+        "firewall,info drop input: in:ether1 out:(unknown 0), connection-state:new "
+        "src-mac 02:00:00:00:00:0a, proto TCP (SYN), 192.0.2.10:50123->198.51.100.5:443, len 60"
+    ),
+    "PF_FILTERLOG": (
+        "5,,,1000000103,igb1,match,block,in,4,0x0,,64,4711,0,DF,6,tcp,60,192.0.2.10,"
+        "198.51.100.5,50123,443,0,S,1891286705,,64240,,mss;sackOK;TS;nop;wscale"
+    ),
+}
 
 
 def _v5_exports(count: int) -> list[bytes]:
@@ -209,6 +232,17 @@ def _workloads() -> dict[str, tuple[int, Callable[[], object]]]:
 
         return tokenize(sfos_line)
 
+    def device(name: str) -> Callable[[], object]:
+        line = _FIREWALL_LINES[name]
+
+        def parse() -> object:
+            # An attribute error if the tree is older than the parser.
+            from aio_syslog_netflow import parsers
+
+            return getattr(parsers, name)._parse(line, zone)
+
+        return parse
+
     # 256 exports of 30 flows, decoded once: what an aggregator is fed.
     flows = [
         flow
@@ -279,6 +313,10 @@ def _workloads() -> dict[str, tuple[int, Callable[[], object]]]:
         "syslog_rfc3164": (1, syslog(_RFC3164)),
         "tcp_framing": (100, tcp_framing),
         "sfos_tokenize": (1, sfos_tokenize),
+        "parse_unifi": (1, device("UNIFI")),
+        "parse_openwrt": (1, device("OPENWRT")),
+        "parse_mikrotik": (1, device("MIKROTIK")),
+        "parse_pf_filterlog": (1, device("PF_FILTERLOG")),
         "flow_aggregate": (len(flows), flow_aggregate),
         "flow_aggregate_churn": (len(churn), flow_aggregate_churn),
         "flow_aggregate_fan_out": (len(flows), flow_aggregate_fan_out),

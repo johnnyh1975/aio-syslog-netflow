@@ -17,6 +17,8 @@ label the gateway writes::
   missing: the description may say "Block", but the user can edit it.
 - Often the host name comes twice; the second one is left in the text by
   the syslog header's reader, as is a ``kernel:`` without a header.
+- A line behind any other program's name is refused: sshd and dnsmasq
+  log text that strangers choose, a whole label or event included.
 - The rest is Linux's own format, read by :mod:`.._netfilter`.
 
 **Events** ("Activity Logging", a SIEM server) are in the Common Event
@@ -29,8 +31,10 @@ and then ``key=value`` pairs:
   `` src=192.0.2.1`` reads as a pair of its own. UniFi writes these names
   more than once in most events, so a key that comes twice counts as
   repeated even with the same value.
-- The header's reader takes ``CEF`` for the program's name, so the text
-  can start with the ``0``.
+- Without the listener, which puts the program's name back, the text can
+  start with the ``0``: the header's reader takes ``CEF`` for that name.
+- UniFi OS, the console's own system, sends ``CEF:0|Ubiquiti|UniFi
+  OS|<version>|<name>|<severity>|``: a part less, so no number.
 """
 
 from __future__ import annotations
@@ -45,8 +49,9 @@ from .._netfilter import read_packet
 from .._parsed import DeviceLine, Pairs
 from ..errors import ParseError
 
-#: The host name again, or the program's name of a line without a header.
-_LEAD = r"(?:[^\s\[|]{1,255}+[ \t]++){0,2}+"
+#: The host name again, and the kernel's name. No other program's: sshd and
+#: dnsmasq log names that strangers choose.
+_LEAD = r"(?:[^\s\[|:]{1,255}+[ \t]++)?+(?:kernel:[ \t]++)?+"
 _LABEL: Final = re.compile(
     rf"\A{_LEAD}(?:\[ {{0,12}}\d{{1,12}}\.\d{{1,9}}\][ \t]*+)?"
     r"\[(?P<label>[^\s\[\]]{1,128}+)\][ \t]*+",
@@ -55,6 +60,11 @@ _LABEL: Final = re.compile(
 _DESCRIPTION: Final = 'DESCR="'
 _DESCRIPTION_END: Final = '" IN='
 _CEF: Final = cef.header("Ubiquiti", _LEAD)
+#: UniFi OS, the console's own system, leaves out one part of the header.
+_OS_CEF: Final = cef.header(
+    "Ubiquiti", _LEAD, r"(UniFi OS)\|([^|\\]{1,64})\|([^|\\]{1,128})\|(\d{1,2})\|"
+)
+_OS_HEADER: Final = ("product", "product_version", "event_name", "event_severity")
 _UTC_TIME: Final = re.compile(
     r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)", re.ASCII
 )
@@ -86,7 +96,7 @@ def parse_unifi(text: str, _zone: tzinfo) -> DeviceLine:
     Raises :class:`~aio_syslog_netflow.errors.ParseError` for any other text.
     """
     text = text.rstrip(" \t\r\n\0")
-    event = _CEF.match(text)
+    event = _OS_CEF.match(text) or _CEF.match(text)
     if event is not None:
         return _event(event, text[event.end() :])
     label = _LABEL.match(text)
@@ -139,7 +149,7 @@ def _label(pairs: Pairs, label: str) -> None:
 
 def _event(head: re.Match[str], text: str) -> DeviceLine:
     pairs = Pairs()
-    cef.add_header(pairs, head)
+    cef.add_header(pairs, head, *((_OS_HEADER,) if head.re is _OS_CEF else ()))
     partial = cef.add_pairs(pairs, text)
     _complete(pairs)
     return pairs.line(partial=partial, timestamp=_time(pairs))
@@ -153,6 +163,10 @@ def _complete(pairs: Pairs) -> None:
         fields["action"] = _CEF_ACTIONS.get(fields["action"], fields["action"])
     elif _BLOCKED in fields.get("event_name", ""):
         fields["action"] = "block"
+    client = fields.get("UNIFIsrcClientIp", "")
+    if _is_address(client) and fields.get("src_ip", client) != client:
+        # One of the two may be part of a client's name.
+        pairs.repeated.add("src_ip")
     for name, others in _ADDRESSES:
         if name in fields:
             continue

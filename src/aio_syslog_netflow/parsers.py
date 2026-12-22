@@ -186,6 +186,7 @@ UNIFI = Parser(
     parse_unifi,
     _key=_BUILTIN,
     header=True,
+    whole=True,
     summary_fields=_unifi_presets.FIELDS,
     repeat_ignore=_unifi_presets.REPEAT_IGNORE,
     rules=_unifi_presets.RULES,

@@ -61,7 +61,7 @@ integrations.
   for syslog and NetFlow (top senders, hosts, protocols, ports, fan-out
   per local host), a history of the last windows, repeats folded into a
   count and grouping rules that turn messages into events ("3 failed
-  logins within 60 seconds"), with presets for Sophos.
+  logins within 60 seconds"), with presets for every device parser.
 
 ## Install
 

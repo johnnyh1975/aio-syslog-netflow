@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-22
+
 ### Added
 
 - `parsers.PF_FILTERLOG` reads the firewall log of pfSense and OPNsense

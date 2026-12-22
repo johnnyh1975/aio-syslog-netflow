@@ -3,8 +3,8 @@
 It follows docs/integration-guide.md: subscribe in setup, only buffer and
 count in the callback, close on unload and on Home Assistant's stop. Its
 health becomes a repair issue; its counters go into the diagnostics
-download; for Sophos Firewall lines it can fire the library's preset
-events on the bus.
+download; for lines of a device the library has a parser for it can fire
+that parser's preset events on the bus.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from homeassistant.util import dt as dt_util
 
 import aio_syslog_netflow as asnf
 
-from .const import DOMAIN, EVENT, HEALTH_EVERY
+from .const import DOMAIN, EVENT, HEALTH_EVERY, PARSERS
 from .memory import sample
 
 _LOGGER = logging.getLogger(__name__)
@@ -80,7 +80,7 @@ class Listener:
     memory_history: collections.deque[dict[str, Any]] = field(
         default_factory=lambda: collections.deque(maxlen=KEEP_MEMORY)
     )
-    #: Sophos events: the detector, pruned and asked for held-back
+    #: Events of the device: the detector, pruned and asked for held-back
     #: changes with every health check.
     detector: asnf.EventDetector | None = None
     #: When connections ended and opened again (see watch_connections).
@@ -185,11 +185,10 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
     data = dict(entry.data)
     listener: Listener | None = None
     detector: asnf.EventDetector | None = None
-    parser = None
-    if data["payload"] == "syslog" and data.get("sfos"):
-        parser = asnf.parsers.SOPHOS_SFOS
-        if data.get("sfos_events"):
-            detector = asnf.EventDetector(parser.rules)
+    # None for a NetFlow entry and for a device the library has no parser for.
+    parser = PARSERS.get(data.get("device", ""))
+    if parser is not None and data.get("events"):
+        detector = asnf.EventDetector(parser.rules)
 
     # Both run in the event loop: count, buffer, never block.
     def on_flows(batch: asnf.FlowBatch) -> None:

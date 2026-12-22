@@ -35,7 +35,7 @@ from homeassistant.util import dt as dt_util
 import aio_syslog_netflow as asnf
 
 from .checks import Outcome, prepare, relative, run_check, stem, summary
-from .const import DOMAIN, KIND_DIAGNOSE, KIND_LISTENER
+from .const import DEVICE_OTHER, DEVICES, DOMAIN, KIND_DIAGNOSE, KIND_LISTENER
 
 CHECKS = ("machine", "throughput", "syslog", "netflow")
 #: The TLS files a syslog listener may have, as named in the form.
@@ -61,6 +61,7 @@ class DiagnoseConfigFlow(ConfigFlow, domain=DOMAIN):
     that keeps receiving from a device and reports its health."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_show_menu(
@@ -179,8 +180,9 @@ class DiagnoseConfigFlow(ConfigFlow, domain=DOMAIN):
         data |= {
             "transport": values["transport"],
             "time_zone": zone,
-            "sfos": bool(values["sfos"]),
-            "sfos_events": bool(values["sfos"] and values["sfos_events"]),
+            "device": values["device"],
+            # Without a parser there are no rules that could fire.
+            "events": bool(values["device"] != DEVICE_OTHER and values["events"]),
         }
         data |= {
             key: values[key].strip()
@@ -270,6 +272,12 @@ def _syslog_schema(defaults: dict[str, Any]) -> vol.Schema:
 def _listen_syslog_schema(defaults: dict[str, Any]) -> vol.Schema:
     return vol.Schema(
         {
+            # No default: a wrong device would read none of the lines.
+            vol.Required(
+                "device", default=defaults.get("device", vol.UNDEFINED)
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(options=list(DEVICES), translation_key="device")
+            ),
             vol.Required("source", default=defaults.get("source", "")): selector.TextSelector(),
             vol.Required("port", default=defaults.get("port", 5140)): _port(),
             vol.Required(
@@ -282,8 +290,7 @@ def _listen_syslog_schema(defaults: dict[str, Any]) -> vol.Schema:
             vol.Optional(
                 "time_zone", description={"suggested_value": defaults.get("time_zone")}
             ): selector.TextSelector(),
-            vol.Required("sfos", default=defaults.get("sfos", True)): bool,
-            vol.Required("sfos_events", default=defaults.get("sfos_events", False)): bool,
+            vol.Required("events", default=defaults.get("events", False)): bool,
             vol.Required("silent_minutes", default=defaults.get("silent_minutes", 15)): _silent(),
             vol.Optional("tls_cert_upload"): _upload(),
             vol.Optional("tls_key_upload"): _upload(),

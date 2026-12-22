@@ -18,12 +18,12 @@
         "title": "Keep listening for syslog",
         "description": "Receives from the device all the time. Problems (losses, refused TLS, a device gone silent) show up under Repairs; the diagnostics download has the counters.",
         "data": {
+          "device": "Device",
           "source": "Device address (or network)",
           "port": "Port",
           "transport": "Transport",
           "time_zone": "Device time zone (empty: Home Assistant's)",
-          "sfos": "Lines come from a Sophos Firewall",
-          "sfos_events": "Fire Sophos Firewall events (asnf_diagnose_event)",
+          "events": "Fire the device's events (asnf_diagnose_event)",
           "silent_minutes": "Minutes of silence before a repair issue (0: never)",
           "tls_cert_upload": "Upload a TLS certificate",
           "tls_key_upload": "Upload a TLS key",
@@ -33,7 +33,8 @@
           "tls_client_ca": "Client CA file (mutual TLS)"
         },
         "data_description": {
-          "sfos_events": "The library's presets, such as repeated denied traffic or failed logins, as events for automations.",
+          "device": "Decides how the lines are read. \"Other device\" only receives and counts them.",
+          "events": "The library's presets for the device, such as Wi-Fi clients coming and going, logins or repeated denied traffic, as events for automations. Not for \"Other device\".",
           "tls_cert": "Only for TLS: path in the configuration folder, e.g. ssl/syslog.pem.",
           "tls_cert_upload": "Only for TLS: upload the PEM files here, or give their paths below. Uploads are kept in asnf_diagnose/tls/ in the configuration folder and replace the path."
         }
@@ -51,12 +52,12 @@
         "title": "Keep listening for syslog: change",
         "description": "Changes the entry. It reloads afterwards, so its counters start again.",
         "data": {
+          "device": "Device",
           "source": "Device address (or network)",
           "port": "Port",
           "transport": "Transport",
           "time_zone": "Device time zone (empty: Home Assistant's)",
-          "sfos": "Lines come from a Sophos Firewall",
-          "sfos_events": "Fire Sophos Firewall events (asnf_diagnose_event)",
+          "events": "Fire the device's events (asnf_diagnose_event)",
           "silent_minutes": "Minutes of silence before a repair issue (0: never)",
           "tls_cert_upload": "Upload a TLS certificate",
           "tls_key_upload": "Upload a TLS key",
@@ -66,7 +67,8 @@
           "tls_client_ca": "Client CA file (mutual TLS)"
         },
         "data_description": {
-          "sfos_events": "The library's presets, such as repeated denied traffic or failed logins, as events for automations.",
+          "device": "Decides how the lines are read. \"Other device\" only receives and counts them.",
+          "events": "The library's presets for the device, such as Wi-Fi clients coming and going, logins or repeated denied traffic, as events for automations. Not for \"Other device\".",
           "tls_cert": "Only for TLS: path in the configuration folder, e.g. ssl/syslog.pem.",
           "tls_cert_upload": "Only for TLS: upload the PEM files here, or give their paths below. Uploads are kept in asnf_diagnose/tls/ in the configuration folder and replace the path."
         }
@@ -166,6 +168,16 @@
     }
   },
   "selector": {
+    "device": {
+      "options": {
+        "sophos_sfos": "Sophos Firewall",
+        "openwrt": "OpenWrt",
+        "unifi": "UniFi",
+        "mikrotik": "MikroTik",
+        "pf_filterlog": "pfSense / OPNsense",
+        "other": "Other device"
+      }
+    },
     "transport": {
       "options": {
         "udp": "UDP",

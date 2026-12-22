@@ -56,8 +56,8 @@ def data(port: int, sources: list[str], **more: Any) -> dict[str, Any]:
         "port": port,
         "transport": "udp",
         "time_zone": "",
-        "sfos": False,
-        "sfos_events": False,
+        "device": "other",
+        "events": False,
         "silent_minutes": 0,
     } | more
 
@@ -65,7 +65,9 @@ def data(port: int, sources: list[str], **more: Any) -> dict[str, Any]:
 async def add_entry(
     hass: HomeAssistant, port: int, sources: list[str], **more: Any
 ) -> MockConfigEntry:
-    entry = MockConfigEntry(domain=DOMAIN, data=data(port, sources, **more))
+    entry = MockConfigEntry(
+        domain=DOMAIN, data=data(port, sources, **more), version=1, minor_version=2
+    )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
@@ -147,7 +149,7 @@ IDP = (
 async def test_sophos_events_reach_the_bus(hass: HomeAssistant, udp_port: int) -> None:
     fired: list[Event] = []
     hass.bus.async_listen(f"{DOMAIN}_event", fired.append)
-    entry = await add_entry(hass, udp_port, ["127.0.0.1"], sfos=True, sfos_events=True)
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"], device="sophos_sfos", events=True)
     send(udp_port, IDP)
     await until(lambda: len(fired) == 1)
     assert fired[0].data["rule"] == "ips_alert"
@@ -166,7 +168,7 @@ async def test_diagnostics_count_lines_with_a_repeated_key(
     marked ambiguous."""
     fired: list[Event] = []
     hass.bus.async_listen(f"{DOMAIN}_event", fired.append)
-    entry = await add_entry(hass, udp_port, ["127.0.0.1"], sfos=True, sfos_events=True)
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"], device="sophos_sfos", events=True)
     send(udp_port, IDP + b' src_ip="198.51.100.99"')
     send(udp_port, IDP)
     await until(lambda: len(fired) == 2)
@@ -188,7 +190,7 @@ GATEWAY = (
 async def test_event_text_is_cleaned_and_bounded(hass: HomeAssistant, udp_port: int) -> None:
     fired: list[Event] = []
     hass.bus.async_listen(f"{DOMAIN}_event", fired.append)
-    await add_entry(hass, udp_port, ["127.0.0.1"], sfos=True, sfos_events=True)
+    await add_entry(hass, udp_port, ["127.0.0.1"], device="sophos_sfos", events=True)
     send(udp_port, GATEWAY.replace(b"is Down", b"is Down \x1b[31mred\x1b[0m " + b"x" * 2000))
     await until(lambda: len(fired) == 1)
     message = fired[0].data["message"]
@@ -202,7 +204,7 @@ async def test_gateway_events_carry_the_state_and_each_minute_prunes(
 ) -> None:
     fired: list[Event] = []
     hass.bus.async_listen(f"{DOMAIN}_event", fired.append)
-    entry = await add_entry(hass, udp_port, ["127.0.0.1"], sfos=True, sfos_events=True)
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"], device="sophos_sfos", events=True)
     send(udp_port, GATEWAY)
     await until(lambda: len(fired) == 1)
     assert fired[0].data["rule"] == "gateway_status"
@@ -235,7 +237,7 @@ async def test_gateway_events_carry_the_state_and_each_minute_prunes(
 async def test_without_events_nothing_is_fired(hass: HomeAssistant, udp_port: int) -> None:
     fired: list[Event] = []
     hass.bus.async_listen(f"{DOMAIN}_event", fired.append)
-    entry = await add_entry(hass, udp_port, ["127.0.0.1"], sfos=True)
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"], device="sophos_sfos")
     send(udp_port, IDP)
     await until(lambda: probe(entry).received == 1)
     await asyncio.sleep(0.05)
@@ -407,8 +409,8 @@ async def test_the_flow_adds_a_listening_entry_once(hass: HomeAssistant, udp_por
         "source": "127.0.0.1",
         "port": udp_port,
         "transport": "udp",
-        "sfos": True,
-        "sfos_events": True,
+        "device": "sophos_sfos",
+        "events": True,
         "silent_minutes": 15,
     }
     flow_id = await _flow(hass, "listen_syslog")
@@ -416,7 +418,7 @@ async def test_the_flow_adds_a_listening_entry_once(hass: HomeAssistant, udp_por
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == f"Syslog UDP {udp_port} from 127.0.0.1"
     assert result["data"] == data(
-        udp_port, ["127.0.0.1"], sfos=True, sfos_events=True, silent_minutes=15
+        udp_port, ["127.0.0.1"], device="sophos_sfos", events=True, silent_minutes=15
     )
     await hass.async_block_till_done()
     entry = result["result"]
@@ -430,10 +432,119 @@ async def test_the_flow_adds_a_listening_entry_once(hass: HomeAssistant, udp_por
     await hass.async_block_till_done()
 
 
+@pytest.mark.parametrize(
+    ("old", "device", "events"),
+    [
+        ({"sfos": True, "sfos_events": True}, "sophos_sfos", True),
+        ({"sfos": True, "sfos_events": False}, "sophos_sfos", False),
+        ({"sfos": False, "sfos_events": False}, "other", False),
+    ],
+)
+async def test_an_entry_from_before_the_device_choice_keeps_working(
+    hass: HomeAssistant, udp_port: int, old: dict[str, bool], device: str, events: bool
+) -> None:
+    before = data(udp_port, ["127.0.0.1"]) | old
+    del before["device"], before["events"]
+    entry = MockConfigEntry(domain=DOMAIN, data=before, version=1, minor_version=1)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.data == data(udp_port, ["127.0.0.1"], device=device, events=events)
+    assert entry.minor_version == 2
+    assert (probe(entry).detector is not None) is events
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("payload", ["diagnose", "netflow"])
+async def test_other_entries_from_before_the_device_choice_stay_as_they_are(
+    hass: HomeAssistant, udp_port: int, payload: str
+) -> None:
+    before: dict[str, Any] = {"kind": "diagnose"}
+    if payload == "netflow":
+        before = {
+            "kind": "listener",
+            "payload": "netflow",
+            "sources": ["127.0.0.1"],
+            "port": udp_port,
+            "silent_minutes": 0,
+        }
+    entry = MockConfigEntry(domain=DOMAIN, data=before, version=1, minor_version=1)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.data == before
+    assert entry.minor_version == 2
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+#: One line of each device the form offers besides Sophos, and the event
+#: it makes. OpenWrt's is from an access point (tests/corpus/openwrt-device),
+#: the others follow docs/unifi.md, docs/mikrotik.md and docs/pf.md.
+DEVICE_LINES = {
+    "openwrt": (
+        b"<30>Dec 22 12:41:52 ap-1 hostapd: phy2-ap0: AP-STA-CONNECTED 02:00:00:00:00:01",
+        "wifi_client",
+    ),
+    "unifi": (
+        b"Dec 11 11:49:35 gw-example CEF:0|Ubiquiti|UniFi Network|11.1.61|544|Network Accessed|4|"
+        b"UNIFIcategory=Audit UNIFIaccessMethod=web UNIFIadmin=Example Admin src=192.0.2.7",
+        "admin_access",
+    ),
+    "mikrotik": (
+        b"<30>Jun 14 09:15:44 router system,error,critical login failure for user admin "
+        b"from 192.0.2.7 via ssh",
+        "login_failed",
+    ),
+    "pf_filterlog": (
+        b"<134>1 2026-12-10T07:58:01+01:00 fw.example.com filterlog 52341 - - "
+        b"5,,,1000000103,igb1,match,block,in,4,0x0,,64,4711,0,DF,6,tcp,60,"
+        b"192.0.2.7,198.51.100.5,49724,22,0,S,1891286705,,64240,,mss",
+        "denied_traffic",
+    ),
+}
+
+
+@pytest.mark.parametrize("device", DEVICE_LINES)
+async def test_each_device_s_events_reach_the_bus(
+    hass: HomeAssistant, udp_port: int, device: str
+) -> None:
+    fired: list[Event] = []
+    hass.bus.async_listen(f"{DOMAIN}_event", fired.append)
+    flow_id = await _flow(hass, "listen_syslog")
+    result = await hass.config_entries.flow.async_configure(
+        flow_id,
+        {
+            "device": device,
+            "source": "127.0.0.1",
+            "port": udp_port,
+            "transport": "udp",
+            "events": True,
+            "silent_minutes": 0,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    line, rule = DEVICE_LINES[device]
+    # denied_traffic needs 20 blocked packets, the others one line.
+    send(udp_port, *[line] * (20 if rule == "denied_traffic" else 1))
+    await until(lambda: len(fired) == 1)
+    assert fired[0].data["rule"] == rule
+    entry = result["result"]
+    found = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    assert found["listener"]["recent"][0]["parser"] == device
+    assert "02:00:00:00:00:01" not in str(found)
+    assert "192.0.2.7" not in str(found)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
 async def test_reconfigure_turns_on_sophos_events(hass: HomeAssistant, udp_port: int) -> None:
     """A listening entry is changed in place: the form shows its values,
     and the entry reloads with the new ones."""
-    entry = await add_entry(hass, udp_port, ["127.0.0.1"], sfos=True, silent_minutes=15)
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"], device="sophos_sfos", silent_minutes=15)
     result = await entry.start_reconfigure_flow(hass)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reconfigure_syslog"
@@ -442,14 +553,14 @@ async def test_reconfigure_turns_on_sophos_events(hass: HomeAssistant, udp_port:
     }
     assert shown["source"] == "127.0.0.1"
     assert shown["port"] == udp_port
-    assert shown["sfos"] is True
-    assert shown["sfos_events"] is False
+    assert shown["device"] == "sophos_sfos"
+    assert shown["events"] is False
     values = {
         "source": "127.0.0.1",
         "port": udp_port,
         "transport": "udp",
-        "sfos": True,
-        "sfos_events": True,
+        "device": "sophos_sfos",
+        "events": True,
         "silent_minutes": 15,
     }
     result = await hass.config_entries.flow.async_configure(result["flow_id"], values)
@@ -457,7 +568,7 @@ async def test_reconfigure_turns_on_sophos_events(hass: HomeAssistant, udp_port:
     assert result["reason"] == "reconfigure_successful"
     await hass.async_block_till_done()
     assert entry.data == data(
-        udp_port, ["127.0.0.1"], sfos=True, sfos_events=True, silent_minutes=15
+        udp_port, ["127.0.0.1"], device="sophos_sfos", events=True, silent_minutes=15
     )
     assert entry.state is ConfigEntryState.LOADED
     fired: list[Event] = []
@@ -502,8 +613,8 @@ async def test_reconfigure_refuses_to_become_another_entry(
             "source": "127.0.0.1",
             "port": udp_port,
             "transport": "udp",
-            "sfos": False,
-            "sfos_events": False,
+            "device": "other",
+            "events": False,
             "silent_minutes": 0,
         },
     )
@@ -545,8 +656,8 @@ async def test_udp_and_tcp_on_one_port_are_two_entries(hass: HomeAssistant, udp_
         "port": udp_port,
         "transport": "udp",
         "time_zone": "",
-        "sfos": False,
-        "sfos_events": False,
+        "device": "other",
+        "events": False,
         "silent_minutes": 0,
     }
     created = []
@@ -581,7 +692,7 @@ async def test_a_tls_entry_whose_certificate_is_missing_retries(
 async def test_diagnostics_name_the_kind_of_sophos_lines_not_their_text(
     hass: HomeAssistant, udp_port: int
 ) -> None:
-    entry = await add_entry(hass, udp_port, ["127.0.0.1"], sfos=True)
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"], device="sophos_sfos")
     line = (
         b'<30>device_name="fw" timestamp="2026-12-12T21:11:20+0100" log_type="Firewall" '
         b'log_component="Invalid Traffic" log_subtype="Denied" src_ip="192.0.2.7" '
@@ -708,8 +819,8 @@ async def test_uploaded_tls_files_are_kept_and_used(
             "source": "127.0.0.1",
             "port": udp_port,
             "transport": "tls",
-            "sfos": True,
-            "sfos_events": False,
+            "device": "sophos_sfos",
+            "events": False,
             "silent_minutes": 0,
             "tls_cert_upload": CERT_ID,
             "tls_key_upload": KEY_ID,
@@ -750,8 +861,8 @@ async def test_an_upload_that_is_gone_asks_again(
             "source": "127.0.0.1",
             "port": udp_port,
             "transport": "tls",
-            "sfos": False,
-            "sfos_events": False,
+            "device": "other",
+            "events": False,
             "silent_minutes": 0,
             "tls_cert_upload": CERT_ID,
         },

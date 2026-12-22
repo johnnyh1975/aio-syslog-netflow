@@ -223,9 +223,8 @@ exists but is off or unlimited by default.
 - **Maturity.** rsyslog and syslog-ng have run for many years on most
   Linux systems; Fluent Bit is fuzzed on OSS-Fuzz and netflume has
   fuzz tests. This library is alpha (0.x), has one maintainer, and has
-  been checked against one real device type (Sophos Firewall); NetFlow
-  v9 and IPFIX against recorded datagrams, not yet against a live
-  exporter.
+  been checked against two real device types (Sophos Firewall, and an
+  OpenWrt access point with softflowd for NetFlow v9 and IPFIX).
 - **Ready to use.** syslog-rx and HomeSec install from HACS and work from
   the UI. This library needs an integration that uses it.
 - **Small and simple.** netflume alone is a small, dependency-free

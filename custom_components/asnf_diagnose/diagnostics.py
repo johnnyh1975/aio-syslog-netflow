@@ -45,8 +45,11 @@ async def async_get_config_entry_diagnostics(
         "received_per_second": round(listener.received / seconds, 2) if seconds >= 1 else None,
         "events_fired": listener.events,
         # Lines of which an event rule reads a field that came more than
-        # once (a value may be injected); None without events.
-        "events_ambiguous": listener.detector.ambiguous if listener.detector else None,
+        # once (a value may be injected); None without events. A detector
+        # without groups has length 0, so it is compared with None.
+        "events_ambiguous": (
+            listener.detector.ambiguous if listener.detector is not None else None
+        ),
         "health": {
             "status": health.status.value,
             "problems": {problem.value: count for problem, count in health.problems.items()},

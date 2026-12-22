@@ -5,6 +5,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Diagnose integration: the diagnostics download shows `events_ambiguous`
+  as 0 while events are on but none was counted yet. It showed null, which
+  means that events are off.
+
 ## [1.4.1] - 2026-12-22
 
 ### Added

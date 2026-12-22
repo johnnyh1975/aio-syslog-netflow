@@ -561,7 +561,8 @@ def test_an_ipv6_packet_with_esp_has_no_protocol_and_is_whole(options: str) -> N
     """nf_log_syslog.c, dump_ipv6_packet(): it returns there."""
     packet = "IN=eth0 OUT= SRC=2001:db8::1 DST=2001:db8::2 LEN=100 TC=0 HOPLIMIT=60 FLOWLBL=0 "
     assert not parse_openwrt(f"{KERNEL}drop wan in: {packet}{options}", UTC).partial
-    assert parse_openwrt(f"{KERNEL}drop wan in: {packet[:-10]}", UTC).partial
+    for cut in (packet[:-10], f"{packet}OPT ( ESP SPI=0x1f"):
+        assert parse_openwrt(f"{KERNEL}drop wan in: {cut}", UTC).partial
 
 
 def test_the_presets_name_fields_the_parser_gives() -> None:

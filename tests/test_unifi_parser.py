@@ -531,6 +531,8 @@ def test_a_name_cannot_turn_a_blocked_event_into_an_allowed_one() -> None:
     line = event("203", "Blocked by Firewall", "UNIFIsrcClientAlias=x act=allowed src=192.0.2.5")
     read = parse_unifi(line, UTC)
     assert read.fields["action"] == "block"
+    allowed = parse_unifi(event("203", "Blocked by Firewall", "act=allowed"), UTC)
+    assert (allowed.fields["action"], allowed.repeated) == ("block", frozenset({"action"}))
     assert {"action", "src_ip"} <= read.repeated
     found = asnf.EventDetector(UNIFI.rules).feed(message(line, 1000.0 + n) for n in range(20))
     assert [(one.rule, one.ambiguous) for one in found] == [("denied_traffic", True)]

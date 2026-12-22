@@ -456,7 +456,11 @@ address was mended anywhere in a text instead of at its start alone. One
 alternative of the address pattern repeated another and is gone.
 
 After that 1,340 of 1,420 function mutants and all but 24 of the others
-are killed. What survives is equivalent or not worth a test:
+are killed. The functions a last review changed, and those of
+`_repeats.py` that make a run's key, were run again: 484 mutants, 445
+killed at first. Tests were added for the two real gaps, a verdict that the
+event's name contradicts and an ESP packet cut within its options. What
+survives is equivalent or not worth a test:
 
 | Where | Why |
 |---|---|

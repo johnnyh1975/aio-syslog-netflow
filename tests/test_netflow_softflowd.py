@@ -189,3 +189,32 @@ def test_a_restarted_exporter_is_learned_again() -> None:
     assert sum(gap.missing for gap in gaps) == 0
     assert not any(gap.unlearned for gap in gaps)
     assert tracker.numbering("192.0.2.1", 0) is Numbering.FLOWS
+
+
+def test_a_late_export_not_counted_in_full_does_not_move_the_numbering() -> None:
+    tracker = SequenceTracker()
+    exports = _softflowd(SIZES)
+    late, size = exports.pop(20)
+    for export in exports[:25]:
+        _observe(tracker, *export)
+    gap = _observe(tracker, late, size - 9, complete=False)
+    assert (gap.missing, gap.out_of_order) == (0, True)
+    # What was counted of it lies in the gap its own absence left.
+    assert gap.recovered == size - 9
+    assert _observe(tracker, *exports[25]).missing == 0
+
+
+def test_an_exporter_that_turns_to_the_standard_is_learned_again() -> None:
+    """An update of softflowd that numbers as the standard says, without a
+    break in the numbers."""
+    tracker = SequenceTracker()
+    exports = _softflowd(SIZES)
+    for export in exports:
+        _observe(tracker, *export)
+    sequence = exports[-1][0]
+    gaps = []
+    for size in SIZES:
+        gaps.append(_observe(tracker, sequence, size))
+        sequence += size
+    assert not any(gap.missing or gap.out_of_order for gap in gaps[4:])
+    assert _observe(tracker, sequence + 40, 25).missing == 40

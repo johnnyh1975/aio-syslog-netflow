@@ -40,7 +40,11 @@ def test_a_short_run_of_every_port_passes(tmp_path: Path) -> None:
     assert found["passed"], found["failures"]
     assert found["restarts"] == 1
     streams = found["streams"]
-    for name in ("udp", "udp-rfc", "tcp", "tls", "mtls", "netflow", "ipfix"):
+    devices = ("udp-mikrotik", "udp-openwrt", "udp-pf_filterlog", "udp-unifi")
+    for name in devices:
+        assert streams[name]["events"] > 0
+        assert streams[name]["repeats"] > 0
+    for name in (*devices, "udp", "udp-rfc", "tcp", "tls", "mtls", "netflow", "ipfix"):
         assert streams[name]["sent"] > 0
         assert streams[name]["delivered"] == streams[name]["sent"]
         assert streams[f"{name}-shared"]["delivered"] == streams[name]["sent"]
@@ -70,11 +74,16 @@ async def test_a_sample_during_a_restart_sees_no_closed_subscription(udp_port: i
 
 
 class _Port:
+    lost = 0
+
     def __init__(self, delivered: dict[str, int], totals: dict[str, float]) -> None:
         self.owners = list(delivered)
         self.delivered = delivered
         self.totals = totals
         self.events = 0
+        total = next(iter(delivered.values()))
+        self.passed = 7 if self.lost else total
+        self.repeats = 2 if self.lost else 0
 
 
 def _verdict(
@@ -103,6 +112,11 @@ def test_a_clean_run_passes() -> None:
 
 def test_a_lost_message_fails() -> None:
     assert _verdict(delivered=9)["failures"] == ["udp: expected 10, delivered 9"]
+
+
+def test_a_repeat_nobody_counts_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_Port, "lost", 1)
+    assert _verdict()["failures"] == ["udp: 7 passed and 2 held back"]
 
 
 def test_an_error_counter_fails() -> None:

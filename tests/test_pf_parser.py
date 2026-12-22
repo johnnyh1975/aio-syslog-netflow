@@ -337,6 +337,16 @@ def test_a_broken_tcp_header() -> None:
     )
 
 
+def test_a_second_note_does_not_replace_the_first() -> None:
+    short = "errormsg='tcp 20 [bad hdr length 0 - too short < 20]'"
+    line = ip4(6, "tcp").replace("4,0x0", "4,truncated-ip=1500,0x0", 1) + short + ","
+    assert read(line)[0]["error"] == f"truncated-ip=1500,{short}"
+
+
+def test_a_message_without_a_type_has_no_empty_field() -> None:
+    assert "icmp_type" not in read(ip4(1, "icmp", 84) + "64")[0]
+
+
 def test_an_ipv6_packet_whose_headers_do_not_end() -> None:
     assert read(ip6(6, "tcp") + "truncated-ip6=8") == (
         ip6_fields(6, "tcp") | {"error": "truncated-ip6=8"},
@@ -432,6 +442,23 @@ def test_twenty_blocked_packets_from_one_source_make_one_event() -> None:
     assert [(event.rule, event.key) for event in events] == [("denied_traffic", "192.0.2.10")]
     passed = [blocked(1000.0 + n, "pass") for n in range(25)]
     assert asnf.EventDetector(PF.rules).feed(passed) == []
+
+
+def test_a_broken_header_without_addresses_makes_no_event() -> None:
+    lines = [testing.message(f"{HEAD}4,bad-hlen=4,", parser=PF, received_at=n) for n in range(25)]
+    assert lines[0].fields["error"] == "bad-hlen=4"
+    assert asnf.EventDetector(PF.rules).feed(lines) == []
+
+
+@pytest.mark.parametrize("header", ["Dec 10 07:58:01 ", "Dec 10 07:58:01 fw ", None])
+@pytest.mark.parametrize("program", ["openvpn", "sshd", "filterlogs"])
+def test_a_packet_another_program_names_is_none(header: str | None, program: str) -> None:
+    """Only filterlog writes them; others log what strangers choose."""
+    text = ip4(17, "udp") + "1,2,3"
+    rfc5424 = "1 2026-12-10T07:58:01Z fw {} 7 - - {}"
+    line = f"<134>{header}{{}}[7]: {{}}" if header else f"<134>{rfc5424}"
+    assert testing.message(line.format(program, text), parser=PF).parser is None
+    assert testing.message(line.format("filterlog", text), parser=PF).parser == "pf_filterlog"
 
 
 def test_what_is_blocked_on_its_way_out_makes_no_event() -> None:

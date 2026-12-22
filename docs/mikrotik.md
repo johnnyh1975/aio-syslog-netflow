@@ -20,7 +20,7 @@ def on_batch(batch: asnf.Batch) -> None:
     for message in batch.messages:
         fields = message.fields
         if fields.get("event") == "login_failed":
-            print(fields["user"], fields.get("src_ip"), fields["service"])
+            print(fields.get("user"), fields.get("src_ip"), fields["service"])
         elif "chain" in fields:
             print(fields.get("rule_description"), fields.get("src_ip"), fields.get("dst_port"))
 
@@ -56,7 +56,8 @@ Over TCP and TLS, RouterOS writes nothing between two entries of the
 
 **Without topics, an entry is told by its text alone**, and strangers choose
 parts of some texts, such as the name of a DHCP client. The parser reads the
-known messages with such names first, but only topics make sure.
+known messages with such names first, but only topics make sure. For the
+same reason a DHCP server's name must not hold a colon or a comma.
 
 Leave the `prefix` of the logging rules (not of the firewall rules) empty:
 it stands in front of the text, so most messages are not read further, and
@@ -106,8 +107,8 @@ short: it has `fields_partial` and counts in `parse_partial`.
 
 | `event` | Fields |
 |---|---|
-| `login`, `logout`, `login_failed` | `user`, `src_ip` (or `src_mac`, WinBox without IP), `service` (`winbox`, `ssh`, `web`, ...; `local` is the console and has no address). **The name of a failed login is chosen by whoever tried** |
-| `config_change` | `object` (`filter rule`), `change` (`added`, `changed`, `removed`), `changed_by` as sent, and from it `user`, `src_ip`, `service`; some versions name only the `user`, and a script has none. The command stays in `message.msg` only |
+| `login`, `logout`, `login_failed` | `user`, `src_ip` (or `src_mac`, WinBox without IP), `service` (`winbox`, `ssh`, `web`, ...; for a failed login also `local`, the console, which has no address). **The name of a failed login is chosen by whoever tried**, and `user` is missing if it was empty |
+| `config_change` | `object` (`filter rule`), `change` (`added`, `changed`, `removed`), `changed_by` as sent, and from it `user`, `src_ip`, `service`; some versions name only the `user`, and a script has none. `service` is longer here than at a login (`tcp-msg(winbox)`, `ssh-cmd`). `command` is what stands in brackets, the setting as a command; treat it as confidential |
 | `syn_flood` | `dst_port` |
 | `dhcp_assigned`, `dhcp_deassigned`, `dhcp_offer_failed` | `dhcp_server`, `client_ip`, `client_mac`, `client_name` (the client chooses it) |
 | `dhcp_unknown_server` | `interface`, `src_mac`, `src_ip`. Needs `/ip dhcp-server alert` |
@@ -125,7 +126,8 @@ is empty: no line received here has confirmed them yet.
 
 - `summary_fields` for `SyslogAggregator`: `topics`, `event`, `chain`,
   `rule_description`, `in_interface`, `protocol`, `interface`
-- `repeat_ignore` for `RepeatFilter`: `signal_strength`
+- `repeat_ignore` for `RepeatFilter`: `signal_strength`. It has no effect
+  on CEF events, whose `message` holds the value too
 - `rules` for `EventDetector`, each at most 10 events a minute:
 
 | Rule | Event |
@@ -133,7 +135,7 @@ is empty: no line received here has confirmed them yet.
 | `denied_traffic` | 20 packets from one address within a minute whose `log-prefix` begins with `drop`, `block`, `reject` or `deny`, then quiet for ten minutes |
 | `login`, `login_failed` | Per address (MAC address for WinBox without IP), then quiet for five minutes |
 | `config_change` | Per user, then quiet for a minute; not what scripts change |
-| `interface_status` | `up` or `down` per interface, key `<sender>/<interface>`: every change, at most 60 a minute; [`EventDetector.due()`](usage.md) brings the rest |
+| `interface_status` | `up` or `down` per interface, key `<sender>/<host name>/<interface>` (the `default` format has no host name): every change, at most 60 a minute; [`EventDetector.due()`](usage.md) brings the rest |
 | `unknown_dhcp_server` | Per MAC address, then quiet for an hour |
 | `syn_flood` | Per router, then quiet for ten minutes |
 

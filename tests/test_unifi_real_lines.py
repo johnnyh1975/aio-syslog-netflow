@@ -469,7 +469,7 @@ def test_the_event_rules_on_the_real_events() -> None:
         ("config_change", "Content Filtering", None),
         ("config_change", "Network", None),
         ("ips_alert", "02:00:00:00:00:09", None),
-        ("internet_status", "WAN1", "down"),
-        ("internet_status", "WAN1", "up"),
+        ("internet_status", "192.0.2.1/gw/WAN1", "down"),
+        ("internet_status", "192.0.2.1/gw/WAN1", "up"),
     ]
     assert detector.ambiguous == 0

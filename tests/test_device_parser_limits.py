@@ -127,12 +127,10 @@ MIKROTIK_LIMITS = [
         "1",
         "-{}",
     ),
-    Limit(parse_mikrotik, "login failure for user {} from 192.0.2.1 via x", "user", 255),
     Limit(parse_mikrotik, "login failure for user x from fe80::1%{} via x", "src_ip", 56)._replace(
         reads="fe80::1%{}"
     ),
     Limit(parse_mikrotik, "login failure for user x from 192.0.2.1 via {}", "service", 32),
-    Limit(parse_mikrotik, "login failure for user {} via local", "user", 255),
     Limit(parse_mikrotik, "user {} logged in from 192.0.2.1 via x", "user", 255),
     Limit(parse_mikrotik, "user x logged in from fe80::1%{} via x", "src_ip", 56)._replace(
         reads="fe80::1%{}"

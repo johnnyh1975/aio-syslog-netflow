@@ -10,14 +10,15 @@ import re
 from typing import Final
 
 from .._events import EventRule
+from .._presets import device
 from .._syslog.message import SyslogMessage
 
 _LINK: Final = {"link_up": "up", "link_down": "down"}
 
 
 def device_interface(message: SyslogMessage) -> str:
-    """``<sender>/<interface>``."""
-    return f"{message.source}/{message.fields['interface']}"
+    """``<sender>/<host name>/<interface>``; the default format has no host name."""
+    return f"{device(message)}/{message.fields['interface']}"
 
 
 def login_source(message: SyslogMessage) -> str:

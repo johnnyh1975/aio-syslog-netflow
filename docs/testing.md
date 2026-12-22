@@ -46,12 +46,14 @@ Addresses come from the documentation ranges (192.0.2.0/24,
 ## Soak
 
 `scripts/soak.py` runs every kind of port at once: syslog over UDP
-(Sophos lines and RFC 5424/3164), TCP (two senders, LF and
+(Sophos lines, RFC 5424/3164, and the lines of each other device
+parser), TCP (two senders, LF and
 octet-counted), TLS and mutual TLS, NetFlow v5 and IPFIX. Each port has
 three subscriptions: a main and a shared one that should get
 everything, and a stranger that should get nothing. Senders reconnect
 every minute, and every ten minutes the collector closes and reopens
-every listener. It fails on any lost message, any error counter, a
+every listener. The main subscriptions with a parser also run its
+event rules and hold its repeats back. It fails on any lost message, any error counter, a
 health other than ok, growing library objects, or memory growing
 faster than 5 MB an hour.
 

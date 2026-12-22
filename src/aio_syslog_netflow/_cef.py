@@ -55,8 +55,9 @@ def add_pairs(pairs: Pairs, text: str) -> bool:
     partial = bool(text[: keys[0].start()].strip() if keys else text)
     if len(keys) > MAX_PAIRS:
         partial = True
-        # Left out, but still keys the line carries, perhaps the real ones.
-        pairs.repeated.update(NAMES.get(key[1], key[1]) for key in keys[MAX_PAIRS:])
+        # Left out, but still keys the line carries, perhaps the real ones. As
+        # many again are named; a partial line is not trusted anyway.
+        pairs.repeated.update(NAMES.get(key[1], key[1]) for key in keys[MAX_PAIRS : 2 * MAX_PAIRS])
         text = text[: keys[MAX_PAIRS].start()]
         del keys[MAX_PAIRS:]
     ends = [*(key.start() for key in keys), len(text)]

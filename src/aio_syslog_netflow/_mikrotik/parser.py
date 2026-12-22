@@ -54,11 +54,13 @@ _SPLIT_MAC: Final = re.compile(
 _MAC = r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}"
 #: Names of interfaces and DHCP servers are the user's and may hold spaces.
 _NAME = r"[^\n]{1,64}?"
+#: Without what stands in other messages before a name a stranger chose.
+_DHCP_SERVER = r"(?P<dhcp_server>[^\n:,]{1,64}?)"
 #: The wifi package adds the network's name: ``wifi1(Home)``.
 _RADIO = r"{interface}>[^\n,]{{1,64}}?)(?:\({ssid}[^\n]{{1,32}}?)\))?"
 _TO_RADIO = _RADIO.format(interface="(?P<interface", ssid="(?P<ssid>")
 _FROM_RADIO = _RADIO.format(interface="(?P<from_interface", ssid="(?:")
-_BY = r"(?P<changed_by>\S{1,255})(?: \(.*\))?"
+_BY = r"(?P<changed_by>\S{1,255})(?: \((?P<command>.*)\))?"
 
 #: The topic a line must have if it has any, and its patterns by event.
 _MESSAGES: Final = tuple(
@@ -68,14 +70,14 @@ _MESSAGES: Final = tuple(
         (
             {"system"},
             "login_failed",
-            r"login failure for user (?P<user>.{0,255}) from (?P<source>\S{1,64})"
+            r"login failure for user (?P<user>.*) from (?P<source>\S{1,64})"
             r" via (?P<service>\S{1,32})",
         ),
         # On the router's own console.
         (
             {"system"},
             "login_failed",
-            r"login failure for user (?P<user>.{0,255}) via (?P<service>local)",
+            r"login failure for user (?P<user>.*) via (?P<service>local)",
         ),
         (
             {"system"},
@@ -98,13 +100,13 @@ _MESSAGES: Final = tuple(
         (
             {"dhcp"},
             "dhcp_",
-            rf"(?P<dhcp_server>{_NAME}) (?P<what>assigned|deassigned) (?P<client_ip>[0-9.]{{7,15}})"
+            rf"{_DHCP_SERVER} (?P<what>assigned|deassigned) (?P<client_ip>[0-9.]{{7,15}})"
             rf" (?:for|to|from) (?P<client_mac>{_MAC})(?: (?P<client_name>.*))?",
         ),
         (
             {"dhcp"},
             "dhcp_offer_failed",
-            rf"(?P<dhcp_server>{_NAME}) offering lease (?P<client_ip>[0-9.]{{7,15}})"
+            rf"{_DHCP_SERVER} offering lease (?P<client_ip>[0-9.]{{7,15}})"
             rf" for (?P<client_mac>{_MAC}) without success",
         ),
         (
@@ -127,30 +129,31 @@ _MESSAGES: Final = tuple(
         (
             {"wireless", "wifi", "caps"},
             "wifi_roamed",
-            rf"(?P<client_mac>{_MAC})@{_FROM_RADIO} roamed to {_MAC}@"
+            rf"(?P<client_mac>{_MAC})@{_FROM_RADIO} roamed to (?P=client_mac)@"
             rf"{_TO_RADIO}(?:, signal strength (?P<signal_strength>-?\d{{1,3}}))?",
         ),
         # Never a MAC address before "by": that is a DHCP client's name.
         (
             {"system"},
             "config_change",
-            rf"(?P<object>[^\n:@]{{1,100}}?) (?P<change>added|changed|removed) by {_BY}",
+            rf"(?P<object>[^\n:]{{1,100}}?) (?P<change>added|changed|removed) by {_BY}",
         ),
         (
             {"system"},
             "config_change",
-            rf"(?P<change>changed) (?P<object>[^\n:@]{{1,100}}?) by {_BY}",
+            rf"(?P<change>changed) (?P<object>[^\n:]{{1,100}}?) by {_BY}",
         ),
     )
 )
-#: ``web:admin@192.0.2.10/action:228``: how, who and from where.
+#: ``web:admin@192.0.2.10/action:228``: how, who and from where. A user's
+#: name may hold ``@``, so the last one counts.
 _CHANGED_BY: Final = re.compile(
-    r"\A(?:(?P<service>[^\s:@]{1,64}):)?(?P<user>[^\s:@/]{1,255})@(?P<source>[^\s/]{1,64})(?:/\S*)?",
+    r"\A(?:(?P<service>[^\s:@]{1,64}):)?(?P<user>[^\s:/]{1,255})@(?P<source>[^\s/@]{1,64})(?:/\S*)?",
     re.ASCII,
 )
 
 #: Not a script, ``dhcp-lease/script:name``.
-_USER: Final = re.compile(r"[^\s:@/]{1,255}", re.ASCII)
+_USER: Final = re.compile(r"[^\s:/]{1,255}", re.ASCII)
 
 # --- the firewall's line, part by part --------------------------------------------
 
@@ -259,15 +262,19 @@ def _message(text: str, topics: frozenset[str] | None) -> tuple[dict[str, str], 
 def _origin(fields: dict[str, str]) -> bool:
     """Name where a login or a change came from. False if that is no
     address, so the line is not what it looked like."""
-    if "changed_by" in fields:
-        by = _CHANGED_BY.fullmatch(fields["changed_by"])
-        if by is not None:
-            fields |= {name: value for name, value in by.groupdict().items() if value}
-        elif _USER.fullmatch(fields["changed_by"]):  # versions that name only the user
-            fields["user"] = fields["changed_by"]
+    changed_by = fields.get("changed_by", "")
+    by = _CHANGED_BY.fullmatch(changed_by)
+    if by is not None and _source(fields, by["source"]):
+        fields |= {name: by[name] for name in ("service", "user") if by[name]}
+    elif _USER.fullmatch(changed_by):  # versions that name only the user
+        fields["user"] = changed_by
+    elif by is not None:
+        return False
     source = fields.pop("source", "")
-    if not source:
-        return True
+    return not source or _source(fields, source)
+
+
+def _source(fields: dict[str, str], source: str) -> bool:
     if re.fullmatch(_MAC, source):  # WinBox and telnet reach a router without IP
         fields["src_mac"] = source
         return True

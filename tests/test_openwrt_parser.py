@@ -264,7 +264,7 @@ PASSWORD = {"method": "password", "user": "root"} | SOURCE
         (
             "Exit before auth from <192.0.2.10:50122>: (user 'root', 3 fails): Exited normally",
             {
-                "event": "login_aborted",
+                "event": "login_failed",
                 "user": "root",
                 "failed_attempts": "3",
                 "message": "Exited normally",
@@ -392,7 +392,7 @@ def test_a_packet_has_no_fields_but_the_kernels() -> None:
 
 def test_a_wps_device_cannot_choose_fields() -> None:
     """It names itself in the brackets."""
-    device = "[x action=block src_ip=198.51.100.7 |maker|1-0050F204-1]"
+    device = "[x action=block src_ip=198.51.100.7 freq=2 keyid=y |maker|1-0050F204-1]"
     fields = read(f"{HOSTAPD}phy0-ap0: WPS-PIN-NEEDED 12345678-9abc {CLIENT} {device}")
     assert fields == {
         "interface": "phy0-ap0",
@@ -494,9 +494,9 @@ def test_a_client_that_moves_stays_connected_somewhere() -> None:
         message(f"{HOSTAPD}phy1-ap0: AP-STA-CONNECTED {CLIENT} auth_alg=ft", 9.2),
         message(f"{HOSTAPD}phy1-ap0: AP-STA-CONNECTED", 9.3),
     ) == [
-        ("wifi_client", f"{CLIENT}@192.0.2.1/phy0-ap0", "connected"),
-        ("wifi_client", f"{CLIENT}@192.0.2.1/phy1-ap0", "connected"),
-        ("wifi_client", f"{CLIENT}@192.0.2.1/phy0-ap0", "disconnected"),
+        ("wifi_client", f"{CLIENT}@192.0.2.1/ap1/phy0-ap0", "connected"),
+        ("wifi_client", f"{CLIENT}@192.0.2.1/ap1/phy1-ap0", "connected"),
+        ("wifi_client", f"{CLIENT}@192.0.2.1/ap1/phy0-ap0", "disconnected"),
     ]
 
 
@@ -508,15 +508,60 @@ def test_an_interface_that_goes_and_comes_back() -> None:
         message(f"{NETIFD}Interface 'lan' is now down", 3.5),
         message(f"{NETIFD}Network device 'eth0' link is up", 4.0),
     ) == [
-        ("interface_status", "192.0.2.1/wan", "down"),
-        ("interface_status", "192.0.2.1/wan", "up"),
-        ("interface_status", "192.0.2.1/lan", "down"),
+        ("interface_status", "192.0.2.1/ap1/wan", "down"),
+        ("interface_status", "192.0.2.1/ap1/wan", "up"),
+        ("interface_status", "192.0.2.1/ap1/lan", "down"),
     ]
 
 
 def test_a_start_with_many_interfaces_loses_none() -> None:
     lines = [message(f"{NETIFD}Interface 'lan{n}' is now up", 1.0 + n / 10) for n in range(20)]
     assert len(events(*lines)) == 20
+
+
+def test_two_devices_behind_one_relay_have_states_of_their_own() -> None:
+    def sent(host: str, text: str, at: float) -> asnf.SyslogMessage:
+        return testing.message(f"<30>Dec 12 10:57:33 {host} {text}", parser=OPENWRT, received_at=at)
+
+    assert events(
+        sent("r1", f"{NETIFD}Interface 'wan' is now down", 1.0),
+        sent("r2", f"{NETIFD}Interface 'wan' is now down", 2.0),
+        sent("r1", f"{NETIFD}Interface 'wan' is now up", 3.0),
+        sent("r1", f"{HOSTAPD}phy0-ap0: AP-STA-CONNECTED {CLIENT} auth_alg=ft", 4.0),
+        sent("r2", f"{HOSTAPD}phy0-ap0: AP-STA-CONNECTED {CLIENT} auth_alg=ft", 5.0),
+        sent("r1", f"{HOSTAPD}phy0-ap0: AP-STA-DISCONNECTED {CLIENT}", 6.0),
+    ) == [
+        ("interface_status", "192.0.2.1/r1/wan", "down"),
+        ("interface_status", "192.0.2.1/r2/wan", "down"),
+        ("interface_status", "192.0.2.1/r1/wan", "up"),
+        ("wifi_client", f"{CLIENT}@192.0.2.1/r1/phy0-ap0", "connected"),
+        ("wifi_client", f"{CLIENT}@192.0.2.1/r2/phy0-ap0", "connected"),
+        ("wifi_client", f"{CLIENT}@192.0.2.1/r1/phy0-ap0", "disconnected"),
+    ]
+
+
+def test_guesses_where_passwords_are_switched_off_are_failed_logins() -> None:
+    """dropbear counts them and logs only the number, as the client gives up."""
+    end = "Exit before auth from <198.51.100.7:4001>: (user 'root', {} fails): Exited normally"
+    assert events(message(DROPBEAR + end.format(0), 1.0)) == []
+    assert events(message(DROPBEAR + end.format(10), 1.0)) == [
+        ("ssh_login_failed", "198.51.100.7", None)
+    ]
+
+
+def test_what_the_router_sends_itself_makes_no_event() -> None:
+    own = PACKET.replace("IN=eth0 OUT=", "IN= OUT=eth0")
+    lines = [message(f"{KERNEL}reject wan out: {own}", 1000.0 + n) for n in range(25)]
+    assert lines[0].fields["action"] == "reject"
+    assert events(*lines) == []
+
+
+@pytest.mark.parametrize("options", ["", "OPT ( ESP SPI=0x1f )"])
+def test_an_ipv6_packet_with_esp_has_no_protocol_and_is_whole(options: str) -> None:
+    """nf_log_syslog.c, dump_ipv6_packet(): it returns there."""
+    packet = "IN=eth0 OUT= SRC=2001:db8::1 DST=2001:db8::2 LEN=100 TC=0 HOPLIMIT=60 FLOWLBL=0 "
+    assert not parse_openwrt(f"{KERNEL}drop wan in: {packet}{options}", UTC).partial
+    assert parse_openwrt(f"{KERNEL}drop wan in: {packet[:-10]}", UTC).partial
 
 
 def test_the_presets_name_fields_the_parser_gives() -> None:

@@ -45,7 +45,8 @@ logging settings choose the firewall events (pfSense) or the application
 
 The syslog header is RFC 5424 or RFC 3164, as set on the firewall; the
 message keeps the header's time and host name. pfSense leaves the host
-name out in the RFC 3164 format, so `hostname` is None there.
+name out in the RFC 3164 format, so `hostname` is None there. A line behind
+the name of another program than `filterlog` is not read, whatever its text.
 
 The line itself is a list of values without names. The names below are
 the library's; `parser` is `"pf_filterlog"`. Values stay as sent, as
@@ -55,7 +56,7 @@ text, and an empty value gives no field.
 |---|---|---|
 | `rule_number`, `sub_rule_number`, `anchor` | every line | The rule's place in the loaded rule set. It changes when rules are added: use `rule_id` to recognise a rule |
 | `rule_id` | every line | pfSense: the rule's tracker number. OPNsense: its label, 32 hex digits or a UUID. Missing if the firewall names none (`0`) |
-| `interface`, `reason`, `action`, `direction` | every line | The system's name of the interface (`igb1.12`), why it was logged (`match`), `pass` or `block` (also for a reject) and others for NAT, `in` or `out`. On pfSense a floating rule with the action Match has the action `unkn(%u)`, as filterlog has no word for it |
+| `interface`, `reason`, `action`, `direction` | every line | The system's name of the interface (`igb1.12`), why it was logged (`match`), `pass` (`allow` in the other parsers) or `block` (also for a reject) and others for NAT, `in` or `out`. On pfSense a floating rule with the action Match has the action `unkn(%u)`, as filterlog has no word for it |
 | `in_interface` or `out_interface` | every line | `interface` again, by `direction`: the names the other parsers use |
 | `ip_version` | every line | `4` or `6` |
 | `tos`, `ecn`, `ttl`, `ip_id`, `ip_offset`, `ip_flags` | IPv4 | `ecn` is `0` for ECT(0), `1` for ECT(1) or `CE`, and missing without ECN |

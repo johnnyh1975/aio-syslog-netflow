@@ -125,7 +125,7 @@ def read_packet(pairs: Pairs, text: str) -> bool:
             pairs.add("fragment", token.removeprefix(_FRAGMENT))
     pairs.add("ip_flags", "+".join(ip_flags))
     pairs.add("tcp_flags", flag_letters(tcp_flags))
-    return partial or _ends_early(pairs.fields)
+    return partial or _ends_early(pairs.fields, tokens[-1] if tokens else "")
 
 
 def flag_letters(names: Collection[str]) -> str:
@@ -165,11 +165,15 @@ def _mac(pairs: Pairs, value: str) -> None:
     pairs.add("ether_type", "0x" + "".join(octets[12:_MAC_BYTES]))
 
 
-def _ends_early(fields: dict[str, str]) -> bool:
+def _ends_early(fields: dict[str, str], last: str) -> bool:
     """Whether a line lacks what netfilter always writes: the addresses,
     the protocol, and the ports unless it is a later fragment."""
-    if "dst_ip" not in fields or "protocol" not in fields:
+    if "dst_ip" not in fields:
         return True
+    if "protocol" not in fields:
+        # Of an IPv6 packet with ESP it writes only the header, and with
+        # its options logged "OPT ( ESP SPI=0x1 )".
+        return not (last.startswith("FLOWLBL=") or (last == ")" and "spi" in fields))
     return (
         fields["protocol"] in _WITH_PORTS
         and "dst_port" not in fields

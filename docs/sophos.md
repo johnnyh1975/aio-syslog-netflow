@@ -180,6 +180,9 @@ repeats = asnf.RepeatFilter(ignore_fields=sfos.repeat_ignore)
 detector = asnf.EventDetector(sfos.rules)
 ```
 
+Feed the detector and the aggregator the whole batch, not what the repeat
+filter lets through ([usage.md](usage.md#repeated-messages-repeatfilter)).
+
 - `summary_fields`: `log_type`, `log_component`, `log_subtype`, `severity`,
   `fw_rule_id`, `src_zone`, `dst_zone`, what a window of lines was about.
 - `repeat_ignore`: `timestamp` and `log_occurrence`, which differ

@@ -30,12 +30,21 @@ versions follow [Semantic Versioning](https://semver.org/).
   ([docs/mikrotik.md](docs/mikrotik.md)). Read from MikroTik's documentation
   and lines others publish, not checked on a device yet.
 - `RepeatFilter` compares lines without `name=value` pairs, such as those
-  of pf, by their fields, so `ignore_fields` works for them too.
+  of pf, by their fields if they have an ignored one, so `ignore_fields`
+  works for them too.
 - `disclosure.yaml` for the Diagnose integration, in Barkley's format
   (version 1): it opens no connections, listens only on the ports you
   set up for the senders you name, and writes reports, captures and
   uploaded TLS files under `asnf_diagnose/`. Listeners and file contents
   are given as `x-` fields, which version 1 does not have yet.
+
+### Changed
+
+- docs: the memory `RepeatFilter` can take at worst was given too low. A
+  hostile SFOS line of 8 KiB takes about 150 KB, so 1,024 runs take up to
+  about 150 MB. Real lines take what they took.
+- docs: feed the `EventDetector` the whole batch, not what `RepeatFilter`
+  lets through.
 
 ## [1.3.1] - 2026-12-20
 

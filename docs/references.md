@@ -38,10 +38,11 @@ guide also has a PDF under `/nsg/sophos-firewall/<version>/pdf/`.
 |---|---|
 | Ubiquiti, [UniFi System Logs & SIEM Integration](https://help.ui.com/hc/en-us/articles/33349041044119-UniFi-System-Logs) | Which events UniFi Network sends in CEF, with two examples. It does not describe the firewall's lines |
 | Real lines, anonymised, that other projects publish, read December 2026: [tapwatch](https://github.com/barnabys-drew/tapwatch) (`tests/test_syslog.py`, `docs/setup/router-syslog.md`; Network 10.6.106), [wazuh-unifi](https://github.com/Halino/wazuh-unifi) (`tests/sample_logs.txt`; 11.0.104 and 11.1.61), [CrowdSec's hub](https://github.com/crowdsecurity/hub) (`.tests/unifi-cef`, `.tests/unifi-logs`; 9.4.19 and 10.0.140) | The shape of both kinds of lines ([unifi.md](unifi.md)), and that event 544 comes with each visit of the console (tapwatch). `scripts/import_real_lines.py` copies them to `tests/corpus/unifi/`, with the projects' licences |
+| [unifi-insights-plus](https://github.com/jmasarweh/unifi-insights-plus) (`receiver/firewall_policy_matcher.py`), read only | Labels with a letter on both sides of the number, and `B` for block |
 | [unifi-wazuh](https://github.com/xcod3/unifi-wazuh) (its README) | Event 200, detection without blocking |
 | Mind the Log, [CEF, but not quite](https://mindthelog.blogspot.com/2025/08/cef-but-not-quite-unifi-os-events-break.html) | The header of UniFi OS events, one part short |
 | Graylog community, [a USG's lines](https://community.graylog.org/t/34475) | A `MAC=` with the start of the IP header behind it |
-| Linux, [`nf_log_syslog.c`](https://github.com/torvalds/linux/blob/master/net/netfilter/nf_log_syslog.c) | The rest of what a netfilter line can hold: fragments, ICMP errors, broken packets |
+| Linux, [`nf_log_syslog.c`](https://github.com/torvalds/linux/blob/master/net/netfilter/nf_log_syslog.c) | The rest of what a netfilter line can hold: fragments, ICMP errors, broken packets, and that an IPv6 packet with ESP has no `PROTO=` |
 
 ## OpenWrt
 
@@ -65,6 +66,7 @@ All read December 2026.
 | Document | Used for |
 |---|---|
 | MikroTik, [Log](https://manual.mikrotik.com/docs/diagnostics-monitoring-and-troubleshooting/log/) | The formats (`default`, `syslog`, `cef`) with one login failure in each, `add-topics-string`, `prefix` ([mikrotik.md](mikrotik.md)) |
+| MikroTik, [User](https://manual.mikrotik.com/docs/authentication-authorization-accounting/user) | That a user's name may hold `@` |
 | MikroTik, [Syslog with Elasticsearch](https://manual.mikrotik.com/docs/diagnostics-monitoring-and-troubleshooting/log/syslog-with-elasticsearch) | The messages about logins, DHCP, unknown DHCP servers and links, from the patterns of its pipeline |
 | MikroTik, [Wireless Debug Logs](https://help.mikrotik.com/docs/x/K4BLBw) | Wi-Fi clients of the older `wireless` package |
 | Kaspars Dambis, [Remote Logging for MikroTik RouterOS](https://kaspars.net/blog/remote-logging-mikrotik-routeros/md) | A changed setting in every format: ISO 8601 time, escaped `=` in CEF |

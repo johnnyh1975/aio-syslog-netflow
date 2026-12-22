@@ -13,6 +13,7 @@ import re
 from typing import Final
 
 from .._events import EventRule
+from .._presets import device
 from .._syslog.message import SyslogMessage
 
 _INTERNET: Final = {"100": "down", "107": "up"}
@@ -23,6 +24,11 @@ def threat_source(message: SyslogMessage) -> str | None:
     out and name the client's MAC address alone."""
     fields = message.fields
     return fields.get("src_ip") or fields.get("UNIFIsrcClientMac")
+
+
+def internet_connection(message: SyslogMessage) -> str:
+    """``<sender>/<host name>/<connection>``: every gateway has a WAN1."""
+    return f"{device(message)}/{message.fields.get('UNIFIwanId', '')}"
 
 
 def internet_state(message: SyslogMessage) -> str | None:
@@ -91,7 +97,7 @@ RULES: Final = (
     EventRule(
         "internet_status",
         match={"event_id": re.compile(r"\A10[07]\Z")},
-        key="UNIFIwanId",
+        key=internet_connection,
         state=internet_state,
         cooldown=30,
         max_per_minute=10,

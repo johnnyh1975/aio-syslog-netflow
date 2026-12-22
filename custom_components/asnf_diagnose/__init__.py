@@ -11,7 +11,9 @@ from __future__ import annotations
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
-from .const import KIND_LISTENER
+import aio_syslog_netflow as asnf
+
+from .const import DEVICE_OTHER, KIND_LISTENER
 from .listener import Listener, async_setup_listener, async_unload_listener
 
 type DiagnoseConfigEntry = ConfigEntry[Listener | None]
@@ -24,6 +26,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: DiagnoseConfigEntry) -> 
     if entry.data["kind"] == KIND_LISTENER:
         entry.runtime_data = await async_setup_listener(hass, entry)
     return True
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: DiagnoseConfigEntry) -> bool:
+    """1.1 asked of a syslog entry only whether a Sophos Firewall sends the
+    lines (``sfos``, ``sfos_events``); 1.2 names the device."""
+    if entry.version == 1 and entry.minor_version < 2:
+        data = dict(entry.data)
+        if "sfos" in data:
+            sfos = data.pop("sfos")
+            data["device"] = asnf.parsers.SOPHOS_SFOS.name if sfos else DEVICE_OTHER
+            data["events"] = bool(data.pop("sfos_events", False))
+        hass.config_entries.async_update_entry(entry, data=data, minor_version=2)
+    return entry.version == 1
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: DiagnoseConfigEntry) -> bool:

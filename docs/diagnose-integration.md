@@ -64,14 +64,17 @@ hub.
 
 Besides the diagnose entry, the integration can keep listening: add it
 again and choose *Keep listening for syslog* or *Keep listening for
-NetFlow*. Such an entry receives from the device all the time and
+NetFlow*. A syslog entry asks which device sends the lines (*Sophos
+Firewall*, *OpenWrt*, *UniFi*, *MikroTik*, *pfSense / OPNsense*); *Other
+device* receives and counts them without reading their text. Such an
+entry receives from the device all the time and
 
 - checks the subscription's health every minute and shows a repair issue
   while it is not ok (see [Health](#health));
 - offers a diagnostics download with its counters and health (addresses
-  replaced; formats, severities and Sophos log kinds of recent messages,
-  never their text; for NetFlow the protocols and the ten most common
-  service ports, the lower port of a TCP or UDP flow, ports from 49152 on
+  replaced; formats, severities and the kind of recent messages, such
+  as a Sophos log type or an `event` of OpenWrt, never their text; for
+  NetFlow the protocols and the ten most common service ports, the lower port of a TCP or UDP flow, ports from 49152 on
   counted as `dynamic`, never addresses), with the time it started
   listening, the time of the download and the messages or flows per
   second since the start, and Home Assistant's memory (`process_memory`:
@@ -97,14 +100,15 @@ NetFlow*. Such an entry receives from the device all the time and
   Assistant was busy elsewhere, drops with the loop on time a burst
   from the sender (the library reads the kernel's count every 30
   seconds, so times are that exact);
-- for Sophos Firewall lines, optionally fires the library's presets as
+- optionally fires the library's presets for the device as
   `asnf_diagnose_event` on the event bus (`entry_id`, `rule`, `key`,
   `count`, `state` and `previous` for state rules such as
-  `gateway_status`, `host`, `message`), for automations. Every minute
-  the entry fires changes of state the rate limit held back and drops
-  event groups with nothing left to count. The recorder stores
-  events in Home Assistant's database, firewall lines included; to keep
-  them out, add `asnf_diagnose_event` to the recorder's
+  `gateway_status` or `wifi_client`, `host`, `message`), for
+  automations; [Events](#events) names the rules. Every minute the entry
+  fires changes of state the rate limit held back and drops event groups
+  with nothing left to count. The recorder stores events in Home
+  Assistant's database, the lines of the device included; to keep them
+  out, add `asnf_diagnose_event` to the recorder's
   `exclude: event_types:`.
 
 Several entries can share a port when their settings match; each gets
@@ -118,7 +122,7 @@ Uploaded files are kept as `asnf_diagnose/tls/<port>-cert.pem`,
 Home Assistant's user only, and the entry points at them; uploading again
 replaces them.
 
-To change a listening entry later, for example to turn on the Sophos
+To change a listening entry later, for example to turn on
 events, choose *Reconfigure* in the entry's menu. The form shows the
 entry's values; saving reloads the entry, so its counters start again.
 
@@ -127,6 +131,35 @@ Devices & services*, the entry's menu, *Download diagnostics*). The
 counters count from `started`, so two downloads give the rates in
 between. Restarting Home Assistant, reloading the entry or updating the
 integration starts them again from 0.
+
+### Events
+
+The rules, and what their `key` holds, are described with each parser:
+[Sophos Firewall](sophos.md), [OpenWrt](openwrt.md),
+[UniFi](unifi.md), [MikroTik](mikrotik.md) and
+[pfSense and OPNsense](pf.md). Each page also says which rules were
+matched against lines of a real device; the others follow the source or
+documentation of the system.
+
+An automation that runs when a phone joins the Wi-Fi of an OpenWrt access
+point (the key begins with the phone's MAC address, in lower case):
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: asnf_diagnose_event
+    event_data:
+      rule: wifi_client
+      state: connected
+conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.event.data.key.startswith('02:00:00:00:00:01@') }}
+```
+
+Each radio of each access point has its own state. A phone that moves
+connects to the new radio before the old one lets it go, so
+`disconnected` from one of them does not mean that it left the house.
 
 ## Health
 

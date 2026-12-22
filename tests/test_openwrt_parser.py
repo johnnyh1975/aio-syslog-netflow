@@ -655,7 +655,12 @@ def test_an_ipv6_packet_with_esp_has_no_protocol_and_is_whole(options: str) -> N
 def test_the_presets_name_fields_the_parser_gives() -> None:
     known = set(PACKET_FIELDS) | {"event", "module", "interface", "action", "zone"}
     assert set(OPENWRT.summary_fields) <= known
-    assert OPENWRT.rules_checked == {"wifi_client", "web_login"}
+    assert OPENWRT.rules_checked == {
+        "wifi_client",
+        "web_login",
+        "ssh_login",
+        "ssh_login_failed",
+    }
 
 
 def test_the_same_packet_again_is_a_repeat() -> None:

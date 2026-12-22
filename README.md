@@ -186,7 +186,7 @@ Checked with the device itself, not only against its documentation:
 | Device | Firmware | Syslog | NetFlow | Notes |
 |---|---|---|---|---|
 | Sophos Firewall (SFOS) | 22.0.3 | UDP, TLS, TLS with client certificates; "Standard syslog protocol" and legacy "Device standard format", read by `parsers.SOPHOS_SFOS` | v5 (two flows per export, numbered per flow) | Over TLS, SFOS connects every 45 minutes or when its syslog server setting is saved, so a collector restart costs up to 45 minutes of logs ([docs/sophos-tls.md](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-tls.md)) |
-| OpenWrt access point | 25.12 | UDP (RFC 3164): Wi-Fi clients and web logins, read by `parsers.OPENWRT` | v9 and IPFIX from softflowd 1.1.0 (IPv4 and IPv6) | softflowd numbers IPFIX exports in its own way; both numberings show lost exports |
+| OpenWrt access point | 25.12 | UDP (RFC 3164): Wi-Fi clients, web logins and SSH logins, read by `parsers.OPENWRT` | v9 and IPFIX from softflowd 1.1.0 (IPv4 and IPv6) | softflowd numbers IPFIX exports in its own way; both numberings show lost exports |
 
 **Your device is missing?** Run the two `asnf-verify-*` commands above
 against it for a few minutes (step by step in

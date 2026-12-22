@@ -5,6 +5,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- `parsers.OPENWRT`: SSH logins with a password, accepted and refused, and
+  the rules `ssh_login` and `ssh_login_failed` are checked on a real access
+  point (OpenWrt 25.12); `rules_checked` names the rules.
+
 ### Fixed
 
 - Diagnose integration: the diagnostics download shows `events_ambiguous`

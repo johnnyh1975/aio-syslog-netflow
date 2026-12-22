@@ -90,6 +90,22 @@ RULES: Final = (
         cooldown=300,
         max_per_minute=10,
     ),
+    # Somebody signed in to the web interface, per device and address.
+    EventRule(
+        "web_login",
+        match={"event": "web_login"},
+        key=device_address,
+        cooldown=300,
+        max_per_minute=10,
+    ),
+    # A refused login there, per address, whatever devices it tries.
+    EventRule(
+        "web_login_failed",
+        match={"event": "web_login_failed"},
+        key="src_ip",
+        cooldown=300,
+        max_per_minute=10,
+    ),
     # A Wi-Fi client coming or going: a state per client and radio, so
     # every change arrives. One access point's restart brings many.
     EventRule(
@@ -113,4 +129,4 @@ RULES: Final = (
 )
 
 #: Rules matched against lines of a real device.
-CHECKED: Final = frozenset({"wifi_client"})
+CHECKED: Final = frozenset({"wifi_client", "web_login"})

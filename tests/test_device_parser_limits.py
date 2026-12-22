@@ -89,6 +89,19 @@ OPENWRT_LIMITS = [
     Limit(parse_openwrt, "dropbear: Exit ({}): x", "user", 255),
     Limit(
         parse_openwrt,
+        "dispatcher.uc: luci: failed login on /{} for x from 192.0.2.1",
+        "path",
+        1024,
+        reads="/{}",
+    ),
+    Limit(
+        parse_openwrt,
+        "dispatcher.uc: luci: failed login on / for {} from 192.0.2.1",
+        "user",
+        1024,
+    ),
+    Limit(
+        parse_openwrt,
         "dropbear: Exit before auth from <192.0.2.1:1>: (user 'x', {} fails): x",
         "failed_attempts",
         10,
@@ -654,6 +667,8 @@ RULES = {
         "denied_traffic": DENIED,
         "ssh_login": (1, 0, 300, 10),
         "ssh_login_failed": (1, 0, 300, 10),
+        "web_login": (1, 0, 300, 10),
+        "web_login_failed": (1, 0, 300, 10),
         "wifi_client": (1, 0, 300, 120),
         "interface_status": (1, 0, 30, 60),
     },

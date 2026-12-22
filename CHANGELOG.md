@@ -5,10 +5,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `parsers.OPENWRT` reads logins to the web interface (LuCI, from OpenWrt
+  25.12 on): `event` `web_login` and `web_login_failed` with `user`,
+  `src_ip` and `path`, and event rules of the same names.
+
 ### Changed
 
-- `parsers.OPENWRT`: the Wi-Fi lines and the rule `wifi_client` are checked
-  on a real access point (OpenWrt 25.12); `rules_checked` names the rule.
+- `parsers.OPENWRT`: the Wi-Fi lines, a web login and the rules `wifi_client`
+  and `web_login` are checked on a real access point (OpenWrt 25.12);
+  `rules_checked` names the rules.
 
 ## [1.4.0] - 2026-12-22
 

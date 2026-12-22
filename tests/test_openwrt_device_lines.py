@@ -1,6 +1,6 @@
 """Lines of a real access point (tests/corpus/openwrt-device): a phone
-leaves the Wi-Fi and joins again, three times. The expectations are
-written by hand from what the phone did."""
+leaves the Wi-Fi and joins again, three times, then somebody signs in to
+the web interface. The expectations are written by hand from that."""
 
 from __future__ import annotations
 
@@ -47,15 +47,22 @@ def test_every_line_of_hostapd_is_read() -> None:
     assert {message.app_name for message in wifi} == {"hostapd"}
     assert {message.hostname for message in wifi} == {"ap-1"}
     assert not any(message.fields_partial for message in wifi)
-    # Programs the parser does not read: ordinary messages.
-    assert (cron.app_name, luci.app_name) == ("crond", "dispatcher.uc")
+    # A program the parser does not read: an ordinary message.
+    assert cron.app_name == "crond"
     assert not cron.fields
-    assert not luci.fields
+    assert luci.app_name == "dispatcher.uc"
+    assert luci.fields == {
+        "event": "web_login",
+        "path": "/",
+        "user": "root",
+        "src_ip": "192.0.2.50",
+    }
 
 
-def test_each_leaving_and_joining_is_an_event() -> None:
-    events = EventDetector(parsers.OPENWRT.rules).feed(_messages())
-    assert {(event.rule, event.key) for event in events} == {
+def test_each_leaving_and_joining_is_an_event_and_so_is_the_login() -> None:
+    *wifi, login = EventDetector(parsers.OPENWRT.rules).feed(_messages())
+    assert {(event.rule, event.key) for event in wifi} == {
         ("wifi_client", f"{PHONE}@{SENDER}/ap-1/phy2-ap0")
     }
-    assert [event.state for event in events] == ["disconnected", "connected"] * 3
+    assert [event.state for event in wifi] == ["disconnected", "connected"] * 3
+    assert (login.rule, login.key) == ("web_login", f"{SENDER}/ap-1/192.0.2.50")

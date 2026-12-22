@@ -1,11 +1,11 @@
-# OpenWrt: Wi-Fi clients, DHCP, SSH, interfaces, firewall
+# OpenWrt: Wi-Fi clients, DHCP, SSH, web interface, interfaces, firewall
 
 What an OpenWrt router or access point sends by syslog, and what
 `parsers.OPENWRT` makes of it.
 
-**Wi-Fi is checked on a device, the rest not yet.** The lines of hostapd
+**Wi-Fi and web logins are checked on a device, the rest not yet.** The lines of hostapd
 come out right on an access point with OpenWrt 25.12, a phone leaving and
-joining. The formats of DHCP, SSH, interfaces and firewall are read from the
+joining, and so does a login to the web interface. The formats of DHCP, SSH, interfaces and firewall are read from the
 source of the programs that write them
 ([references](references.md#openwrt)) and tested against real lines that
 other projects publish, where there are any. If you run an OpenWrt router, a
@@ -117,6 +117,20 @@ login rejected`, `User 'root' has blank password, rejected` and `User
 account 'root' does not accept password`. Nor is a line that ends in `extra
 auth required`: that login is not complete yet.
 
+### Web interface (LuCI)
+
+```
+<84>Dec 12 10:57:33 ap1 dispatcher.uc: luci: failed login on / for root from 192.0.2.10
+```
+
+`event` is `web_login` or `web_login_failed`, with `user`, `src_ip` and
+`path` (the page asked for). `user` and `path` are encoded as in a URL
+(`%20` for a space), because whoever tries chooses them.
+
+Only from OpenWrt 25.12 on. Older versions write these lines through the web
+server (`uhttpd`), at first with the user's name as typed, line breaks
+included: such a name could forge a login, so those lines are not read.
+
 ### Interfaces (netifd)
 
 `interface` with the `event` `interface_up`, `interface_down` or
@@ -149,7 +163,8 @@ packet with ESP (a VPN) has no `protocol` and is whole.
 
 `parsers.OPENWRT` carries settings like the Sophos parser
 ([sophos.md](sophos.md#presets-summaries-repeats-and-events)). `rules_checked`
-holds `wifi_client`, the rule that lines of a real device have confirmed.
+holds `wifi_client` and `web_login`, the rules that lines of a real device
+have confirmed.
 
 - `summary_fields` for `SyslogAggregator`: `event`, `module`, `interface`,
   `action`, `zone`, `in_interface`, `protocol`
@@ -162,6 +177,8 @@ holds `wifi_client`, the rule that lines of a real device have confirmed.
 | `denied_traffic` | 20 dropped or rejected packets from one address within a minute, then quiet for ten minutes. Not what the device sends itself. `drop wan invalid ct state` also stands for late packets of closed connections, so an event need not be an attack. A zone with a `log_limit` below 20 a minute never gets there |
 | `ssh_login` | A login, per device and address, key `<sender>/<host name>/<address>`, then quiet for five minutes |
 | `ssh_login_failed` | A refused login, per address alone, so somebody who tries several devices is one event, then quiet for five minutes |
+| `web_login` | A login to the web interface, per device and address, key as for `ssh_login`, then quiet for five minutes |
+| `web_login_failed` | A refused one, per address alone, then quiet for five minutes |
 | `wifi_client` | `connected` or `disconnected` per client and radio, key `<MAC address>@<sender>/<host name>/<interface>`: every change, at most 120 a minute |
 | `interface_status` | `up` or `down` per network, key `<sender>/<host name>/<interface>` (`192.0.2.2/ap1/wan`): every change, at most 60 a minute |
 

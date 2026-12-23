@@ -1,6 +1,6 @@
 # How aio-syslog-netflow compares
 
-As of **14 December 2026**. aio-syslog-netflow **0.7.3** is compared
+As of **23 December 2026**. aio-syslog-netflow **1.4.1** is compared
 with every library, Home Assistant integration and collector looked at
 while it was designed. Each project is rated on the same criteria, at
 its latest release on that date.
@@ -20,8 +20,10 @@ please open an issue.
    parser-only packages, syslog-rfc5424-parser (last release 2019) and
    syslogmp (2021), are named in the list but not rated: they have no
    receiving side, so most criteria do not apply.
-2. **Which version.** The latest release on 12 December 2026, from PyPI
-   or the project's git tags. Its source was read at that tag.
+2. **Which version.** The latest release on 23 December 2026, from PyPI
+   or the project's git tags. Its source was read at that tag; for
+   Vector, Fluent Bit and Telegraf, rated before at the previous
+   release, the changes since then were read.
 3. **Which criteria.** The fixed catalogue below, the same for every
    project. A criterion that does not apply to a project (a TLS
    question for a UDP-only server) is marked "—".
@@ -47,7 +49,7 @@ as patch files (`scripts/netflume-patches/`).
 
 | Short name | Project | Kind | Language | Licence | Version rated |
 | --- | --- | --- | --- | --- | --- |
-| **asnf** | aio-syslog-netflow | Library: syslog and NetFlow receiver for asyncio | Python | MIT | 0.7.3 (2026-12-13) |
+| **asnf** | aio-syslog-netflow | Library: syslog and NetFlow receiver for asyncio | Python | MIT | 1.4.1 (2026-12-22) |
 | netflume | [mjaksn/netflume](https://github.com/mjaksn/netflume) | Library: NetFlow decoder and small collector | Python | MIT | 0.6.0 (2026-09-11) |
 | netflow | [bitkeks/python-netflow-v9-softflowd](https://github.com/bitkeks/python-netflow-v9-softflowd) | Library and threaded collector | Python | MIT | 0.12.2 (2023-08-20) |
 | aiosyslogd | [cwt/aiosyslogd](https://github.com/cwt/aiosyslogd) | Syslog server with storage and web UI | Python | MIT | 1.6.0 (PyPI has 1.5.0) |
@@ -55,11 +57,11 @@ as patch files (`scripts/netflume-patches/`).
 | HomeSec | [domo-monster/HomeSecurityAssistant](https://github.com/domo-monster/HomeSecurityAssistant), `netflow.py` | Home Assistant integration | Python | Apache-2.0 | 0.16.1 |
 | GoFlow2 | [netsampler/goflow2](https://github.com/netsampler/goflow2) | Flow collector and decoders | Go | BSD-3-Clause | 2.2.7 |
 | Akvorado | [akvorado/akvorado](https://github.com/akvorado/akvorado) | Flow analytics with database and console | Go | AGPL-3.0 | 2026.12.0 |
-| Vector | [vectordotdev/vector](https://github.com/vectordotdev/vector), syslog source | Observability pipeline | Rust | MPL-2.0 | 0.63.0 |
-| Fluent Bit | [fluent/fluent-bit](https://github.com/fluent/fluent-bit), syslog input | Log pipeline | C | Apache-2.0 | 5.2.1 |
+| Vector | [vectordotdev/vector](https://github.com/vectordotdev/vector), syslog source | Observability pipeline | Rust | MPL-2.0 | 0.64.0 |
+| Fluent Bit | [fluent/fluent-bit](https://github.com/fluent/fluent-bit), syslog input | Log pipeline | C | Apache-2.0 | 5.2.2 |
 | rsyslog | [rsyslog/rsyslog](https://github.com/rsyslog/rsyslog) | Syslog daemon | C | Apache-2.0, LGPL-3.0 | 8.2612.1 |
 | syslog-ng | [syslog-ng/syslog-ng](https://github.com/syslog-ng/syslog-ng) | Syslog daemon | C | GPL-2.0, LGPL-2.1 | 4.13.1 |
-| Telegraf | [influxdata/telegraf](https://github.com/influxdata/telegraf), syslog and netflow inputs | Metrics agent | Go | MIT | 1.40.4 |
+| Telegraf | [influxdata/telegraf](https://github.com/influxdata/telegraf), syslog and netflow inputs | Metrics agent | Go | MIT | 1.41.0 |
 | OTel | [opentelemetry-collector-contrib](https://github.com/open-telemetry/opentelemetry-collector-contrib), syslog and netflow receivers | Telemetry collector | Go | Apache-2.0 | 0.167.0 |
 
 Telegraf and OTel decode NetFlow with GoFlow2's decoder packages and
@@ -131,17 +133,17 @@ receive, not only pass it on. New with 0.6.0.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | **S1** Transports | UDP, TCP, TLS | UDP, TCP, TLS | UDP | UDP, TCP, TLS, Unix | UDP, TCP, TLS, Unix | UDP, TCP, TLS, RELP, Unix | UDP, TCP, TLS, Unix | UDP, TCP, TLS, Unix | UDP, TCP, TLS |
 | **S2** mTLS | ✓ | ✗ | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| **S3** CRL | ✓ | ✗ | — | ✗ | ✓ | ✓ | ✓ | ✗ | ✗ |
-| **S4** Certificates reloaded | ✓ (file change seen at maintenance) | ✗ | — | ✗ | ✓ (checked at each new session; CRL not) | ✗ (restart) | on configuration reload | ✗ | ✓ (`reload_interval`) |
+| **S3** CRL | ✓ (along the whole chain when the file holds every CA's list) | ✗ | — | ✗ | ✓ | ✓ | ✓ | ✗ | ✗ |
+| **S4** Certificates reloaded | ✓ (file change seen within 30 s; connections with a certificate revoked since are closed) | ✗ | — | ✗ | ✓ (checked at each new session; CRL not) | ✗ (restart) | on configuration reload | ✗ | ✓ (`reload_interval`) |
 | **S5** Framing | LF, octet counting, NUL; per frame | LF | one message per datagram | LF, octet counting; per frame | LF or NUL, or octet counting; fixed per listener | LF, octet counting; per frame | LF, octet counting; per connection | LF or NUL, or octet counting; fixed per listener | LF or NUL, or octet counting; fixed per receiver |
 | **S6** Largest message | 8 KiB (2–64 KiB) | 64 KiB (asyncio's limit) | one datagram | 100 KiB (TCP; set) | 32 KiB (set) | 8 KiB (set) | 64 KiB (set) | 8 KiB for octet frames (set) | 1 MiB (set) |
 | **S7** Over the limit | dropped and counted, connection kept | not settled | — | LF: skipped, connection kept; octet: skipped, then closed | connection closed | split into several messages | cut, or handed on in pieces | octet: error | connection ends (scanner error) |
-| **S8** Formats | RFC 5424, RFC 3164, Sophos SFOS | PRI only | RFC 5424 regex; RFC 3164 rewritten to 5424; FortiOS | RFC 5424, RFC 3164 | regex parsers (RFC 5424, RFC 3164) | RFC 5424, RFC 3164, many parser modules | RFC 5424, RFC 3164, many parsers | RFC 5424 or RFC 3164 (one per listener) | RFC 5424 or RFC 3164 (one per receiver) |
+| **S8** Formats | RFC 5424, RFC 3164, Sophos SFOS, OpenWrt, UniFi (with CEF), MikroTik, pfSense/OPNsense `filterlog`; only Sophos and part of OpenWrt checked on a device | PRI only | RFC 5424 regex; RFC 3164 rewritten to 5424; FortiOS | RFC 5424, RFC 3164 | regex parsers (RFC 5424, RFC 3164) | RFC 5424, RFC 3164, many parser modules | RFC 5424, RFC 3164, many parsers | RFC 5424 or RFC 3164 (one per listener) | RFC 5424 or RFC 3164 (one per receiver) |
 | **S9** Unparsed line | delivered, marked with the problem | delivered | stored as message; non-UTF-8 dropped | dropped | dropped | delivered | delivered, tagged | dropped, error reported | delivered (`on_error: send`), error logged |
 | **S10** RFC 3164 year | latest year at most 31 days ahead, in a set time zone | — | this year, or last year if that would be in the future; host time zone | inferred one way, by UTC month; host time zone | not settled | year of receipt | December/January rule | year of receipt | year of receipt |
 | **S11** Senders allowed | by network, UDP and TCP, before decoding | exact addresses | ✗ | TCP only (`permit_origin`) | ✗ | ✓ (`AllowedSender`, by network) | ✗ (filters after receipt) | exact addresses, UDP only | ✗ |
-| **S12** Connection limits | 32 in all (set), 4 per sender | ✗ | — | ✗ (`connection_limit`) | 64 in all | 200 in all (set) | 10 in all (set) | ✗ (`max_connections`) | ✗ (`max_connections`) |
-| **S13** Quiet connections | kept; keepalive finds dead peers | kept | — | kept | kept; under load the longest idle goes | kept | kept | kept (`read_timeout`) | kept (`connection_idle_timeout`) |
+| **S12** Connection limits | 32 in all (set), 4 per sender (fixed) | ✗ | — | ✗ (`connection_limit`) | 64 in all | 200 in all (set) | 10 in all (set) | ✗ (`max_connections`) | ✗ (`max_connections`) |
+| **S13** Quiet connections | kept; keepalive finds dead peers; when every slot is taken an idle one can give way | kept | — | kept | closed after 10 minutes (`net.io_timeout`); above half the limit the longest idle goes sooner | kept | kept | kept (`read_timeout`) | kept (`connection_idle_timeout`) |
 | **S14** Losses counted | ✓ by cause and sender: kernel, ring, oversize, framing, limits | ✗ | ✗ | ~ | ~ | ✓ (queue statistics) | ✓ (statistics) | ~ | ~ |
 | **S15** Memory | byte budget per listener, ring with fair share per sender | asyncio stream buffers | ✗ unbounded queue | buffers, optional disk buffer | chunk buffers, optional filesystem | queues, optional disk | queues, optional disk | not settled | queue (`max_queue_length`, UDP) |
 | **S16** Shared port | ✓ one listener per loop and port, many subscriptions | ~ its own entries share one listener (since 1.3.0); another integration on the port gets "address already in use" | ✗ | — | — | — | — | — | — |
@@ -153,12 +155,12 @@ receive, not only pass it on. New with 0.6.0.
 | **N1** Versions | v5, v9, IPFIX | v5, v9, IPFIX | v1, v5, v9, IPFIX | v5, v9, IPFIX | v5, v9, IPFIX, sFlow | v5, v9, IPFIX, sFlow | v5, v9, IPFIX, sFlow | v5, v9, IPFIX, sFlow |
 | **N2** Receiving | asyncio, burst reads | blocking socket with poll | threads | asyncio | goroutines | worker sockets, then Kafka | goroutine | workers and queue |
 | **N3** Exporters allowed | by network, before decoding | ✗ | ✗ | by network | ✗ | ✗ | ✗ | ✗ |
-| **N4** Template store bounded | ✓ in all, per address, per domain | not rated | ✗ | per address (256) | ✗ | ✗ | ✗ (GoFlow2) | ✗ (GoFlow2) |
+| **N4** Template store bounded | ✓ in all and per address; a template in use is not pushed out | not rated | ✗ | per address (256) | ✗ | ✗ | ✗ (GoFlow2) | ✗ (GoFlow2) |
 | **N5** Templates scoped by | address, domain, version | address, domain | template ID only, shared by all exporters | address, version, domain | address and port, domain | address, domain | GoFlow2 | GoFlow2 |
 | **N6** Kept across a restart | ✓ (export/import, 24 h) | ✗ | ✗ | ✗ | ✗ | ✓ (to disk) | ✗ | ✗ |
 | **N7** v5 count checked | ✓ | not rated | a short record raises; datagram dropped | ✓ | ✗ (a 24-byte header claiming 65,535 records gives 65,535 empty flows) | GoFlow2 | GoFlow2 | GoFlow2 |
 | **N8** One bad set | rest decoded, counted | not rated | datagram dropped | datagram dropped | datagram dropped | datagram dropped | datagram dropped | datagram dropped |
-| **N9** Lost flows | ✓ learns whether an exporter numbers flows or exports | ✓ (gap events) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ (number passed on) |
+| **N9** Lost flows | ✓ learns how an exporter numbers (flows or exports, before or after its own) | ✓ (gap events) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ (number passed on) |
 | **N10** Sampling rate | read per sampler and applied in the aggregator | read (`sampling_rate`) | raw fields | ✗ | read per flow | read and applied, with default and override rates | raw fields | read per flow |
 | **N11** Biflows | ✗ (reverse counters kept as fields) | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | **N12** Exporter clock | ✓ skew counted, flow times bounded | ✗ | ✗ | ✗ (export time used) | ✗ | ✗ | ✗ | ✗ |
@@ -172,7 +174,7 @@ except Akvorado (E3).
 | | asnf | rsyslog | syslog-ng | Vector | Fluent Bit | Telegraf | Akvorado |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | **E1** Repeats folded | ✓ `RepeatFilter`: per sender, host, app, severity and text, fields that differ per repeat ignored, ends with a count | ✓ "message repeated n times" (off by default) | ✓ `suppress()` per destination | ~ `dedupe` drops copies, no count | not rated | ~ `dedup` drops unchanged metrics | — |
-| **E2** Counted events | ✓ `EventRule`: count within a window per key, cooldown, bounded groups | ✗ | ✓ `grouping-by` (correlation) | ~ `reduce` merges events by condition | ~ `log_to_metrics` counts | not rated | ✗ |
+| **E2** Counted events | ✓ `EventRule`: count within a window per key, cooldown, bounded groups; can follow a state (up/down) per key | ✗ | ✓ `grouping-by` (correlation) | ~ `reduce` merges events by condition | ~ `log_to_metrics` counts | not rated | ✗ |
 | **E3** Summaries per window | ✓ in memory, bounded: syslog per severity, sender and field; flows per host, pair, protocol, port, network; history of the last windows | ~ `dyn_stats` counters per key | ✗ | ✓ `aggregate` (metrics) | ~ `log_to_metrics` | ✓ `basicstats`, `topk` | ✓ top-N plus "Other", in ClickHouse |
 | **E4** Distinct counts | ✓ peers and ports per local host, exact up to 16, then a keyed HyperLogLog | ✗ | ✗ | not rated | not rated | not rated | not rated |
 | **E5** Rate limit | events per rule and minute | input rate limits | `throttle()` per destination | `throttle` | `throttle` | not rated | — |
@@ -189,8 +191,8 @@ loop.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | **P1** Dependencies | none | none | none | 6 (aiosqlite, Meilisearch SDK, Quart, loguru, …) | Home Assistant | Home Assistant | Go binary | Kafka, ClickHouse | binary | binary | binary | binary | binary | binary |
 | **P2** In an asyncio program | ✓ | ~ (poll from the loop) | ✗ (threads) | ✗ (its own server) | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
-| **P3** Tests | ✓ 100 % branches on untrusted input, property tests, mutation tests | ✓ with fuzz tests | ✓ few | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ OSS-Fuzz | ✓ testbench of over 2,400 cases | ✓ | ✓ | ✓ |
-| **P4** Latest release | 2026-12 | 2026-09 | 2023-08 | 2026-08 | 2026-06 | 2026-10 | 2026-09 | 2026-12 | 2026-11 | 2026-11 | 2026-12 | 2026-12 | 2026-11 | 2026-12 |
+| **P3** Tests | ✓ 100 % branches on untrusted input, property tests, mutation tests, fuzzing on every code change and nightly | ✓ with fuzz tests | ✓ few | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ OSS-Fuzz | ✓ testbench of over 2,400 cases | ✓ | ✓ | ✓ |
+| **P4** Latest release | 2026-12 | 2026-09 | 2023-08 | 2026-08 | 2026-12 | 2026-10 | 2026-09 | 2026-12 | 2026-12 | 2026-12 | 2026-12 | 2026-12 | 2026-12 | 2026-12 |
 
 ✓ yes · ~ partly · ✗ no · — does not apply. "(set)" means the value
 can be configured. A ✗ followed by an option name means the option
@@ -222,11 +224,15 @@ exists but is off or unlimited by default.
   and Telegraf receive on local sockets; rsyslog also speaks RELP.
 - **Maturity.** rsyslog and syslog-ng have run for many years on most
   Linux systems; Fluent Bit is fuzzed on OSS-Fuzz and netflume has
-  fuzz tests. This library is alpha (0.x), has one maintainer, and has
-  been checked against two real device types (Sophos Firewall, and an
-  OpenWrt access point with softflowd for NetFlow v9 and IPFIX).
+  fuzz tests. This library has been stable (1.x) only since
+  16 December 2026, has one maintainer, and has been checked against two
+  real device types (Sophos Firewall, and OpenWrt access points, with
+  softflowd for NetFlow v9 and IPFIX). Apart from its own Diagnose
+  integration, no Home Assistant integration uses it in a release yet.
 - **Ready to use.** syslog-rx and HomeSec install from HACS and work from
-  the UI. This library needs an integration that uses it.
+  the UI. This library needs an integration that uses it; its own
+  Diagnose integration (HACS, as a custom repository) checks devices and
+  raises events, but is no log viewer.
 - **Small and simple.** netflume alone is a small, dependency-free
   decoder with its own collector, sequence and sampling handling. Code
   that only needs NetFlow, and owns its socket, does not need this
@@ -237,7 +243,8 @@ exists but is off or unlimited by default.
   are fixed in code.
 - **Rule languages.** rsyslog and syslog-ng route and rewrite messages
   with rules and offer many parsers. This library parses RFC 3164,
-  RFC 5424 and Sophos SFOS, and hands everything else on as it came;
+  RFC 5424 and the logs of five kinds of firewall and router (S8), and
+  hands everything else on as it came;
   its own rules (`EventRule`, like syslog-ng's grouping-by, and
   `RepeatFilter`) only count and group, they do not rewrite or route.
 
@@ -299,9 +306,10 @@ Where each rating of another project comes from, at the tag rated.
 - **Akvorado:** `outlet/flow/decoder/netflow` (sampling, biflows),
   templates persisted, `inlet/flow/input/udp` (`SO_REUSEPORT` workers).
 - **Vector:** `src/sources/syslog.rs` (`permit_origin`, `connection_limit`,
-  `max_length`), `lib/codecs/src/decoding/framing/octet_counting.rs`,
+  `max_length`, no `tls_reloader`), `lib/codecs/src/decoding/framing/octet_counting.rs`,
   `lib/vector-core/src/tls/settings.rs` (`verify_certificate`, no CRL).
 - **Fluent Bit:** `plugins/in_syslog/syslog_prot.c` (framing, buffers),
+  `src/flb_downstream.c` (`net.max_connections`, `net.io_timeout`),
   `src/tls/` (`crl_file`, file stamps per session).
 - **rsyslog:** `runtime/glbl.c:93` (8,096 bytes), `plugins/imtcp/imtcp.c`
   (`maxsessions`), `runtime/netstrm.c` (CRL file), `$AllowedSender`.

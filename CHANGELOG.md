@@ -10,6 +10,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `parsers.OPENWRT`: SSH logins with a password, accepted and refused, and
   the rules `ssh_login` and `ssh_login_failed` are checked on a real access
   point (OpenWrt 25.12); `rules_checked` names the rules.
+- docs/comparison.md: rated again as of 23 December 2026, with 1.4.1 of
+  this library, Vector 0.64.0, Fluent Bit 5.2.2 and Telegraf 1.41.0.
 
 ### Fixed
 

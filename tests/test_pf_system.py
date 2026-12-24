@@ -105,7 +105,7 @@ LINES: dict[str, tuple[str, dict[str, str]]] = {
         },
     ),
     "pfSense login": (
-        "php-fpm[1]: /index.php: Successful login for user 'admin' from: 192.0.2.50[10.0.0.1] "
+        "php-fpm[1]: /index.php: Successful login for user 'admin' from: 192.0.2.50[192.0.2.60] "
         "(Local Database)",
         {
             "event": "web_login",

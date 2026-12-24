@@ -10,10 +10,16 @@ import re
 from typing import Final
 
 from .._events import EventRule
-from .._presets import device
+from .._presets import device, device_user
 from .._syslog.message import SyslogMessage
 
 _LINK: Final = {"link_up": "up", "link_down": "down"}
+_WIFI: Final = {
+    "wifi_connected": "connected",
+    "wifi_roamed": "connected",
+    "wifi_disconnected": "disconnected",
+}
+_VPN: Final = {"vpn_connected": "up", "vpn_disconnected": "down"}
 
 
 def device_interface(message: SyslogMessage) -> str:
@@ -40,14 +46,26 @@ def login_device(message: SyslogMessage) -> str:
     return f"{device(message)}/{source}"
 
 
-def device_user(message: SyslogMessage) -> str:
-    """``<sender>/<host name>/<user>``: every router has an "admin"."""
-    return f"{device(message)}/{message.fields['user']}"
-
-
 def link_state(message: SyslogMessage) -> str | None:
     """ "up" or "down"."""
     return _LINK.get(message.fields.get("event", ""))
+
+
+def wifi_link(message: SyslogMessage) -> str:
+    """``<client>@<sender>/<host name>/<radio>``: a client that moves is still
+    known to the radio it left, until that one says otherwise."""
+    fields = message.fields
+    return f"{fields['client_mac']}@{device(message)}/{fields['interface']}"
+
+
+def wifi_state(message: SyslogMessage) -> str | None:
+    """ "connected" or "disconnected"."""
+    return _WIFI.get(message.fields.get("event", ""))
+
+
+def vpn_state(message: SyslogMessage) -> str | None:
+    """ "up" or "down"."""
+    return _VPN.get(message.fields.get("event", ""))
 
 
 #: For :class:`SyslogAggregator`: what the lines are about.
@@ -131,4 +149,32 @@ RULES: Final = (
         cooldown=600,
         max_per_minute=10,
     ),
+    # A Wi-Fi client coming or going: a state per client and radio.
+    EventRule(
+        "wifi_client",
+        match={"event": re.compile(r"\Awifi_(?:connected|disconnected|roamed)\Z")},
+        key=wifi_link,
+        state=wifi_state,
+        cooldown=300,
+        max_per_minute=120,
+    ),
+    # A client of the router's VPN or PPPoE server coming or going.
+    EventRule(
+        "vpn_client",
+        match={"event": re.compile(r"\Avpn_(?:dis)?connected\Z")},
+        key=device_user,
+        state=vpn_state,
+        cooldown=300,
+        max_per_minute=20,
+    ),
+    # A refused login there; RouterOS names the user, not the address.
+    EventRule(
+        "vpn_login_failed",
+        match={"event": "vpn_login_failed", "user": re.compile(".", re.DOTALL)},
+        key=device_user,
+        cooldown=300,
+        max_per_minute=10,
+    ),
+    # The router started again.
+    EventRule("restart", match={"event": "restart"}, key=device, cooldown=60, max_per_minute=10),
 )

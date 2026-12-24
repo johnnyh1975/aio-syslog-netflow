@@ -16,12 +16,30 @@ versions follow [Semantic Versioning](https://semver.org/).
   from the source of these programs, not checked on a device yet.
 - `parsers.LINUX_FIREWALL` reads the packets a Linux firewall logs:
   EdgeRouter (EdgeOS), VyOS, DD-WRT, and Linux hosts with ufw, firewalld,
-  Shorewall or rules of their own, with the event rule `denied_traffic`
+  Shorewall or rules of their own, and SSH logins, OpenVPN and IPsec, links
+  of network cards, high availability (VRRP), full memory and, on EdgeOS
+  and VyOS, changed settings, with an event rule for each
   ([docs/linux-firewall.md](docs/linux-firewall.md)). Read from the source of
   these systems, not checked on a device yet.
 - Diagnose integration: a listening entry can name a Linux firewall as its
   device, and pfSense or OPNsense with all these programs. Entries set up
   before keep reading the firewall log alone.
+- `parsers.OPENWRT` reads an internet connection lost and back (mwan3),
+  addresses banIP blocked, OpenVPN and IPsec, and programs killed because
+  the memory was full. Event rules `wan_status`, `address_blocked`,
+  `radar_detected`, `vpn_tunnel`, `vpn_login_failed` and `out_of_memory`.
+- `parsers.MIKROTIK` reads VPN and PPPoE clients, their refused logins and
+  restarts. Event rules `vpn_client`, `vpn_login_failed`, `restart` and
+  `wifi_client`.
+- `parsers.UNIFI`: event rules `internet_quality`, `device_status`,
+  `honeypot`, `wifi_impersonation`, `vpn_client`, `wifi_client`,
+  `new_wifi_client` and `wired_client`.
+- `parsers.SOPHOS_SFOS`: event rules `admin_login` (not through the API) and
+  `config_change`. The first follows a real line but for its component, the
+  second a line another project publishes; neither is checked on a device.
+
+An `EventDetector` with one of these parsers' `rules` gives the new events
+without a change of yours. To leave some out, pass it the rules you want.
 
 ### Changed
 

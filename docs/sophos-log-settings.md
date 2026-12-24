@@ -92,7 +92,7 @@ neither says.
 | | MAC filtering, IP-MAC pair filtering, Protected application server, SSL VPN tunnel, Bridge ACLs, Heartbeat | `Firewall` | | Only if you use those features |
 | IPS (`ips`) | Anomaly, Signatures | `IDP` | `ips_alert` | Only lines when IPS finds something |
 | ATP (`atp`) | ATP events; in the XML API since SFOS 22.0 three switches, `ATRDestMatch`, `ATRSourceInboundMatch` and `ATRSourceOutboundMatch` (before: `ATPEvents`) | `ATP` | `atp_alert` | A host that contacts known malware servers; tick all three |
-| Events (`events`; XML API `AdminEvents`, `AuthenticationEvents`, `SystemEvents`) | Admin | `Event`, subtype `Admin` (component `API`, …) | `admin_login_failed` | Also every successful admin login, including integrations that log in by API (see below) |
+| Events (`events`; XML API `AdminEvents`, `AuthenticationEvents`, `SystemEvents`) | Admin | `Event`, subtype `Admin` (component `API`, …) | `admin_login_failed`, `admin_login`, `config_change` | Also every successful admin login, including integrations that log in by API (see below) |
 | | Authentication | `Event` / … `Authentication` | `user_login_failed` | Firewall, VPN, captive portal and user portal logins |
 | | System | `Event` / `Gateway`, `HA`, `IPSec`, `SSL VPN`, `L2TP`, `PPTP`, `RED`, … | `gateway_status`, `vpn_tunnel`, `ha_status` | Few lines; the ones Home Assistant most likely wants |
 | System health (`system_health`) | Usage | `System Health` / `CPU`, `Memory`, `Disk`, `Interface`, `Live User`, `SSL` | | One set every few minutes; values like `5.30%` ([sophos.md](sophos.md#fields-seen-in-the-capture)) |
@@ -184,4 +184,5 @@ every 30 to 40 seconds from one address. That is a program polling the
 firewall's API with the admin account, for example a Home Assistant
 integration. It is harmless, but it hides real admin logins among
 hundreds of others. Give such a program its own API user with only the
-rights it needs; then real admin logins stand out again.
+rights it needs; then real admin logins stand out again. The event rule
+`admin_login` leaves out logins through the API.

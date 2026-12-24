@@ -105,15 +105,21 @@ addresses. The message's `timestamp` is `UNIFIutcTime`, which has the
 zone and fraction the header lacks.
 
 Compare `event_id`, not `event_name`: names change between versions. Seen
-in real lines:
+in real lines (those marked * by [another
+project](references.md#unifi)):
 
 | ID | Event |
 |---|---|
 | 100, 107 | Internet Down, Internet Restored |
+| 112, 113 | High Latency Detected, Packet Loss Detected * |
 | 200 | Threat Detected: seen, **not blocked** (`action` is `allow`). From a description, not from a real line |
+| 202 | Honeypot Triggered * |
 | 201, 203 | Threat Detected and Blocked, Blocked by Firewall |
 | 400, 401, 402 | WiFi Client Connected, Disconnected, Roamed |
-| 403, 405 | Wired Client Connected, Hotspot Guest Connected |
+| 403, 404, 405 | Wired Client Connected, Disconnected *, Hotspot Guest Connected |
+| 412 | New WiFi Client Connected: one the network has not seen before * |
+| 512, 513, 515, 516 | Device Offline, Device Reconnected, the same for several devices * |
+| 520, 521, 522, 523 | VPN Client Connected, Disconnected, Teleport Client Connected, Disconnected * |
 | 529 | WiFi Impersonation Detected |
 | 544 | Network Accessed (before: Admin Accessed UniFi Network) |
 | 545, 546, 548, 549 | Config Created, Modified, Resumed, Removed (547, Paused, not seen) |
@@ -145,7 +151,8 @@ is empty: no line received here has confirmed them yet.
   `rule_id`, `in_interface`, `protocol`
 - `repeat_ignore` for `RepeatFilter`: the values that change when the
   same packet or event comes again
-- `rules` for `EventDetector`, each at most 10 events a minute:
+- `rules` for `EventDetector`, each at most 10 events a minute
+  unless it says otherwise:
 
 | Rule | Event |
 |---|---|
@@ -154,6 +161,14 @@ is empty: no line received here has confirmed them yet.
 | `admin_access` | ID 544, per gateway and address, key `<sender>/<host name>/<address>`: UniFi sends it for each visit of the console, not only for a sign-in, then quiet for five minutes |
 | `config_change` | ID 545 to 549, every one; the key is the section of the settings |
 | `internet_status` | ID 100 and 107, with the state `down` or `up` per connection, key `<sender>/<host name>/<UNIFIwanId>`: every change |
+| `internet_quality` | ID 112 and 113, per connection, key as above, then quiet for half an hour. UniFi does not say when it is over |
+| `device_status` | ID 512, 513, 515 and 516, `down` or `up` per access point, switch or gateway, key `<sender>/<host name>/<MAC address>`; an event about several has their names instead of the address. At most 30 a minute |
+| `honeypot` | ID 202, per MAC address of the client, then quiet for five minutes |
+| `wifi_impersonation` | ID 529, per `UNIFIbssid`, then quiet for an hour |
+| `vpn_client` | ID 520 to 523, `up` or `down` per user, key `<sender>/<host name>/<UNIFIvpnName>/<suser>`: every change, at most 20 a minute |
+| `wifi_client` | ID 400, 401 and 412, `connected` or `disconnected` per MAC address: every change, at most 120 a minute. A client that roams stays connected |
+| `new_wifi_client` | ID 412, per MAC address, then quiet for an hour. A phone with a new random address is new too |
+| `wired_client` | ID 403 and 404, as `wifi_client` |
 
 Events of UniFi OS itself, such as a sign-in to the console, have no
 `event_id` and so no rule.

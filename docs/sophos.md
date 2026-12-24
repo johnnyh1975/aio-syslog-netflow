@@ -188,7 +188,10 @@ filter lets through ([usage.md](usage.md#repeated-messages-repeatfilter)).
 - `repeat_ignore`: `timestamp` and `log_occurrence`, which differ
   between repeats of one event.
 - `rules`: `denied_traffic` (20 denied lines from one source within a
-  minute), `admin_login_failed` (3 within 5 minutes), `user_login_failed`
+  minute), `admin_login_failed` (3 within 5 minutes), `admin_login` (a
+  successful one, web admin console or command line, per user and address; not
+  through the API, where [every poll is one](sophos-log-settings.md#an-admin-login-every-half-minute)),
+  `config_change` (an administrator changed a setting), `user_login_failed`
   (5 within 5 minutes), `ips_alert`, `atp_alert`, `gateway_status`
   (`log_component="Gateway"`), `sdwan_status` (SD-WAN health checks and
   route changes), `vpn_tunnel` (IPsec, SSL VPN, L2TP, PPTP, RED and

@@ -7,7 +7,8 @@ What an OpenWrt router or access point sends by syslog, and what
 an access point with OpenWrt 25.12 the lines of hostapd come out right, a
 phone leaving and joining, and so do a login to the web interface and SSH
 logins with a password, accepted and refused. SSH logins with a key, a
-refused web login, DHCP, interfaces and firewall are read from the source of
+refused web login, DHCP, interfaces, firewall and
+[the other programs](#other-programs) are read from the source of
 the programs that write them
 ([references](references.md#openwrt)) and tested against real lines that
 other projects publish, where there are any. If you run an OpenWrt router, a
@@ -161,6 +162,19 @@ A packet without its addresses, protocol or ports was cut short: the
 message has `fields_partial` and counts in `parse_partial`. Only an IPv6
 packet with ESP (a VPN) has no `protocol` and is whole.
 
+### Other programs
+
+| Program | `event` | Fields |
+|---|---|---|
+| `mwan3track` (mwan3, several internet connections) | `wan_online`, `wan_offline` | `interface`, `device_name`. It asks hosts in the internet, so it notices an outage while the interface stays up |
+| `banIP` | `address_blocked` | `src_ip`, an address it blocked for what the log says it tried |
+| `openvpn` | `vpn_connected`, `vpn_disconnected`, `vpn_login_failed` | `vpn`, `user`, `src_ip`, `src_port`, `tunnel_ip`, `reason` |
+| `charon`, `ipsec` (strongSwan) | the same and `vpn_closed`, which also comes when a connection is renewed | `vpn`, `tunnel`, `src_ip`, `remote_id`, `reason` |
+| `kernel` | `out_of_memory` | `process`, the program the kernel killed because the memory was full |
+
+WireGuard logs neither clients nor logins. A restart has no line of its own
+that is sure to arrive: the log starts before the network does.
+
 ## Presets
 
 `parsers.OPENWRT` carries settings like the Sophos parser
@@ -183,6 +197,12 @@ rules that lines of a real device have confirmed.
 | `web_login_failed` | A refused one, per address alone, then quiet for five minutes |
 | `wifi_client` | `connected` or `disconnected` per client and radio, key `<MAC address>@<sender>/<host name>/<interface>`: every change, at most 120 a minute |
 | `interface_status` | `up` or `down` per network, key `<sender>/<host name>/<interface>` (`192.0.2.2/ap1/wan`): every change, at most 60 a minute |
+| `wan_status` | `up` or `down` per internet connection of mwan3, key as for `interface_status`: every change, at most 20 a minute |
+| `address_blocked` | An address banIP blocked, per address, then quiet for five minutes |
+| `radar_detected` | A radar on the channel of a radio (`DFS-RADAR-DETECTED`), which makes it change the channel, key as for `interface_status`, then quiet for a minute |
+| `vpn_tunnel` | `up` or `down` per tunnel or client, key `<sender>/<host name>/<tunnel or user>`: every change, at most 20 a minute |
+| `vpn_login_failed` | A refused VPN login, keyed the same way, then quiet for five minutes |
+| `out_of_memory` | Per device, then quiet for five minutes |
 
 The host name keeps devices behind one relay apart; without one in the
 header the key is `<sender>/<interface>`. Changes beyond these limits are held back, not lost:

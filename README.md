@@ -211,7 +211,7 @@ NetFlow v9 or IPFIX. [All device reports](https://github.com/johnnyh1975/aio-sys
 | [UniFi](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/unifi.md) | The parser for UniFi gateways: firewall lines and CEF events, fields and presets |
 | [OpenWrt](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/openwrt.md) | The parser for OpenWrt routers and access points: Wi-Fi clients, DHCP, SSH, interfaces and the firewall |
 | [MikroTik](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/mikrotik.md) | The parser for RouterOS: firewall lines, logins, changed settings, DHCP, links and Wi-Fi clients |
-| [Linux firewalls](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/linux-firewall.md) | The parser for the packets EdgeRouter, VyOS, DD-WRT, ufw, firewalld and other Linux firewalls log |
+| [Linux firewalls](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/linux-firewall.md) | The parser for the packets EdgeRouter, VyOS, DD-WRT, ufw, firewalld and other Linux firewalls log, and for SSH logins, VPN and links there |
 | [Sophos Firewall over TLS](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-tls.md) | Certificates and firewall settings, step by step |
 | [Sophos Firewall: which logs to send](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-log-settings.md) | Which rows of the log settings to tick, what each gives and costs |
 | [API stability](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/api-stability.md) | What stays stable from 1.0, and what is not promised |

@@ -468,7 +468,11 @@ def test_the_event_rules_on_the_real_events() -> None:
         ("config_change", "Device", None),
         ("config_change", "Content Filtering", None),
         ("config_change", "Network", None),
+        ("wifi_client", "02:00:00:00:00:02", "connected"),
+        ("wifi_client", "02:00:00:00:00:02", "disconnected"),
+        ("wired_client", "02:00:00:00:00:04", "connected"),
         ("ips_alert", "02:00:00:00:00:09", None),
+        ("wifi_impersonation", "02:00:00:00:00:0f", None),
         ("internet_status", "192.0.2.1/gw/WAN1", "down"),
         ("internet_status", "192.0.2.1/gw/WAN1", "up"),
     ]

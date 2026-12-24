@@ -116,6 +116,8 @@ short: it has `fields_partial` and counts in `parse_partial`.
 | `dhcp_unknown_server` | `interface`, `src_mac`, `src_ip`. Needs `/ip dhcp-server alert` |
 | `link_up`, `link_down` | `interface`, `link_speed` |
 | `wifi_connected`, `wifi_disconnected`, `wifi_roamed` | `client_mac`, `interface` (after roaming: the new one, `from_interface` the old), `ssid` (`wifi` package), `signal_strength`, `reason` |
+| `vpn_connected`, `vpn_disconnected`, `vpn_login_failed` | Topic `ppp`: `user`, `vpn` (`l2tp`, `ovpn`, `pppoe`, `pptp`, `sstp`, where a topic says so), `tunnel_ip`, `src_ip` (missing in some versions), `duration` in seconds. WireGuard and IPsec without L2TP are not read |
+| `restart` | `reason`, if the router was not shut down properly (`without proper shutdown, probably power outage`) |
 
 CEF events also have `product` (the board), `product_version`, `event_id`,
 `event_severity`, `outcome`, `dvchost` and `dvc`.
@@ -141,6 +143,11 @@ is empty: no line received here has confirmed them yet.
 | `interface_status` | `up` or `down` per interface, key `<sender>/<host name>/<interface>` (the `default` format has no host name): every change, at most 60 a minute; [`EventDetector.due()`](usage.md) brings the rest |
 | `unknown_dhcp_server` | Per MAC address, then quiet for an hour |
 | `syn_flood` | Per router, key `<sender>/<host name>`, then quiet for ten minutes |
+| `wifi_client` | `connected` or `disconnected` per client and radio, key `<MAC address>@<sender>/<host name>/<interface>`: every change, at most 120 a minute |
+| `vpn_client` | `up` or `down` per router and user, key `<sender>/<host name>/<user>`, PPPoE clients too: every change, at most 20 a minute |
+| `vpn_login_failed` | Per router and user, then quiet for five minutes |
+| `restart` | Per router, then quiet for a minute |
 
-There is no rule for Wi-Fi clients: the lines seen do not show whether the
-old radio still reports a client that has moved.
+A Wi-Fi client is connected as long as one radio has it. The lines seen do not
+show whether the old radio still reports a client that has moved: its state
+may stay `connected` there.

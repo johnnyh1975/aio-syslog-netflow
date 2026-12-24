@@ -16,7 +16,13 @@ from .._events import EventRule
 from .._presets import device, device_address
 from .._syslog.message import SyslogMessage
 
-_INTERNET: Final = {"100": "down", "107": "up"}
+_STATES: Final = {
+    **{"100": "down", "107": "up"},  # an internet connection
+    **{"512": "down", "515": "down", "513": "up", "516": "up"},  # a UniFi device, or several
+    **{"520": "up", "522": "up", "521": "down", "523": "down"},  # a VPN or Teleport client
+    **{"400": "connected", "412": "connected", "401": "disconnected"},  # by Wi-Fi
+    **{"403": "connected", "404": "disconnected"},  # by cable
+}
 
 
 def threat_source(message: SyslogMessage) -> str | None:
@@ -31,9 +37,24 @@ def internet_connection(message: SyslogMessage) -> str:
     return f"{device(message)}/{message.fields.get('UNIFIwanId', '')}"
 
 
-def internet_state(message: SyslogMessage) -> str | None:
-    """ "down" or "up" for the two events about an internet connection."""
-    return _INTERNET.get(message.fields.get("event_id", ""))
+def unifi_device(message: SyslogMessage) -> str:
+    """``<sender>/<host name>/<MAC address>``, or the names where an event is
+    about several devices."""
+    fields = message.fields
+    which = fields.get("UNIFIdeviceMac") or fields.get("UNIFIdeviceList", "")
+    return f"{device(message)}/{which}"
+
+
+def vpn_client(message: SyslogMessage) -> str:
+    """``<sender>/<host name>/<VPN>/<user>``."""
+    fields = message.fields
+    return f"{device(message)}/{fields.get('UNIFIvpnName', '')}/{fields.get('suser', '')}"
+
+
+def event_state(message: SyslogMessage) -> str | None:
+    """What an event says of what it is about: "up" or "down",
+    "connected" or "disconnected"."""
+    return _STATES.get(message.fields.get("event_id", ""))
 
 
 #: For :class:`SyslogAggregator`: what a gateway's lines are about.
@@ -98,8 +119,76 @@ RULES: Final = (
         "internet_status",
         match={"event_id": re.compile(r"\A10[07]\Z")},
         key=internet_connection,
-        state=internet_state,
+        state=event_state,
         cooldown=30,
         max_per_minute=10,
+    ),
+    # High latency or packet loss on it, which UniFi reports without an end.
+    EventRule(
+        "internet_quality",
+        match={"event_id": re.compile(r"\A11[23]\Z")},
+        key=internet_connection,
+        cooldown=1800,
+        max_per_minute=10,
+    ),
+    # An access point, switch or gateway going offline or coming back.
+    EventRule(
+        "device_status",
+        match={"event_id": re.compile(r"\A51[2356]\Z")},
+        key=unifi_device,
+        state=event_state,
+        cooldown=30,
+        max_per_minute=30,
+    ),
+    # Somebody touched the honeypot: a client of the network that looks around.
+    EventRule(
+        "honeypot",
+        match={"event_id": "202"},
+        key="UNIFIclientMac",
+        cooldown=300,
+        max_per_minute=10,
+    ),
+    # A foreign access point with the name of the own Wi-Fi.
+    EventRule(
+        "wifi_impersonation",
+        match={"event_id": "529"},
+        key="UNIFIbssid",
+        cooldown=3600,
+        max_per_minute=10,
+    ),
+    # A client of the gateway's VPN server or of Teleport.
+    EventRule(
+        "vpn_client",
+        match={"event_id": re.compile(r"\A52[0-3]\Z")},
+        key=vpn_client,
+        state=event_state,
+        cooldown=300,
+        max_per_minute=20,
+    ),
+    # A client coming or going by Wi-Fi; one that roams stays connected.
+    EventRule(
+        "wifi_client",
+        match={"event_id": re.compile(r"\A4(?:0[01]|12)\Z"), "UNIFIclientMac": re.compile(":")},
+        key="UNIFIclientMac",
+        state=event_state,
+        cooldown=300,
+        max_per_minute=120,
+    ),
+    # One the network has not seen before.
+    EventRule(
+        "new_wifi_client",
+        match={"event_id": "412"},
+        key="UNIFIclientMac",
+        cooldown=3600,
+        max_per_minute=30,
+    ),
+    # The same by cable.
+    EventRule(
+        "wired_client",
+        match={"event_id": re.compile(r"\A40[34]\Z"), "UNIFIclientMac": re.compile(":")},
+        key="UNIFIclientMac",
+        state=event_state,
+        cooldown=300,
+        max_per_minute=120,
     ),
 )

@@ -11,11 +11,12 @@ import re
 from typing import Final
 
 from .._events import EventRule
-from .._presets import device, device_address
+from .._presets import MEMORY_RULE, VPN_RULES, device, device_address, device_interface
 from .._syslog.message import SyslogMessage
 
 _WIFI: Final = {"AP-STA-CONNECTED": "connected", "AP-STA-DISCONNECTED": "disconnected"}
 _INTERFACE: Final = {"interface_up": "up", "interface_down": "down", "interface_lost": "down"}
+_WAN: Final = {"wan_online": "up", "wan_offline": "down"}
 
 
 def wifi_link(message: SyslogMessage) -> str:
@@ -32,14 +33,14 @@ def wifi_state(message: SyslogMessage) -> str | None:
     return _WIFI.get(message.fields.get("event", ""))
 
 
-def device_interface(message: SyslogMessage) -> str:
-    """``<sender>/<host name>/<interface>``."""
-    return f"{device(message)}/{message.fields['interface']}"
-
-
 def interface_state(message: SyslogMessage) -> str | None:
     """ "up" or "down"; a lost connection is down too."""
     return _INTERFACE.get(message.fields.get("event", ""))
+
+
+def wan_state(message: SyslogMessage) -> str | None:
+    """ "up" or "down"."""
+    return _WAN.get(message.fields.get("event", ""))
 
 
 #: For :class:`SyslogAggregator`: what the lines are about.
@@ -126,6 +127,35 @@ RULES: Final = (
         cooldown=30,
         max_per_minute=60,
     ),
+    # An internet connection that answers no more, or again (mwan3); its
+    # interface may stay up all the while.
+    EventRule(
+        "wan_status",
+        match={"event": re.compile(r"\Awan_(?:online|offline)\Z")},
+        key=device_interface,
+        state=wan_state,
+        cooldown=30,
+        max_per_minute=20,
+    ),
+    # An address banIP blocked for what it tried.
+    EventRule(
+        "address_blocked",
+        match={"event": "address_blocked"},
+        key="src_ip",
+        cooldown=300,
+        max_per_minute=10,
+    ),
+    # A radar on the channel: the radio has to leave it, and its clients
+    # lose their connection.
+    EventRule(
+        "radar_detected",
+        match={"event": "DFS-RADAR-DETECTED"},
+        key=device_interface,
+        cooldown=60,
+        max_per_minute=10,
+    ),
+    *VPN_RULES,
+    MEMORY_RULE,
 )
 
 #: Rules matched against lines of a real device.

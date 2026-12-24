@@ -25,6 +25,7 @@ import re
 from typing import Final
 
 from .._events import EventRule
+from .._presets import device
 from .._syslog.message import SyslogMessage
 from .gateway import gateway_state, sfos_gateway
 
@@ -34,6 +35,13 @@ def gateway_key(message: SyslogMessage) -> str | None:
     form, so such lines still arrive one per text."""
     gateway = sfos_gateway(message.fields)
     return message.fields.get("message") if gateway is None else gateway.name
+
+
+def admin_source(message: SyslogMessage) -> str:
+    """``<sender>/<host name>/<user>@<address>``."""
+    fields = message.fields
+    who = f"{fields.get('user_name', '')}@{fields.get('src_ip', '')}"
+    return f"{device(message)}/{who}"
 
 
 #: For :class:`SyslogAggregator`: what a firewall's lines are about.
@@ -52,6 +60,8 @@ FIELDS: Final = (
 #: count).
 REPEAT_IGNORE: Final = ("timestamp", "date", "time", "log_occurrence")
 
+#: Seven digits, then the message ID.
+_LOGIN = re.compile(r"\A\d{7}17507\Z", re.ASCII)
 _SEVERE = re.compile(r"\A(?:Emergency|Alert|Critical)\Z")
 
 RULES: Final = (
@@ -77,6 +87,38 @@ RULES: Final = (
         count=3,
         within=300,
         cooldown=900,
+        max_per_minute=10,
+    ),
+    # Somebody signed in to the web admin console or the command line
+    # (message ID 17507), per user and address. Not through the API: every
+    # poll of an integration is a login there. The line is CHECKED for the
+    # API only.
+    EventRule(
+        "admin_login",
+        match={
+            "log_type": "Event",
+            "log_subtype": "Admin",
+            "status": "Successful",
+            "log_id": _LOGIN,
+            "log_component": re.compile(r"\A(?!API\Z)"),
+        },
+        key=admin_source,
+        cooldown=300,
+        max_per_minute=10,
+    ),
+    # An administrator changed the settings: every other successful line of
+    # that subtype, except signing out. Not checked on a device.
+    EventRule(
+        "config_change",
+        match={
+            "log_type": "Event",
+            "log_subtype": "Admin",
+            "status": "Successful",
+            "log_id": re.compile(r"\A(?!\d{7}17507\Z)"),
+            "message": re.compile(r"\A(?!.*\blogged (?:in|out)\b)", re.DOTALL),
+        },
+        key=admin_source,
+        cooldown=60,
         max_per_minute=10,
     ),
     # Failed user authentication (VPN, captive portal, client), per

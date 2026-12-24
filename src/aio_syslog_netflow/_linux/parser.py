@@ -1,7 +1,10 @@
-"""The packets a Linux firewall logs: EdgeRouter (EdgeOS), VyOS, DD-WRT and
-hosts with ufw, firewalld, Shorewall or rules of their own.
+"""What a Linux firewall logs: EdgeRouter (EdgeOS), VyOS, DD-WRT and hosts
+with ufw, firewalld, Shorewall or rules of their own. Packets first, then SSH
+logins (:mod:`.._sshd`), VPN clients and tunnels (:mod:`.._vpn`), links and
+programs killed for want of memory (:mod:`.._linux_kernel`), high availability
+(keepalived) and, on EdgeOS and VyOS, changed settings.
 
-The kernel writes them all, behind the rule's log prefix::
+The kernel writes the packets, behind the rule's log prefix::
 
     kernel: [WAN_LOCAL-default-D]IN=eth0 OUT= MAC=... SRC=... DST=... LEN=60 ...
     kernel: [ 1234.567890] [UFW BLOCK] IN=ens3 OUT= MAC=... SRC=... DST=... LEN=60 ...
@@ -22,21 +25,39 @@ docs/references.md):
 Any other prefix gives a line without ``action``: whoever wrote the rule
 knows what it means.
 
-Only the kernel's own lines are read. Other programs log text that strangers
-choose, and such text can hold a whole packet.
+A packet is read only from the kernel, a login only from ``sshd``, and so on.
+Other programs log text that strangers choose, and such text can hold a whole
+packet.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from datetime import tzinfo
 from typing import Final
 
+from .. import _linux_kernel, _sshd, _vpn
 from .._netfilter import PACKET, read_packet
 from .._parsed import DeviceLine, Pairs
 from ..errors import ParseError
 
-_PROGRAM: Final = re.compile(r"\Akernel(?:\[\d{1,10}\])?: ", re.ASCII)
+_PROGRAM: Final = re.compile(
+    r"\A(?P<name>kernel|commit|sshd(?:-session|-auth)?|openvpn|charon|ipsec|Keepalived_vrrp)"
+    # VyOS names the interface, systemd's unit may name the connection.
+    r"(?:(?<=openvpn)-[\w.@-]{1,64})?(?:\[\d{1,10}\])?: ",
+    re.ASCII,
+)
+#: keepalived, vrrp.c; before 2.0 ``VRRP_Instance(VI_1)``.
+_VRRP: Final = re.compile(
+    r"(?:VRRP_Instance)?\((?P<vrrp_instance>[^\n]{1,128})\) Entering "
+    r"(?P<ha_state>MASTER|BACKUP|FAULT) STATE(?: \(init\))?",
+    re.ASCII,
+)
+#: vyatta-log-commit.pl, on EdgeOS and VyOS.
+_COMMIT: Final = re.compile(
+    r"Successful change to active configuration by user (?P<user>\S{1,256}) on \S{1,64}", re.ASCII
+)
 
 #: ``WAN_LOCAL-default-D``, ``ipv4-FWD-filter-10-A``, ``STATE-POLICY-INV-D``.
 #: EdgeOS shortens ``default`` where the chain's name is long.
@@ -66,20 +87,48 @@ _WORDS: Final = {
 
 
 def parse_linux_firewall(text: str, _zone: tzinfo) -> DeviceLine:
-    """The fields of one logged packet.
+    """The fields of one logged packet, or of one line of a program above.
 
     Raises :class:`~aio_syslog_netflow.errors.ParseError` for any other text.
     """
     text = text.rstrip(" \t\r\n\0")
     program = _PROGRAM.match(text)
     if program is not None:
-        text = text[program.end() :]
-        found = PACKET.match(text)
-        if found is not None:
-            pairs = Pairs()
-            _prefix(pairs, found["prefix"].rstrip(" :"))
-            return pairs.line(partial=read_packet(pairs, text[found.end() :]))
-    raise ParseError("not a packet logged by a Linux firewall")
+        for read in _READERS[program["name"]]:
+            line = read(text[program.end() :])
+            if line is not None:
+                return line
+    raise ParseError("not a line of a Linux firewall this parser reads")
+
+
+def _packet(text: str) -> DeviceLine | None:
+    found = PACKET.match(text)
+    if found is None:
+        return None
+    pairs = Pairs()
+    _prefix(pairs, found["prefix"].rstrip(" :"))
+    return pairs.line(partial=read_packet(pairs, text[found.end() :]))
+
+
+def _commit(text: str) -> DeviceLine | None:
+    found = _COMMIT.fullmatch(text)
+    if found is None:
+        return None
+    pairs = Pairs()
+    pairs.add("event", "config_change")
+    pairs.add("user", found["user"])
+    return pairs.line(partial=False)
+
+
+def _vrrp(text: str) -> DeviceLine | None:
+    found = _VRRP.fullmatch(text)
+    if found is None:
+        return None
+    pairs = Pairs()
+    pairs.add("event", "ha_state")
+    for name, value in found.groupdict().items():
+        pairs.add(name, value)
+    return pairs.line(partial=False)
 
 
 def _prefix(pairs: Pairs, prefix: str) -> None:
@@ -102,3 +151,14 @@ def _verdict(prefix: str) -> str:
         return words[-1]
     found = set(words) - {""}
     return found.pop() if len(found) == 1 else ""
+
+
+_READERS: Final[dict[str, tuple[Callable[[str], DeviceLine | None], ...]]] = {
+    "kernel": (_packet, _linux_kernel.read_link, _linux_kernel.read_memory),
+    "commit": (_commit,),
+    "openvpn": (_vpn.read_openvpn,),
+    "charon": (_vpn.read_ipsec,),
+    "ipsec": (_vpn.read_ipsec,),
+    "Keepalived_vrrp": (_vrrp,),
+    **dict.fromkeys(_sshd.NAMES, (_sshd.read_login,)),
+}

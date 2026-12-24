@@ -8,6 +8,7 @@
     "src/aio_syslog_netflow/_netflow/*.py",
     "src/aio_syslog_netflow/_cef.py",
     "src/aio_syslog_netflow/_linux/*.py",
+    "src/aio_syslog_netflow/_linux_kernel.py",
     "src/aio_syslog_netflow/_mikrotik/*.py",
     "src/aio_syslog_netflow/_netfilter.py",
     "src/aio_syslog_netflow/_openwrt/*.py",
@@ -15,6 +16,7 @@
     "src/aio_syslog_netflow/_sophos/*.py",
     "src/aio_syslog_netflow/_sshd.py",
     "src/aio_syslog_netflow/_syslog/*.py",
-    "src/aio_syslog_netflow/_unifi/*.py"
+    "src/aio_syslog_netflow/_unifi/*.py",
+    "src/aio_syslog_netflow/_vpn.py"
   ]
 }

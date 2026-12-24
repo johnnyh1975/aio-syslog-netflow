@@ -12,12 +12,15 @@ projects named are written, the others stay as they are:
 - ha-syslog-devtracker: https://github.com/Bun/ha-syslog-devtracker
   (syslog.py, the example lines at its top),
 - wazuh-mikrotik-decoder: https://github.com/H2FSpawn/wazuh-mikrotik-decoder
-  (test-logs/test-logs.txt, without the lines marked as not confirmed) and
-- crowdsec-hub: https://github.com/crowdsecurity/hub (files in .tests),
+  (test-logs/test-logs.txt, without the lines marked as not confirmed),
+- crowdsec-hub: https://github.com/crowdsecurity/hub (files in .tests) and
+- opnsense2otel: https://github.com/rknightion/opnsense2otel
+  (internal/logship/syslog/filterlog_test.go, the constants ``real...Line``),
 
-all under the MIT licence. The files are read from git as text; nothing
-in them is run. This writes ``tests/corpus/<device>/<project>.json`` and
-the project's licence beside it.
+the last under the Apache License 2.0, all others under the MIT licence.
+The files are read from git as text; nothing in them is run. This writes
+``tests/corpus/<device>/<project>.json`` and the project's licence beside
+it.
 
 The projects have anonymised their lines, partly with private addresses.
 Those move to a documentation range here and every MAC address to
@@ -103,6 +106,11 @@ def wazuh_mikrotik(source: str) -> list[str]:
     return found
 
 
+def opnsense2otel(source: str) -> list[str]:
+    """The constants whose name calls the line real, Go's raw strings."""
+    return re.findall(r"^const real\w+Line = `([^`]+)`$", source, re.MULTILINE)
+
+
 def crowdsec(source: str) -> list[str]:
     return [line for line in source.splitlines() if line.strip()]
 
@@ -164,6 +172,15 @@ PROJECTS: tuple[tuple[str, str, tuple[str, ...], Callable[[str], list[str]], str
         crowdsec,
         "crowdsecurity/hub, MIT, Copyright (c) 2025 CrowdSecurity; "
         "RouterOS, stored by rsyslog with a time and host name",
+    ),
+    (
+        "pf",
+        "opnsense2otel",
+        ("internal/logship/syslog/filterlog_test.go",),
+        opnsense2otel,
+        "rknightion/opnsense2otel, Apache-2.0, Copyright 2023 the AthennaMind Authors; "
+        "OPNsense 26.7 by the author's comment on the first line, the text without a "
+        "syslog header",
     ),
 )
 

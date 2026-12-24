@@ -31,6 +31,7 @@ guide also has a PDF under `/nsg/sophos-firewall/<version>/pdf/`.
 | pfSense, [`sysutils/filterlog`](https://github.com/pfsense/FreeBSD-ports/tree/devel/sysutils/filterlog/files) in its ports tree: `description.txt` and the source, read December 2026 | The filterlog line of pfSense ([pf.md](pf.md)) |
 | Netgate forum, [a line of a Match rule](https://forum.netgate.com/post/1213736), and pfSense, [issue 12872](https://redmine.pfsense.org/issues/12872) | `unkn(%u)` as action and as direction, in lines as pfSense wrote them |
 | Netgate, [Raw Filter Log Format](https://docs.netgate.com/pfsense/en/latest/monitoring/logs/raw-filter-format.html) | The same as a grammar, by its own words not complete. It lists advbase before advskew for CARP; the source writes advskew first |
+| [opnsense2otel](https://github.com/rknightion/opnsense2otel) (`internal/logship/syslog/filterlog_test.go`), read December 2026 | Tests: three lines its author names real, the first from OPNsense 26.7. `scripts/import_real_lines.py` copies them to `tests/corpus/pf/`, with the project's licence. The ICMPv6 line has a `datalength` 40 above what the source writes, kept as published |
 
 ## UniFi
 

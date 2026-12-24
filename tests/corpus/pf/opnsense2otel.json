@@ -1,0 +1,13 @@
+{
+ "source": "rknightion/opnsense2otel, Apache-2.0, Copyright 2023 the AthennaMind Authors; OPNsense 26.7 by the author's comment on the first line, the text without a syslog header",
+ "files": [
+  "internal/logship/syslog/filterlog_test.go"
+ ],
+ "commit": "8857df47f7ca7d80a062333f5474c09f16dc53a5",
+ "changed": "private addresses and MAC addresses replaced by placeholders",
+ "lines": [
+  "117,,,60533d555322b9f6a009f71c1c471480,vtnet0,match,pass,in,4,0x0,,64,42046,0,DF,6,tcp,60,192.0.2.101,192.0.2.102,57920,22,0,S,1621336252,,64240,,mss;sackOK;TS;nop;wscale",
+  "10,,,0,vtnet1,match,block,in,6,0x00,0x00000,255,ipv6-icmp,58,32,fe80::1,ff02::1,datalength=72",
+  "16,115,,0,vtnet2,match,pass,out,4,0x0,,64,0,0,DF,17,udp,48,192.0.2.103,192.0.2.101,55124,65001,28"
+ ]
+}

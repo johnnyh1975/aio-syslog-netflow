@@ -5,8 +5,9 @@ what `parsers.PF_FILTERLOG` makes of it.
 
 **Not checked on a device yet.** The format is read from the source of
 `filterlog`, the program both systems run
-([references](references.md#pfsense-and-opnsense)). If you run one of
-them, a [device report](https://github.com/johnnyh1975/aio-syslog-netflow/issues/85)
+([references](references.md#pfsense-and-opnsense)); three lines another
+project publishes as real ones of OPNsense are read as expected. If you
+run one of them, a [device report](https://github.com/johnnyh1975/aio-syslog-netflow/issues/85)
 would settle it.
 
 ## Use

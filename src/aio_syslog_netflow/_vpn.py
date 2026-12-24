@@ -36,6 +36,12 @@ _OPENVPN: Final = tuple(
             "vpn_login_failed",
             r"SENT CONTROL \[[^\n]{0,256}\]: 'AUTH_FAILED[^\n]{0,256}' \(status=\d{1,5}\)",
         ),
+        # ssl_verify_openssl.c: a certificate that is not or no longer valid.
+        # The reason is OpenSSL's, the name behind it the client's.
+        (
+            "vpn_login_failed",
+            r"VERIFY ERROR: depth=\d{1,3}, error=(?P<reason>[^:\n]{1,128}): [^\n]{0,1024}",
+        ),
         (
             "vpn_disconnected",
             r"SIG(?:USR1|TERM)\[(?:soft|hard),(?P<reason>ping-restart|ping-exit|remote-exit"

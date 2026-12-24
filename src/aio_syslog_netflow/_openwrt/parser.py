@@ -143,7 +143,8 @@ _SSH: Final = tuple(
         (
             "login",
             "pubkey",
-            rf"Pubkey auth succeeded for {_USER} with (?P<key_type>\S{{1,64}}) key "
+            # Older versions do not name the key's type.
+            rf"Pubkey auth succeeded for {_USER} with (?:(?P<key_type>\S{{1,64}}) )?key "
             rf"(?P<key_fingerprint>.{{1,128}}) from {_FROM}",
         ),
         (

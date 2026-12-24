@@ -110,7 +110,7 @@ short: it has `fields_partial` and counts in `parse_partial`.
 | `event` | Fields |
 |---|---|
 | `login`, `logout`, `login_failed` | `user`, `src_ip` (or `src_mac`, WinBox without IP), `service` (`winbox`, `ssh`, `web`, ...; `local` is the router's own console, which has no address). **The name of a failed login is chosen by whoever tried**, and `user` is missing if it was empty |
-| `config_change` | `object` (`filter rule`), `change` (`added`, `changed`, `moved`, `removed`), `changed_by` as sent, and from it `user`, `src_ip`, `service`; some versions name only the `user`, and a script has none. `service` is longer here than at a login (`tcp-msg(winbox)`, `ssh-cmd`). `command` is what stands in brackets, the setting as a command; treat it as confidential |
+| `config_change` | `object` (`filter rule`), `change` (`added`, `changed`, `moved`, `removed`, `scheduled`), `changed_by` as sent, and from it `user`, `src_ip`, `service`; some versions name only the `user`, and a script has none. `service` is longer here than at a login (`tcp-msg(winbox)`, `ssh-cmd`). `command` is what stands in brackets, the setting as a command; treat it as confidential |
 | `syn_flood` | `dst_port` |
 | `dhcp_assigned`, `dhcp_deassigned`, `dhcp_offer_failed` | `dhcp_server`, `client_ip`, `client_mac`, `client_name` (the client chooses it) |
 | `dhcp_unknown_server` | `interface`, `src_mac`, `src_ip`. Needs `/ip dhcp-server alert` |

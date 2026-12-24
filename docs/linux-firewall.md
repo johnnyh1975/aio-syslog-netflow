@@ -111,7 +111,7 @@ They have a field `event`; packets have none.
 
 | Program | `event` | Fields |
 |---|---|---|
-| `sshd` (OpenSSH) | `login`, `login_failed` | `user`, `src_ip`, `src_port`, `method`, for keys `key_type` and `key_fingerprint`. **The name of a failed login is chosen by whoever tried** |
+| `sshd` (OpenSSH) | `login`, `login_failed`, `login_aborted` | `user`, `src_ip`, `src_port`, `method`, for keys `key_type` and `key_fingerprint`; `reason` for a user who is not allowed or tried too often. **The name of a failed login is chosen by whoever tried.** Where only keys are allowed, sshd does not log a refused key: a scan for `root` then shows only as `login_aborted`, which gives no event of its own, as a client that changes its mind looks the same |
 | `openvpn` | `vpn_connected`, `vpn_disconnected`, `vpn_login_failed` | `vpn` (`openvpn`), `user`, `src_ip`, `src_port`, `tunnel_ip`, `reason` |
 | `charon`, `ipsec` (strongSwan) | the same and `vpn_closed`, which also comes when a connection is renewed | `vpn` (`ipsec`), `tunnel`, `src_ip`, `remote_id`, `reason` |
 | `kernel` | `link_up`, `link_down` | `interface`: a network card's cable. Not every driver says so in these words (`Link is Down`) |

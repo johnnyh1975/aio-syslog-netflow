@@ -76,6 +76,18 @@ MEMORY = {"event": "out_of_memory", "process": "python3"}
             "banIP-1.8.0-r1[812]: add IP '2001:db8::7' (cnt: 3, expiry: 1h) to blocklist.v6 set",
             {"event": "address_blocked", "src_ip": "2001:db8::7"},
         ),
+        (
+            "dropbear[812]: Pubkey auth succeeded for 'root' with key md5 02:0a from "
+            "192.0.2.10:50122",
+            {
+                "event": "login",
+                "method": "pubkey",
+                "user": "root",
+                "key_fingerprint": "md5 02:0a",
+                "src_ip": "192.0.2.10",
+                "src_port": "50122",
+            },
+        ),
         *((f"openvpn(office)[812]: {text}", fields) for text, fields in BOTH),
         *((f"openvpn[812]: {text}", fields) for text, fields in BOTH),
         (f"charon: {CHARON}", CHARON_FIELDS),
@@ -151,6 +163,58 @@ def test_the_rules_of_openwrt() -> None:
                 "user": "a from 192.0.2.99 port 1 ssh2",
                 "src_ip": "198.51.100.7",
                 "src_port": "50122",
+            },
+        ),
+        (
+            "sshd[812]: error: maximum authentication attempts exceeded for invalid user ann "
+            "from 198.51.100.7 port 50122 ssh2 [preauth]",
+            {
+                "event": "login_failed",
+                "user": "ann",
+                "src_ip": "198.51.100.7",
+                "src_port": "50122",
+                "reason": "maximum authentication attempts exceeded",
+            },
+        ),
+        (
+            "sshd[812]: User ann from 198.51.100.7 not allowed because listed in DenyUsers",
+            {
+                "event": "login_failed",
+                "user": "ann",
+                "src_ip": "198.51.100.7",
+                "reason": "listed in DenyUsers",
+            },
+        ),
+        (
+            "sshd-session[812]: Connection closed by authenticating user root 198.51.100.7 "
+            "port 50122 [preauth]",
+            {
+                "event": "login_aborted",
+                "user": "root",
+                "src_ip": "198.51.100.7",
+                "src_port": "50122",
+            },
+        ),
+        (
+            # Whoever tries chooses this name too.
+            "sshd[812]: Disconnected from invalid user a 192.0.2.99 port 1 [preauth] "
+            "198.51.100.7 port 50122 [preauth]",
+            {
+                "event": "login_aborted",
+                "user": "a 192.0.2.99 port 1 [preauth]",
+                "src_ip": "198.51.100.7",
+                "src_port": "50122",
+            },
+        ),
+        (
+            "openvpn[812]: 198.51.100.7:4711 VERIFY ERROR: depth=0, "
+            "error=certificate has expired: CN=ann, serial=7",
+            {
+                "event": "vpn_login_failed",
+                "vpn": "openvpn",
+                "src_ip": "198.51.100.7",
+                "src_port": "4711",
+                "reason": "certificate has expired",
             },
         ),
         (
@@ -269,6 +333,34 @@ def test_the_rules_of_linux() -> None:
         (
             "l2tp,ppp,error <l2tp-3>: user ann authentication failed",
             {"event": "vpn_login_failed", "vpn": "l2tp", "user": "ann"},
+        ),
+        (
+            "l2tp,ppp,error <198.51.100.7>: user ann authentication failed",
+            {
+                "event": "vpn_login_failed",
+                "vpn": "l2tp",
+                "user": "ann",
+                "src_ip": "198.51.100.7",
+            },
+        ),
+        (
+            "ovpn,info <198.51.100.7>: disconnected <user ann authentication failed>",
+            {
+                "event": "vpn_login_failed",
+                "vpn": "ovpn",
+                "user": "ann",
+                "src_ip": "198.51.100.7",
+            },
+        ),
+        (
+            "system,info new script scheduled by ann",
+            {
+                "event": "config_change",
+                "object": "new script",
+                "change": "scheduled",
+                "changed_by": "ann",
+                "user": "ann",
+            },
         ),
         (
             "ppp,error user ann authentication failed",

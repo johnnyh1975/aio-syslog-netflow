@@ -62,6 +62,8 @@ _TO_RADIO = _RADIO.format(interface="(?P<interface", ssid="(?P<ssid>")
 _FROM_RADIO = _RADIO.format(interface="(?P<from_interface", ssid="(?:")
 #: ``local`` is the router's own console, which has no address.
 _FROM_ADDRESS = r"from (?P<source>\S{1,64}) via (?P<service>(?!local\Z)\S{1,32})"
+#: Who asks for a VPN, in brackets: an address, or the name of an interface.
+_CLIENT = r"(?P<source>(?=[^<>\n]{0,45}[.:])[0-9A-Fa-f.:]{2,45})"
 _BY = r"(?P<changed_by>\S{1,255})(?: \((?P<command>.*)\))?"
 
 #: The topic a line must have if it has any, and its patterns by event.
@@ -137,7 +139,8 @@ _MESSAGES: Final = tuple(
         (
             {"system"},
             "config_change",
-            rf"(?P<object>[^\n:]{{1,100}}?) (?P<change>added|changed|moved|removed) by {_BY}",
+            rf"(?P<object>[^\n:]{{1,100}}?) "
+            rf"(?P<change>added|changed|moved|removed|scheduled) by {_BY}",
         ),
         (
             {"system"},
@@ -162,7 +165,13 @@ _MESSAGES: Final = tuple(
         (
             {"ppp"},
             "vpn_login_failed",
-            r"(?:<[^<>\n]{1,64}>: )?user (?P<user>.*) authentication failed",
+            rf"(?:<(?:{_CLIENT}|[^<>\n]{{1,64}})>: )?user (?P<user>.*) authentication failed",
+        ),
+        (
+            {"ppp", "ovpn"},
+            "vpn_login_failed",
+            rf"<(?:{_CLIENT}|[^<>\n]{{1,64}})>: disconnected "
+            r"<user (?P<user>.*) authentication failed>",
         ),
         (
             {"system"},

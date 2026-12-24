@@ -127,7 +127,7 @@ events; on OPNsense the applications named in the table, or none for all.
 | `gateway` | `dpinger` | `gateway`, `gateway_state` (`up`, `degraded`, `down`), `gateway_status` as sent, `previous_status` (OPNsense), `monitor_ip`, `rtt_ms`, `rtt_deviation_ms`, `loss_percent` |
 | `web_login`, `web_login_failed` | `audit` (OPNsense), `php-fpm` (pfSense) | `user`, `src_ip`, `path`, `auth_source` (pfSense), `reason` |
 | `config_change` | the same | `user`, `src_ip`, `path`, `message`, `auth_source` (pfSense) |
-| `login`, `login_failed` | `sshd` | `user`, `src_ip`, `src_port`, `method`, `key_type`, `key_fingerprint` |
+| `login`, `login_failed`, `login_aborted` | `sshd` | `user`, `src_ip`, `src_port`, `method`, `key_type`, `key_fingerprint`, `reason`. `login_aborted`: the client gave up before a login. Where only keys are allowed, a scan shows only as that |
 | `vpn_connected`, `vpn_disconnected`, `vpn_login_failed` | `openvpn` | `vpn` (`openvpn`), `user`, `src_ip`, `src_port`, `tunnel_ip`, `reason`; `interface` from pfSense's own line |
 | `vpn_connected`, `vpn_disconnected`, `vpn_closed`, `vpn_login_failed` | `charon` (IPsec) | `vpn` (`ipsec`), `tunnel`, `src_ip`, `remote_id`, `reason` |
 | `ips_alert` | `suricata`, `snort` | `signature`, `signature_id`, `signature_revision`, `gid`, `category`, `priority` (1 is the most serious), `protocol`, `src_ip`, `src_port`, `dst_ip`, `dst_port`, `action` (`block` or `allow`, if sent); from JSON (EVE) also `in_interface` and `application` |

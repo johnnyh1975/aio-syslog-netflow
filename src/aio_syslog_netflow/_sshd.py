@@ -9,6 +9,11 @@ A stranger chooses the user name, which may hold spaces and look like the
 rest of the line. sshd's own words come last, so the name reaches as far as
 it can. ``Failed none`` is no attempt: a client asks that way which methods
 there are.
+
+Where only keys are allowed, a refused key is not logged. What remains is that
+the client gave up (``login_aborted``) or tried too often::
+
+    Connection closed by authenticating user root 192.0.2.10 port 50122 [preauth]
 """
 
 from __future__ import annotations
@@ -33,16 +38,46 @@ _ATTEMPT: Final = re.compile(
 #: Written first for a user the system does not have; the only line of a
 #: client that has no method the server offers.
 _UNKNOWN_USER: Final = re.compile(rf"Invalid user (?P<user>.*) {_FROM}", re.ASCII | re.DOTALL)
+#: auth.c, auth_maxtries_exceeded() and allowed_user().
+_REFUSED: Final = (
+    re.compile(
+        r"(?:error: )?(?P<reason>maximum authentication attempts exceeded) "
+        rf"for (?:invalid user )?(?P<user>.*) {_FROM} ssh2(?: \[preauth\])?",
+        re.ASCII | re.DOTALL,
+    ),
+    re.compile(
+        r"User (?P<user>.*) from (?P<src_ip>[0-9A-Fa-f:.]{2,45}) "
+        r"not allowed because (?P<reason>[^\n]{1,256})",
+        re.ASCII | re.DOTALL,
+    ),
+)
+#: packet.c, sshpkt_vfatal(): the user as far as the login had come.
+_ABORTED: Final = re.compile(
+    r"(?:Connection (?:closed|reset) by|Disconnected from) (?:authenticating|invalid) user "
+    r"(?P<user>.*) (?P<src_ip>[0-9A-Fa-f:.]{2,45}(?:%\S{1,15})?) port (?P<src_port>\d{1,5})"
+    r"(?: \[preauth\])?",
+    re.ASCII | re.DOTALL,
+)
 
 
 def read_login(text: str) -> DeviceLine | None:
-    """A login (``event`` ``login`` or ``login_failed``), or None."""
-    found = _ATTEMPT.fullmatch(text) or _UNKNOWN_USER.fullmatch(text)
-    if found is None:
-        return None
+    """A login (``event`` ``login``, ``login_failed`` or ``login_aborted``),
+    or None."""
+    event = "login_failed"
+    for pattern in (_ATTEMPT, _UNKNOWN_USER, *_REFUSED):
+        found = pattern.fullmatch(text)
+        if found is not None:
+            break
+    else:
+        found = _ABORTED.fullmatch(text)
+        if found is None:
+            return None
+        event = "login_aborted"
     groups = found.groupdict(default="")
+    if groups.pop("result", "") == "Accepted":
+        event = "login"
     pairs = Pairs()
-    pairs.add("event", "login" if groups.pop("result", "") == "Accepted" else "login_failed")
+    pairs.add("event", event)
     for name, value in groups.items():
         pairs.add(name, value)
     return pairs.line(partial=False)

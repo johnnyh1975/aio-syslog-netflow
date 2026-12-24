@@ -29,8 +29,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   the memory was full. Event rules `wan_status`, `address_blocked`,
   `radar_detected`, `vpn_tunnel`, `vpn_login_failed` and `out_of_memory`.
 - `parsers.MIKROTIK` reads VPN and PPPoE clients, their refused logins and
-  restarts. Event rules `vpn_client`, `vpn_login_failed`, `restart` and
-  `wifi_client`.
+  restarts, and scheduled scripts as a changed setting. Event rules
+  `vpn_client`, `vpn_login_failed`, `restart` and `wifi_client`.
 - `parsers.UNIFI`: event rules `internet_quality`, `device_status`,
   `honeypot`, `wifi_impersonation`, `vpn_client`, `wifi_client`,
   `new_wifi_client` and `wired_client`.

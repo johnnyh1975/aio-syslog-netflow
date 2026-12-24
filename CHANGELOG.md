@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-24
+
 ### Added
 
 - `parsers.PF_FIREWALL` reads what pfSense and OPNsense log besides their
@@ -60,7 +62,6 @@ To leave some out, pass it the rules you want.
 - `parsers.MIKROTIK`: the entries it now reads (VPN and PPPoE, restarts,
   scheduled scripts) have `event` and fields of their own instead of
   `fields["message"]`; the text is still in `message.msg`.
-
 - `parsers.OPENWRT`: SSH logins with a password, accepted and refused, and
   the rules `ssh_login` and `ssh_login_failed` are checked on a real access
   point (OpenWrt 25.12); `rules_checked` names the rules.

@@ -72,7 +72,8 @@ entry receives from the device all the time and
 
 - checks the subscription's health every minute and shows a repair issue
   while it is not ok (see [Health](#health));
-- offers a diagnostics download with its counters and health (addresses
+- offers a diagnostics download with the state of every entry and why
+  one does not run (`entries`), and with its counters and health (addresses
   replaced; formats, severities and the kind of recent messages, such
   as a Sophos log type or an `event` of OpenWrt, never their text; for
   NetFlow the protocols and the ten most common service ports, the lower port of a TCP or UDP flow, ports from 49152 on
@@ -113,7 +114,8 @@ entry receives from the device all the time and
   `exclude: event_types:`.
 
 Several entries can share a port when their settings match; each gets
-only its own senders. A port another program holds is retried later.
+only its own senders. For a port something else holds see
+[The port is in use](#the-port-is-in-use).
 
 A listening entry over TLS takes its certificate, key and (for mutual
 TLS) client CA either as uploads in the form or as paths in the
@@ -178,6 +180,29 @@ Assistant restarted; saving its syslog server again makes it reconnect.
 
 The diagnose entry's own diagnostics download holds the last result of
 each check.
+
+## The port is in use
+
+Only one receiver can hold a port, unless both use this library with the
+same settings. An entry whose port is taken says who holds it and tries
+again, at first after a few seconds, later every 80 seconds or so. From the
+second try on a repair issue says the same.
+
+| The entry says | What to do |
+| --- | --- |
+| the port is used by the ... integration | turn off its receiver, or choose another port here and on the device |
+| it is used inside Home Assistant, by another integration | the same; which one could not be told (always so for TCP) |
+| it is used by another program | stop the app (add-on) or service, or choose another port |
+| it is used on this machine | nothing more could be found out, for example because this is not Linux |
+
+Who starts first gets the port, so this can show up after a restart
+although nothing was changed.
+
+Known integrations with a receiver of their own:
+
+| Integration | Setting | Ports |
+| --- | --- | --- |
+| [OpenWrt](https://github.com/FaserF/ha-openwrt) (as of 2.6.1) | `enable_netflow_receiver` and `enable_syslog_receiver` in the options of each access point or router, off by default | UDP 2055 (NetFlow), UDP 5514 (syslog) |
 
 ## Versions
 

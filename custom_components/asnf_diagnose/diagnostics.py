@@ -5,10 +5,11 @@ replaced as in the tools' reports, so the file can go into an issue."""
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Any, Final
 
 from aio_syslog_netflow_tools import Report
-from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.components.diagnostics import REDACTED, async_redact_data
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
@@ -27,12 +28,16 @@ TO_REDACT = {"sources", "tls_cert", "tls_key", "tls_client_ca"}
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: DiagnoseConfigEntry
 ) -> dict[str, Any]:
+    hide = Report("diagnostics").hide
     data: dict[str, Any] = {"entry": async_redact_data(dict(entry.data), TO_REDACT)}
-    listener = entry.runtime_data
+    data["entries"] = [
+        _entry_state(hass, other, hide) for other in hass.config_entries.async_entries(DOMAIN)
+    ]
+    # An entry that was never set up, for example a disabled one, has none.
+    listener = getattr(entry, "runtime_data", None)
     if listener is None:
         data["checks"] = hass.data.get(DOMAIN, {}).get("last", {})
         return data
-    hide = Report("diagnostics").hide
     health = listener.handle.health()
     now = dt_util.utcnow()
     seconds = max((now - listener.started).total_seconds(), 0.0)
@@ -86,6 +91,27 @@ async def async_get_config_entry_diagnostics(
             str(port): count for port, count in listener.ports.most_common(TOP_PORTS)
         }
     return data
+
+
+def _entry_state(
+    hass: HomeAssistant, entry: DiagnoseConfigEntry, hide: Callable[[str], str]
+) -> dict[str, Any]:
+    """What an entry is and why it does not run: the file of one entry
+    answers for the others too, which often have the problem."""
+    shown = ("kind", "payload", "transport", "port", "device")
+    reason = entry.reason
+    if reason is not None:
+        for name in ("tls_cert", "tls_key", "tls_client_ca"):
+            if path := entry.data.get(name):
+                reason = reason.replace(hass.config.path(path), REDACTED).replace(path, REDACTED)
+        reason = hide(reason)
+    return {
+        "entry_id": entry.entry_id,
+        **{name: entry.data[name] for name in shown if name in entry.data},
+        "state": entry.state.value,
+        "disabled": entry.disabled_by is not None,
+        "reason": reason,
+    }
 
 
 #: Fields of a parsed line that name what kind of event it is, never who.

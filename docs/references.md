@@ -75,6 +75,7 @@ All read December 2026, on the main branch.
 | Lines from real routers: [ha-syslog-devtracker](https://github.com/Bun/ha-syslog-devtracker) (`syslog.py`), [CrowdSec's hub](https://github.com/crowdsecurity/hub) (`.tests/dropbear-logs`) | Tests. `scripts/import_real_lines.py` copies them to `tests/corpus/openwrt/`, with the projects' licences |
 | OpenWrt's packages, [`mwan3`](https://github.com/openwrt/packages/tree/master/net/mwan3/files) (`usr/sbin/mwan3track`, `lib/mwan3/common.sh`) and [`banip`](https://github.com/openwrt/packages/blob/master/net/banip/files/banip-functions.sh) (`f_log`, `f_monitor`) | An internet connection that is lost, an address that is blocked |
 | Linux, [`oom_kill.c`](https://github.com/torvalds/linux/blob/master/mm/oom_kill.c) | A program killed because the memory was full. For OpenVPN and strongSwan see [above](#pfsense-and-opnsense) |
+| Home Assistant's OpenWrt integration, [ha-openwrt](https://github.com/FaserF/ha-openwrt/tree/v2.6.1/custom_components/openwrt) (`const.py`, `push_receiver.py`; 2.6.1), read December 2026 | The ports it can receive on itself ([diagnose-integration.md](diagnose-integration.md#the-port-is-in-use)) |
 
 ## MikroTik
 

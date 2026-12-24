@@ -30,6 +30,7 @@ import aio_syslog_netflow as asnf
 
 from .const import DOMAIN, EVENT, HEALTH_EVERY, PARSERS
 from .memory import sample
+from .ports import find_holder, report_free, report_held
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -245,19 +246,25 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
         strip_control=syslog,
     )
     try:
-        handle = await asnf.get_hub().subscribe(spec_for(hass, data), subscription)
+        spec = spec_for(hass, data)
+        handle = await asnf.get_hub().subscribe(spec, subscription)
     except asnf.PortInUseError as err:
-        raise ConfigEntryNotReady(str(err)) from err
-    except asnf.TlsError as err:
-        # A certificate written after Home Assistant started (an add-on
-        # for /ssl, a renewal in progress): try again later.
-        raise ConfigEntryNotReady(str(err)) from err
-    except asnf.ConfigError as err:
+        key, texts = await find_holder(hass, spec)
+        report_held(hass, entry, key, texts)
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN, translation_key=key, translation_placeholders=texts
+        ) from err
+    except (asnf.ConfigError, asnf.BindError, asnf.ListenerConflictError) as err:
+        # Something else than a taken port stops the entry now.
+        report_free(hass, entry)
+        if isinstance(err, asnf.TlsError):
+            # A certificate written after Home Assistant started (an add-on
+            # for /ssl, a renewal in progress): try again later.
+            raise ConfigEntryNotReady(str(err)) from err
+        # Wrong settings, another listener on the port with other settings,
+        # or a port below 1024 without the right: a retry does not change that.
         raise ConfigEntryError(str(err)) from err
-    except (asnf.BindError, asnf.ListenerConflictError) as err:
-        # Another listener on the port with other settings, or a port below
-        # 1024 without the right: a retry does not change that.
-        raise ConfigEntryError(str(err)) from err
+    report_free(hass, entry)
     listener = Listener(handle, data["payload"], detector=detector)
     # Counters of a port another entry already listens on start above 0.
     stats = handle.stats()["listener"]

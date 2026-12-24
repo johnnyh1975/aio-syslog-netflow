@@ -196,6 +196,36 @@
     "health_failing": {
       "title": "{title}: es kommt nichts mehr an",
       "description": "Der Empfang meldet: {problems}.\n\nPrüfe, ob das Gerät noch an diese Maschine sendet. Eine Sophos Firewall, die über TLS sendet, verbindet sich nach einem Neustart von Home Assistant erst in ihrem 45-Minuten-Takt neu; ein erneutes Speichern ihres Syslog-Servers verbindet sofort. Der Hinweis verschwindet von selbst, sobald Daten ankommen."
+    },
+    "port_held_by_integration": {
+      "title": "{title}: {integration} benutzt den Port schon",
+      "description": "{transport}-Port {port} wird schon von der Integration {integration} benutzt. Schalte dort den Empfänger aus oder wähle hier und am Gerät einen anderen Port.\n\nZwei Empfänger können sich einen Port nur teilen, wenn beide die Bibliothek aio-syslog-netflow nutzen. Wo einzelne Integrationen diese Einstellung haben, steht in der Dokumentation.\n\nDer Eintrag versucht es weiter. Der Hinweis verschwindet von selbst, sobald der Port frei ist."
+    },
+    "port_held_by_home_assistant": {
+      "title": "{title}: Home Assistant benutzt den Port schon",
+      "description": "{transport}-Port {port} wird in Home Assistant schon von einer anderen Integration benutzt. Schalte dort den Empfänger aus oder wähle hier und am Gerät einen anderen Port.\n\nWelche Integration es ist, ließ sich nicht feststellen. Suche nach einer, die selbst Syslog oder NetFlow empfängt.\n\nDer Eintrag versucht es weiter. Der Hinweis verschwindet von selbst, sobald der Port frei ist."
+    },
+    "port_held_by_program": {
+      "title": "{title}: ein anderes Programm benutzt den Port",
+      "description": "{transport}-Port {port} wird schon von einem anderen Programm auf dieser Maschine benutzt, nicht von Home Assistant. Beende es oder wähle hier und am Gerät einen anderen Port.\n\nDas kann eine App (Add-on) sein, die Syslog oder NetFlow empfängt, oder ein Dienst des Betriebssystems.\n\nDer Eintrag versucht es weiter. Der Hinweis verschwindet von selbst, sobald der Port frei ist."
+    },
+    "port_held": {
+      "title": "{title}: der Port ist belegt",
+      "description": "{transport}-Port {port} wird auf dieser Maschine schon benutzt. Beende, was ihn benutzt, oder wähle hier und am Gerät einen anderen Port.\n\nDas kann eine andere Integration, eine App (Add-on) oder ein Dienst des Betriebssystems sein.\n\nDer Eintrag versucht es weiter. Der Hinweis verschwindet von selbst, sobald der Port frei ist."
+    }
+  },
+  "exceptions": {
+    "port_held_by_integration": {
+      "message": "{transport}-Port {port} wird schon von der Integration {integration} benutzt. Schalte dort den Empfänger aus oder wähle hier und am Gerät einen anderen Port."
+    },
+    "port_held_by_home_assistant": {
+      "message": "{transport}-Port {port} wird in Home Assistant schon von einer anderen Integration benutzt. Schalte dort den Empfänger aus oder wähle hier und am Gerät einen anderen Port."
+    },
+    "port_held_by_program": {
+      "message": "{transport}-Port {port} wird schon von einem anderen Programm auf dieser Maschine benutzt, nicht von Home Assistant. Beende es oder wähle hier und am Gerät einen anderen Port."
+    },
+    "port_held": {
+      "message": "{transport}-Port {port} wird auf dieser Maschine schon benutzt. Beende, was ihn benutzt, oder wähle hier und am Gerät einen anderen Port."
     }
   }
 }

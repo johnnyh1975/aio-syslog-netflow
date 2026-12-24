@@ -5,6 +5,18 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Diagnose integration: an entry whose port is taken says who holds it, in
+  English and German: another integration by name (for UDP), Home Assistant,
+  or another program on the machine. While the port stays taken, a repair
+  issue says the same. Before, it said "port 2055 is already in use (::)".
+- Diagnose integration: the diagnostics download of any entry lists all
+  entries with their state and why one does not run (`entries`).
+- docs/diagnose-integration.md: what to do when
+  [the port is in use](docs/diagnose-integration.md#the-port-is-in-use), with
+  the OpenWrt integration, which can receive NetFlow and syslog itself.
+
 ## [1.5.0] - 2026-12-24
 
 ### Added

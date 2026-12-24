@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import socket
 import struct
-from collections.abc import Callable, Iterator
+import sys
+from asyncio.subprocess import PIPE
+from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -24,7 +27,7 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
 import aio_syslog_netflow as asnf
-from custom_components.asnf_diagnose import config_flow, diagnostics, listener
+from custom_components.asnf_diagnose import config_flow, diagnostics, listener, ports
 from custom_components.asnf_diagnose import memory as memory_module
 from custom_components.asnf_diagnose.const import HEALTH_EVERY
 from custom_components.asnf_diagnose.listener import Listener
@@ -246,17 +249,260 @@ async def test_without_events_nothing_is_fired(hass: HomeAssistant, udp_port: in
     await hass.async_block_till_done()
 
 
+#: Holds a UDP port (argument 1) in a process of its own until its input closes.
+HOLD = """
+import socket, sys
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+    sock.bind(("127.0.0.1", int(sys.argv[1])))
+    print("bound", flush=True)
+    sys.stdin.read()
+"""
+
+
+@contextlib.asynccontextmanager
+async def held_by_a_program(port: int) -> AsyncIterator[None]:
+    program = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", HOLD, str(port), stdin=PIPE, stdout=PIPE
+    )
+    assert program.stdin is not None
+    assert program.stdout is not None
+    assert await program.stdout.readline() == b"bound\n"
+    try:
+        yield
+    finally:
+        program.stdin.close()
+        await program.wait()
+
+
+@contextlib.asynccontextmanager
+async def held_by_module(port: int, module: str) -> AsyncIterator[None]:
+    """The port held in Home Assistant's event loop by a class of ``module``."""
+    receiver = type("Receiver", (asyncio.DatagramProtocol,), {"__module__": module})
+    transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+        receiver, local_addr=("127.0.0.1", port)
+    )
+    try:
+        yield
+    finally:
+        transport.close()
+        await asyncio.sleep(0)
+
+
+async def fail_entry(hass: HomeAssistant, port: int, **more: Any) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN, data=data(port, ["127.0.0.1"], **more), version=1, minor_version=2
+    )
+    entry.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    return entry
+
+
+async def retry(hass: HomeAssistant, minutes: int = 2) -> None:
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=minutes))
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+def port_issue(hass: HomeAssistant, entry: MockConfigEntry) -> ir.IssueEntry | None:
+    return ir.async_get(hass).async_get_issue(DOMAIN, ports.issue_id(entry))
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="reads /proc")
 async def test_a_port_taken_by_another_program_retries_later(
     hass: HomeAssistant, udp_port: int
 ) -> None:
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
-        other.bind(("127.0.0.1", udp_port))
-        entry = MockConfigEntry(domain=DOMAIN, data=data(udp_port, ["127.0.0.1"]))
-        entry.add_to_hass(hass)
-        assert not await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
-        assert entry.state is ConfigEntryState.SETUP_RETRY
+    """The entry says who holds the port, a repair issue follows at the
+    second try, and both are gone once the port is free."""
+    async with held_by_a_program(udp_port):
+        entry = await fail_entry(hass, udp_port)
+        assert entry.error_reason_translation_key == ports.BY_PROGRAM
+        assert entry.reason == (
+            f"UDP port {udp_port} is already used by another program on this machine, not by "
+            # Home Assistant takes the full stop off.
+            "Home Assistant. Stop it, or choose another port here and on the device"
+        )
+        assert port_issue(hass, entry) is None
+        await retry(hass)
+        issue = port_issue(hass, entry)
+        assert issue is not None
+        assert issue.translation_key == ports.BY_PROGRAM
+        assert issue.severity is ir.IssueSeverity.ERROR
+        assert issue.translation_placeholders == {
+            "title": entry.title,
+            "transport": "UDP",
+            "port": str(udp_port),
+        }
+    await retry(hass, 5)
+    assert entry.state is ConfigEntryState.LOADED
+    assert port_issue(hass, entry) is None
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="reads /proc")
+@pytest.mark.parametrize(
+    ("module", "key", "integration"),
+    [
+        ("homeassistant.components.lifx.receiver", ports.BY_INTEGRATION, "LIFX"),
+        # Its folder is gone since: the domain is all that is known.
+        ("custom_components.openwrt.push_receiver", ports.BY_INTEGRATION, "openwrt"),
+        ("some_library.receiver", ports.BY_HOME_ASSISTANT, None),
+        ("custom_components_of_mine.x", ports.BY_HOME_ASSISTANT, None),
+    ],
+)
+async def test_a_port_taken_inside_home_assistant_names_the_integration(
+    hass: HomeAssistant, udp_port: int, module: str, key: str, integration: str | None
+) -> None:
+    async with held_by_module(udp_port, module):
+        entry = await fail_entry(hass, udp_port, payload="netflow")
+        assert entry.error_reason_translation_key == key
+        placeholders = entry.error_reason_translation_placeholders or {}
+        assert placeholders.get("integration") == integration
+        if integration is not None:
+            assert f"already used by the {integration} integration" in (entry.reason or "")
     await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="reads /proc")
+async def test_a_taken_tcp_port_is_told_by_its_listening_socket(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
+        server.bind(("127.0.0.1", udp_port))
+        server.listen()
+        entry = await fail_entry(hass, udp_port, transport="tcp")
+        assert entry.error_reason_translation_key == ports.BY_HOME_ASSISTANT
+        assert f"TCP port {udp_port}" in (entry.reason or "")
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("how", ["unload", "disable", "remove"])
+async def test_the_port_issue_goes_with_an_entry_that_never_started(
+    hass: HomeAssistant, udp_port: int, how: str
+) -> None:
+    """Home Assistant does not call the integration for such an entry."""
+    async with held_by_module(udp_port, "some_library.receiver"):
+        entry = await fail_entry(hass, udp_port)
+        await retry(hass)
+        assert port_issue(hass, entry) is not None
+        if how == "unload":
+            await hass.config_entries.async_unload(entry.entry_id)
+        elif how == "disable":
+            await hass.config_entries.async_set_disabled_by(
+                entry.entry_id, config_entries.ConfigEntryDisabler.USER
+            )
+        else:
+            await hass.config_entries.async_remove(entry.entry_id)
+        await hass.async_block_till_done()
+        assert port_issue(hass, entry) is None
+        assert entry.entry_id not in hass.data[DOMAIN]["waiting"]
+
+
+async def test_the_port_issue_goes_when_something_else_stops_the_entry(
+    hass: HomeAssistant, udp_port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with held_by_module(udp_port, "some_library.receiver"):
+        entry = await fail_entry(hass, udp_port)
+        await retry(hass)
+        assert port_issue(hass, entry) is not None
+
+        def refuse(*_: Any) -> asnf.ListenerSpec:
+            raise asnf.ConfigError("port", "not valid")
+
+        monkeypatch.setattr(listener, "spec_for", refuse)
+        await retry(hass, 5)
+        assert entry.state is ConfigEntryState.SETUP_ERROR
+        assert port_issue(hass, entry) is None
+
+
+def test_the_holder_is_unknown_without_proc(tmp_path: Path) -> None:
+    """Not Linux, or a socket that /proc does not list."""
+    assert ports.held_by_this_process(2055, True, tmp_path) is None
+    (tmp_path / "net").mkdir()
+    header = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when ... inode\n"
+    line = (
+        "   1: 00000000:0807 00000000:0000 07 00000000:00000000 00:00000000 00000000 0 0 4711 2\n"
+    )
+    (tmp_path / "net" / "udp").write_text(header + "cut off\n" + line)
+    # The port is listed, the process's descriptors can't be read.
+    assert ports.held_by_this_process(2055, True, tmp_path) is None
+    assert ports.held_by_this_process(2056, True, tmp_path) is None
+    descriptors = tmp_path / "self" / "fd"
+    descriptors.mkdir(parents=True)
+    (descriptors / "0").write_text("closed since: no link")
+    assert ports.held_by_this_process(2055, True, tmp_path) is False
+    (descriptors / "1").symlink_to("socket:[4711]")
+    assert ports.held_by_this_process(2055, True, tmp_path) is True
+    # A TCP connection from this port is not a listener.
+    (tmp_path / "net" / "tcp").write_text(header + line.replace(" 07 ", " 01 "))
+    assert ports.held_by_this_process(2055, False, tmp_path) is None
+    (tmp_path / "net" / "tcp").write_text(header + line.replace(" 07 ", " 0A "))
+    assert ports.held_by_this_process(2055, False, tmp_path) is True
+
+
+async def test_an_unknown_holder_gets_the_general_text(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ports, "held_by_this_process", lambda *_: None)
+    spec = asnf.ListenerSpec(asnf.Transport.UDP, 2055, asnf.Payload.NETFLOW)
+    assert await ports.find_holder(hass, spec) == (
+        ports.UNKNOWN,
+        {"transport": "UDP", "port": "2055"},
+    )
+
+
+def test_every_holder_has_its_texts_in_both_languages() -> None:
+    folder = Path(ports.__file__).parent / "translations"
+    for language in ("en", "de"):
+        texts = json.loads((folder / f"{language}.json").read_text())
+        for key in ports.HOLDERS:
+            message = texts["exceptions"][key]["message"]
+            issue = texts["issues"][key]
+            assert issue["description"].startswith(message)
+            assert "{title}" in issue["title"]
+            for text in (message, issue["description"]):
+                assert "{port}" in text
+                assert "{transport}" in text
+                assert ("{integration}" in text) == (key == ports.BY_INTEGRATION)
+
+
+async def test_diagnostics_name_the_state_of_every_entry(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    """The file of any entry shows why another one does not run."""
+    running = await add_entry(hass, udp_port, ["127.0.0.1"])
+    secret = {"tls_cert": "ssl/our-name.pem", "tls_client_ca": "/ssl/ca-of-ours.pem"}
+    failing = await fail_entry(hass, udp_port, transport="tls", **secret)
+    never = MockConfigEntry(
+        domain=DOMAIN,
+        data={"kind": "diagnose"},
+        minor_version=2,
+        disabled_by=config_entries.ConfigEntryDisabler.USER,
+    )
+    never.add_to_hass(hass)
+    for entry in (running, failing, never):
+        found = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+        states = {state["entry_id"]: state for state in found["entries"]}
+        assert states[running.entry_id] == {
+            "entry_id": running.entry_id,
+            "kind": "listener",
+            "payload": "syslog",
+            "transport": "udp",
+            "port": udp_port,
+            "device": "other",
+            "state": "loaded",
+            "disabled": False,
+            "reason": None,
+        }
+        assert states[failing.entry_id]["state"] == "setup_retry"
+        assert states[failing.entry_id]["reason"]
+        assert states[never.entry_id]["disabled"] is True
+        assert "ca-of-ours" not in str(found)
+        assert "our-name" not in str(found)
+        assert "127.0.0.1" not in str(found)
+    await hass.config_entries.async_unload(failing.entry_id)
+    assert await hass.config_entries.async_unload(running.entry_id)
     await hass.async_block_till_done()
 
 

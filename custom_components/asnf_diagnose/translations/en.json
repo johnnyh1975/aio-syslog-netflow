@@ -196,6 +196,36 @@
     "health_failing": {
       "title": "{title}: nothing is getting through",
       "description": "The listener reports: {problems}.\n\nCheck that the device still sends to this machine. A Sophos Firewall sending over TLS reconnects only every 45 minutes after Home Assistant restarted; saving its syslog server connects it at once. The issue goes away by itself once data arrives."
+    },
+    "port_held_by_integration": {
+      "title": "{title}: {integration} already uses the port",
+      "description": "{transport} port {port} is already used by the {integration} integration. Turn off the receiver there, or choose another port here and on the device.\n\nTwo receivers can't share a port unless both use the aio-syslog-netflow library. The documentation says where some integrations have this setting.\n\nThe entry keeps trying. This issue goes away by itself once the port is free."
+    },
+    "port_held_by_home_assistant": {
+      "title": "{title}: Home Assistant already uses the port",
+      "description": "{transport} port {port} is already used inside Home Assistant, by another integration. Turn off the receiver there, or choose another port here and on the device.\n\nWhich integration it is could not be determined. Look for one that receives syslog or NetFlow itself.\n\nThe entry keeps trying. This issue goes away by itself once the port is free."
+    },
+    "port_held_by_program": {
+      "title": "{title}: another program uses the port",
+      "description": "{transport} port {port} is already used by another program on this machine, not by Home Assistant. Stop it, or choose another port here and on the device.\n\nThis can be an app (add-on) that receives syslog or NetFlow, or a service of the operating system.\n\nThe entry keeps trying. This issue goes away by itself once the port is free."
+    },
+    "port_held": {
+      "title": "{title}: the port is in use",
+      "description": "{transport} port {port} is already used on this machine. Stop what uses it, or choose another port here and on the device.\n\nThis can be another integration, an app (add-on) or a service of the operating system.\n\nThe entry keeps trying. This issue goes away by itself once the port is free."
+    }
+  },
+  "exceptions": {
+    "port_held_by_integration": {
+      "message": "{transport} port {port} is already used by the {integration} integration. Turn off the receiver there, or choose another port here and on the device."
+    },
+    "port_held_by_home_assistant": {
+      "message": "{transport} port {port} is already used inside Home Assistant, by another integration. Turn off the receiver there, or choose another port here and on the device."
+    },
+    "port_held_by_program": {
+      "message": "{transport} port {port} is already used by another program on this machine, not by Home Assistant. Stop it, or choose another port here and on the device."
+    },
+    "port_held": {
+      "message": "{transport} port {port} is already used on this machine. Stop what uses it, or choose another port here and on the device."
     }
   }
 }

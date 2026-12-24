@@ -41,7 +41,7 @@ MAX_SECONDS: Final = 86_400.0
 MAX_HELD_TIMES: Final = 4_194_304
 #: Groups of all rules together, at most (``max_keys`` for each rule that
 #: keeps groups): about 0.15 KB each, 0.9 KB with times held.
-MAX_GROUPS: Final = 131_072
+MAX_GROUPS: Final = 262_144
 #: Characters of a key kept; a longer value is cut, so a sender cannot
 #: make a group's key as large as a message.
 MAX_KEY: Final = 256
@@ -329,12 +329,12 @@ class EventDetector:
     and counted in :attr:`evicted` (and in :attr:`evicted_cooling` if it
     was still in its cooldown: a sender rotating keys to get past a
     cooldown shows there). A rule with ``count=1`` and no cooldown keeps
-    no groups at all; all rules together keep at most 131,072 groups
+    no groups at all; all rules together keep at most 262,144 groups
     (about 0.15 KB each, 0.9 KB with times held), and a key is cut to
     256 characters. A value that is not text never matches. An event
     held back by ``max_per_minute`` leaves its group ready to fire
     again. ``prune()`` walks every group on the loop: about 1 us per
-    group kept and 6 us per group dropped (0.1 to 0.8 s at 131,072),
+    group kept and 6 us per group dropped (0.2 to 1.6 s at 262,144),
     so keep ``max_keys`` low or prune rarely. Times are the messages'
     ``received_at``; a time
     more than 5 seconds before what a group saw last is taken as the

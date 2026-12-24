@@ -14,7 +14,7 @@ found on its firewalls:
 - **openvpn** and **charon** (IPsec): connections;
 - **suricata** and **snort**: alerts, as a line or as JSON (EVE);
 - the **kernel**: high availability (CARP) and links; **ppp**: PPPoE;
-- **shutdown**: a restart somebody asked for.
+- **shutdown**, **reboot** and **halt**: a restart somebody asked for.
 
 The name of the program decides which patterns a line may match, as strangers
 choose parts of the text: the user of a failed login, a certificate's name.
@@ -37,7 +37,7 @@ from .parser import parse_filterlog
 
 #: OPNsense gives each OpenVPN instance a name of its own (``openvpn_server1``).
 _PROGRAM: Final = re.compile(
-    r"(?P<name>audit|charon|dpinger|kernel|openvpn|php-fpm|ppp|shutdown|snort"
+    r"(?P<name>audit|charon|dpinger|halt|kernel|openvpn|php-fpm|ppp|reboot|shutdown|snort"
     r"|sshd(?:-session|-auth)?|suricata)"
     r"(?:(?<=openvpn)_\w{1,32})?(?:\[\d{1,10}\])?: ",
     re.ASCII,
@@ -193,6 +193,7 @@ _EVE_ALERT: Final = {
     "category": "category",
     "severity": "priority",
 }
+_WITH_PORTS: Final = frozenset({"TCP", "UDP"})
 _EVE_ACTIONS: Final = {"allowed": "allow", "blocked": "block"}
 
 
@@ -201,7 +202,8 @@ def _suricata(text: str) -> DeviceLine | None:
 
 
 def _alert(text: str, *, numbered: bool = False) -> DeviceLine | None:
-    """``numbered``: a number stands behind every address, for ICMP its type."""
+    """``numbered``: a number stands behind every address, for ICMP its type.
+    Snort writes one for TCP and UDP alone (spo_alert_syslog.c)."""
     found = _ALERT.fullmatch(text)
     if found is None:
         return None
@@ -209,7 +211,8 @@ def _alert(text: str, *, numbered: bool = False) -> DeviceLine | None:
     pairs = Pairs()
     pairs.add("event", "ips_alert")
     pairs.add("action", "block" if fields.pop("drop") == "Drop" else "")
-    ports = "ICMP" not in fields["protocol"].upper()
+    protocol = fields["protocol"].upper()
+    ports = "ICMP" not in protocol if numbered else protocol in _WITH_PORTS
     for side, name in (("source", "src"), ("destination", "dst")):
         address, port = _endpoint(fields.pop(side), numbered=numbered or ports)
         pairs.add(f"{name}_ip", address)
@@ -282,6 +285,17 @@ _SHUTDOWN: Final = re.compile(
     r"(?P<message>.*)",
     re.ASCII | re.DOTALL,
 )
+#: reboot.c, which is ``halt`` too; pfSense restarts with it.
+_REBOOT: Final = re.compile(
+    r"(?P<done>rebooted|halted|powered off|power cycled) by (?P<user>\S{1,64})", re.ASCII
+)
+#: In the words of shutdown.c.
+_ACTIONS: Final = {
+    "rebooted": "reboot",
+    "halted": "halt",
+    "powered off": "power-down",
+    "power cycled": "power-cycle",
+}
 
 
 def _carp(text: str) -> DeviceLine | None:
@@ -308,6 +322,17 @@ def _shutdown(text: str) -> DeviceLine | None:
     return None if found is None else _line(found, event="shutdown")
 
 
+def _reboot(text: str) -> DeviceLine | None:
+    found = _REBOOT.fullmatch(text)
+    if found is None:
+        return None
+    pairs = Pairs()
+    pairs.add("event", "shutdown")
+    pairs.add("action", _ACTIONS[found["done"]])
+    pairs.add("user", found["user"])
+    return pairs.line(partial=False)
+
+
 def _line(found: re.Match[str], *, event: str) -> DeviceLine:
     pairs = Pairs()
     pairs.add("event", event)
@@ -321,10 +346,12 @@ _READERS: Final[dict[str, tuple[Callable[[str], DeviceLine | None], ...]]] = {
     "audit": (_web,),
     "charon": (_vpn.read_ipsec,),
     "dpinger": (_gateway,),
+    "halt": (_reboot,),
     "kernel": (_carp, _link),
     "openvpn": (_vpn.read_openvpn,),
     "php-fpm": (_web,),
     "ppp": (_ppp,),
+    "reboot": (_reboot,),
     "shutdown": (_shutdown,),
     "snort": (_alert,),
     "suricata": (_suricata,),

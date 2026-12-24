@@ -46,6 +46,12 @@ def login_device(message: SyslogMessage) -> str:
     return f"{device(message)}/{source}"
 
 
+def vpn_user(message: SyslogMessage) -> str:
+    """``<sender>/<host name>/<VPN>/<user>``, the VPN as the topics name it."""
+    fields = message.fields
+    return f"{device(message)}/{fields.get('vpn', '')}/{fields['user']}"
+
+
 def link_state(message: SyslogMessage) -> str | None:
     """ "up" or "down"."""
     return _LINK.get(message.fields.get("event", ""))
@@ -158,11 +164,12 @@ RULES: Final = (
         cooldown=300,
         max_per_minute=120,
     ),
-    # A client of the router's VPN or PPPoE server coming or going.
+    # A client of the router's VPN or PPPoE server coming or going. A user
+    # with several connections has one state for all.
     EventRule(
         "vpn_client",
         match={"event": re.compile(r"\Avpn_(?:dis)?connected\Z")},
-        key=device_user,
+        key=vpn_user,
         state=vpn_state,
         cooldown=300,
         max_per_minute=20,
@@ -171,7 +178,7 @@ RULES: Final = (
     EventRule(
         "vpn_login_failed",
         match={"event": "vpn_login_failed", "user": re.compile(".", re.DOTALL)},
-        key=device_user,
+        key=vpn_user,
         cooldown=300,
         max_per_minute=10,
     ),

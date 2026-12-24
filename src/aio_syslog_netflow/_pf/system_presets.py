@@ -45,7 +45,9 @@ FIELDS: Final = ("event", *presets.FIELDS, "signature", "gateway")
 RULES: Final = (
     *presets.RULES,
     # A gateway going down, getting worse or coming back: a state per
-    # gateway, so every change arrives.
+    # gateway, so every change arrives. pfSense starts dpinger anew when the
+    # connection itself came back, and that one reports only an alarm of its
+    # own: the state then stays "down" until the next.
     EventRule(
         "gateway_status",
         match={"event": "gateway", "gateway_state": re.compile(".")},
@@ -71,11 +73,12 @@ RULES: Final = (
         max_per_minute=10,
     ),
     *SSH_RULES,
-    # Somebody changed the settings; not what the firewall writes there
-    # itself. One form often saves several times.
+    # Somebody changed the settings; not what is saved while nobody is
+    # signed in, by the firewall or at its console: "(system)", "(root)".
+    # One form often saves several times.
     EventRule(
         "config_change",
-        match={"event": "config_change", "user": re.compile(r"\A(?!\(system\))")},
+        match={"event": "config_change", "user": re.compile(r"\A(?!\(\w+\)\Z)")},
         key=device_user,
         cooldown=60,
         max_per_minute=10,

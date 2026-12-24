@@ -36,11 +36,13 @@ def device_interface(message: SyslogMessage) -> str:
 
 
 def vpn_peer(message: SyslogMessage) -> str:
-    """``<sender>/<host name>/<tunnel or user>``, the address for a client
-    without a name."""
+    """``<sender>/<host name>/<VPN>/<tunnel or user>``, the address for a
+    client without a name. The VPN is ``ipsec`` or the program's name, which
+    some systems give each OpenVPN server (``openvpn_server1``)."""
     fields = message.fields
     peer = fields.get("tunnel") or fields.get("user") or fields.get("src_ip", "")
-    return f"{device(message)}/{peer}"
+    vpn, program = fields["vpn"], message.app_name or ""
+    return f"{device(message)}/{program if program.startswith(vpn) else vpn}/{peer}"
 
 
 def vpn_state(message: SyslogMessage) -> str | None:
@@ -70,7 +72,11 @@ SSH_RULES: Final = (
 
 #: What :mod:`._vpn` reads.
 VPN_RULES: Final = (
-    # A VPN's tunnel or client coming or going: a state for each.
+    # A VPN's tunnel or client coming or going: a state for each. Clients
+    # that share a name share the state, as the line of one that is lost names
+    # nobody else: a user with two devices, everybody behind one IPsec
+    # connection. An IPsec tunnel closed in an orderly way (vpn_closed) stays
+    # "up", as one that is renewed says the same.
     EventRule(
         "vpn_tunnel",
         match={"event": re.compile(r"\Avpn_(?:dis)?connected\Z")},

@@ -105,6 +105,9 @@ def test_the_headers(line: str, hostname: str | None) -> None:
         ("[DROP_ALL-10-J]", "DROP_ALL", "10", None),
         # NAT, nat.py
         ("[DST-NAT-10]", "DST-NAT", "10", None),
+        # A policy route's: the name decides nothing.
+        ("[ipv4-ROUTE_DROP-default]", "ipv4-ROUTE_DROP", "default", None),
+        ("[ipv6-to-wan2-default]", "ipv6-to-wan2", "default", None),
         ("[SRC-NAT-20-MASQ]", "SRC-NAT", "20", None),
         ("[SRC-NAT66-20-EXCL]", "SRC-NAT66", "20", None),
         ("[STATIC-DST-NAT-30]", "STATIC-DST-NAT", "30", None),

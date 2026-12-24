@@ -478,7 +478,7 @@ def test_a_long_key_is_cut() -> None:
 
 def test_the_groups_of_all_rules_are_bounded() -> None:
     rules = [asnf.EventRule(str(n), cooldown=1) for n in range(MAX_GROUPS // MAX_ENTRIES + 1)]
-    with pytest.raises(asnf.ConfigError, match="more than 131,072"):
+    with pytest.raises(asnf.ConfigError, match="more than 262,144"):
         asnf.EventDetector(rules, max_keys=MAX_ENTRIES)
     asnf.EventDetector(rules[:-1], max_keys=MAX_ENTRIES)
     # Rules that keep no groups do not count.

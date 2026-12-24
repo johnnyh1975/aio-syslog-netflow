@@ -162,12 +162,12 @@ is empty: no line received here has confirmed them yet.
 | `config_change` | ID 545 to 549, every one; the key is the section of the settings |
 | `internet_status` | ID 100 and 107, with the state `down` or `up` per connection, key `<sender>/<host name>/<UNIFIwanId>`: every change |
 | `internet_quality` | ID 112 and 113, per connection, key as above, then quiet for half an hour. UniFi does not say when it is over |
-| `device_status` | ID 512, 513, 515 and 516, `down` or `up` per access point, switch or gateway, key `<sender>/<host name>/<MAC address>`; an event about several has their names instead of the address. At most 30 a minute |
-| `honeypot` | ID 202, per MAC address of the client, then quiet for five minutes |
+| `device_status` | ID 512, 513, 515 and 516, `down` or `up` per access point, switch or gateway, key `<sender>/<host name>/<MAC address>`; an event about several has their names instead of the address and leaves the state of each one as it was, so do not take a single device for offline on its last state alone. At most 30 a minute |
+| `honeypot` | ID 202, per client, key `<MAC address>@<sender>/<host name>`, then quiet for five minutes |
 | `wifi_impersonation` | ID 529, per `UNIFIbssid`, then quiet for an hour |
 | `vpn_client` | ID 520 to 523, `up` or `down` per user, key `<sender>/<host name>/<UNIFIvpnName>/<suser>`: every change, at most 20 a minute |
-| `wifi_client` | ID 400, 401 and 412, `connected` or `disconnected` per MAC address: every change, at most 120 a minute. A client that roams stays connected |
-| `new_wifi_client` | ID 412, per MAC address, then quiet for an hour. A phone with a new random address is new too |
+| `wifi_client` | ID 400, 401 and 412, `connected` or `disconnected` per client, key `<MAC address>@<sender>/<host name>`: every change, at most 120 a minute. A client that roams stays connected |
+| `new_wifi_client` | ID 412, per client, key as above, then quiet for an hour, at most 30 a minute. A phone with a new random address is new too |
 | `wired_client` | ID 403 and 404, as `wifi_client` |
 
 Events of UniFi OS itself, such as a sign-in to the console, have no

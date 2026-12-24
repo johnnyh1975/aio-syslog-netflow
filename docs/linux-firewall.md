@@ -111,9 +111,9 @@ They have a field `event`; packets have none.
 
 | Program | `event` | Fields |
 |---|---|---|
-| `sshd` (OpenSSH) | `login`, `login_failed`, `login_aborted` | `user`, `src_ip`, `src_port`, `method`, for keys `key_type` and `key_fingerprint`; `reason` for a user who is not allowed or tried too often. **The name of a failed login is chosen by whoever tried.** Where only keys are allowed, sshd does not log a refused key: a scan for `root` then shows only as `login_aborted`, which gives no event of its own, as a client that changes its mind looks the same |
-| `openvpn` | `vpn_connected`, `vpn_disconnected`, `vpn_login_failed` | `vpn` (`openvpn`), `user`, `src_ip`, `src_port`, `tunnel_ip`, `reason` |
-| `charon`, `ipsec` (strongSwan) | the same and `vpn_closed`, which also comes when a connection is renewed | `vpn` (`ipsec`), `tunnel`, `src_ip`, `remote_id`, `reason` |
+| `sshd` (OpenSSH) | `login`, `login_failed`, `login_aborted` | `user`, `src_ip`, `src_port`, `method`, for keys `key_type` and `key_fingerprint`; `reason` for a user who is not allowed or tried too often. **The name of a failed login is chosen by whoever tried.** It is missing, with the address, where a certificate's text makes them uncertain. Where only keys are allowed, sshd logs a refused key from the fourth on (half of `MaxAuthTries`): a scan for `root` that tries fewer shows only as `login_aborted`, which gives no event of its own, as a client that changes its mind looks the same |
+| `openvpn` | `vpn_connected`, `vpn_disconnected`, `vpn_login_failed` | `vpn` (`openvpn`), `user`, `src_ip`, `src_port`, `tunnel_ip`, `reason`. A login refused before it was complete has the address, not the `user` |
+| `charon`, `charon-systemd`, `ipsec` (strongSwan) | the same and `vpn_closed`, which also comes when a connection is renewed | `vpn` (`ipsec`), `tunnel`, `src_ip`, `remote_id`, `reason` |
 | `kernel` | `link_up`, `link_down` | `interface`: a network card's cable. Not every driver says so in these words (`Link is Down`) |
 | `kernel` | `out_of_memory` | `process`, the program the kernel killed |
 | `Keepalived_vrrp` | `ha_state` | `vrrp_instance`, `ha_state` (`MASTER`, `BACKUP`, `FAULT`): two routers that share an address |
@@ -139,8 +139,8 @@ is empty until lines of a real device have confirmed a rule.
 | `denied_traffic` | 20 dropped or rejected packets from one address within a minute, then quiet for ten minutes. Not what the device sends itself. Late packets of closed connections count too, so an event need not be an attack |
 | `ssh_login` | A login, per device and address, key `<sender>/<host name>/<address>`, then quiet for five minutes |
 | `ssh_login_failed` | A refused login, per address alone, then quiet for five minutes |
-| `vpn_tunnel` | `up` or `down` per tunnel or client, key `<sender>/<host name>/<tunnel or user>`: every change, at most 20 a minute |
-| `vpn_login_failed` | A refused VPN login, keyed the same way, then quiet for five minutes |
+| `vpn_tunnel` | `up` or `down` per tunnel or client, key `<sender>/<host name>/<VPN>/<tunnel or user>`, the VPN being `ipsec` or OpenVPN's program name (on VyOS `openvpn-vtun0`): every change, at most 20 a minute. See [below](#vpn-states) for what stays `up` |
+| `vpn_login_failed` | A refused VPN login, keyed the same way, by the address if nobody is named, then quiet for five minutes. IPsec names neither before it knows the connection: such logins share a key |
 | `config_change` | Per device and user, key `<sender>/<host name>/<user>`, then quiet for a minute |
 | `interface_status` | `up` or `down` per network card, key `<sender>/<host name>/<interface>`: every change, at most 60 a minute |
 | `ha_status` | `MASTER`, `BACKUP` or `FAULT` per VRRP instance, key `<sender>/<host name>/<instance>`: every change |
@@ -149,3 +149,15 @@ is empty until lines of a real device have confirmed a rule.
 ufw's own rules log at most three packets a minute after the first ten, all
 addresses together, unless `ufw logging` is `high` or `full`: below that the
 rule hardly ever gets to 20. Use an `EventRule` of your own with a lower `count`.
+
+### VPN states
+
+- **Clients with one name share a state.** Somebody with two devices, or
+  everybody behind one IPsec connection for mobile clients: the first to leave
+  gives `down` for all, as the line of a lost connection names nobody else.
+- **An IPsec tunnel closed in an orderly way stays `up`.** strongSwan writes the
+  same words when it renews one, every few hours (`vpn_closed`, without an
+  event). `down` means that the other side no longer answers.
+- **strongSwan has to name its tunnels for that.** The line of a lost tunnel says
+  which one only with `ike_name = yes` in strongSwan's `syslog` settings;
+  without it that line is not read, and there is no `down`.

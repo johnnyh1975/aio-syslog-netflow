@@ -19,10 +19,13 @@ _MEMORY: Final = re.compile(
     re.ASCII | re.DOTALL,
 )
 #: phy.c, phylink.c and drivers of their own (igb repeats the name):
-#: driver, bus address and interface, which netdev_printk() writes.
+#: driver, bus address and interface, which netdev_printk() writes; e1000 the
+#: driver and the interface. A bus address ends without a colon: behind one, a
+#: USB device names itself.
 _LINK: Final = re.compile(
-    _CLOCK + r"(?:[\w-]{1,32} \S{1,64} )?(?P<interface>[^\s:()]{1,15})(?: \([^()\n]{1,32}\))?: "
-    r"(?:[\w-]{1,16}: (?:[^\s:()]{1,15} )?)?(?:NIC )?Link is (?P<state>up|down)"
+    _CLOCK + r"(?:[\w-]{1,32} \S{0,63}[^\s:] |e1000: (?=\S{1,15} NIC ))?"
+    r"(?P<interface>[^\s:()]{1,15})(?: \([^()\n]{1,32}\))?"
+    r"(?:: (?:[\w-]{1,16}: (?:[^\s:()]{1,15} )?)?(?:NIC )?|(?<=\w) NIC )Link is (?P<state>up|down)"
     r"(?:[ ,][^\n]{0,256})?",
     re.ASCII | re.IGNORECASE,
 )

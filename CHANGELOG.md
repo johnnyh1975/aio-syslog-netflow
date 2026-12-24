@@ -39,9 +39,27 @@ versions follow [Semantic Versioning](https://semver.org/).
   second a line another project publishes; neither is checked on a device.
 
 An `EventDetector` with one of these parsers' `rules` gives the new events
-without a change of yours. To leave some out, pass it the rules you want.
+without a change of yours, and so do entries of the Diagnose integration that
+have events on; a busy Wi-Fi can give up to 120 `wifi_client` events a minute.
+To leave some out, pass it the rules you want.
 
 ### Changed
+
+- **If you add rules of your own to a parser's**, check their names: a detector
+  refuses two rules of one name with a `ConfigError`. New are `admin_login` and
+  `config_change` (Sophos), `wan_status`, `address_blocked`, `radar_detected`,
+  `vpn_tunnel`, `vpn_login_failed` and `out_of_memory` (OpenWrt),
+  `vpn_client`, `vpn_login_failed`, `restart` and `wifi_client` (MikroTik) and
+  the eight of UniFi above. [docs/usage.md](docs/usage.md#rules-of-a-parser-and-your-own)
+  shows how to leave the parser's out where yours has the name;
+  [docs/api-stability.md](docs/api-stability.md) says for every parser that it may
+  gain rules in a minor version.
+- `EventDetector`: all rules together may keep 262,144 groups instead of
+  131,072, so that each parser's rules still take the largest `max_keys`
+  (16,384).
+- `parsers.MIKROTIK`: the entries it now reads (VPN and PPPoE, restarts,
+  scheduled scripts) have `event` and fields of their own instead of
+  `fields["message"]`; the text is still in `message.msg`.
 
 - `parsers.OPENWRT`: SSH logins with a password, accepted and refused, and
   the rules `ssh_login` and `ssh_login_failed` are checked on a real access

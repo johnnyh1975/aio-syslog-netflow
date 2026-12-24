@@ -1,5 +1,5 @@
 """The bounds, words and event limits of the device parsers besides
-Sophos: UniFi, OpenWrt, MikroTik, pfSense and OPNsense.
+Sophos: UniFi, OpenWrt, MikroTik, pfSense and OPNsense, Linux.
 
 They stand in tables and patterns, which coverage does not look into: a
 word that is missing or a bound that is off leaves every line of code
@@ -17,6 +17,7 @@ from typing import NamedTuple
 import pytest
 
 from aio_syslog_netflow import parsers
+from aio_syslog_netflow._linux.parser import parse_linux_firewall
 from aio_syslog_netflow._mikrotik.parser import parse_mikrotik
 from aio_syslog_netflow._openwrt.parser import parse_openwrt
 from aio_syslog_netflow._parsed import MAX_PAIRS, DeviceLine
@@ -190,11 +191,19 @@ PF_LIMITS = [
     Limit(parse_filterlog, "1,,,1,em0,match,block,in,{}", "ip_version", 2, "5"),
     Limit(parse_filterlog, "1,,,1,em0,match,unknown({}),in,5", "action", 10, "1", "unknown({})"),
 ]
+LINUX_LIMITS = [
+    Limit(parse_linux_firewall, f"kernel: {{}}IN= OUT= {IP}", "rule_description", 127),
+    Limit(parse_linux_firewall, f"kernel[{{}}]: DROP IN= OUT= {IP}", "action", 10, "1", "block"),
+    Limit(parse_linux_firewall, f"kernel: IN={{}} OUT= {IP}", "in_interface", 15),
+    Limit(parse_linux_firewall, f"kernel: [{{}}-1-D]IN= OUT= {IP}", "chain", 96),
+    Limit(parse_linux_firewall, f"kernel: [W-{{}}-D]IN= OUT= {IP}", "rule_id", 6, "1"),
+    Limit(parse_linux_firewall, f"kernel: [DST-NAT-{{}}]IN= OUT= {IP}", "rule_id", 6, "1"),
+]
 
 
 @pytest.mark.parametrize(
     "limit",
-    [*OPENWRT_LIMITS, *UNIFI_LIMITS, *MIKROTIK_LIMITS, *PF_LIMITS],
+    [*OPENWRT_LIMITS, *UNIFI_LIMITS, *MIKROTIK_LIMITS, *PF_LIMITS, *LINUX_LIMITS],
     ids=lambda limit: f"{limit.parse.__name__}-{limit.line[:40]}",
 )
 def test_a_name_is_read_up_to_its_longest(limit: Limit) -> None:
@@ -682,6 +691,7 @@ RULES = {
         "syn_flood": (1, 0, 600, 10),
     },
     "pf_filterlog": {"denied_traffic": DENIED},
+    "linux_firewall": {"denied_traffic": DENIED},
 }
 PACKET_NUMBERS = {"ip_id", "flow_label", "tcp_seq", "tcp_ack", "tcp_window", "icmp_seq"}
 IGNORED = {
@@ -690,16 +700,24 @@ IGNORED = {
     "openwrt": PACKET_NUMBERS | {"transaction_id"},
     "mikrotik": {"signal_strength"},
     "pf_filterlog": PACKET_NUMBERS,
+    "linux_firewall": PACKET_NUMBERS,
 }
 SUMMARY = {
     "unifi": "event_id action chain rule_id in_interface protocol",
     "openwrt": "event module interface action zone in_interface protocol",
     "mikrotik": "topics event chain rule_description in_interface protocol interface",
     "pf_filterlog": "action direction interface rule_id protocol_id",
+    "linux_firewall": "action rule_description in_interface protocol",
 }
 PARSERS = {
     one.name: one
-    for one in (parsers.UNIFI, parsers.OPENWRT, parsers.MIKROTIK, parsers.PF_FILTERLOG)
+    for one in (
+        parsers.UNIFI,
+        parsers.OPENWRT,
+        parsers.MIKROTIK,
+        parsers.PF_FILTERLOG,
+        parsers.LINUX_FIREWALL,
+    )
 }
 
 
@@ -721,6 +739,7 @@ WORDS = {
     ("unifi", "config_change", "event_id"): ["545", "546", "547", "548", "549"],
     ("unifi", "internet_status", "event_id"): ["100", "107"],
     ("openwrt", "denied_traffic", "action"): ["block", "reject"],
+    ("linux_firewall", "denied_traffic", "action"): ["block", "reject"],
     ("openwrt", "wifi_client", "event"): ["AP-STA-CONNECTED", "AP-STA-DISCONNECTED"],
     ("openwrt", "interface_status", "event"): [
         "interface_up",

@@ -29,7 +29,13 @@ from aio_syslog_netflow.errors import ParseError
 Parse = Callable[..., DeviceLine]
 Fields = dict[str, str]
 
-PARSERS = (parsers.UNIFI, parsers.OPENWRT, parsers.MIKROTIK, parsers.PF_FILTERLOG)
+PARSERS = (
+    parsers.UNIFI,
+    parsers.OPENWRT,
+    parsers.MIKROTIK,
+    parsers.PF_FILTERLOG,
+    parsers.LINUX_FIREWALL,
+)
 
 # --- what devices write ---------------------------------------------------------------
 
@@ -339,7 +345,9 @@ def test_any_text_is_read_or_refused(parser: Any, text: str) -> None:
 _ONE_LINE = (_CHOSEN | _ANY_TEXT).map(lambda text: "".join(text.splitlines()))
 
 
-@pytest.mark.parametrize("parser", [parsers.UNIFI, parsers.OPENWRT], ids=lambda one: one.name)
+@pytest.mark.parametrize(
+    "parser", [parsers.UNIFI, parsers.OPENWRT, parsers.LINUX_FIREWALL], ids=lambda one: one.name
+)
 @given(
     text=_ONE_LINE,
     program=st.sampled_from(["sshd[45]", "dnsmasq[1]", "crond[9]", "uhttpd[12]"]),

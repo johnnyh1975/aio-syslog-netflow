@@ -116,6 +116,11 @@ it can send: its topics, and further what firewall lines, logins, changed
 settings, DHCP, links and Wi-Fi clients say. See
 [mikrotik.md](mikrotik.md); not checked on a device yet.
 
+`parser=asnf.parsers.LINUX_FIREWALL` reads the packets that EdgeRouter,
+VyOS, DD-WRT and Linux hosts (ufw, firewalld, your own rules) log. The verdict
+comes from the rule's log prefix. See [linux-firewall.md](linux-firewall.md);
+not checked on a device yet.
+
 Batches reach a subscription at most ten times a second, earlier when
 1,000 messages or 1 MiB are waiting. The callback must be a plain
 function: it runs in the event loop and is never awaited, so a coroutine
@@ -276,8 +281,8 @@ For lines a parser read into fields, the text counts less the
 `name=value` pairs named in `ignore_fields`: a Sophos line carries its
 own time and a repeat count (`timestamp`, `log_occurrence`), which
 differ on every repeat; its `log_id` names the kind of event and stays.
-A pfSense, OPNsense, UniFi, OpenWrt or MikroTik line has no pairs under
-those names. If it has an ignored field, it is compared by its other
+A pfSense, OPNsense, UniFi, OpenWrt, MikroTik or Linux firewall line has no
+pairs under those names. If it has an ignored field, it is compared by its other
 fields and by the names in `fields_repeated`, otherwise by its text.
 Times are the messages' `received_at`, so the result does not depend on
 when the filter runs; a time more than 5 seconds before a run's start

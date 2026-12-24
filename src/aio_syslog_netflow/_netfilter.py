@@ -1,5 +1,5 @@
 """What Linux's netfilter logs for a packet, the same on every device whose
-firewall is Linux's (UniFi gateways, OpenWrt)::
+firewall is Linux's (UniFi gateways, OpenWrt, EdgeRouter, VyOS, ...)::
 
     IN=eth8 OUT= MAC=... SRC=... DST=... LEN=103 ... ID=1 DF PROTO=TCP SPT=443 ...
 
@@ -17,6 +17,12 @@ from collections.abc import Collection
 from typing import Final
 
 from ._parsed import MAX_PAIRS, Pairs
+
+#: The kernel's own clock, the rule's log prefix (at most 127 characters),
+#: then the packet.
+PACKET: Final = re.compile(
+    r"\A(?:\[ {0,12}\d{1,12}\.\d{1,9}\] ?)?(?P<prefix>.{0,127}?)(?=IN=\S{0,15} OUT=)", re.ASCII
+)
 
 #: Before PROTO=, what netfilter says of the interfaces and the IP header.
 _PACKET: Final = {

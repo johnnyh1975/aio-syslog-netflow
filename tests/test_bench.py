@@ -36,7 +36,7 @@ def test_every_workload_decodes_what_it_claims() -> None:
     assert (message.format, problems) == ("rfc3164", [])
     assert len(workloads["tcp_framing"][1]()) == workloads["tcp_framing"][0]
     assert len(workloads["sfos_tokenize"][1]().fields) == 53
-    for name in ("unifi", "openwrt", "mikrotik", "pf_filterlog"):
+    for name in ("unifi", "openwrt", "mikrotik", "pf_filterlog", "linux_firewall"):
         line = workloads[f"parse_{name}"][1]()
         assert (line.fields["src_ip"], line.fields["dst_port"]) == ("192.0.2.10", "443")
         assert not line.partial

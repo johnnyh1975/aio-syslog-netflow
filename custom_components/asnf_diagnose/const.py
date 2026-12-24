@@ -25,6 +25,7 @@ PARSERS: Final = {
         asnf.parsers.UNIFI,
         asnf.parsers.MIKROTIK,
         asnf.parsers.PF_FILTERLOG,
+        asnf.parsers.LINUX_FIREWALL,
     )
 }
 DEVICES: Final = (*PARSERS, DEVICE_OTHER)

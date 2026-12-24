@@ -33,7 +33,7 @@ import re
 from datetime import tzinfo
 from typing import Final
 
-from .._netfilter import read_packet
+from .._netfilter import PACKET, read_packet
 from .._parsed import DeviceLine, Pairs
 from ..errors import ParseError
 
@@ -202,11 +202,6 @@ _INTERFACE_EVENTS: Final = {
     "has lost the connection": "interface_lost",
 }
 
-#: The kernel: its own clock, the rule's log prefix (at most 127
-#: characters), then the packet.
-_PACKET: Final = re.compile(
-    r"\A(?:\[ {0,12}\d{1,12}\.\d{1,9}\] ?)?(?P<prefix>.{0,127}?)(?=IN=\S{0,15} OUT=)", re.ASCII
-)
 #: What firewall4 (and, in capitals, the older firewall3) writes for a
 #: zone's policy; any other prefix is the name of a rule.
 _ZONE: Final = re.compile(
@@ -305,7 +300,7 @@ def _interface(text: str) -> DeviceLine | None:
 
 
 def _firewall(text: str) -> DeviceLine | None:
-    found = _PACKET.match(text)
+    found = PACKET.match(text)
     if found is None:
         return None
     pairs = Pairs()

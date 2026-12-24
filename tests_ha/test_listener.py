@@ -495,7 +495,8 @@ async def test_other_entries_from_before_the_device_choice_stay_as_they_are(
 
 #: One line of each device the form offers besides Sophos, and the event
 #: it makes. OpenWrt's is from an access point (tests/corpus/openwrt-device),
-#: the others follow docs/unifi.md, docs/mikrotik.md and docs/pf.md.
+#: the others follow docs/unifi.md, docs/mikrotik.md, docs/pf.md and
+#: docs/linux-firewall.md.
 DEVICE_LINES = {
     "openwrt": (
         b"<30>Dec 22 12:41:52 ap-1 hostapd: phy2-ap0: AP-STA-CONNECTED 02:00:00:00:00:01",
@@ -515,6 +516,13 @@ DEVICE_LINES = {
         b"<134>1 2026-12-10T07:58:01+01:00 fw.example.com filterlog 52341 - - "
         b"5,,,1000000103,igb1,match,block,in,4,0x0,,64,4711,0,DF,6,tcp,60,"
         b"192.0.2.7,198.51.100.5,49724,22,0,S,1891286705,,64240,,mss",
+        "denied_traffic",
+    ),
+    "linux_firewall": (
+        b"<4>Dec 24 10:00:00 vyos kernel: [ipv4-INP-filter-default-D]IN=eth0 OUT= "
+        b"MAC=02:00:00:00:00:02:02:00:00:00:00:01:08:00 SRC=192.0.2.7 DST=198.51.100.5 LEN=60 "
+        b"TOS=0x00 PREC=0x00 TTL=64 ID=4711 DF PROTO=TCP SPT=49724 DPT=22 WINDOW=64240 "
+        b"RES=0x00 SYN URGP=0",
         "denied_traffic",
     ),
 }

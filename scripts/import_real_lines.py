@@ -13,7 +13,8 @@ projects named are written, the others stay as they are:
   (syslog.py, the example lines at its top),
 - wazuh-mikrotik-decoder: https://github.com/H2FSpawn/wazuh-mikrotik-decoder
   (test-logs/test-logs.txt, without the lines marked as not confirmed),
-- crowdsec-hub: https://github.com/crowdsecurity/hub (files in .tests) and
+- crowdsec-hub: https://github.com/crowdsecurity/hub (files in .tests; of
+  the Linux firewall's without the two its authors broke on purpose) and
 - opnsense2otel: https://github.com/rknightion/opnsense2otel
   (internal/logship/syslog/filterlog_test.go, the constants ``real...Line``),
 
@@ -25,8 +26,8 @@ it.
 The projects have anonymised their lines, partly with private addresses.
 Those move to a documentation range here and every MAC address to
 02:00:00:00:00:NN, the same one for the same address throughout a file;
-so does the one host name that names a person, and the public addresses
-in the MikroTik lines, which are strangers'. Nothing else changes.
+so do two host names, one of a person and one a hoster gave, and the
+public addresses in the MikroTik and Linux lines, which are strangers'. Nothing else changes.
 What each line must decode to is written by hand in the
 tests/test_<device>_real_lines.py, not here.
 """
@@ -115,6 +116,12 @@ def crowdsec(source: str) -> list[str]:
     return [line for line in source.splitlines() if line.strip()]
 
 
+def crowdsec_iptables(source: str) -> list[str]:
+    """Two lines are copies of the first one with a changed ``IN=enp1s0``,
+    to test what their parser refuses."""
+    return [line for line in crowdsec(source) if "IN=enp.1s0" not in line and " XX=" not in line]
+
+
 #: Device, project, its files, how to find the lines, and what they come from.
 PROJECTS: tuple[tuple[str, str, tuple[str, ...], Callable[[str], list[str]], str], ...] = (
     (
@@ -182,11 +189,18 @@ PROJECTS: tuple[tuple[str, str, tuple[str, ...], Callable[[str], list[str]], str
         "OPNsense 26.7 by the author's comment on the first line, the text without a "
         "syslog header",
     ),
+    (
+        "linux",
+        "crowdsec-hub",
+        (".tests/iptables-logs/iptables-logs.log",),
+        crowdsec_iptables,
+        "crowdsecurity/hub, MIT, Copyright (c) 2025 CrowdSecurity; iptables",
+    ),
 )
 
 
-#: A person's computer.
-_HOST_NAMES = {" leon-pc": " laptop"}
+#: A person's computer, and a rented server.
+_HOST_NAMES = {" leon-pc": " laptop", " sd-126005": " server"}
 
 
 class Placeholders:
@@ -228,7 +242,7 @@ def main() -> None:
         if project not in clones:
             continue
         checkout = Path(clones[project])
-        strangers = device == "mikrotik"
+        strangers = device in {"mikrotik", "linux"}
         placeholders = Placeholders(_ADDRESS if strangers else _PRIVATE)
         lines = [
             placeholders.replace(line)

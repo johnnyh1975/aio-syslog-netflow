@@ -112,7 +112,14 @@ def _patterns() -> list[tuple[str, re.Pattern[Any]]]:
                     value,
                 )
     # The event rules a parser brings: their patterns run on every line.
-    for parser_name in ("SOPHOS_SFOS", "PF_FILTERLOG", "UNIFI", "OPENWRT", "MIKROTIK"):
+    for parser_name in (
+        "SOPHOS_SFOS",
+        "PF_FILTERLOG",
+        "UNIFI",
+        "OPENWRT",
+        "MIKROTIK",
+        "LINUX_FIREWALL",
+    ):
         parser = getattr(aio_syslog_netflow.parsers, parser_name)
         for rule in parser.rules:
             for field_name, condition in rule.match.items():
@@ -182,6 +189,7 @@ _LEADS = {
         "dropbear[1]: Exit before auth from <192.0.2.1:1>: (user '",
         "kernel: drop wan in: IN=",
     ),
+    "linux_firewall": ("kernel: ", "kernel: [", "kernel: [WAN-1-D]IN=", "kernel: DROP IN="),
     "mikrotik": (
         "system,info ",
         "login failure for user ",

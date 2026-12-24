@@ -10,7 +10,7 @@ text; the device's page in docs/ lists the names) and ``parser`` (the parser's n
 A message the parser cannot read is delivered all the same, with empty
 ``fields`` and ``parser=None``, and counted in the subscription's
 ``parse_errors``. A device that also sends other logs (pfSense, OPNsense, UniFi,
-OpenWrt) adds each of those lines to that count.
+OpenWrt, any Linux) adds each of those lines to that count.
 
 There is no registry: the parsers are the objects below.
 """
@@ -22,6 +22,8 @@ from datetime import tzinfo
 from typing import NamedTuple
 
 from ._events import EventRule
+from ._linux import presets as _linux_presets
+from ._linux.parser import parse_linux_firewall
 from ._mikrotik import presets as _mikrotik_presets
 from ._mikrotik.parser import parse_mikrotik
 from ._openwrt import presets as _openwrt_presets
@@ -36,6 +38,7 @@ from ._unifi import presets as _unifi_presets
 from ._unifi.parser import parse_unifi
 
 __all__ = [
+    "LINUX_FIREWALL",
     "MIKROTIK",
     "OPENWRT",
     "PF_FILTERLOG",
@@ -228,6 +231,24 @@ MIKROTIK = Parser(
     rules=_mikrotik_presets.RULES,
 )
 
+#: The packets a Linux firewall logs: EdgeRouter (EdgeOS), VyOS, DD-WRT, and
+#: Linux hosts with ufw, firewalld, Shorewall or rules of their own.
+#: ``action`` comes from the rule's log prefix, the kernel does not say what
+#: became of a packet; docs/linux-firewall.md lists what is understood. For
+#: OpenWrt and UniFi gateways use their parsers, which read more. Read from
+#: the source of these systems, not checked on a device yet, so
+#: ``rules_checked`` is empty.
+LINUX_FIREWALL = Parser(
+    "linux_firewall",
+    parse_linux_firewall,
+    _key=_BUILTIN,
+    header=True,
+    whole=True,
+    summary_fields=_linux_presets.FIELDS,
+    repeat_ignore=_linux_presets.REPEAT_IGNORE,
+    rules=_linux_presets.RULES,
+)
+
 #: Every parser, by name; also what pickling refers to.
 _NAMES = {
     "sophos_sfos": "SOPHOS_SFOS",
@@ -235,8 +256,16 @@ _NAMES = {
     "unifi": "UNIFI",
     "openwrt": "OPENWRT",
     "mikrotik": "MIKROTIK",
+    "linux_firewall": "LINUX_FIREWALL",
 }
-_PARSERS: tuple[Parser, ...] = (SOPHOS_SFOS, PF_FILTERLOG, UNIFI, OPENWRT, MIKROTIK)
+_PARSERS: tuple[Parser, ...] = (
+    SOPHOS_SFOS,
+    PF_FILTERLOG,
+    UNIFI,
+    OPENWRT,
+    MIKROTIK,
+    LINUX_FIREWALL,
+)
 
 
 class SfosLogId(NamedTuple):

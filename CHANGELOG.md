@@ -5,6 +5,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `parsers.LINUX_FIREWALL` reads the packets a Linux firewall logs:
+  EdgeRouter (EdgeOS), VyOS, DD-WRT, and Linux hosts with ufw, firewalld,
+  Shorewall or rules of their own, with the event rule `denied_traffic`
+  ([docs/linux-firewall.md](docs/linux-firewall.md)). Read from the source of
+  these systems, not checked on a device yet.
+- Diagnose integration: a listening entry can name a Linux firewall as its
+  device.
+
 ### Changed
 
 - `parsers.OPENWRT`: SSH logins with a password, accepted and refused, and

@@ -65,7 +65,8 @@ hub.
 Besides the diagnose entry, the integration can keep listening: add it
 again and choose *Keep listening for syslog* or *Keep listening for
 NetFlow*. A syslog entry asks which device sends the lines (*Sophos
-Firewall*, *OpenWrt*, *UniFi*, *MikroTik*, *pfSense / OPNsense*); *Other
+Firewall*, *OpenWrt*, *UniFi*, *MikroTik*, *pfSense / OPNsense*, *Linux
+firewall*); *Other
 device* receives and counts them without reading their text. Such an
 entry receives from the device all the time and
 
@@ -136,8 +137,8 @@ integration starts them again from 0.
 
 The rules, and what their `key` holds, are described with each parser:
 [Sophos Firewall](sophos.md), [OpenWrt](openwrt.md),
-[UniFi](unifi.md), [MikroTik](mikrotik.md) and
-[pfSense and OPNsense](pf.md). Each page also says which rules were
+[UniFi](unifi.md), [MikroTik](mikrotik.md),
+[pfSense and OPNsense](pf.md) and [Linux firewalls](linux-firewall.md). Each page also says which rules were
 matched against lines of a real device; the others follow the source or
 documentation of the system.
 

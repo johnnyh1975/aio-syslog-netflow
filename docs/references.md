@@ -32,6 +32,16 @@ guide also has a PDF under `/nsg/sophos-firewall/<version>/pdf/`.
 | Netgate forum, [a line of a Match rule](https://forum.netgate.com/post/1213736), and pfSense, [issue 12872](https://redmine.pfsense.org/issues/12872) | `unkn(%u)` as action and as direction, in lines as pfSense wrote them |
 | Netgate, [Raw Filter Log Format](https://docs.netgate.com/pfsense/en/latest/monitoring/logs/raw-filter-format.html) | The same as a grammar, by its own words not complete. It lists advbase before advskew for CARP; the source writes advskew first |
 | [opnsense2otel](https://github.com/rknightion/opnsense2otel) (`internal/logship/syslog/filterlog_test.go`), read December 2026 | Tests: three lines its author names real, the first from OPNsense 26.7. `scripts/import_real_lines.py` copies them to `tests/corpus/pf/`, with the project's licence. The ICMPv6 line has a `datalength` 40 above what the source writes, kept as published |
+| OPNsense, [`core`](https://github.com/opnsense/core/tree/6279452) (`src/opnsense/scripts/routes/gateway_watcher.php`, `src/www/authgui.inc`, `src/opnsense/mvc/app/library/OPNsense/Core/Config.php`, `.../OPNsense/Auth/AuthenticationFactory.php`), read December 2026 | The lines of `dpinger` and `audit` on OPNsense |
+| pfSense, [`pfsense`](https://github.com/pfsense/pfsense/tree/9363ac5) (`src/etc/inc/authgui.inc`, `util.inc`, `config.lib.inc`), read December 2026 | Logins and changed settings on pfSense (`php-fpm`) |
+| [dpinger](https://github.com/dennypage/dpinger/blob/6585990/dpinger.c), read December 2026 | `Alarm` and `Clear` of a gateway on pfSense |
+| [OpenSSH](https://github.com/openssh/openssh-portable/blob/fd66e88/auth.c) (`auth_log()`), read December 2026 | SSH logins |
+| [OpenVPN](https://github.com/OpenVPN/openvpn/tree/f363d0c/src/openvpn) (`multi.c`, `ssl.c`, `push.c`, `forward.c`), OPNsense's `src/opnsense/scripts/openvpn/user_pass_verify.php`, pfSense's `src/etc/inc/openvpn.auth-user.php` and `src/usr/local/sbin/openvpn.connect_async.sh`, read December 2026 | Clients that connect, leave or are refused |
+| [strongSwan](https://github.com/strongswan/strongswan/tree/master/src/libcharon) (`bus/listeners/sys_logger.c`, `sa/ikev2/tasks/ike_delete.c`, `sa/ikev2/task_manager_v2.c`, `sa/ikev2/authenticators/eap_authenticator.c`, `sa/ikev1/tasks/xauth.c`), read December 2026 | IPsec connections (`charon`) |
+| [Suricata](https://github.com/OISF/suricata/blob/master/src/alert-syslog.c) and [`output-json-alert.c`](https://github.com/OISF/suricata/blob/master/src/output-json-alert.c), read December 2026 | Alerts, as a line and as JSON |
+| [FreeBSD](https://github.com/freebsd/freebsd-src) (`sys/netinet/ip_carp.c`, `sys/net/if.c`, `sbin/shutdown/shutdown.c`), read December 2026 | High availability, links, restarts |
+| Test lines of [CrowdSec's hub](https://github.com/crowdsecurity/hub) (`.tests`) and [Elastic's pfSense integration](https://github.com/elastic/integrations/tree/main/packages/pfsense), read only | Compared with what the parser reads; not copied |
+| [opnsense2otel](https://github.com/rknightion/opnsense2otel/tree/8857df4/internal/logship/syslog), read only | How the lines of these programs look on its author's OPNsense |
 
 ## UniFi
 

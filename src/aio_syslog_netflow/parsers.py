@@ -30,7 +30,9 @@ from ._openwrt import presets as _openwrt_presets
 from ._openwrt.parser import parse_openwrt
 from ._parsed import ParsedLine
 from ._pf import presets as _pf_presets
+from ._pf import system_presets as _pf_system_presets
 from ._pf.parser import parse_filterlog
+from ._pf.system import parse_pf_system
 from ._sophos import presets as _sfos_presets
 from ._sophos.gateway import SfosGateway, sfos_gateway
 from ._sophos.parser import SfosFormat, parse_sfos, sfos_kind
@@ -42,6 +44,7 @@ __all__ = [
     "MIKROTIK",
     "OPENWRT",
     "PF_FILTERLOG",
+    "PF_FIREWALL",
     "SOPHOS_SFOS",
     "UNIFI",
     "Parser",
@@ -179,6 +182,23 @@ PF_FILTERLOG = Parser(
     rules=_pf_presets.RULES,
 )
 
+#: pfSense and OPNsense with everything worth knowing: the packets of
+#: ``PF_FILTERLOG``, with the same fields, and what the other programs log
+#: of gateways, logins, changed settings, VPN, intrusion detection, high
+#: availability and interfaces. ``event`` says what happened, except in
+#: packets; docs/pf.md lists the fields. Read from the source of the
+#: programs, not checked on a device yet, so ``rules_checked`` is empty.
+PF_FIREWALL = Parser(
+    "pf_firewall",
+    parse_pf_system,
+    _key=_BUILTIN,
+    header=True,
+    whole=True,
+    summary_fields=_pf_system_presets.FIELDS,
+    repeat_ignore=_pf_presets.REPEAT_IGNORE,
+    rules=_pf_system_presets.RULES,
+)
+
 #: UniFi gateways: the firewall's lines and the events UniFi Network
 #: sends in the Common Event Format (CEF). Both get the field names of
 #: the other parsers where they mean the same; UniFi's own keys stay as
@@ -253,6 +273,7 @@ LINUX_FIREWALL = Parser(
 _NAMES = {
     "sophos_sfos": "SOPHOS_SFOS",
     "pf_filterlog": "PF_FILTERLOG",
+    "pf_firewall": "PF_FIREWALL",
     "unifi": "UNIFI",
     "openwrt": "OPENWRT",
     "mikrotik": "MIKROTIK",
@@ -261,6 +282,7 @@ _NAMES = {
 _PARSERS: tuple[Parser, ...] = (
     SOPHOS_SFOS,
     PF_FILTERLOG,
+    PF_FIREWALL,
     UNIFI,
     OPENWRT,
     MIKROTIK,

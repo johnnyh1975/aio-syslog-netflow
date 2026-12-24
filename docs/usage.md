@@ -97,7 +97,9 @@ pfSense and OPNsense log each packet as a list of values behind a syslog
 header. `parser=asnf.parsers.PF_FILTERLOG` names them (`action`,
 `src_ip`, `dst_port`, ...); header time and host name stay. Lines of the
 firewall's other programs have no `fields` and count in `parse_errors`.
-See [pf.md](pf.md); not checked on a device yet.
+`parser=asnf.parsers.PF_FIREWALL` reads the most telling of those too: gateways,
+logins, changed settings, VPN, intrusion detection; `event` names what
+happened. See [pf.md](pf.md); neither is checked on a device yet.
 
 A UniFi gateway sends its firewall's lines and events in the Common
 Event Format. `parser=asnf.parsers.UNIFI` reads both, with the same names

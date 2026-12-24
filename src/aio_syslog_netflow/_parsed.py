@@ -9,7 +9,9 @@ from typing import Final, Protocol
 
 #: Parsers (by name) that name the fields themselves: the line has the
 #: values, but not as pairs under those names.
-OWN_NAMES: Final = frozenset({"linux_firewall", "mikrotik", "openwrt", "pf_filterlog", "unifi"})
+OWN_NAMES: Final = frozenset(
+    {"linux_firewall", "mikrotik", "openwrt", "pf_filterlog", "pf_firewall", "unifi"}
+)
 
 #: More pairs than any line holds (the longest real one has about 50);
 #: what is beyond is left out and the line counts as partial.

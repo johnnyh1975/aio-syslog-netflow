@@ -7,13 +7,21 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `parsers.PF_FIREWALL` reads what pfSense and OPNsense log besides their
+  firewall log, which it reads too: gateways, logins to the web interface and
+  over SSH, changed settings, OpenVPN and IPsec, alerts of Suricata and
+  Snort, high availability (CARP), links and PPPoE, and restarts, with an
+  event rule for each ([docs/pf.md](docs/pf.md#the-other-programs)).
+  `parsers.PF_FILTERLOG` stays as it is, for the firewall log alone. Read
+  from the source of these programs, not checked on a device yet.
 - `parsers.LINUX_FIREWALL` reads the packets a Linux firewall logs:
   EdgeRouter (EdgeOS), VyOS, DD-WRT, and Linux hosts with ufw, firewalld,
   Shorewall or rules of their own, with the event rule `denied_traffic`
   ([docs/linux-firewall.md](docs/linux-firewall.md)). Read from the source of
   these systems, not checked on a device yet.
 - Diagnose integration: a listening entry can name a Linux firewall as its
-  device.
+  device, and pfSense or OPNsense with all these programs. Entries set up
+  before keep reading the firewall log alone.
 
 ### Changed
 

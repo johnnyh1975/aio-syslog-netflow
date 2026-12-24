@@ -691,6 +691,21 @@ RULES = {
         "syn_flood": (1, 0, 600, 10),
     },
     "pf_filterlog": {"denied_traffic": DENIED},
+    "pf_firewall": {
+        "denied_traffic": DENIED,
+        "gateway_status": (1, 0, 30, 20),
+        "web_login": (1, 0, 300, 10),
+        "web_login_failed": (1, 0, 300, 10),
+        "ssh_login": (1, 0, 300, 10),
+        "ssh_login_failed": (1, 0, 300, 10),
+        "config_change": (1, 0, 60, 10),
+        "ips_alert": (1, 0, 300, 10),
+        "vpn_tunnel": (1, 0, 300, 20),
+        "vpn_login_failed": (1, 0, 300, 10),
+        "ha_status": (1, 0, 30, 60),
+        "interface_status": (1, 0, 30, 60),
+        "shutdown": (1, 0, 60, 10),
+    },
     "linux_firewall": {"denied_traffic": DENIED},
 }
 PACKET_NUMBERS = {"ip_id", "flow_label", "tcp_seq", "tcp_ack", "tcp_window", "icmp_seq"}
@@ -700,6 +715,7 @@ IGNORED = {
     "openwrt": PACKET_NUMBERS | {"transaction_id"},
     "mikrotik": {"signal_strength"},
     "pf_filterlog": PACKET_NUMBERS,
+    "pf_firewall": PACKET_NUMBERS,
     "linux_firewall": PACKET_NUMBERS,
 }
 SUMMARY = {
@@ -707,6 +723,7 @@ SUMMARY = {
     "openwrt": "event module interface action zone in_interface protocol",
     "mikrotik": "topics event chain rule_description in_interface protocol interface",
     "pf_filterlog": "action direction interface rule_id protocol_id",
+    "pf_firewall": "event action direction interface rule_id protocol_id signature gateway",
     "linux_firewall": "action rule_description in_interface protocol",
 }
 PARSERS = {
@@ -716,6 +733,7 @@ PARSERS = {
         parsers.OPENWRT,
         parsers.MIKROTIK,
         parsers.PF_FILTERLOG,
+        parsers.PF_FIREWALL,
         parsers.LINUX_FIREWALL,
     )
 }
@@ -747,6 +765,14 @@ WORDS = {
         "interface_lost",
     ],
     ("mikrotik", "interface_status", "event"): ["link_up", "link_down"],
+    ("pf_firewall", "ips_alert", "priority"): ["1", "2"],
+    ("pf_firewall", "vpn_tunnel", "event"): ["vpn_connected", "vpn_disconnected"],
+    ("pf_firewall", "interface_status", "event"): [
+        "link_up",
+        "link_down",
+        "interface_up",
+        "interface_down",
+    ],
 }
 
 

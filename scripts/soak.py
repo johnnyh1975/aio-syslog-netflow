@@ -506,6 +506,7 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
             asnf.parsers.MIKROTIK,
             asnf.parsers.OPENWRT,
             asnf.parsers.PF_FILTERLOG,
+            asnf.parsers.PF_FIREWALL,
             asnf.parsers.UNIFI,
         )
     }

@@ -518,6 +518,11 @@ DEVICE_LINES = {
         b"192.0.2.7,198.51.100.5,49724,22,0,S,1891286705,,64240,,mss",
         "denied_traffic",
     ),
+    "pf_firewall": (
+        b"<37>1 2026-12-10T07:58:01+01:00 fw.example.com audit 52341 - - "
+        b"/index.php: Web GUI authentication error for 'root' from 192.0.2.7",
+        "web_login_failed",
+    ),
     "linux_firewall": (
         b"<4>Dec 24 10:00:00 vyos kernel: [ipv4-INP-filter-default-D]IN=eth0 OUT= "
         b"MAC=02:00:00:00:00:02:02:00:00:00:00:01:08:00 SRC=192.0.2.7 DST=198.51.100.5 LEN=60 "

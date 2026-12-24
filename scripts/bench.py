@@ -60,6 +60,7 @@ WORKLOADS = (
     "parse_openwrt",
     "parse_mikrotik",
     "parse_pf_filterlog",
+    "parse_linux_firewall",
     "flow_aggregate",
     "flow_aggregate_churn",
     "flow_aggregate_fan_out",
@@ -96,6 +97,7 @@ _FIREWALL_LINES = {
         "5,,,1000000103,igb1,match,block,in,4,0x0,,64,4711,0,DF,6,tcp,60,192.0.2.10,"
         "198.51.100.5,50123,443,0,S,1891286705,,64240,,mss;sackOK;TS;nop;wscale"
     ),
+    "LINUX_FIREWALL": f"kernel: [ipv4-INP-filter-default-D]{_PACKET}",
 }
 
 
@@ -317,6 +319,7 @@ def _workloads() -> dict[str, tuple[int, Callable[[], object]]]:
         "parse_openwrt": (1, device("OPENWRT")),
         "parse_mikrotik": (1, device("MIKROTIK")),
         "parse_pf_filterlog": (1, device("PF_FILTERLOG")),
+        "parse_linux_firewall": (1, device("LINUX_FIREWALL")),
         "flow_aggregate": (len(flows), flow_aggregate),
         "flow_aggregate_churn": (len(churn), flow_aggregate_churn),
         "flow_aggregate_fan_out": (len(flows), flow_aggregate_fan_out),

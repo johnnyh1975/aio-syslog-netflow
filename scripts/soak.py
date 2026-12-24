@@ -502,6 +502,7 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
     devices = {
         f"udp-{parser.name}": parser
         for parser in (
+            asnf.parsers.LINUX_FIREWALL,
             asnf.parsers.MIKROTIK,
             asnf.parsers.OPENWRT,
             asnf.parsers.PF_FILTERLOG,

@@ -175,6 +175,7 @@
         "unifi": "UniFi",
         "mikrotik": "MikroTik",
         "pf_filterlog": "pfSense / OPNsense",
+        "linux_firewall": "Linux firewall (EdgeRouter, VyOS, DD-WRT, ...)",
         "other": "Other device"
       }
     },

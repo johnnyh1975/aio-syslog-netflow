@@ -35,7 +35,9 @@ def _script() -> ModuleType:
 def test_a_short_run_of_every_port_passes(tmp_path: Path) -> None:
     report = tmp_path / "soak.json"
     args = ["--minutes", "0.2", "--cycle", "4", "--gap", "1", "--restart-every", "1"]
-    assert _script().main([*args, "--sample", "2", "--rate", "50", "--flow-rate", "20",
+    # A device port gets a quarter of the rate, shared by all its lines. A
+    # cycle must hold the 20 blocks of one sender that denied_traffic waits for.
+    assert _script().main([*args, "--sample", "2", "--rate", "150", "--flow-rate", "20",
                            "--report", str(report)]) == 0  # fmt: skip
     found = json.loads(report.read_text())
     assert found["passed"], found["failures"]

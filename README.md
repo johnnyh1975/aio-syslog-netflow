@@ -54,8 +54,8 @@ integrations.
   CEF events of UniFi gateways, and what OpenWrt logs about Wi-Fi
   clients, DHCP, SSH, interfaces and dropped packets, and the log of
   MikroTik's RouterOS, and the packets that EdgeRouter, VyOS, DD-WRT and
-  other Linux firewalls log; of these only OpenWrt's Wi-Fi lines and web
-  logins are checked on a device yet. Other
+  other Linux firewalls log; of these only OpenWrt's Wi-Fi lines, web and
+  SSH logins are checked on a device yet. Other
   messages arrive as RFC 5424, RFC 3164 or plain text. RFC 3164 also in
   the forms real devices send: Cisco sequence numbers, years and
   fractions, RFC 3339 times (rsyslog forwarding), any-case months,
@@ -238,7 +238,7 @@ NetFlow v9 or IPFIX. [All device reports](https://github.com/johnnyh1975/aio-sys
   OpenWrt, for minutes, not days. Other exporters (Cisco, nProbe and more)
   are checked with recorded datagrams from Telegraf's test captures, with
   the same flows as Telegraf decodes from them.
-- Of the ten Sophos event presets, only `denied_traffic` has matched
+- Of the twelve Sophos event presets, only `denied_traffic` has matched
   real firewall lines; the others follow Sophos's documentation until a
   capture with a failover, VPN reconnect or failed login confirms them.
 - The long runs on a real Home Assistant (Home Assistant OS) lasted up

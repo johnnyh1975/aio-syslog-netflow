@@ -290,6 +290,24 @@ LINES: dict[str, tuple[str, dict[str, str]]] = {
         "Information Leak] [Priority: 2] {IPV6-ICMP} 2001:db8::a:1:2 -> 2001:db8::1",
         ALERT | {"protocol": "IPV6-ICMP", "src_ip": "2001:db8::a:1:2", "dst_ip": "2001:db8::1"},
     ),
+    # Only TCP and UDP have a port in Snort's line.
+    "snort over ESP": (
+        "snort[1]: [1:2001219:20] ET SCAN Potential SSH Scan [Classification: Attempted "
+        "Information Leak] [Priority: 2] {ESP} 2001:db8::1:2:3 -> 2001:db8::a:b:1",
+        ALERT | {"protocol": "ESP", "src_ip": "2001:db8::1:2:3", "dst_ip": "2001:db8::a:b:1"},
+    ),
+    "snort over UDP": (
+        "snort[1]: [1:2001219:20] ET SCAN Potential SSH Scan [Classification: Attempted "
+        "Information Leak] [Priority: 2] {UDP} 2001:db8::7:53 -> 2001:db8::1:5060",
+        ALERT
+        | {
+            "protocol": "UDP",
+            "src_ip": "2001:db8::7",
+            "src_port": "53",
+            "dst_ip": "2001:db8::1",
+            "dst_port": "5060",
+        },
+    ),
     "eve": (
         "suricata[1]: "
         + json.dumps(
@@ -344,6 +362,15 @@ LINES: dict[str, tuple[str, dict[str, str]]] = {
     "ppp": (
         "ppp[1]: [opt1_link0] IFACE: Up event",
         {"event": "interface_up", "interface": "opt1_link0"},
+    ),
+    # reboot.c: pfSense restarts with it.
+    "reboot": (
+        "reboot[1]: rebooted by root",
+        {"event": "shutdown", "action": "reboot", "user": "root"},
+    ),
+    "halt": (
+        "halt[1]: powered off by admin",
+        {"event": "shutdown", "action": "power-down", "user": "admin"},
     ),
     "shutdown": (
         "shutdown[1]: reboot by root: planned",
@@ -457,6 +484,7 @@ RULE_OF = {
     "link": "interface_status",
     "ppp": "interface_status",
     "shutdown": "shutdown",
+    "reboot": "shutdown",
 }
 
 
@@ -476,6 +504,13 @@ def test_every_rule_has_a_line_here() -> None:
 )
 def test_what_is_no_event(line: str) -> None:
     assert _events([LINES[line][0]]) == []
+
+
+@pytest.mark.parametrize("user", ["(system)", "(root)"])
+def test_what_opnsense_saves_itself_is_no_event(user: str) -> None:
+    line = LINES["OPNsense change"][0]
+    name = line.partition("user ")[2].partition(" ")[0]
+    assert _events([line.replace(name, user, 1)]) == []
 
 
 def test_a_minor_alert_is_no_event() -> None:
@@ -517,3 +552,43 @@ def test_keys_name_what_changed() -> None:
         "openvpn gone": ("bob", "down"),
         "ipsec connected": ("con1", "up"),
     }
+
+
+def test_keys_name_who_did_it() -> None:
+    keys = {
+        name: str(_events([LINES[name][0]])[0].key)
+        for name in (
+            "OPNsense login",
+            "OPNsense refused login",
+            "OPNsense change",
+            "suricata",
+            "shutdown",
+        )
+    }
+    assert keys == {
+        "OPNsense login": "192.0.2.1/fw/192.0.2.50",
+        "OPNsense refused login": "192.0.2.50",
+        "OPNsense change": "192.0.2.1/fw/root",
+        "suricata": "203.0.113.7",
+        "shutdown": "192.0.2.1/fw",
+    }
+
+
+def test_a_user_in_brackets_and_more_is_somebody() -> None:
+    line = LINES["OPNsense change"][0]
+    name = line.partition("user ")[2].partition(" ")[0]
+    changed = line.replace(name, "(x)y", 1)
+    assert [event.rule for event in _events([changed])] == ["config_change"]
+
+
+@pytest.mark.parametrize(
+    ("text", "state"),
+    [
+        ("kernel: igb0: link state changed to UP", "up"),
+        ("kernel: igb0: link state changed to DOWN", "down"),
+        ("ppp[1]: [igb0] IFACE: Up event", "up"),
+        ("ppp[1]: [igb0] IFACE: Down event", "down"),
+    ],
+)
+def test_every_state_of_an_interface(text: str, state: str) -> None:
+    assert [event.state for event in _events([text])] == [state]

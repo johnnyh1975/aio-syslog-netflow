@@ -134,20 +134,37 @@ events; on OPNsense the applications named in the table, or none for all.
 | `ha_state` | `kernel` (CARP) | `vhid`, `interface`, `previous_state`, `ha_state` (`MASTER`, `BACKUP`, `INIT`), `reason` |
 | `link_up`, `link_down` | `kernel` | `interface` |
 | `interface_up`, `interface_down` | `ppp` (PPPoE) | `interface` |
-| `shutdown` | `shutdown` | `action` (`reboot`, `power-down`, ...), `user`, `message` |
+| `shutdown` | `shutdown`, `reboot`, `halt` | `action` (`reboot`, `power-down`, ...), `user`, `message` |
 
 Worth knowing:
 
 - pfSense names a gateway's trouble `Alarm`, for delay and loss alike, and
   takes such a gateway out of use, so `gateway_state` is `down`. OPNsense
   tells `delay` and `loss` (`degraded`) from `down`.
-- `config_change` has the user `(system)` for what pfSense saves itself.
+- pfSense starts its gateway monitor anew when a WAN connection comes back
+  (a new address, a cable). The new one reports only an alarm of its own, so
+  after such an outage `gateway_status` stays `down` until the next alarm
+  ends. Read `interface_status` with it, or ask the firewall.
+- `config_change` has the user `(system)` or `(root)` for what is saved while
+  nobody is signed in to the web interface: by the firewall itself or at its
+  console.
+- **Do not act on a `web_login` or `config_change` alone.** The login page writes
+  the name somebody typed into the log before anybody is signed in, and no
+  parser can tell a line apart that such a text imitates in full. Take it as a
+  reason to look at the firewall.
+- pfSense writes logins and changed settings in the language it is set to.
+  Only English is read.
 - An IPsec connection logs the same words when it ends and when a new one
-  replaces it, every few hours. That is `vpn_closed`, which makes no event;
-  `vpn_disconnected` means that the other side no longer answers.
+  replaces it, every few hours. That is `vpn_closed`, which makes no event, so
+  `vpn_tunnel` stays `up`; `vpn_disconnected` means that the other side no
+  longer answers.
+- Clients with one name share a state of `vpn_tunnel`: a user with two
+  devices, everybody behind one IPsec connection for mobile clients
+  (`con-mobile` on pfSense). The first to leave gives `down`.
 - An OpenVPN client is `vpn_disconnected` once the server notices: at once
-  if it says so, otherwise after the ping timeout. A client gone before it
-  had a name is not read.
+  if it says so, otherwise after the ping timeout. `reason` has OpenVPN's word
+  for it and is missing if an administrator ended the session. A client gone
+  before it had a name is not read.
 - A refused OpenVPN login can come as two lines, one with the user's name
   and one with the address, so as two events. pfSense also logs clients that
   connect and leave in a line of its own, besides OpenVPN's; both have the
@@ -175,10 +192,10 @@ Worth knowing:
 | `gateway_status` | a gateway's change of state | 30 seconds in one state |
 | `web_login`, `ssh_login` | somebody signed in, per address | 5 minutes |
 | `web_login_failed`, `ssh_login_failed` | a refused login, per address | 5 minutes |
-| `config_change` | somebody changed the settings, per user; not `(system)` | 1 minute |
+| `config_change` | somebody changed the settings, per user; not `(system)` and `(root)` | 1 minute |
 | `ips_alert` | an alert of priority 1 or 2, per source address | 5 minutes |
-| `vpn_tunnel` | a VPN client or tunnel coming or going | 5 minutes in one state |
-| `vpn_login_failed` | a refused VPN login | 5 minutes |
+| `vpn_tunnel` | a VPN client or tunnel coming or going, key `<sender>/<host name>/<VPN>/<tunnel or user>`; the VPN is `ipsec` or OpenVPN's program name, which OPNsense gives each server (`openvpn_server1`) | 5 minutes in one state |
+| `vpn_login_failed` | a refused VPN login, keyed the same way, by the address if nobody is named | 5 minutes |
 | `ha_status` | a shared address changing sides | 30 seconds in one state |
 | `interface_status` | a link or PPPoE connection going down or coming back | 30 seconds in one state |
 | `shutdown` | somebody restarts the firewall or switches it off | 1 minute |

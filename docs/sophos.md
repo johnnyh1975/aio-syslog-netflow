@@ -199,7 +199,8 @@ filter lets through ([usage.md](usage.md#repeated-messages-repeatfilter)).
   line's own `severity` field: SFOS lines carry it there). Every rule
   gives at most 10 events a minute.
 - `gateway_status` follows a state per gateway: its events have the
-  gateway as `key` and `Up` or `Down` as `state`. Every change is an
+  gateway's name as `key` (two firewalls with a `WAN1` share it: give each a
+  detector of its own) and `Up` or `Down` as `state`. Every change is an
   event at once, a repeat of the same state is quiet for 30 seconds, so
   the last event always says how the gateway is. A gateway line of
   another form than "Gateway <name> is <Up|Down>" arrives keyed by its
@@ -225,7 +226,9 @@ real line has had Critical or worse yet); a capture with a gateway
 failover, a VPN reconnect, an HA switch and a failed login will check
 them (see "Seeing your own firewall's lines"). Rules are plain
 `EventRule` objects: replace or add to them as needed,
-`[*sfos.rules, my_rule]`.
+`[*sfos.rules, my_rule]`. A later version may bring a rule with the name of
+yours: [usage.md](usage.md#rules-of-a-parser-and-your-own) shows how to be safe
+from that.
 
 ## Seeing your own firewall's lines
 

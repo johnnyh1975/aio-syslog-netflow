@@ -200,10 +200,22 @@ rules that lines of a real device have confirmed.
 | `wan_status` | `up` or `down` per internet connection of mwan3, key as for `interface_status`: every change, at most 20 a minute |
 | `address_blocked` | An address banIP blocked, per address, then quiet for five minutes |
 | `radar_detected` | A radar on the channel of a radio (`DFS-RADAR-DETECTED`), which makes it change the channel, key as for `interface_status`, then quiet for a minute |
-| `vpn_tunnel` | `up` or `down` per tunnel or client, key `<sender>/<host name>/<tunnel or user>`: every change, at most 20 a minute |
-| `vpn_login_failed` | A refused VPN login, keyed the same way, then quiet for five minutes |
+| `vpn_tunnel` | `up` or `down` per tunnel or client, key `<sender>/<host name>/<VPN>/<tunnel or user>`, the VPN being `ipsec` or OpenVPN's program name (`openvpn(office)`): every change, at most 20 a minute. See [below](#vpn-states) for what stays `up` |
+| `vpn_login_failed` | A refused VPN login, keyed the same way, by the address if nobody is named, then quiet for five minutes. IPsec names neither before it knows the connection: such logins share a key |
 | `out_of_memory` | Per device, then quiet for five minutes |
 
 The host name keeps devices behind one relay apart; without one in the
 header the key is `<sender>/<interface>`. Changes beyond these limits are held back, not lost:
 [`EventDetector.due()`](usage.md) brings them.
+
+### VPN states
+
+- **Clients with one name share a state.** Somebody with two devices, or
+  everybody behind one IPsec connection for mobile clients: the first to leave
+  gives `down` for all, as the line of a lost connection names nobody else.
+- **An IPsec tunnel closed in an orderly way stays `up`.** strongSwan writes the
+  same words when it renews one, every few hours (`vpn_closed`, without an
+  event). `down` means that the other side no longer answers.
+- **strongSwan has to name its tunnels for that.** The line of a lost tunnel says
+  which one only with `ike_name = yes` in strongSwan's `syslog` settings (OpenWrt's `/etc/init.d/swanctl` does not set it);
+  without it that line is not read, and there is no `down`.

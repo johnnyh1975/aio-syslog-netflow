@@ -45,6 +45,12 @@ def unifi_device(message: SyslogMessage) -> str:
     return f"{device(message)}/{which}"
 
 
+def client(message: SyslogMessage) -> str:
+    """``<MAC address>@<sender>/<host name>``: a client that goes from one
+    site to another is known to both for a while."""
+    return f"{message.fields['UNIFIclientMac']}@{device(message)}"
+
+
 def vpn_client(message: SyslogMessage) -> str:
     """``<sender>/<host name>/<VPN>/<user>``."""
     fields = message.fields
@@ -131,7 +137,9 @@ RULES: Final = (
         cooldown=1800,
         max_per_minute=10,
     ),
-    # An access point, switch or gateway going offline or coming back.
+    # An access point, switch or gateway going offline or coming back. UniFi
+    # reports several at once by their names alone, so such an event has a
+    # state of its own and leaves those of the single devices as they are.
     EventRule(
         "device_status",
         match={"event_id": re.compile(r"\A51[2356]\Z")},
@@ -143,8 +151,8 @@ RULES: Final = (
     # Somebody touched the honeypot: a client of the network that looks around.
     EventRule(
         "honeypot",
-        match={"event_id": "202"},
-        key="UNIFIclientMac",
+        match={"event_id": "202", "UNIFIclientMac": re.compile(":")},
+        key=client,
         cooldown=300,
         max_per_minute=10,
     ),
@@ -169,7 +177,7 @@ RULES: Final = (
     EventRule(
         "wifi_client",
         match={"event_id": re.compile(r"\A4(?:0[01]|12)\Z"), "UNIFIclientMac": re.compile(":")},
-        key="UNIFIclientMac",
+        key=client,
         state=event_state,
         cooldown=300,
         max_per_minute=120,
@@ -177,8 +185,8 @@ RULES: Final = (
     # One the network has not seen before.
     EventRule(
         "new_wifi_client",
-        match={"event_id": "412"},
-        key="UNIFIclientMac",
+        match={"event_id": "412", "UNIFIclientMac": re.compile(":")},
+        key=client,
         cooldown=3600,
         max_per_minute=30,
     ),
@@ -186,7 +194,7 @@ RULES: Final = (
     EventRule(
         "wired_client",
         match={"event_id": re.compile(r"\A40[34]\Z"), "UNIFIclientMac": re.compile(":")},
-        key="UNIFIclientMac",
+        key=client,
         state=event_state,
         cooldown=300,
         max_per_minute=120,

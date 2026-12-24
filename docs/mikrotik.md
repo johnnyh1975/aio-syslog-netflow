@@ -144,8 +144,8 @@ is empty: no line received here has confirmed them yet.
 | `unknown_dhcp_server` | Per MAC address, then quiet for an hour |
 | `syn_flood` | Per router, key `<sender>/<host name>`, then quiet for ten minutes |
 | `wifi_client` | `connected` or `disconnected` per client and radio, key `<MAC address>@<sender>/<host name>/<interface>`: every change, at most 120 a minute |
-| `vpn_client` | `up` or `down` per router and user, key `<sender>/<host name>/<user>`, PPPoE clients too: every change, at most 20 a minute |
-| `vpn_login_failed` | Per router and user, then quiet for five minutes |
+| `vpn_client` | `up` or `down` per router, VPN and user, key `<sender>/<host name>/<vpn>/<user>` (`192.0.2.1/l2tp/ann`; the VPN is empty where the topics do not name it), PPPoE clients too: every change, at most 20 a minute. A user connected twice has one state, so the first to leave gives `down` |
+| `vpn_login_failed` | Keyed the same way, then quiet for five minutes |
 | `restart` | Per router, then quiet for a minute |
 
 A Wi-Fi client is connected as long as one radio has it. The lines seen do not

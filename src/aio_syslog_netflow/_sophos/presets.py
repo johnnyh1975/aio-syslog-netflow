@@ -62,6 +62,10 @@ REPEAT_IGNORE: Final = ("timestamp", "date", "time", "log_occurrence")
 
 #: Seven digits, then the message ID.
 _LOGIN = re.compile(r"\A\d{7}17507\Z", re.ASCII)
+_NOT_SIGNING_OUT = re.compile(
+    r"\A(?!(?:(?:User|Administrator) )?\S{1,256} (?:was |has )?(?:successfully )?"
+    r"logged (?:in|out)\b)"
+)
 _SEVERE = re.compile(r"\A(?:Emergency|Alert|Critical)\Z")
 
 RULES: Final = (
@@ -107,7 +111,8 @@ RULES: Final = (
         max_per_minute=10,
     ),
     # An administrator changed the settings: every other successful line of
-    # that subtype, except signing out. Not checked on a device.
+    # that subtype, except signing out, which a message begins with; further
+    # on, the same words may be an object's name. Not checked on a device.
     EventRule(
         "config_change",
         match={
@@ -115,7 +120,7 @@ RULES: Final = (
             "log_subtype": "Admin",
             "status": "Successful",
             "log_id": re.compile(r"\A(?!\d{7}17507\Z)"),
-            "message": re.compile(r"\A(?!.*\blogged (?:in|out)\b)", re.DOTALL),
+            "message": _NOT_SIGNING_OUT,
         },
         key=admin_source,
         cooldown=60,

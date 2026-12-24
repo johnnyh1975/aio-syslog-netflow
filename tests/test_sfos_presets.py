@@ -31,6 +31,26 @@ def fired(*messages: asnf.SyslogMessage) -> list[tuple[str, str | None]]:
     return [(event.rule, event.key) for event in asnf.EventDetector(SFOS.rules).feed(messages)]
 
 
+def test_the_rules_are_as_quiet_as_the_docs_say() -> None:
+    assert {
+        rule.name: (rule.count, rule.within, rule.cooldown, rule.max_per_minute)
+        for rule in SFOS.rules
+    } == {
+        "denied_traffic": (20, 60, 600, 10),
+        "admin_login_failed": (3, 300, 900, 10),
+        "admin_login": (1, 0, 300, 10),
+        "config_change": (1, 0, 60, 10),
+        "user_login_failed": (5, 300, 900, 10),
+        "ips_alert": (1, 0, 300, 10),
+        "atp_alert": (1, 0, 300, 10),
+        "gateway_status": (1, 0, 30, 10),
+        "sdwan_status": (1, 0, 30, 10),
+        "vpn_tunnel": (1, 0, 0, 10),
+        "ha_status": (1, 0, 0, 10),
+        "severe": (1, 0, 300, 10),
+    }
+
+
 def test_the_presets_are_valid_settings() -> None:
     asnf.SyslogAggregator(fields=SFOS.summary_fields)
     asnf.RepeatFilter(ignore_fields=SFOS.repeat_ignore)

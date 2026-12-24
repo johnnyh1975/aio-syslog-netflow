@@ -16,7 +16,8 @@ docs/references.md):
 - **A label** in square brackets, EdgeOS and VyOS: chain, rule and the first
   letter of the action. ``R`` is reject; VyOS writes it for "return" too.
   Letters of actions that decide nothing (jump, continue, queue, ...) give
-  no ``action``, and neither do labels of NAT rules, which have no letter.
+  no ``action``, and neither do labels of NAT rules and policy routes, which
+  have no letter.
 - **A word**, everywhere else: ``DROP``, ``[UFW BLOCK]``,
   ``filter_IN_public_REJECT``. The last word decides if it is one of
   ``_WORDS``, as the tools write the verdict there; otherwise it takes one
@@ -43,15 +44,17 @@ from .._parsed import DeviceLine, Pairs
 from ..errors import ParseError
 
 _PROGRAM: Final = re.compile(
-    r"\A(?P<name>kernel|commit|sshd(?:-session|-auth)?|openvpn|charon|ipsec|Keepalived_vrrp)"
+    r"\A(?P<name>kernel|commit|sshd(?:-session|-auth)?|openvpn|charon(?:-systemd)?"
+    r"|ipsec|Keepalived_vrrp)"
     # VyOS names the interface, systemd's unit may name the connection.
     r"(?:(?<=openvpn)-[\w.@-]{1,64})?(?:\[\d{1,10}\])?: ",
     re.ASCII,
 )
-#: keepalived, vrrp.c; before 2.0 ``VRRP_Instance(VI_1)``.
+#: keepalived, vrrp.c and vrrp_scheduler.c; before 2.0
+#: ``VRRP_Instance(VI_1)``, with a colon or ``Now in`` for some changes.
 _VRRP: Final = re.compile(
-    r"(?:VRRP_Instance)?\((?P<vrrp_instance>[^\n]{1,128})\) Entering "
-    r"(?P<ha_state>MASTER|BACKUP|FAULT) STATE(?: \(init\))?",
+    r"(?:VRRP_Instance)?\((?P<vrrp_instance>[^\n]{1,128})\):? (?:[Ee]ntering|Now in) "
+    r"(?P<ha_state>MASTER|BACKUP|FAULT) (?:STATE|state)(?: \([^()\n]{1,64}\))?",
     re.ASCII,
 )
 #: vyatta-log-commit.pl, on EdgeOS and VyOS.
@@ -66,10 +69,12 @@ _LABEL: Final = re.compile(
     r"-(?P<action>[A-Z])\]",
     re.ASCII,
 )
-#: VyOS, ``DST-NAT-10``, ``SRC-NAT66-20-MASQ``, before 1.4 ``NAT-SRC-10``.
-_NAT: Final = re.compile(
-    r"\[(?P<chain>(?:STATIC-)?(?:DST|SRC)-NAT(?:66)?|NAT-(?:DST|SRC))"
-    r"-(?P<rule_id>\d{1,6})(?:-(?:MASQ|EXCL))?\]",
+#: VyOS, ``DST-NAT-10``, ``SRC-NAT66-20-MASQ``, before 1.4 ``NAT-SRC-10``,
+#: and what no rule of a policy route matched, ``ipv4-<name>-default``.
+_NO_ACTION: Final = re.compile(
+    r"\[(?:(?P<nat>(?:STATIC-)?(?:DST|SRC)-NAT(?:66)?|NAT-(?:DST|SRC))"
+    r"-(?P<nat_rule>\d{1,6})(?:-(?:MASQ|EXCL))?"
+    r"|(?P<route>ipv[46]-[^\s\[\]]{1,64})-(?P<default>default))\]",
     re.ASCII,
 )
 _LETTERS: Final = {"A": "allow", "D": "block", "R": "reject"}
@@ -133,15 +138,16 @@ def _vrrp(text: str) -> DeviceLine | None:
 
 def _prefix(pairs: Pairs, prefix: str) -> None:
     label = _LABEL.fullmatch(prefix)
-    nat = _NAT.fullmatch(prefix)
+    other = _NO_ACTION.fullmatch(prefix)
     if label is not None:
         pairs.add("action", _LETTERS.get(label["action"], ""))
-    elif nat is None:
+        pairs.add("chain", label["chain"])
+        pairs.add("rule_id", label["rule_id"])
+    elif other is not None:
+        pairs.add("chain", other["nat"] or other["route"])
+        pairs.add("rule_id", other["nat_rule"] or other["default"])
+    else:
         pairs.add("action", _verdict(prefix))
-    rule = label or nat
-    if rule is not None:
-        pairs.add("chain", rule["chain"])
-        pairs.add("rule_id", rule["rule_id"])
     pairs.add("rule_description", prefix)
 
 
@@ -158,6 +164,7 @@ _READERS: Final[dict[str, tuple[Callable[[str], DeviceLine | None], ...]]] = {
     "commit": (_commit,),
     "openvpn": (_vpn.read_openvpn,),
     "charon": (_vpn.read_ipsec,),
+    "charon-systemd": (_vpn.read_ipsec,),
     "ipsec": (_vpn.read_ipsec,),
     "Keepalived_vrrp": (_vrrp,),
     **dict.fromkeys(_sshd.NAMES, (_sshd.read_login,)),

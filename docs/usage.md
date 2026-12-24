@@ -110,7 +110,7 @@ on a device yet either.
 `parser=asnf.parsers.OPENWRT` reads what an OpenWrt router or access
 point says about Wi-Fi clients, DHCP leases, SSH and web logins, its interfaces
 and dropped packets; `event` names what happened. See
-[openwrt.md](openwrt.md); only Wi-Fi and web
+[openwrt.md](openwrt.md); only Wi-Fi, web and SSH
 logins are checked on a device yet.
 
 `parser=asnf.parsers.MIKROTIK` reads the log of RouterOS in each format
@@ -357,14 +357,14 @@ a key such as `src_ip` comes from whoever sends the traffic, and a
 thousand sources would otherwise be a thousand events (`limited` counts
 the ones held back). An event held back leaves its group as it was, so
 the group fires once there is room again instead of going quiet for its
-cooldown. All rules together keep at most 131,072 groups (about 0.15 KB
+cooldown. All rules together keep at most 262,144 groups (about 0.15 KB
 each, 0.9 KB while times are held); `prune()` walks them all on the
 loop, about 1 µs per group. A rule with `count=1` and no cooldown keeps no
 state at all. Times are the messages' `received_at`; a time more than 5
 seconds before what a group saw last is taken as the wall clock set
 back, and the group starts afresh instead of staying quiet. A detector
-costs about 1 µs per message for three rules and about 2.4 µs for the
-ten Sophos presets. The regular expressions run on every message: keep
+costs about 1 µs per message for three rules and about 3.5 µs for the
+twelve Sophos presets. The regular expressions run on every message: keep
 them simple and anchored. [limits.md](limits.md) lists what the largest
 settings cost.
 Baselines and notification policy stay with the integration.
@@ -392,6 +392,22 @@ asnf.EventRule("link", match={"kind": "link"}, key="port", state="state", cooldo
 (`asnf.ValueOf`), for values that are only inside a text, as the Sophos
 `gateway_status` rule reads the gateway's name and state from its
 message.
+
+### Rules of a parser and your own
+
+A parser may gain rules in a minor version, and a detector refuses two rules
+of one name. So leave out the parser's where yours has the name:
+
+```python
+own = [asnf.EventRule("restart", match={"event": "reload"}, cooldown=60)]
+names = {rule.name for rule in own}
+detector = asnf.EventDetector(
+    [*(rule for rule in asnf.parsers.MIKROTIK.rules if rule.name not in names), *own]
+)
+```
+
+To get only events you know, name them instead:
+`[parser.rule(name) for name in ("denied_traffic", "ssh_login")]`.
 
 ## Syslog over TLS
 

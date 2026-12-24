@@ -2,8 +2,9 @@
 every system that runs them, and as the scripts of pfSense and OPNsense do.
 
 ``event`` is ``vpn_connected``, ``vpn_disconnected`` or ``vpn_login_failed``.
-Strangers choose the names in these lines, so each reaches as far as the
-program's own words behind it allow.
+Strangers choose the names in these lines, also before a password or a
+certificate was checked. So an address is read only where the program itself
+puts it: at the line's start, or behind the name of a client it let in.
 """
 
 from __future__ import annotations
@@ -17,35 +18,45 @@ from ._parsed import DeviceLine, Pairs
 LEVEL = r"(?:[A-Z]{4,9} (?:\[[^\]\n]{1,64}\] )?)?"
 _IP = r"[0-9A-Fa-f:.]{2,45}(?:%[^\s\]]{1,15})?"
 
-#: multi.c, multi_instance_string(): the certificate's or the user's name once
-#: known, then the client's address, since 2.7 behind the protocol.
-_CLIENT = (
-    r"(?:(?P<user>[^\n]{1,256})/)?(?:(?:udp|tcp)[46](?:-server)?:)?"
+#: multi.c, multi_instance_string(): the client's address, since 2.7 behind
+#: the protocol, and before it the certificate's or the user's name, once the
+#: client is in. A line that starts with the address has no such name: what
+#: looks like one further on is text of the client's.
+_ADDRESS = (
+    r"(?:(?:udp|tcp)[46](?:-server)?:)?"
     r"(?:\[(?P<v6>[0-9A-Fa-f:.]{2,45})\]|(?P<v4>[0-9.]{7,15}|[0-9A-Fa-f:]{2,45}))"
-    r":(?P<src_port>\d{1,5}) "
+    r":(?P<src_port>\d{1,5})"
 )
+_STARTS_WITH_ADDRESS = re.sub(r"\?P<\w+>", "?:", _ADDRESS)
+_CLIENT = rf"(?P<client>(?:(?!{_STARTS_WITH_ADDRESS} )(?P<user>[^\n]{{1,256}})/)?{_ADDRESS}) "
 _OPENVPN: Final = tuple(
-    (event, re.compile(_CLIENT + pattern, re.ASCII))
+    (event, re.compile(pattern, re.ASCII))
     for event, pattern in (
         # "Peer Connection Initiated" comes before the password is checked.
+        # The client stands here twice, so its name can't move the address.
         (
             "vpn_connected",
-            rf"MULTI: primary virtual IP(?:v6)? for [^\n]{{1,512}}: (?P<tunnel_ip>{_IP})",
+            rf"{_CLIENT}MULTI: primary virtual IP(?:v6)? for (?P=client): (?P<tunnel_ip>{_IP})",
         ),
         (
             "vpn_login_failed",
-            r"SENT CONTROL \[[^\n]{0,256}\]: 'AUTH_FAILED[^\n]{0,256}' \(status=\d{1,5}\)",
+            _CLIENT + r"SENT CONTROL \[(?(user)(?P=user)|[^\n]{0,256})\]: "
+            r"'AUTH_FAILED[^\n]{0,256}' \(status=\d{1,5}\)",
         ),
         # ssl_verify_openssl.c: a certificate that is not or no longer valid.
         # The reason is OpenSSL's, the name behind it the client's.
         (
             "vpn_login_failed",
-            r"VERIFY ERROR: depth=\d{1,3}, error=(?P<reason>[^:\n]{1,128}): [^\n]{0,1024}",
+            _ADDRESS
+            + r" VERIFY ERROR: depth=\d{1,3}, error=(?P<reason>[^:\n]{1,128}): [^\n]{0,1024}",
         ),
+        # sig.c, print_signal(). Why is OpenVPN's own word (ping-restart,
+        # delayed-exit, "ovpn-dco: ping expired", ...), and empty where an
+        # administrator ended it.
         (
             "vpn_disconnected",
-            r"SIG(?:USR1|TERM)\[(?:soft|hard),(?P<reason>ping-restart|ping-exit|remote-exit"
-            r"|connection-reset)\] received, client-instance (?:restarting|exiting)",
+            _CLIENT + r"SIG(?:USR1|TERM)\[(?:soft|hard),(?P<reason>[^\[\]\n]{0,64})\] received, "
+            r"client-instance (?:restarting|exiting)",
         ),
     )
 )
@@ -76,7 +87,7 @@ def read_openvpn(text: str) -> DeviceLine | None:
         if found is None:
             continue
         fields = found.groupdict(default="")
-        user = fields["user"]
+        user = fields.get("user", "")
         if event == "vpn_disconnected" and not user:
             return None  # never got as far as a login
         pairs = Pairs()
@@ -91,9 +102,12 @@ def read_openvpn(text: str) -> DeviceLine | None:
     return None
 
 
-#: sys_logger.c: the thread, the subsystem and the connection's name.
+#: sys_logger.c: the thread, the subsystem and, with ``ike_name = yes`` in
+#: strongSwan's settings, the connection's name. systemd's journal gets the
+#: text alone (charon-systemd.c).
 _CHARON: Final = re.compile(
-    r"\d{2,5}\[(?P<group>[A-Z]{3})\] <(?:(?P<tunnel>[^\s<>|]{1,128})\|)?\d{1,10}> (?P<text>.*)",
+    r"(?:\d{2,5}\[(?P<group>[A-Z]{3})\d?\] )?"
+    r"(?:<(?:(?P<tunnel>[^\s<>|]{1,128})\|)?\d{1,10}> )?(?P<text>.+)",
     re.ASCII | re.DOTALL,
 )
 _IKE_NAME = r"(?P<tunnel>[^\s\[\]]{1,128})\[\d{1,10}\]"
@@ -138,10 +152,12 @@ def read_ipsec(text: str) -> DeviceLine | None:
     if head is None:
         return None
     for group, event, pattern in _IPSEC:
-        found = pattern.fullmatch(head["text"]) if head["group"] == group else None
+        found = pattern.fullmatch(head["text"]) if head["group"] in (None, group) else None
         if found is not None:
             fields = found.groupdict()
             fields.setdefault("tunnel", head["tunnel"] or "")
+            if event == "vpn_disconnected" and not fields["tunnel"]:
+                return None  # does not say which
             pairs = Pairs()
             pairs.add("event", event)
             pairs.add("vpn", "ipsec")

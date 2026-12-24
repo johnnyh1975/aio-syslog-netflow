@@ -9,6 +9,6 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/johnnyh1975/aio-syslog-netflow/issues",
   "loggers": ["aio_syslog_netflow", "aio_syslog_netflow_tools"],
-  "requirements": ["aio-syslog-netflow-tools==1.4.1"],
-  "version": "1.4.1"
+  "requirements": ["aio-syslog-netflow-tools==1.5.0"],
+  "version": "1.5.0"
 }

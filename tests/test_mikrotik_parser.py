@@ -450,9 +450,9 @@ def test_messages(topics: str, text: str, expected: dict[str, str]) -> None:
 
 
 def test_any_other_entry_with_topics_keeps_its_text() -> None:
-    assert read("system,info router rebooted") == {
+    assert read("system,info router set aside") == {
         "topics": "system,info",
-        "message": "router rebooted",
+        "message": "router set aside",
     }
 
 
@@ -501,7 +501,7 @@ def test_a_source_that_is_no_address() -> None:
     "text",
     [
         "",
-        "router rebooted",
+        "router set aside",
         "someone wrote: ether1 link down now",
         "dns query from 192.0.2.10",
         "CEF:0|Ubiquiti|UniFi Network|11.1.61|100|Internet Down|10|msg=x",
@@ -609,7 +609,7 @@ async def test_a_subscription_counts_what_it_cannot_read(udp_port: int) -> None:
             udp_port,
             f"firewall,info input: {PACKET}".encode(),
             f"{HEADER}input: {PACKET[:60]}".encode(),
-            f"{HEADER}router rebooted".encode(),
+            f"{HEADER}router set aside".encode(),
         )
         await until(lambda: len(got.messages) == 3)
         assert [m.parser for m in got.messages] == ["mikrotik", "mikrotik", None]

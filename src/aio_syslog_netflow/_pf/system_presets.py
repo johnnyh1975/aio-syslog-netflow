@@ -10,7 +10,7 @@ import re
 from typing import Final
 
 from .._events import EventRule
-from .._presets import device, device_address
+from .._presets import SSH_RULES, VPN_RULES, device, device_address, device_interface, device_user
 from .._syslog.message import SyslogMessage
 from . import presets
 
@@ -20,17 +20,11 @@ _INTERFACE: Final = {
     "link_down": "down",
     "interface_down": "down",
 }
-_VPN: Final = {"vpn_connected": "up", "vpn_disconnected": "down"}
 
 
 def device_gateway(message: SyslogMessage) -> str:
     """``<sender>/<host name>/<gateway>``."""
     return f"{device(message)}/{message.fields['gateway']}"
-
-
-def device_interface(message: SyslogMessage) -> str:
-    """``<sender>/<host name>/<interface>``."""
-    return f"{device(message)}/{message.fields['interface']}"
 
 
 def interface_state(message: SyslogMessage) -> str | None:
@@ -43,24 +37,6 @@ def carp_address(message: SyslogMessage) -> str:
     share an address each have a state of their own."""
     fields = message.fields
     return f"{device(message)}/{fields['vhid']}@{fields['interface']}"
-
-
-def vpn_peer(message: SyslogMessage) -> str:
-    """``<sender>/<host name>/<tunnel or user>``, the address for a client
-    without a name."""
-    fields = message.fields
-    peer = fields.get("tunnel") or fields.get("user") or fields.get("src_ip", "")
-    return f"{device(message)}/{peer}"
-
-
-def vpn_state(message: SyslogMessage) -> str | None:
-    """ "up" or "down"."""
-    return _VPN.get(message.fields.get("event", ""))
-
-
-def device_user(message: SyslogMessage) -> str:
-    """``<sender>/<host name>/<user>``."""
-    return f"{device(message)}/{message.fields['user']}"
 
 
 #: For :class:`SyslogAggregator`: what the lines are about.
@@ -94,21 +70,7 @@ RULES: Final = (
         cooldown=300,
         max_per_minute=10,
     ),
-    # The same for SSH.
-    EventRule(
-        "ssh_login",
-        match={"event": "login"},
-        key=device_address,
-        cooldown=300,
-        max_per_minute=10,
-    ),
-    EventRule(
-        "ssh_login_failed",
-        match={"event": "login_failed"},
-        key="src_ip",
-        cooldown=300,
-        max_per_minute=10,
-    ),
+    *SSH_RULES,
     # Somebody changed the settings; not what the firewall writes there
     # itself. One form often saves several times.
     EventRule(
@@ -127,23 +89,7 @@ RULES: Final = (
         cooldown=300,
         max_per_minute=10,
     ),
-    # A VPN's tunnel or client coming or going: a state for each.
-    EventRule(
-        "vpn_tunnel",
-        match={"event": re.compile(r"\Avpn_(?:dis)?connected\Z")},
-        key=vpn_peer,
-        state=vpn_state,
-        cooldown=300,
-        max_per_minute=20,
-    ),
-    # A refused VPN login; IPsec names the tunnel, not the address.
-    EventRule(
-        "vpn_login_failed",
-        match={"event": "vpn_login_failed"},
-        key=vpn_peer,
-        cooldown=300,
-        max_per_minute=10,
-    ),
+    *VPN_RULES,
     # High availability (CARP): which firewall holds a shared address.
     EventRule(
         "ha_status",

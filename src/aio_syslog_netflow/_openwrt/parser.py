@@ -2,8 +2,8 @@
 the firewall.
 
 OpenWrt's ``logread`` sends the system log on behind an RFC 3164 header.
-Each program there writes lines of its own; those of six are read, each
-from its source (docs/references.md):
+Each program there writes lines of its own; these are read, each from its
+source (docs/references.md):
 
 - **hostapd** (Wi-Fi), ``phy0-ap0: AP-STA-CONNECTED 02:... auth_alg=ft`` and
   ``phy0-ap0: STA 02:... IEEE 802.11: associated (aid 1)``;
@@ -12,7 +12,12 @@ from its source (docs/references.md):
 - **LuCI** (web interface), named ``dispatcher.uc``,
   ``luci: failed login on / for root from 192.0.2.10``;
 - **netifd** (interfaces), ``Interface 'wan' is now down``;
-- the **kernel** (firewall), ``reject wan in: IN=eth0 OUT= ... SRC=...``.
+- the **kernel** (firewall), ``reject wan in: IN=eth0 OUT= ... SRC=...``, and a
+  program it killed for want of memory (:mod:`.._linux_kernel`);
+- **mwan3track** (several internet connections),
+  ``Interface wan (eth1) is offline``;
+- **banIP**, ``add IP '192.0.2.10' (cnt: 3, expiry: 0) to blocklistv4 Set``;
+- **openvpn** and **charon** (VPN, :mod:`.._vpn`).
 
 Strangers choose parts of the text: dnsmasq writes the name a client asked
 for and its vendor class as they came, hostapd a WPS device's name. So
@@ -33,6 +38,7 @@ import re
 from datetime import tzinfo
 from typing import Final
 
+from .. import _linux_kernel, _vpn
 from .._netfilter import PACKET, read_packet
 from .._parsed import DeviceLine, Pairs
 from ..errors import ParseError
@@ -45,7 +51,10 @@ _IFNAME = r"[^\s:()]{1,15}"
 #: not pass for one; a script that logs without it (``logger "$text"``) does.
 _PROGRAM: Final = re.compile(
     r"\A(?:[^:\n]{0,63}[^:\n\]]: )??"
-    r"(?P<name>hostapd|dnsmasq-dhcp|dropbear|dispatcher\.uc|netifd|kernel)"
+    r"(?P<name>hostapd|dnsmasq-dhcp|dropbear|dispatcher\.uc|netifd|kernel|mwan3track"
+    r"|banIP|openvpn|charon|ipsec)"
+    # banIP adds its version, OpenVPN the name of the connection.
+    r"(?:(?<=banIP)-[\w.-]{1,32}|(?<=openvpn)\([\w.-]{1,64}\))?"
     r"(?:\[\d{1,10}\])?: ",
     re.ASCII,
 )
@@ -134,7 +143,8 @@ _SSH: Final = tuple(
         (
             "login",
             "pubkey",
-            rf"Pubkey auth succeeded for {_USER} with (?P<key_type>\S{{1,64}}) key "
+            # Older versions do not name the key's type.
+            rf"Pubkey auth succeeded for {_USER} with (?:(?P<key_type>\S{{1,64}}) )?key "
             rf"(?P<key_fingerprint>.{{1,128}}) from {_FROM}",
         ),
         (
@@ -201,6 +211,19 @@ _INTERFACE_EVENTS: Final = {
     "is now down": "interface_down",
     "has lost the connection": "interface_lost",
 }
+
+#: mwan3track, connected() and disconnected(). In between it says
+#: "connecting" and "disconnecting", which decide nothing.
+_WAN: Final = re.compile(
+    rf"Interface (?P<interface>[\w.-]{{1,64}}) \((?P<device_name>{_IFNAME})?\) "
+    r"is (?P<state>online|offline)",
+    re.ASCII,
+)
+#: banip-functions.sh, f_monitor().
+_BLOCKED: Final = re.compile(
+    r"add IP '(?P<src_ip>[0-9A-Fa-f:.]{2,45})' \([^()\n]{0,128}\) to blocklist\.?v[46] [Ss]et",
+    re.ASCII,
+)
 
 #: What firewall4 (and, in capitals, the older firewall3) writes for a
 #: zone's policy; any other prefix is the name of a rule.
@@ -299,6 +322,16 @@ def _interface(text: str) -> DeviceLine | None:
     return _line(found, event=f"link_{found['state']}", interface=found["device"])
 
 
+def _wan(text: str) -> DeviceLine | None:
+    found = _WAN.fullmatch(text)
+    return None if found is None else _line(found, event=f"wan_{found['state']}")
+
+
+def _blocked(text: str) -> DeviceLine | None:
+    found = _BLOCKED.fullmatch(text)
+    return None if found is None else _line(found, event="address_blocked")
+
+
 def _firewall(text: str) -> DeviceLine | None:
     found = PACKET.match(text)
     if found is None:
@@ -332,5 +365,10 @@ _READERS: Final = {
     "dropbear": (_ssh,),
     "dispatcher.uc": (_web,),
     "netifd": (_interface,),
-    "kernel": (_firewall,),
+    "kernel": (_firewall, _linux_kernel.read_memory),
+    "mwan3track": (_wan,),
+    "banIP": (_blocked,),
+    "openvpn": (_vpn.read_openvpn,),
+    "charon": (_vpn.read_ipsec,),
+    "ipsec": (_vpn.read_ipsec,),
 }

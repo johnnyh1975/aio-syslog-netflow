@@ -115,12 +115,13 @@ logins are checked on a device yet.
 
 `parser=asnf.parsers.MIKROTIK` reads the log of RouterOS in each format
 it can send: its topics, and further what firewall lines, logins, changed
-settings, DHCP, links and Wi-Fi clients say. See
+settings, DHCP, VPN, links and Wi-Fi clients say. See
 [mikrotik.md](mikrotik.md); not checked on a device yet.
 
 `parser=asnf.parsers.LINUX_FIREWALL` reads the packets that EdgeRouter,
-VyOS, DD-WRT and Linux hosts (ufw, firewalld, your own rules) log. The verdict
-comes from the rule's log prefix. See [linux-firewall.md](linux-firewall.md);
+VyOS, DD-WRT and Linux hosts (ufw, firewalld, your own rules) log, and SSH logins, VPN,
+links and high availability there. The verdict on a packet comes from the
+rule's log prefix. See [linux-firewall.md](linux-firewall.md);
 not checked on a device yet.
 
 Batches reach a subscription at most ten times a second, earlier when

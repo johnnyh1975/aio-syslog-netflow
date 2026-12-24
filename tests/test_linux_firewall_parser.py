@@ -196,7 +196,7 @@ def test_a_line_cut_short_is_partial() -> None:
         "kernel: eth0: link up",
         "kernel: [UFW BLOCK] SRC=198.51.100.7 DST=203.0.113.5",
         # text a stranger chose, in the line of another program
-        f"sshd[812]: Invalid user kernel: [UFW BLOCK] {PACKET} from 192.0.2.7 port 4711",
+        f"sshd[812]: Connection closed by kernel: [UFW BLOCK] {PACKET} from 192.0.2.7",
         f"dnsmasq[812]: query[A] kernel: DROP {PACKET} from 192.0.2.7",
         f"dnsmasq: DROP {PACKET}",
         f"ulogd[812]: DROP {PACKET}",

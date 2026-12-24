@@ -657,7 +657,7 @@ def test_more_parts_than_a_filterlog_line_has() -> None:
 def test_a_cef_event_without_topics_is_read_by_its_message() -> None:
     line = "CEF:0|MikroTik|x|1|2||Low|msg="
     assert fields_of(parse_mikrotik, f"{line}ether1 link down")["event"] == "link_down"
-    assert fields_of(parse_mikrotik, f"{line}router rebooted") == {}
+    assert fields_of(parse_mikrotik, f"{line}router set aside") == {}
 
 
 # --- what the presets do --------------------------------------------------------------
@@ -671,6 +671,14 @@ RULES = {
         "admin_access": (1, 0, 300, 10),
         "config_change": (1, 0, 0, 10),
         "internet_status": (1, 0, 30, 10),
+        "internet_quality": (1, 0, 1800, 10),
+        "device_status": (1, 0, 30, 30),
+        "honeypot": (1, 0, 300, 10),
+        "wifi_impersonation": (1, 0, 3600, 10),
+        "vpn_client": (1, 0, 300, 20),
+        "wifi_client": (1, 0, 300, 120),
+        "new_wifi_client": (1, 0, 3600, 30),
+        "wired_client": (1, 0, 300, 120),
     },
     "openwrt": {
         "denied_traffic": DENIED,
@@ -680,6 +688,12 @@ RULES = {
         "web_login_failed": (1, 0, 300, 10),
         "wifi_client": (1, 0, 300, 120),
         "interface_status": (1, 0, 30, 60),
+        "wan_status": (1, 0, 30, 20),
+        "address_blocked": (1, 0, 300, 10),
+        "radar_detected": (1, 0, 60, 10),
+        "vpn_tunnel": (1, 0, 300, 20),
+        "vpn_login_failed": (1, 0, 300, 10),
+        "out_of_memory": (1, 0, 300, 10),
     },
     "mikrotik": {
         "denied_traffic": DENIED,
@@ -689,6 +703,10 @@ RULES = {
         "interface_status": (1, 0, 30, 60),
         "unknown_dhcp_server": (1, 0, 3600, 10),
         "syn_flood": (1, 0, 600, 10),
+        "wifi_client": (1, 0, 300, 120),
+        "vpn_client": (1, 0, 300, 20),
+        "vpn_login_failed": (1, 0, 300, 10),
+        "restart": (1, 0, 60, 10),
     },
     "pf_filterlog": {"denied_traffic": DENIED},
     "pf_firewall": {
@@ -706,7 +724,17 @@ RULES = {
         "interface_status": (1, 0, 30, 60),
         "shutdown": (1, 0, 60, 10),
     },
-    "linux_firewall": {"denied_traffic": DENIED},
+    "linux_firewall": {
+        "denied_traffic": DENIED,
+        "ssh_login": (1, 0, 300, 10),
+        "ssh_login_failed": (1, 0, 300, 10),
+        "vpn_tunnel": (1, 0, 300, 20),
+        "vpn_login_failed": (1, 0, 300, 10),
+        "config_change": (1, 0, 60, 10),
+        "interface_status": (1, 0, 30, 60),
+        "ha_status": (1, 0, 30, 60),
+        "out_of_memory": (1, 0, 300, 10),
+    },
 }
 PACKET_NUMBERS = {"ip_id", "flow_label", "tcp_seq", "tcp_ack", "tcp_window", "icmp_seq"}
 IGNORED = {
@@ -724,7 +752,7 @@ SUMMARY = {
     "mikrotik": "topics event chain rule_description in_interface protocol interface",
     "pf_filterlog": "action direction interface rule_id protocol_id",
     "pf_firewall": "event action direction interface rule_id protocol_id signature gateway",
-    "linux_firewall": "action rule_description in_interface protocol",
+    "linux_firewall": "event action rule_description in_interface protocol",
 }
 PARSERS = {
     one.name: one
@@ -756,6 +784,20 @@ WORDS = {
     ("unifi", "ips_alert", "event_id"): ["200", "201"],
     ("unifi", "config_change", "event_id"): ["545", "546", "547", "548", "549"],
     ("unifi", "internet_status", "event_id"): ["100", "107"],
+    ("unifi", "internet_quality", "event_id"): ["112", "113"],
+    ("unifi", "device_status", "event_id"): ["512", "513", "515", "516"],
+    ("unifi", "vpn_client", "event_id"): ["520", "521", "522", "523"],
+    ("unifi", "wifi_client", "event_id"): ["400", "401", "412"],
+    ("unifi", "wired_client", "event_id"): ["403", "404"],
+    ("openwrt", "wan_status", "event"): ["wan_online", "wan_offline"],
+    ("openwrt", "vpn_tunnel", "event"): ["vpn_connected", "vpn_disconnected"],
+    ("linux_firewall", "interface_status", "event"): ["link_up", "link_down"],
+    ("mikrotik", "vpn_client", "event"): ["vpn_connected", "vpn_disconnected"],
+    ("mikrotik", "wifi_client", "event"): [
+        "wifi_connected",
+        "wifi_disconnected",
+        "wifi_roamed",
+    ],
     ("openwrt", "denied_traffic", "action"): ["block", "reject"],
     ("linux_firewall", "denied_traffic", "action"): ["block", "reject"],
     ("openwrt", "wifi_client", "event"): ["AP-STA-CONNECTED", "AP-STA-DISCONNECTED"],

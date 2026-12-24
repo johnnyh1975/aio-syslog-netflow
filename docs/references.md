@@ -15,6 +15,7 @@ one of these.
 | [REST API](https://docs.sophos.com/nsg/sophos-firewall/rest-api/) | 23.0 and later | Not used here; the API a Home Assistant integration may use to set up syslog and NetFlow |
 | [Ansible collection](https://github.com/sophos/sophosfirewall-ansible) (`log_settings`) | | The plainer names of the log settings rows ([sophos-log-settings.md](sophos-log-settings.md)) |
 | [Community answer on missing firewall lines](https://community.sophos.com/sophos-xg-firewall/f/discussions/146708/no-syslog-forwarding) | | Severity Debug and facility Kernel |
+| Test lines of [Elastic's Sophos integration](https://github.com/elastic/integrations/tree/main/packages/sophos), read only | How a changed setting looks (`Event`, `Admin`, `Successful`); not copied |
 
 Sophos has no NetFlow reference like the syslog guide: what SFOS
 exports (NetFlow v5 only, IPv4 only, only for rules with
@@ -54,6 +55,7 @@ guide also has a PDF under `/nsg/sophos-firewall/<version>/pdf/`.
 | Mind the Log, [CEF, but not quite](https://mindthelog.blogspot.com/2025/08/cef-but-not-quite-unifi-os-events-break.html) | The header of UniFi OS events, one part short |
 | Graylog community, [a USG's lines](https://community.graylog.org/t/34475) | A `MAC=` with the start of the IP header behind it |
 | Linux, [`nf_log_syslog.c`](https://github.com/torvalds/linux/blob/master/net/netfilter/nf_log_syslog.c) | The rest of what a netfilter line can hold: fragments, ICMP errors, broken packets, and that an IPv6 packet with ESP has no `PROTO=` |
+| [wazuh-unifi-decoder](https://github.com/evangress/wazuh-unifi-decoder/blob/b38a9de/samples/events.log), read December 2026 | Events 112, 113, 202, 404, 412, 512 to 516 and 520 to 523 with their pairs, in lines its author calls live and anonymised (Network 10.6 and 11.0). Compared with the event rules; not copied |
 
 ## OpenWrt
 
@@ -71,6 +73,8 @@ All read December 2026, on the main branch.
 | OpenWrt, [`firewall4`](https://github.com/openwrt/firewall4) (`templates/zone-verdict.uc`, `zone-drop-invalid.uc`, `fw4.uc`) and the older [`firewall3`](https://github.com/openwrt/firewall3) (`zones.c`) | What stands before a logged packet; the packet itself is Linux's (`nf_log_syslog.c` above) |
 | Lines of an access point with OpenWrt 25.12, received 22 December 2026, addresses and names replaced (`tests/corpus/openwrt-device/`) | Tests: a phone leaves the Wi-Fi and joins again; logins to the web interface and by SSH ([openwrt.md](openwrt.md)) |
 | Lines from real routers: [ha-syslog-devtracker](https://github.com/Bun/ha-syslog-devtracker) (`syslog.py`), [CrowdSec's hub](https://github.com/crowdsecurity/hub) (`.tests/dropbear-logs`) | Tests. `scripts/import_real_lines.py` copies them to `tests/corpus/openwrt/`, with the projects' licences |
+| OpenWrt's packages, [`mwan3`](https://github.com/openwrt/packages/tree/master/net/mwan3/files) (`usr/sbin/mwan3track`, `lib/mwan3/common.sh`) and [`banip`](https://github.com/openwrt/packages/blob/master/net/banip/files/banip-functions.sh) (`f_log`, `f_monitor`) | An internet connection that is lost, an address that is blocked |
+| Linux, [`oom_kill.c`](https://github.com/torvalds/linux/blob/master/mm/oom_kill.c) | A program killed because the memory was full. For OpenVPN and strongSwan see [above](#pfsense-and-opnsense) |
 
 ## MikroTik
 
@@ -86,6 +90,8 @@ All read December 2026.
 | MikroTik, Manual: System/Log, for RouterOS 3 ([copy](https://studylib.net/doc/12927709/manual-system-log-summary)) | `moved by`, a rule put in another place |
 | MikroTik forum: [NAT in a firewall line](https://forum.mikrotik.com/t/logging-only-src-on-nat-traslations/112910), [with both sides changed](https://forum.mikrotik.com/t/possible-to-map-networks-per-wifi-client-if-so-how/273402) and [with TCP flags](https://forum.mikrotik.com/t/connection-nat-state-srcnat/143538), [ICMP and `prio`](https://forum.mikrotik.com/t/no-snat-rules-applied-for-packets-from-vlan-interface/102676), [a line without interfaces](https://forum.mikrotik.com/t/firewall-is-dropping-traffic-on-ccr1009-8g-1s-1s-tile/173891), [DHCP](https://forum.mikrotik.com/t/assigned-deassigned-log/75222), [Wi-Fi clients](https://forum.mikrotik.com/t/wifi-clients-randomly-get-disconnected/183034), [a connection mark](https://forum.mikrotik.com/t/tool-using-splunk-to-analyse-mikrotik-logs-4-0-graphing-everything/153043?page=8), [a bridge filter](https://forum.mikrotik.com/t/bridge-filter-rules-not-working/173417), [the network's name](https://forum.mikrotik.com/t/hap-ax-frequent-wifi-disconnections/273204), [a refused](https://forum.mikrotik.com/t/login-failure-via-local/77612) and [a successful login on the console](https://forum.mikrotik.com/t/bug-default-configuration-fails-on-7-1beta6/150934), [a change by a user alone](https://forum.mikrotik.com/t/strange-entries-in-logs/87465), [roaming](https://forum.mikrotik.com/t/finally-success-802-11r-k-v-fast-roaming-works-reliably-with-wifiwave2/169733) | Lines as routers wrote them |
 | Real lines, anonymised: [wazuh-mikrotik-decoder](https://github.com/H2FSpawn/wazuh-mikrotik-decoder) (`test-logs/test-logs.txt`; those its author marks as unconfirmed are left out), [CrowdSec's hub](https://github.com/crowdsecurity/hub) (`.tests/mikrotik-logs`) | Tests. `scripts/import_real_lines.py` copies them to `tests/corpus/mikrotik/`, with the projects' licences |
+| The patterns of the same Elasticsearch page | VPN and PPPoE clients (topic `ppp`) and restarts |
+| Patterns of [Wazuh-MikroTik-Integration](https://github.com/xArshh/Wazuh-MikroTik-Integration), [WazuhMikrotik](https://github.com/angolo40/WazuhMikrotik), [panel-zabbix-wazuh](https://github.com/ivanorzu/panel-zabbix-wazuh) and [Splunk_TA-mikrotik](https://github.com/TheKourosh/Splunk_TA-mikrotik), read only | Compared with what the parser reads: a scheduled script, and OpenVPN's refused login with the address in brackets, came from there |
 
 ## Linux firewalls
 
@@ -104,6 +110,10 @@ Linux hosts. All read December 2026.
 | [firewalld](https://github.com/firewalld/firewalld) (`src/firewall/core/nftables.py`, `ipXtables.py`) | The prefixes |
 | [Shorewall](https://gitlab.com/shorewall/code) (`Shorewall/Perl/Shorewall/Chains.pm`) | The prefixes (`LOGFORMAT`) |
 | Real lines, anonymised: [CrowdSec's hub](https://github.com/crowdsecurity/hub) (`.tests/iptables-logs`) | Tests: `scripts/import_real_lines.py` copies them to `tests/corpus/linux/`, with the project's licence |
+| Linux, [`phy.c`](https://github.com/torvalds/linux/blob/master/drivers/net/phy/phy.c), `phylink.c`, `igb_main.c` and [`oom_kill.c`](https://github.com/torvalds/linux/blob/master/mm/oom_kill.c) | Links of network cards, programs killed because the memory was full |
+| [keepalived](https://github.com/acassen/keepalived/blob/master/keepalived/vrrp/vrrp.c) (`vrrp.c`, `vrrp_scheduler.c`) | VRRP states |
+| VyOS, [`vyatta-cfg`](https://github.com/vyos/vyatta-cfg/blob/current/scripts/vyatta-log-commit.pl) (`scripts/vyatta-log-commit.pl`) | A committed change. For OpenSSH, OpenVPN and strongSwan see [above](#pfsense-and-opnsense) |
+| Test lines of [Wazuh](https://github.com/wazuh/wazuh/tree/v4.14.0/ruleset/testing/tests) (`sshd.ini`, `iptables.ini`, `dropbear.ini`) and [CrowdSec's hub](https://github.com/crowdsecurity/hub) (`.tests/sshd-logs`, `charon-ipsec-logs`), read only | Compared with what the parsers read; not copied |
 
 ## Syslog
 

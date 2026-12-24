@@ -79,13 +79,13 @@ def test_the_unchecked_rules_match_what_the_documentation_describes() -> None:
     ips = line(base, log_type="IDP")
     atp = line(base, log_type="ATP")
     assert [rule for rule, _ in fired(ips, atp)] == ["ips_alert", "atp_alert"]
-    down = line(base, log_component="Gateway", message="Gateway WAN2 is Down")
+    down = line(base, log_component="Gateway", log_subtype="System", message="Gateway WAN2 is Down")
     assert fired(down) == [("gateway_status", "WAN2")]
     vpn = line(
         base, log_component="IPSec", status="Established", message="Connection site_b established"
     )
     assert fired(vpn) == [("vpn_tunnel", "Connection site_b established")]
-    ha = line(base, log_component="HA", message="Appliance became primary")
+    ha = line(base, log_component="HA", log_subtype="System", message="Appliance became primary")
     assert fired(ha) == [("ha_status", "Appliance became primary")]
 
 

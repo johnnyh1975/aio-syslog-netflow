@@ -321,6 +321,17 @@ _LINES = st.sampled_from(
         "kernel: em0: link state changed to DOWN",
         "ppp: [wan] IFACE: Down event",
         "shutdown: reboot by root: ",
+        "mwan3track[1]: Interface wan (eth1) is offline",
+        "banIP-1[1]: add IP '192.0.2.1' (cnt: 3, expiry: 0) to blocklistv4 Set",
+        "openvpn(a)[1]: b/192.0.2.1:1 MULTI: primary virtual IP for b/192.0.2.1:1: 192.0.2.2",
+        "kernel: [1.000000] Out of memory: Killed process 1 (x) total-vm:1kB",
+        "kernel: r8169 0000:02:00.0 eth0: Link is Down",
+        "Keepalived_vrrp[1]: (LAN) Entering MASTER STATE",
+        "commit: Successful change to active configuration by user a on /dev/pts/0",
+        "l2tp,ppp,info,account a logged in, 192.0.2.1 from 192.0.2.2",
+        "l2tp,ppp,info,account a logged out, 1 2 3 4 5 from 192.0.2.2",
+        "l2tp,ppp,error <a>: user a authentication failed",
+        "system,error,critical router was rebooted without proper shutdown",
     ]
 )
 _SHORT = st.lists(_PIECES | st.text(max_size=6), max_size=5).map("".join)

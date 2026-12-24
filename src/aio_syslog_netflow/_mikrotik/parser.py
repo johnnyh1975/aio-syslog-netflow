@@ -62,6 +62,8 @@ _TO_RADIO = _RADIO.format(interface="(?P<interface", ssid="(?P<ssid>")
 _FROM_RADIO = _RADIO.format(interface="(?P<from_interface", ssid="(?:")
 #: ``local`` is the router's own console, which has no address.
 _FROM_ADDRESS = r"from (?P<source>\S{1,64}) via (?P<service>(?!local\Z)\S{1,32})"
+#: Who asks for a VPN, in brackets: an address, or the name of an interface.
+_CLIENT = r"(?P<source>(?=[^<>\n]{0,45}[.:])[0-9A-Fa-f.:]{2,45})"
 _BY = r"(?P<changed_by>\S{1,255})(?: \((?P<command>.*)\))?"
 
 #: The topic a line must have if it has any, and its patterns by event.
@@ -137,15 +139,49 @@ _MESSAGES: Final = tuple(
         (
             {"system"},
             "config_change",
-            rf"(?P<object>[^\n:]{{1,100}}?) (?P<change>added|changed|moved|removed) by {_BY}",
+            rf"(?P<object>[^\n:]{{1,100}}?) "
+            rf"(?P<change>added|changed|moved|removed|scheduled) by {_BY}",
         ),
         (
             {"system"},
             "config_change",
             rf"(?P<change>changed) (?P<object>[^\n:]{{1,100}}?) by {_BY}",
         ),
+        # A user of the VPN or PPPoE server. No colon: a DHCP client's name
+        # stands behind its MAC address.
+        (
+            {"ppp"},
+            "vpn_connected",
+            r"(?P<user>[^\n:]{1,255}) logged in, (?P<tunnel_ip>[0-9A-Fa-f.:]{2,45})"
+            r"(?: from (?P<source>\S{1,64}))?",
+        ),
+        # Seconds, bytes and packets in both directions.
+        (
+            {"ppp"},
+            "vpn_disconnected",
+            r"(?P<user>[^\n:]{1,255}) logged out, (?P<duration>\d{1,12})(?: \d{1,20}){4}"
+            r"(?: from (?P<source>\S{1,64}))?",
+        ),
+        (
+            {"ppp"},
+            "vpn_login_failed",
+            rf"(?:<(?:{_CLIENT}|[^<>\n]{{1,64}})>: )?user (?P<user>.*) authentication failed",
+        ),
+        (
+            {"ppp", "ovpn"},
+            "vpn_login_failed",
+            rf"<(?:{_CLIENT}|[^<>\n]{{1,64}})>: disconnected "
+            r"<user (?P<user>.*) authentication failed>",
+        ),
+        (
+            {"system"},
+            "restart",
+            r"router (?:was )?rebooted(?: (?P<reason>(?:without|by) [^\n]{1,256}))?",
+        ),
     )
 )
+#: The server a user of ``ppp`` came to, by its topic.
+_VPNS: Final = ("l2tp", "ovpn", "pppoe", "pptp", "sstp")
 #: ``web:admin@192.0.2.10/action:228``: how, who and from where. A user's
 #: name may hold ``@``, so the last one counts.
 _CHANGED_BY: Final = re.compile(
@@ -254,6 +290,8 @@ def _message(text: str, topics: frozenset[str] | None) -> tuple[dict[str, str], 
             fields |= {name: value for name, value in found.groupdict().items() if value}
             fields["event"] += fields.pop("what", "")
             if _origin(fields):
+                if event.startswith("vpn_") and topics is not None:
+                    fields |= [("vpn", name) for name in _VPNS if name in topics]
                 return fields, False
     if topics is None or "firewall" in topics:
         return _firewall(text)

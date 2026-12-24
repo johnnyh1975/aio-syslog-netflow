@@ -1,6 +1,7 @@
 # Linux firewalls: EdgeRouter, VyOS, DD-WRT, ufw, firewalld
 
-What a router or host with a Linux firewall logs about packets, and what
+What a router or host with a Linux firewall logs about packets, SSH logins,
+VPN, links and its memory, and what
 `parsers.LINUX_FIREWALL` makes of it.
 
 **Not checked on a device yet.** The formats are read from the source of
@@ -11,8 +12,8 @@ DD-WRT router or a Linux host, a
 would settle it.
 
 For OpenWrt use [`parsers.OPENWRT`](openwrt.md), for a UniFi gateway
-[`parsers.UNIFI`](unifi.md): they read more of what these send. This one reads
-packets only, no logins, DHCP leases or interfaces.
+[`parsers.UNIFI`](unifi.md): they read what only these send. This one reads no
+DHCP leases, name lookups or web logins.
 
 ## Use
 
@@ -22,7 +23,7 @@ from aio_syslog_netflow import parsers
 
 def on_batch(batch: asnf.Batch) -> None:
     for message in batch.messages:
-        fields = message.fields  # empty for lines that are no packet
+        fields = message.fields  # empty for lines the parser does not read
         if fields.get("action") == "block":
             print(message.source, fields.get("src_ip"), fields.get("dst_port"))
 
@@ -52,9 +53,9 @@ of the kernel's log; those are not read.
 <4>Dec 24 10:00:00 host kernel: [ 1234.567890] [UFW BLOCK] IN=ens3 OUT= MAC=... SRC=... DST=... LEN=52 ...
 ```
 
-`parser` is `"linux_firewall"`. A line is read only behind the name `kernel`:
-other programs log text that strangers choose, which could hold a whole
-packet. All other lines arrive as ordinary messages with empty `fields`, and
+`parser` is `"linux_firewall"`. A packet is read only behind the name `kernel`,
+and every line [below](#the-other-lines) only behind the name of its program:
+others log text that strangers choose, which could hold a whole packet. All other lines arrive as ordinary messages with empty `fields`, and
 each counts in the subscription's `parse_errors`. Here a rising count does not
 mean that something is wrong.
 
@@ -104,14 +105,31 @@ has `fields_partial` and counts in `parse_partial`. Only an IPv6 packet with
 ESP (a VPN) has no `protocol` and is whole. An ARP packet, which a bridge may
 log, has no such addresses either and counts as cut short.
 
+## The other lines
+
+They have a field `event`; packets have none.
+
+| Program | `event` | Fields |
+|---|---|---|
+| `sshd` (OpenSSH) | `login`, `login_failed`, `login_aborted` | `user`, `src_ip`, `src_port`, `method`, for keys `key_type` and `key_fingerprint`; `reason` for a user who is not allowed or tried too often. **The name of a failed login is chosen by whoever tried.** Where only keys are allowed, sshd does not log a refused key: a scan for `root` then shows only as `login_aborted`, which gives no event of its own, as a client that changes its mind looks the same |
+| `openvpn` | `vpn_connected`, `vpn_disconnected`, `vpn_login_failed` | `vpn` (`openvpn`), `user`, `src_ip`, `src_port`, `tunnel_ip`, `reason` |
+| `charon`, `ipsec` (strongSwan) | the same and `vpn_closed`, which also comes when a connection is renewed | `vpn` (`ipsec`), `tunnel`, `src_ip`, `remote_id`, `reason` |
+| `kernel` | `link_up`, `link_down` | `interface`: a network card's cable. Not every driver says so in these words (`Link is Down`) |
+| `kernel` | `out_of_memory` | `process`, the program the kernel killed |
+| `Keepalived_vrrp` | `ha_state` | `vrrp_instance`, `ha_state` (`MASTER`, `BACKUP`, `FAULT`): two routers that share an address |
+| `commit` (EdgeOS, VyOS) | `config_change` | `user`. The line does not say what changed |
+
+DD-WRT's SSH server is Dropbear, whose lines are not read here. On ufw and
+firewalld hosts, send these programs too: `*.info @192.0.2.10:5140`.
+
 ## Presets
 
 `parsers.LINUX_FIREWALL` carries settings like the Sophos parser
 ([sophos.md](sophos.md#presets-summaries-repeats-and-events)). `rules_checked`
-is empty until lines of a real device have confirmed the rule.
+is empty until lines of a real device have confirmed a rule.
 
-- `summary_fields` for `SyslogAggregator`: `action`, `rule_description`,
-  `in_interface`, `protocol`
+- `summary_fields` for `SyslogAggregator`: `event`, `action`,
+  `rule_description`, `in_interface`, `protocol`
 - `repeat_ignore` for `RepeatFilter`: the values that change when the same
   packet comes again
 - `rules` for `EventDetector`:
@@ -119,6 +137,14 @@ is empty until lines of a real device have confirmed the rule.
 | Rule | Event |
 |---|---|
 | `denied_traffic` | 20 dropped or rejected packets from one address within a minute, then quiet for ten minutes. Not what the device sends itself. Late packets of closed connections count too, so an event need not be an attack |
+| `ssh_login` | A login, per device and address, key `<sender>/<host name>/<address>`, then quiet for five minutes |
+| `ssh_login_failed` | A refused login, per address alone, then quiet for five minutes |
+| `vpn_tunnel` | `up` or `down` per tunnel or client, key `<sender>/<host name>/<tunnel or user>`: every change, at most 20 a minute |
+| `vpn_login_failed` | A refused VPN login, keyed the same way, then quiet for five minutes |
+| `config_change` | Per device and user, key `<sender>/<host name>/<user>`, then quiet for a minute |
+| `interface_status` | `up` or `down` per network card, key `<sender>/<host name>/<interface>`: every change, at most 60 a minute |
+| `ha_status` | `MASTER`, `BACKUP` or `FAULT` per VRRP instance, key `<sender>/<host name>/<instance>`: every change |
+| `out_of_memory` | Per device, then quiet for five minutes |
 
 ufw's own rules log at most three packets a minute after the first ten, all
 addresses together, unless `ufw logging` is `high` or `full`: below that the

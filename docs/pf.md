@@ -128,7 +128,7 @@ events; on OPNsense the applications named in the table, or none for all.
 | `web_login`, `web_login_failed` | `audit` (OPNsense), `php-fpm` (pfSense) | `user`, `src_ip`, `path`, `auth_source` (pfSense), `reason` |
 | `config_change` | the same | `user`, `src_ip`, `path`, `message`, `auth_source` (pfSense) |
 | `login`, `login_failed` | `sshd` | `user`, `src_ip`, `src_port`, `method`, `key_type`, `key_fingerprint` |
-| `vpn_connected`, `vpn_disconnected`, `vpn_login_failed` | `openvpn` | `vpn` (`openvpn`), `user`, `src_ip`, `src_port`, `reason` |
+| `vpn_connected`, `vpn_disconnected`, `vpn_login_failed` | `openvpn` | `vpn` (`openvpn`), `user`, `src_ip`, `src_port`, `tunnel_ip`, `reason`; `interface` from pfSense's own line |
 | `vpn_connected`, `vpn_disconnected`, `vpn_closed`, `vpn_login_failed` | `charon` (IPsec) | `vpn` (`ipsec`), `tunnel`, `src_ip`, `remote_id`, `reason` |
 | `ips_alert` | `suricata`, `snort` | `signature`, `signature_id`, `signature_revision`, `gid`, `category`, `priority` (1 is the most serious), `protocol`, `src_ip`, `src_port`, `dst_ip`, `dst_port`, `action` (`block` or `allow`, if sent); from JSON (EVE) also `in_interface` and `application` |
 | `ha_state` | `kernel` (CARP) | `vhid`, `interface`, `previous_state`, `ha_state` (`MASTER`, `BACKUP`, `INIT`), `reason` |
@@ -148,7 +148,15 @@ Worth knowing:
 - An OpenVPN client is `vpn_disconnected` once the server notices: at once
   if it says so, otherwise after the ping timeout. A client gone before it
   had a name is not read.
-- OpenVPN's own text for a refused login names the address alone.
+- A refused OpenVPN login can come as two lines, one with the user's name
+  and one with the address, so as two events. pfSense also logs clients that
+  connect and leave in a line of its own, besides OpenVPN's; both have the
+  same `user` unless the certificate has another name.
+- OpenVPN logs who connects and leaves from verbosity 3 on, the default on
+  OPNsense and pfSense's recommendation. pfSense's own lines and refused user names
+  come at any level.
+- `Peer Connection Initiated` is not read: both systems check the password
+  after it.
 - Suricata's alerts come as a line or as JSON, as chosen on the firewall;
   both give the same fields. Its other JSON events (DNS, flows, TLS) are not
   read.

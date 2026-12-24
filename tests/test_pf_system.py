@@ -184,9 +184,32 @@ LINES: dict[str, tuple[str, dict[str, str]]] = {
     ),
     # --- VPN
     "openvpn connected": (
-        "openvpn_server1[1]: 203.0.113.7:50122 [bob] Peer Connection Initiated with "
-        "[AF_INET]203.0.113.7:50122",
-        OPENVPN | {"event": "vpn_connected", "user": "bob"},
+        "openvpn_server1[1]: bob/203.0.113.7:50122 MULTI: primary virtual IP for "
+        "bob/203.0.113.7:50122: 198.18.0.6",
+        OPENVPN | {"event": "vpn_connected", "user": "bob", "tunnel_ip": "198.18.0.6"},
+    ),
+    "openvpn wrong password": (
+        "openvpn[1]: user 'bob' could not authenticate.",
+        {"event": "vpn_login_failed", "vpn": "openvpn", "user": "bob"},
+    ),
+    "pfSense 2.9 openvpn wrong password": (
+        "openvpn[1]: WARNING [OpenVPN] user 'b' x' could not authenticate.",
+        {"event": "vpn_login_failed", "vpn": "openvpn", "user": "b' x"},
+    ),
+    "pfSense openvpn connected": (
+        "openvpn[1]: openvpn server 'ovpns1' user 'bob' address '203.0.113.7:50122' - connected",
+        OPENVPN | {"event": "vpn_connected", "user": "bob", "interface": "ovpns1"},
+    ),
+    "pfSense openvpn gone": (
+        "openvpn[1]: NOTICE [OpenVPN] openvpn server 'ovpns1' user cert CN 'bob' address "
+        "'2001:db8::7:50122' - disconnected",
+        OPENVPN
+        | {
+            "event": "vpn_disconnected",
+            "user": "bob",
+            "src_ip": "2001:db8::7",
+            "interface": "ovpns1",
+        },
     ),
     "openvpn refused": (
         "openvpn[1]: udp4:203.0.113.7:50122 SENT CONTROL [UNDEF]: 'AUTH_FAILED' (status=1)",
@@ -229,6 +252,14 @@ LINES: dict[str, tuple[str, dict[str, str]]] = {
     "ipsec refused before a name is known": (
         "charon[1]: 07[ENC] <3> generating IKE_AUTH response 1 [ N(AUTH_FAILED) ]",
         {"event": "vpn_login_failed", "vpn": "ipsec"},
+    ),
+    "ipsec wrong password": (
+        "charon[1]: 07[IKE] <con1|3> EAP method EAP_MSCHAPV2 failed for peer bob",
+        IPSEC | {"event": "vpn_login_failed", "remote_id": "bob"},
+    ),
+    "ipsec wrong password with IKEv1": (
+        "charon[1]: 07[IKE] <con1|3> XAuth authentication of 'bob' failed",
+        IPSEC | {"event": "vpn_login_failed", "remote_id": "bob"},
     ),
     # --- intrusion detection
     "suricata": (
@@ -342,6 +373,10 @@ def test_a_line_of_each_kind(line: str, fields: dict[str, str]) -> None:
         "sshd[1]: Failed none for root from 203.0.113.7 port 50122 ssh2",
         "sshd[1]: Connection closed by 203.0.113.7 port 50122",
         "openvpn[1]: Initialization Sequence Completed",
+        # Before the password is checked.
+        "openvpn[1]: 203.0.113.7:50122 [bob] Peer Connection Initiated with "
+        "[AF_INET]203.0.113.7:50122",
+        "openvpn[1]: openvpn server 'ovpns1' user 'bob' address '203.0.113.7:50122' - connecting",
         # Gone before it said who it is.
         "openvpn[1]: 203.0.113.7:50122 SIGUSR1[soft,ping-restart] received, "
         "client-instance restarting",
@@ -414,6 +449,9 @@ RULE_OF = {
     "openvpn connected": "vpn_tunnel",
     "ipsec lost": "vpn_tunnel",
     "openvpn refused": "vpn_login_failed",
+    "openvpn wrong password": "vpn_login_failed",
+    "pfSense openvpn gone": "vpn_tunnel",
+    "ipsec wrong password": "vpn_login_failed",
     "ipsec refused": "vpn_login_failed",
     "carp": "ha_status",
     "link": "interface_status",

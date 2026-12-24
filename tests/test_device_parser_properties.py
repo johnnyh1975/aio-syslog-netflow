@@ -312,7 +312,8 @@ _LINES = st.sampled_from(
         "php-fpm[1]: /index.php: webConfigurator authentication error for user 'x' from: 192.0.2.1",
         "php-fpm[1]: /x.php: Configuration Change: admin@192.0.2.1 (Local Database): x",
         "sshd[1]: Accepted password for root from 192.0.2.1 port 1 ssh2",
-        "openvpn[1]: 192.0.2.1:1 [bob] Peer Connection Initiated with [AF_INET]192.0.2.1:1",
+        "openvpn[1]: b/192.0.2.1:1 MULTI: primary virtual IP for b/192.0.2.1:1: 192.0.2.2",
+        "openvpn[1]: user 'x' could not authenticate.",
         "charon[1]: 01[IKE] <c|1> IKE_SA c[1] established between 192.0.2.1[a]...192.0.2.2[b]",
         "suricata[1]: [1:2:3] x [Classification: y] [Priority: 1] {TCP} 192.0.2.1:1 -> 192.0.2.2:2",
         'suricata: {"event_type":"alert","src_ip":"::1","alert":{"signature":"x","severity":1}}',
@@ -445,3 +446,13 @@ def test_a_refused_login_is_no_changed_setting(behind: str, name: str) -> None:
     """OPNsense begins both lines with the user's name."""
     with pytest.raises(ParseError):
         parse_pf_system(f"audit: user {name} {behind}", UTC)
+
+
+@given(_ONE_LINE)
+def test_a_vpn_user_name_makes_no_other_event(name: str) -> None:
+    line = parse_pf_system(f"openvpn[1]: user '{name}' could not authenticate.", UTC)
+    assert line.fields == {"event": "vpn_login_failed", "vpn": "openvpn"} | (
+        {"user": name} if name else {}
+    )
+    line = parse_pf_system(f"charon[1]: 07[IKE] <c|3> EAP method X failed for peer x{name}", UTC)
+    assert (line.fields["event"], line.fields["tunnel"]) == ("vpn_login_failed", "c")

@@ -42,6 +42,8 @@ _PROGRAM: Final = re.compile(
     r"(?:(?<=openvpn)_\w{1,32})?(?:\[\d{1,10}\])?: ",
     re.ASCII,
 )
+#: pfSense puts the level and the subject first since 2.9.
+_LEVEL = r"(?:[A-Z]{4,9} (?:\[[^\]\n]{1,64}\] )?)?"
 _IP = r"[0-9A-Fa-f:.]{2,45}(?:%[^\s\]]{1,15})?"
 
 # --- gateways ---------------------------------------------------------------------
@@ -129,10 +131,9 @@ _AUDIT_CHANGE: Final = re.compile(
 _AUDIT_LOGIN: Final = re.compile(
     r"(?:authenticated successfully|could not authenticate|failed authentication) for ", re.ASCII
 )
-#: config.lib.inc, write_config(); the level and the word in brackets come
-#: with pfSense 2.9, the script's name before.
+#: config.lib.inc, write_config(); the script's name before pfSense 2.9.
 _PHP_CHANGE: Final = re.compile(
-    rf"(?:{_SCRIPT})?(?:[A-Z]{{4,9}} (?:\[[^\]\n]{{1,64}}\] )?)?"
+    rf"(?:{_SCRIPT})?{_LEVEL}"
     r"Configuration Change: (?P<who>\S{1,320}?)(?: \((?P<auth_source>[^()\n]{1,128})\))?: "
     r"(?P<message>.*)",
     re.ASCII | re.DOTALL,
@@ -177,9 +178,10 @@ _CLIENT = (
 _OPENVPN: Final = tuple(
     (event, re.compile(_CLIENT + pattern, re.ASCII))
     for event, pattern in (
+        # "Peer Connection Initiated" comes before the password is checked.
         (
             "vpn_connected",
-            r"(?:\[(?P<name>[^\n]{0,256})\] )?Peer Connection Initiated with \S{1,128}",
+            rf"MULTI: primary virtual IP(?:v6)? for [^\n]{{1,512}}: (?P<tunnel_ip>{_IP})",
         ),
         (
             "vpn_login_failed",
@@ -192,15 +194,33 @@ _OPENVPN: Final = tuple(
         ),
     )
 )
+#: What the scripts say that both systems give OpenVPN to check a password;
+#: they do not know the address.
+_OPENVPN_USER: Final = re.compile(
+    rf"{_LEVEL}user '(?P<user>.*)' could not authenticate\.", re.ASCII | re.DOTALL
+)
+#: openvpn.connect_async.sh of pfSense, whatever OpenVPN itself is set to log.
+_OPENVPN_SESSION: Final = re.compile(
+    rf"{_LEVEL}openvpn server '(?P<interface>[\w.-]{{1,15}})' user (?:cert CN )?'(?P<user>.*)' "
+    r"address '(?P<src_ip>[0-9A-Fa-f:.]{2,45}):(?P<src_port>\d{1,5})' "
+    r"- (?P<state>connected|disconnected)",
+    re.ASCII | re.DOTALL,
+)
 
 
 def _openvpn(text: str) -> DeviceLine | None:
+    found = _OPENVPN_USER.fullmatch(text)
+    if found is not None:
+        return _line(found, event="vpn_login_failed", vpn="openvpn")
+    found = _OPENVPN_SESSION.fullmatch(text)
+    if found is not None:
+        return _line(found, event=f"vpn_{found['state']}", vpn="openvpn")
     for event, pattern in _OPENVPN:
         found = pattern.fullmatch(text)
         if found is None:
             continue
         fields = found.groupdict(default="")
-        user = fields.get("name") or fields["user"]
+        user = fields["user"]
         if event == "vpn_disconnected" and not user:
             return None  # never got as far as a login
         pairs = Pairs()
@@ -209,6 +229,7 @@ def _openvpn(text: str) -> DeviceLine | None:
         pairs.add("user", user)
         pairs.add("src_ip", fields["v4"] or fields["v6"])
         pairs.add("src_port", fields["src_port"])
+        pairs.add("tunnel_ip", fields.get("tunnel_ip", ""))
         pairs.add("reason", fields.get("reason", ""))
         return pairs.line(partial=False)
     return None
@@ -243,6 +264,14 @@ _IPSEC: Final = tuple(
             r"generating IKE_AUTH response \d{1,10} \[ (?:[^\n]{1,512} )?N\(AUTH_FAILED\) "
             r"(?:[^\n]{1,512} )?\]",
         ),
+        # A user name and password (EAP); strongSwan then sends no AUTH_FAILED.
+        (
+            "IKE",
+            "vpn_login_failed",
+            r"EAP (?:method|vendor specific method) [^\n]{1,128}? failed for peer "
+            r"(?P<remote_id>.{1,512})",
+        ),
+        ("IKE", "vpn_login_failed", r"XAuth authentication of '(?P<remote_id>.{1,512})' failed"),
     )
 )
 
@@ -409,9 +438,10 @@ def _shutdown(text: str) -> DeviceLine | None:
     return None if found is None else _line(found, event="shutdown")
 
 
-def _line(found: re.Match[str], *, event: str) -> DeviceLine:
+def _line(found: re.Match[str], *, event: str, vpn: str = "") -> DeviceLine:
     pairs = Pairs()
     pairs.add("event", event)
+    pairs.add("vpn", vpn)
     for name, value in found.groupdict(default="").items():
         if name != "state":  # in the event's name
             pairs.add(name, value)

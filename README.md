@@ -207,7 +207,7 @@ NetFlow v9 or IPFIX. [All device reports](https://github.com/johnnyh1975/aio-sys
 | [Usage](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/usage.md) | Everything a consumer can call and every counter: syslog, TLS, NetFlow, summaries, history, repeats and event rules |
 | [Integration guide](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/integration-guide.md) | Building it into a Home Assistant integration |
 | [Sophos Firewall](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos.md) | The SFOS parser, both formats, its fields and presets |
-| [pfSense and OPNsense](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/pf.md) | The parser for their firewall log, its fields and presets |
+| [pfSense and OPNsense](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/pf.md) | The parsers for their firewall log and for gateways, logins, changed settings, VPN and intrusion detection |
 | [UniFi](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/unifi.md) | The parser for UniFi gateways: firewall lines and CEF events, fields and presets |
 | [OpenWrt](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/openwrt.md) | The parser for OpenWrt routers and access points: Wi-Fi clients, DHCP, SSH, interfaces and the firewall |
 | [MikroTik](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/mikrotik.md) | The parser for RouterOS: firewall lines, logins, changed settings, DHCP, links and Wi-Fi clients |

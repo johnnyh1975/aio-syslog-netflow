@@ -13,6 +13,7 @@
     "src/aio_syslog_netflow/_openwrt/*.py",
     "src/aio_syslog_netflow/_pf/*.py",
     "src/aio_syslog_netflow/_sophos/*.py",
+    "src/aio_syslog_netflow/_sshd.py",
     "src/aio_syslog_netflow/_syslog/*.py",
     "src/aio_syslog_netflow/_unifi/*.py"
   ]

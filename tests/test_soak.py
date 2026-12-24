@@ -43,7 +43,8 @@ def test_a_short_run_of_every_port_passes(tmp_path: Path) -> None:
     assert found["passed"], found["failures"]
     assert found["restarts"] == 1
     streams = found["streams"]
-    devices = ("udp-linux_firewall", "udp-mikrotik", "udp-openwrt", "udp-pf_filterlog", "udp-unifi")
+    parsers = ("linux_firewall", "mikrotik", "openwrt", "pf_filterlog", "pf_firewall", "unifi")
+    devices = [f"udp-{name}" for name in parsers]
     for name in devices:
         assert streams[name]["events"] > 0
         assert streams[name]["repeats"] > 0

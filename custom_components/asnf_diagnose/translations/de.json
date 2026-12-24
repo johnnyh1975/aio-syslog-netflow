@@ -174,7 +174,8 @@
         "openwrt": "OpenWrt",
         "unifi": "UniFi",
         "mikrotik": "MikroTik",
-        "pf_filterlog": "pfSense / OPNsense",
+        "pf_firewall": "pfSense / OPNsense",
+        "pf_filterlog": "pfSense / OPNsense (nur Firewall-Log)",
         "linux_firewall": "Linux-Firewall (EdgeRouter, VyOS, DD-WRT, ...)",
         "other": "Anderes Gerät"
       }

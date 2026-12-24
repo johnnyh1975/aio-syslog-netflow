@@ -23,6 +23,7 @@ from aio_syslog_netflow._mikrotik.parser import parse_mikrotik
 from aio_syslog_netflow._openwrt.parser import parse_openwrt
 from aio_syslog_netflow._parsed import MAX_PAIRS, DeviceLine
 from aio_syslog_netflow._pf.parser import parse_filterlog
+from aio_syslog_netflow._pf.system import parse_pf_system
 from aio_syslog_netflow._unifi.parser import parse_unifi
 from aio_syslog_netflow.errors import ParseError
 
@@ -34,6 +35,7 @@ PARSERS = (
     parsers.OPENWRT,
     parsers.MIKROTIK,
     parsers.PF_FILTERLOG,
+    parsers.PF_FIREWALL,
     parsers.LINUX_FIREWALL,
 )
 
@@ -303,6 +305,21 @@ _LINES = st.sampled_from(
         "system,error,critical login failure for user x from 192.0.2.1 via ssh",
         "firewall,info drop input: in:a out:b, proto UDP, 192.0.2.1:1->192.0.2.2:2, len 60",
         "1,,,1,em0,match,block,in,4,0x0,,64,1,0,DF,17,udp,60,192.0.2.1,192.0.2.2,1,2,40",
+        "dpinger: ALERT: WAN (Addr: 192.0.2.1 Alarm: none -> down RTT: 1 ms RTTd: 1 ms Loss: 9 %)",
+        "dpinger: WAN 192.0.2.1: Alarm latency 1us stddev 1us loss 22%",
+        "audit: /index.php: Successful login for user 'root' from: 192.0.2.1",
+        "audit: user root@192.0.2.1 changed configuration to /c.xml in /x /x made changes",
+        "php-fpm[1]: /index.php: webConfigurator authentication error for user 'x' from: 192.0.2.1",
+        "php-fpm[1]: /x.php: Configuration Change: admin@192.0.2.1 (Local Database): x",
+        "sshd[1]: Accepted password for root from 192.0.2.1 port 1 ssh2",
+        "openvpn[1]: 192.0.2.1:1 [bob] Peer Connection Initiated with [AF_INET]192.0.2.1:1",
+        "charon[1]: 01[IKE] <c|1> IKE_SA c[1] established between 192.0.2.1[a]...192.0.2.2[b]",
+        "suricata[1]: [1:2:3] x [Classification: y] [Priority: 1] {TCP} 192.0.2.1:1 -> 192.0.2.2:2",
+        'suricata: {"event_type":"alert","src_ip":"::1","alert":{"signature":"x","severity":1}}',
+        "kernel: <6>[1] carp: 1@em0: BACKUP -> MASTER (master timed out)",
+        "kernel: em0: link state changed to DOWN",
+        "ppp: [wan] IFACE: Down event",
+        "shutdown: reboot by root: ",
     ]
 )
 _SHORT = st.lists(_PIECES | st.text(max_size=6), max_size=5).map("".join)
@@ -346,11 +363,13 @@ _ONE_LINE = (_CHOSEN | _ANY_TEXT).map(lambda text: "".join(text.splitlines()))
 
 
 @pytest.mark.parametrize(
-    "parser", [parsers.UNIFI, parsers.OPENWRT, parsers.LINUX_FIREWALL], ids=lambda one: one.name
+    "parser",
+    [parsers.UNIFI, parsers.OPENWRT, parsers.LINUX_FIREWALL, parsers.PF_FIREWALL],
+    ids=lambda one: one.name,
 )
 @given(
     text=_ONE_LINE,
-    program=st.sampled_from(["sshd[45]", "dnsmasq[1]", "crond[9]", "uhttpd[12]"]),
+    program=st.sampled_from(["unbound[45]", "dnsmasq[1]", "crond[9]", "uhttpd[12]"]),
     host=st.sampled_from(["", "gateway "]),
 )
 def test_what_another_program_logs_is_never_believed(
@@ -382,3 +401,47 @@ def test_a_user_name_moves_no_address(name: str) -> None:
     if "event" in line.fields:
         assert (line.fields["event"], line.fields["src_ip"]) == ("login_failed", "192.0.2.99")
         assert line.fields["service"] == "ssh"
+
+
+@given(_ONE_LINE)
+@pytest.mark.parametrize(
+    ("before", "behind", "event"),
+    [
+        (
+            "sshd[1]: Failed password for invalid user ",
+            " from 192.0.2.99 port 1 ssh2",
+            "login_failed",
+        ),
+        ("sshd[1]: Invalid user ", " from 192.0.2.99 port 1", "login_failed"),
+        (
+            "audit: /index.php: Web GUI authentication error for '",
+            "' from 192.0.2.99",
+            "web_login_failed",
+        ),
+        (
+            "php-fpm[1]: /index.php: webConfigurator authentication error for user '",
+            "' from: 192.0.2.99",
+            "web_login_failed",
+        ),
+    ],
+)
+def test_a_user_name_moves_no_address_of_a_pf_firewall(
+    before: str, behind: str, event: str, name: str
+) -> None:
+    line = parse_pf_system(f"{before}{name}{behind}", UTC)
+    assert (line.fields["event"], line.fields["src_ip"]) == (event, "192.0.2.99")
+    assert line.fields.get("user", "") == name
+
+
+@given(_ONE_LINE)
+@pytest.mark.parametrize(
+    "behind",
+    [
+        "could not authenticate for WebGui. [using A + B] at 192.0.2.99",
+        "failed authentication for WebGui on A via B at 192.0.2.99",
+    ],
+)
+def test_a_refused_login_is_no_changed_setting(behind: str, name: str) -> None:
+    """OPNsense begins both lines with the user's name."""
+    with pytest.raises(ParseError):
+        parse_pf_system(f"audit: user {name} {behind}", UTC)

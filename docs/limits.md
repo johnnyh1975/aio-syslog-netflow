@@ -65,9 +65,9 @@ an issue.
 | `_sophos.tokenize.MAX_FIELDS` | 256 | key=value pairs in an SFOS line (`parser=parsers.SOPHOS_SFOS`) | further pairs are left out; the message has `fields_partial`, `parse_partial` of the subscription |
 | `_sophos.tokenize.MAX_KEY`, `MAX_VALUE` | 64, 65,536 characters | one key, one value of an SFOS line | a longer key's pair is left out, a longer value cut; as above |
 | `_parsed.MAX_PAIRS` | 256 | pairs in a CEF event (`UNIFI`, `MIKROTIK`), words of a packet line (`UNIFI`, `OPENWRT`, `LINUX_FIREWALL`) | further ones are left out; the message has `fields_partial`, `parse_partial` of the subscription. The names left out of a CEF event count as repeated (`fields_repeated`) |
-| `_pf.parser._MAX_PARTS` | 64 | commas of a filterlog line after its head (`PF_FILTERLOG`) | the rest stays together in the last part |
+| `_pf.parser._MAX_PARTS` | 64 | commas of a filterlog line after its head (`PF_FILTERLOG`, `PF_FIREWALL`) | the rest stays together in the last part |
 | `_mikrotik.parser._MAX_UNKNOWN` | 16 | parts of a firewall line `MIKROTIK` does not know | reading stops there, `fields_partial` |
-| Names in the patterns of `UNIFI`, `OPENWRT`, `MIKROTIK`, `PF_FILTERLOG`, `LINUX_FIREWALL` | 15 to 1,024 characters each, at or above what the devices allow | one name: an interface, a user, a rule | the line, or that part of it, is not read; no name is cut to fit. The name in a failed login on MikroTik has no limit but the message's: whoever tries chooses it. `tests/test_device_parser_limits.py` lists them |
+| Names in the patterns of `UNIFI`, `OPENWRT`, `MIKROTIK`, `PF_FILTERLOG`, `PF_FIREWALL`, `LINUX_FIREWALL` | 15 to 1,024 characters each, at or above what the devices allow | one name: an interface, a user, a rule | the line, or that part of it, is not read; no name is cut to fit. The name in a failed login on MikroTik has no limit but the message's: whoever tries chooses it. `tests/test_device_parser_limits.py` lists them |
 
 ## NetFlow
 

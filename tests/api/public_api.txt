@@ -569,6 +569,7 @@ parsers.LINUX_FIREWALL: Parser
 parsers.MIKROTIK: Parser
 parsers.OPENWRT: Parser
 parsers.PF_FILTERLOG: Parser
+parsers.PF_FIREWALL: Parser
 class parsers.Parser(object)
   init(name: 'str', parse: 'Callable[[str, tzinfo], ParsedLine]', *, _key: 'object', header: 'bool' = False, whole: 'bool' = False, summary_fields: 'tuple[str, ...]' = (), repeat_ignore: 'tuple[str, ...]' = (), rules: 'tuple[EventRule, ...]' = (), rules_checked: 'frozenset[str]' = frozenset()) -> 'None'
   attribute name: str

@@ -1,12 +1,19 @@
-# pfSense and OPNsense: the firewall log
+# pfSense and OPNsense
 
-What pfSense and OPNsense send for each packet their firewall logs, and
-what `parsers.PF_FILTERLOG` makes of it.
+What pfSense and OPNsense log, and what the library makes of it. There are
+two parsers:
 
-**Not checked on a device yet.** The format is read from the source of
-`filterlog`, the program both systems run
-([references](references.md#pfsense-and-opnsense)); three lines another
-project publishes as real ones of OPNsense are read as expected. If you
+| Parser | Reads |
+|---|---|
+| `parsers.PF_FIREWALL` | The firewall log and [the other programs](#the-other-programs): gateways, logins, changed settings, VPN, intrusion detection, high availability, interfaces |
+| `parsers.PF_FILTERLOG` | The firewall log alone. Every line it reads is a packet |
+
+Both name the fields of the firewall log alike.
+
+**Not checked on a device yet.** The formats are read from the source of the
+programs both systems run
+([references](references.md#pfsense-and-opnsense)); three firewall log
+lines another project publishes as real ones of OPNsense are read as expected. If you
 run one of them, a [device report](https://github.com/johnnyh1975/aio-syslog-netflow/issues/85)
 would settle it.
 
@@ -30,7 +37,7 @@ subscription = asnf.Subscription(
 
 Only packets that match a rule with logging switched on are logged.
 
-**Send the firewall log alone if you can.** Both systems can also send
+**With `PF_FILTERLOG`, send the firewall log alone if you can.** Both systems can also send
 the logs of their other programs (DHCP, DNS, VPN, the web interface) to
 the same server. Those lines arrive as ordinary syslog messages with
 empty `fields`, and each counts in the subscription's `parse_errors`, so
@@ -38,7 +45,7 @@ here a rising count does not mean that something is wrong. In the remote
 logging settings choose the firewall events (pfSense) or the application
 `filterlog` (OPNsense).
 
-## The line
+## The firewall log's line
 
 ```
 <134>1 2026-12-10T07:58:01+01:00 fw.example.com filterlog 52341 - - 5,,,1000000103,igb1,match,block,in,4,0x0,,64,4711,0,DF,6,tcp,60,192.0.2.10,198.51.100.5,49724,22,0,S,1891286705,,64240,,mss
@@ -50,7 +57,7 @@ name out in the RFC 3164 format, so `hostname` is None there. A line behind
 the name of another program than `filterlog` is not read, whatever its text.
 
 The line itself is a list of values without names. The names below are
-the library's; `parser` is `"pf_filterlog"`. Values stay as sent, as
+the library's; `parser` is `"pf_filterlog"` or `"pf_firewall"`. Values stay as sent, as
 text, and an empty value gives no field.
 
 | Fields | Of | Note |
@@ -94,7 +101,81 @@ Worth knowing:
   and counted in `parse_partial`. A cut within the last value cannot be
   seen.
 
+## The other programs
+
+`parsers.PF_FIREWALL` reads the lines below. Each has a field `event`; a
+line of the firewall log has none, so tell them apart by it:
+
+```python
+def on_batch(batch: asnf.Batch) -> None:
+    for message in batch.messages:
+        if message.parser is None:
+            continue
+        match message.fields.get("event"):
+            case None:
+                print("packet", message.fields["action"])
+            case "gateway":
+                print(message.fields["gateway"], message.fields.get("gateway_state"))
+```
+
+In the remote logging settings choose what you want to read: on pfSense
+the system, firewall, authentication, PPP, VPN and gateway monitor
+events; on OPNsense the applications named in the table, or none for all.
+
+| `event` | Program | Fields |
+|---|---|---|
+| `gateway` | `dpinger` | `gateway`, `gateway_state` (`up`, `degraded`, `down`), `gateway_status` as sent, `previous_status` (OPNsense), `monitor_ip`, `rtt_ms`, `rtt_deviation_ms`, `loss_percent` |
+| `web_login`, `web_login_failed` | `audit` (OPNsense), `php-fpm` (pfSense) | `user`, `src_ip`, `path`, `auth_source` (pfSense), `reason` |
+| `config_change` | the same | `user`, `src_ip`, `path`, `message`, `auth_source` (pfSense) |
+| `login`, `login_failed` | `sshd` | `user`, `src_ip`, `src_port`, `method`, `key_type`, `key_fingerprint` |
+| `vpn_connected`, `vpn_disconnected`, `vpn_login_failed` | `openvpn` | `vpn` (`openvpn`), `user`, `src_ip`, `src_port`, `reason` |
+| `vpn_connected`, `vpn_disconnected`, `vpn_closed`, `vpn_login_failed` | `charon` (IPsec) | `vpn` (`ipsec`), `tunnel`, `src_ip`, `remote_id`, `reason` |
+| `ips_alert` | `suricata`, `snort` | `signature`, `signature_id`, `signature_revision`, `gid`, `category`, `priority` (1 is the most serious), `protocol`, `src_ip`, `src_port`, `dst_ip`, `dst_port`, `action` (`block` or `allow`, if sent); from JSON (EVE) also `in_interface` and `application` |
+| `ha_state` | `kernel` (CARP) | `vhid`, `interface`, `previous_state`, `ha_state` (`MASTER`, `BACKUP`, `INIT`), `reason` |
+| `link_up`, `link_down` | `kernel` | `interface` |
+| `interface_up`, `interface_down` | `ppp` (PPPoE) | `interface` |
+| `shutdown` | `shutdown` | `action` (`reboot`, `power-down`, ...), `user`, `message` |
+
+Worth knowing:
+
+- pfSense names a gateway's trouble `Alarm`, for delay and loss alike, and
+  takes such a gateway out of use, so `gateway_state` is `down`. OPNsense
+  tells `delay` and `loss` (`degraded`) from `down`.
+- `config_change` has the user `(system)` for what pfSense saves itself.
+- An IPsec connection logs the same words when it ends and when a new one
+  replaces it, every few hours. That is `vpn_closed`, which makes no event;
+  `vpn_disconnected` means that the other side no longer answers.
+- An OpenVPN client is `vpn_disconnected` once the server notices: at once
+  if it says so, otherwise after the ping timeout. A client gone before it
+  had a name is not read.
+- OpenVPN's own text for a refused login names the address alone.
+- Suricata's alerts come as a line or as JSON, as chosen on the firewall;
+  both give the same fields. Its other JSON events (DNS, flows, TLS) are not
+  read.
+- Not read, and counted in `parse_errors`: DHCP leases, DNS queries,
+  WireGuard (it logs no connections), and what the programs above say
+  besides these lines.
+
 ## Presets
+
+`parsers.PF_FIREWALL` has the settings of `PF_FILTERLOG` below, with
+`event`, `signature` and `gateway` in `summary_fields`, and these rules:
+
+| Rule | Event for | Quiet after it |
+|---|---|---|
+| `denied_traffic` | as below | 10 minutes |
+| `gateway_status` | a gateway's change of state | 30 seconds in one state |
+| `web_login`, `ssh_login` | somebody signed in, per address | 5 minutes |
+| `web_login_failed`, `ssh_login_failed` | a refused login, per address | 5 minutes |
+| `config_change` | somebody changed the settings, per user; not `(system)` | 1 minute |
+| `ips_alert` | an alert of priority 1 or 2, per source address | 5 minutes |
+| `vpn_tunnel` | a VPN client or tunnel coming or going | 5 minutes in one state |
+| `vpn_login_failed` | a refused VPN login | 5 minutes |
+| `ha_status` | a shared address changing sides | 30 seconds in one state |
+| `interface_status` | a link or PPPoE connection going down or coming back | 30 seconds in one state |
+| `shutdown` | somebody restarts the firewall or switches it off | 1 minute |
+
+`rules_checked` is empty here too.
 
 `parsers.PF_FILTERLOG` carries settings like the Sophos parser
 ([sophos.md](sophos.md#presets-summaries-repeats-and-events)):

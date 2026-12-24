@@ -24,6 +24,7 @@ PARSERS: Final = {
         asnf.parsers.OPENWRT,
         asnf.parsers.UNIFI,
         asnf.parsers.MIKROTIK,
+        asnf.parsers.PF_FIREWALL,
         asnf.parsers.PF_FILTERLOG,
         asnf.parsers.LINUX_FIREWALL,
     )

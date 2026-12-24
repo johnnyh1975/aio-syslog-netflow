@@ -81,6 +81,16 @@ body:
       description: Paste the JSON, or attach the file.
       render: json
   - type: input
+    id: volume
+    attributes:
+      label: NetFlow volume check (optional)
+      description: >
+        Download a file of known size through the device while
+        asnf-verify-netflow listens, and compare. It shows traffic that
+        is exported twice and a wrong sampling rate. Steps:
+        https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/tools/README.md#do-the-volumes-fit
+      placeholder: "File 524,288,000 bytes, largest pair 541,900,000 bytes, no sampling"
+  - type: input
     id: machine
     attributes:
       label: The machine the receiver ran on (optional)

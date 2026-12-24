@@ -24,6 +24,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   this library, Vector 0.64.0, Fluent Bit 5.2.2 and Telegraf 1.41.0.
 - Tests: three lines of OPNsense's firewall log that another project
   publishes as real are test data for `parsers.PF_FILTERLOG`.
+- tools/README.md: a volume check with a download of known size, which shows
+  traffic exported twice and a wrong sampling rate; the device report form
+  has a field for it.
 
 ### Fixed
 

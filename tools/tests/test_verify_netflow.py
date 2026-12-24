@@ -99,6 +99,21 @@ async def test_verify_reports_and_writes_an_anonymised_capture(
     assert records[0]["exporter"] == "127.0.0.1"
 
 
+async def test_traffic_exported_twice_doubles_its_pair(udp_port: int, tmp_path: Path) -> None:
+    """The volume check in the README relies on it: nothing is folded away."""
+    pairs = []
+    for copies in (1, 2):
+        exports = [netflow_v5(i, [443]) for i in range(copies)]
+        report, _ = await _receive_while_sending(udp_port, tmp_path, *exports)
+        largest = report.facts["largest pairs (bytes, flows)"]
+        assert isinstance(largest, dict)
+        (pair,) = largest.values()
+        pairs.append([int(number) for number in pair.split(" / ")])
+    (once, one), (twice, two) = pairs
+    assert (one, two) == (1, 2)
+    assert twice == 2 * once > 0
+
+
 async def test_missing_flows_are_reported(udp_port: int, tmp_path: Path) -> None:
     # Nine exports of two flows teach the library that flows are numbered.
     sequences = [*range(0, 18, 2), 20, 22]

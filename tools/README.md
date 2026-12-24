@@ -182,6 +182,38 @@ addresses and names (interfaces, SSIDs, users) get stand-ins, and octet arrays
 (packet sections, certificates) and elements the library does not know keep
 only their length.
 
+### Do the volumes fit?
+
+Everything can arrive and decode while the volumes are still wrong: a device
+that exports the same traffic on two interfaces reports it twice, and one that
+states a wrong sampling rate reports a multiple or a fraction. Neither shows in
+the checks above. A download of known size shows both:
+
+1. Start `asnf-verify-netflow` with `--duration 900`.
+2. On a computer whose traffic passes the device, download one large file, 200 MB
+   to 1 GB, from a server on the internet that is not otherwise in use:
+
+   ```bash
+   curl -4 -L -o /dev/null -w '%{size_download} bytes from %{remote_ip}\n' https://server.example/large-file
+   ```
+
+   curl prints how many bytes came and from which address.
+3. Let the command listen until its time is up. A device exports a flow only when
+   it has ended or its timeout has passed, up to 30 minutes on some.
+4. Find the download under "largest pairs (bytes, flows)". The report replaces the
+   addresses, but a file this size is usually the largest pair by far.
+
+| the pair shows | what it means |
+| --- | --- |
+| 1.02 to 1.07 times the file | right; the extra is IP and TCP headers and what was sent again |
+| about twice the file | the traffic is exported twice, for example on LAN and WAN: export on one interface only |
+| two pairs of about the file's size each | the device exports before and after address translation (NAT): each pair is right, the total is not |
+| a fixed multiple or fraction | the sampling rate in the exports is not the one the device uses |
+| much less, without sampling | flows not exported yet (listen longer), flows lost (see "Sequence numbers"), or traffic the device forwards in hardware and does not count |
+
+With sampling the volume is an estimate, so expect it to be further off. Do not
+use a file above 4 GB: NetFlow v5 counts bytes in 32 bits.
+
 ### Sharing a capture
 
 ```bash

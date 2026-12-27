@@ -110,6 +110,7 @@
           "throughput": "Measure throughput (about a minute; Home Assistant may respond slowly meanwhile)",
           "syslog": "Check a syslog device",
           "netflow": "Check a NetFlow device",
+          "access_points": "Access points: measurements and recommendations",
           "latest": "Show the last result"
         }
       },
@@ -149,6 +150,10 @@
       "latest": {
         "title": "Last result",
         "description": "{summary}\n\nReport: `{report}`\nSample file: `{capture}`"
+      },
+      "access_points": {
+        "title": "Access points",
+        "description": "{summary}"
       }
     },
     "progress": {
@@ -212,6 +217,22 @@
     "port_held": {
       "title": "{title}: the port is in use",
       "description": "{transport} port {port} is already used on this machine. Stop what uses it, or choose another port here and on the device.\n\nThis can be another integration, an app (add-on) or a service of the operating system.\n\nThe entry keeps trying. This issue goes away by itself once the port is free."
+    },
+    "access_point_silent": {
+      "title": "{name} sends no measurements",
+      "description": "The last measurement of {name} arrived at {at}. The access point may be off, may have been updated (run ap-monitor-install.sh again then), or its service ap-monitor has stopped.\n\nThe issue goes away once measurements arrive again."
+    },
+    "access_point_memory": {
+      "title": "{name}: memory almost full",
+      "description": "{used} % of the memory of {name} has been in use for half an hour. An access point that runs out of memory hangs or restarts.\n\nLook at what fills it (`df -h /tmp` and `top` on the access point) before you restart it."
+    },
+    "access_point_core_now": {
+      "title": "{name}: processor core {core} is full",
+      "description": "Core {core} of {name} has been {busy} % busy on average for the last ten minutes. Devices on this access point may be slow.\n\nThe recommendations are in the options of the Diagnose entry, under access points."
+    },
+    "access_point_restart": {
+      "title": "{name} has restarted",
+      "description": "{name} started {count} time(s) in the last 24 hours, last at {at}. If you did not do this, look at its log.\n\nThe issue goes away 24 hours after the last start."
     }
   },
   "exceptions": {

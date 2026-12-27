@@ -114,7 +114,7 @@ def summary(outcome: Outcome) -> str:
         lines.extend(
             f"- {name}: {report.hide(_fact(value))}" for name, value in report.facts.items()
         )
-    return _displayable("\n".join(lines))
+    return displayable("\n".join(lines))
 
 
 #: The frontend shows these characters of a placeholder as entities
@@ -122,7 +122,7 @@ def summary(outcome: Outcome) -> str:
 _LOOK_ALIKES = str.maketrans({"'": "\u2019", "<": "\u2039", ">": "\u203a", "&": "+"})
 
 
-def _displayable(text: str) -> str:
+def displayable(text: str) -> str:
     return text.replace("->", "\u2192").translate(_LOOK_ALIKES)
 
 

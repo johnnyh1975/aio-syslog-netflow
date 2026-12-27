@@ -1,0 +1,96 @@
+# Performance of OpenWrt access points
+
+The [Diagnose integration](diagnose-integration.md) can watch how busy
+your OpenWrt access points are, compare them with each other, and suggest
+what to change. It answers questions such as: was it slow last night
+because the channel was full, or because the processor was? Which device
+hangs on to the wrong access point?
+
+It only suggests. Nothing on an access point is changed by it.
+
+## How it works
+
+A small service on each access point (`ap-monitor`, a shell script)
+measures once a minute and sends the figures as IPFIX records, the format
+NetFlow v9 became, to the port of a NetFlow entry. NetFlow from the access
+point itself (softflowd) can go to the same port. The integration keeps one
+day of figures for all access points together.
+
+| Measured | Per | From |
+| --- | --- | --- |
+| Processor load: mean and highest ten seconds | core | `/proc/stat` |
+| Memory, uptime, softflowd's share of the processor | access point | `/proc` |
+| Airtime: how busy the channel is, and how much of it is the access point's own Wi-Fi | radio | `iw survey dump` |
+| Devices, with the VLAN | Wi-Fi | `iw station dump`, `network.wireless` |
+| Signal, traffic, airtime | device | `iw station dump` |
+| Throughput: highest ten seconds | LAN and WAN port | `/proc/net/dev` |
+
+What is not the access point's own airtime is everything else on the
+channel: neighbours, your other access points, and other radio sources. The
+driver does not tell them apart.
+
+## Set up
+
+1. Home Assistant: add *Keep listening for NetFlow* (port 2055), or
+   reconfigure the entry you have, with the addresses of all access points.
+2. On your computer, for one access point after the other (replace both
+   addresses; the second is Home Assistant's):
+
+   ```bash
+   ssh root@192.0.2.4 'sh -s 192.0.2.10' < contrib/openwrt/ap-monitor-install.sh
+   ```
+
+   [The script](../contrib/openwrt/ap-monitor-install.sh) installs the
+   package `ucode-mod-socket`, writes three files and starts the service. It
+   ends by showing the first measurement. A port other than 2055 goes after
+   the address.
+
+To remove it: `ssh root@192.0.2.4 'sh -s remove' < contrib/openwrt/ap-monitor-install.sh`.
+
+A firmware update removes the service; run the script again after one.
+Measurements are held in RAM and never written to the flash.
+
+Checked with OpenWrt 25.12 on an access point with ath10k-ct radios
+(IPQ4019, QCA9886) for the output of its tools; other drivers may not report
+airtime, and those parts then stay empty.
+
+## Read the result
+
+*Settings → Devices & services → aio-syslog-netflow Diagnose → Configure*
+on the diagnose entry → *Access points: measurements and recommendations*.
+Every recommendation carries the figures it rests on. Devices are named by
+the last three groups of their MAC address, the same on every access point.
+
+| Recommendation | When |
+| --- | --- |
+| irqbalance, softflowd sampling, or fewer devices | a core at 80 % or more for at least 5 minutes in a day; which of the three depends on the other cores and on softflowd |
+| another channel, or spread the load | a channel at 60 % or more for at least 15 minutes, by others or by the access point itself |
+| channels apart, or less transmit power | two access points on overlapping channels busy at the same time, one hearing the other |
+| a device suits another access point, or 5 GHz | it stayed in place for an hour or more, and was seen there with a better signal |
+| weak signal | -75 dBm or less for an hour or more, and no better access point known |
+
+Recommendations on channels need six hours of measurements. The thresholds
+are rules of thumb, not standards: try one change at a time and compare.
+
+These show up under *Repairs* at once: memory at 80 % or more for half an
+hour, a core full for ten minutes, a restart, and an access point that
+stopped sending.
+
+## Privacy and trust
+
+The records hold MAC addresses and Wi-Fi names and travel over your network
+unencrypted, like NetFlow. Home Assistant keeps them for a day, in its
+`.storage` folder (written every six hours and when it stops), and they are
+not part of the diagnostics download. Anyone in your network who can forge
+the address of an access point can forge its figures; nothing acts on them
+but this page and its repair issues.
+
+## The records
+
+IPFIX with observation domain 16720 and elements under enterprise number
+32473, which [RFC 5612](https://www.rfc-editor.org/rfc/rfc5612) sets aside
+for examples: these elements are private to this script and the integration
+and may change with any version. An element with all bits set means that the
+access point does not know the value. The table is `KINDS` in the script and
+`FIELDS` in `custom_components/asnf_diagnose/access_points.py`; a test keeps
+the two in step.

@@ -28,8 +28,10 @@ from homeassistant.util import dt as dt_util
 
 import aio_syslog_netflow as asnf
 
+from .access_points import is_measurement
 from .const import DOMAIN, EVENT, HEALTH_EVERY, PARSERS
 from .memory import sample
+from .monitoring import async_get_monitor
 from .ports import find_holder, report_free, report_held
 
 _LOGGER = logging.getLogger(__name__)
@@ -197,6 +199,9 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
             return
         listener.received += len(batch.flows)
         count_kinds(listener, batch.flows)
+        for flow in batch.flows:
+            if is_measurement(flow):
+                monitor.feed(flow)
 
     def on_batch(batch: asnf.Batch) -> None:
         if listener is None:
@@ -229,6 +234,7 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
             )
 
     syslog = data["payload"] == "syslog"
+    monitor = await async_get_monitor(hass)
     zone = None
     if syslog:
         zone = await dt_util.async_get_time_zone(data.get("time_zone") or hass.config.time_zone)

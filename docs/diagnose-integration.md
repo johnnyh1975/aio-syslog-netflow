@@ -42,6 +42,10 @@ Add the integration once ("aio-syslog-netflow Diagnose"), then open
 | Check a syslog device | `asnf-verify-syslog`: address, port, UDP/TCP/TLS, minutes, time zone | 1 to 30 minutes |
 | Check a NetFlow device | `asnf-verify-netflow`: address, port, minutes | 1 to 30 minutes |
 
+Once OpenWrt access points send their measurements, the menu also offers
+*Access points: measurements and recommendations*
+([Performance of OpenWrt access points](access-points.md)).
+
 Closing the dialog ends a check at once; it then writes no report.
 While a check runs, Home Assistant shows its progress (for a device: the
 messages or flows so far). The result page lists every check with its

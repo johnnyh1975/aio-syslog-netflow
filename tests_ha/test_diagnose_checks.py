@@ -327,6 +327,6 @@ def test_facts_show_mappings_without_quotes() -> None:
 def test_the_result_page_has_no_characters_the_frontend_escapes() -> None:
     from custom_components.asnf_diagnose import checks
 
-    text = checks._displayable("{'192.0.2.2 -> 192.0.2.3 UDP': 'a < b & c > d'}")
+    text = checks.displayable("{'192.0.2.2 -> 192.0.2.3 UDP': 'a < b & c > d'}")
     assert not set("'<>&") & set(text)
     assert "192.0.2.2 \u2192 192.0.2.3" in text

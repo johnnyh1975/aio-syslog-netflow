@@ -110,6 +110,7 @@
           "throughput": "Durchsatz messen (etwa eine Minute; Home Assistant reagiert währenddessen eventuell langsam)",
           "syslog": "Syslog-Gerät prüfen",
           "netflow": "NetFlow-Gerät prüfen",
+          "access_points": "Access Points: Messwerte und Empfehlungen",
           "latest": "Letztes Ergebnis anzeigen"
         }
       },
@@ -149,6 +150,10 @@
       "latest": {
         "title": "Letztes Ergebnis",
         "description": "{summary}\n\nBericht: `{report}`\nBeispieldatei: `{capture}`"
+      },
+      "access_points": {
+        "title": "Access Points",
+        "description": "{summary}"
       }
     },
     "progress": {
@@ -212,6 +217,22 @@
     "port_held": {
       "title": "{title}: der Port ist belegt",
       "description": "{transport}-Port {port} wird auf dieser Maschine schon benutzt. Beende, was ihn benutzt, oder wähle hier und am Gerät einen anderen Port.\n\nDas kann eine andere Integration, eine App (Add-on) oder ein Dienst des Betriebssystems sein.\n\nDer Eintrag versucht es weiter. Der Hinweis verschwindet von selbst, sobald der Port frei ist."
+    },
+    "access_point_silent": {
+      "title": "{name} sendet keine Messwerte",
+      "description": "Der letzte Messwert von {name} kam um {at} an. Vielleicht ist der Access Point aus, wurde aktualisiert (dann ap-monitor-install.sh erneut ausführen), oder sein Dienst ap-monitor läuft nicht mehr.\n\nDer Hinweis verschwindet, sobald wieder Messwerte ankommen."
+    },
+    "access_point_memory": {
+      "title": "{name}: Speicher fast voll",
+      "description": "Seit einer halben Stunde sind {used} % des Speichers von {name} belegt. Ein Access Point ohne freien Speicher hängt sich auf oder startet neu.\n\nSieh nach, was ihn füllt (`df -h /tmp` und `top` auf dem Access Point), bevor du ihn neu startest."
+    },
+    "access_point_core_now": {
+      "title": "{name}: Prozessorkern {core} ist voll",
+      "description": "Kern {core} von {name} war in den letzten zehn Minuten im Mittel zu {busy} % ausgelastet. Geräte an diesem Access Point können langsam sein.\n\nDie Empfehlungen stehen in den Optionen des Diagnose-Eintrags unter Access Points."
+    },
+    "access_point_restart": {
+      "title": "{name} hat neu gestartet",
+      "description": "{name} ist in den letzten 24 Stunden {count}-mal gestartet, zuletzt um {at}. Wenn du das nicht warst, sieh in sein Log.\n\nDer Hinweis verschwindet 24 Stunden nach dem letzten Start."
     }
   },
   "exceptions": {

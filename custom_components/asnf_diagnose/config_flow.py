@@ -36,6 +36,7 @@ import aio_syslog_netflow as asnf
 
 from .checks import Outcome, prepare, relative, run_check, stem, summary
 from .const import DEVICE_OTHER, DEVICES, DOMAIN, KIND_DIAGNOSE, KIND_LISTENER
+from .monitoring import async_get_monitor, overview
 
 CHECKS = ("machine", "throughput", "syslog", "netflow")
 #: The TLS files a syslog listener may have, as named in the form.
@@ -425,6 +426,9 @@ class DiagnoseOptionsFlow(OptionsFlow):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         options = list(CHECKS)
+        monitor = await async_get_monitor(self.hass)
+        if monitor.access_points:
+            options.append("access_points")
         if self.hass.data.get(DOMAIN, {}).get("latest") is not None:
             options.append("latest")
         return self.async_show_menu(step_id="init", menu_options=options)
@@ -560,6 +564,19 @@ class DiagnoseOptionsFlow(OptionsFlow):
                 "report": relative(self.hass, outcome.path),
                 "capture": relative(self.hass, outcome.dump),
             },
+        )
+
+    async def async_step_access_points(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """What the access points measured, and what that suggests."""
+        if user_input is not None:
+            return self.async_create_entry(data=dict(self.config_entry.options))
+        monitor = await async_get_monitor(self.hass)
+        return self.async_show_form(
+            step_id="access_points",
+            data_schema=vol.Schema({}),
+            description_placeholders={"summary": overview(self.hass, monitor)},
         )
 
     # --- helpers ----------------------------------------------------------

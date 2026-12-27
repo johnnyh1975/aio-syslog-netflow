@@ -430,7 +430,9 @@ handle = await hub.subscribe(
 
 An encrypted key needs its password: `key_password="..."`. If your program
 writes the key to a file only for the library, encrypt it with a random
-password that it keeps in memory.
+password that it keeps in memory. A renewed key must have the same password,
+because the settings of an open port do not change. The password is part of
+the settings: consumers share a TLS port only if all of them give the same.
 
 Senders are checked against the subscriptions before the handshake, so a
 sender nobody wants costs no TLS work. With `client_ca`, a sender must
@@ -459,8 +461,8 @@ subject's common name; `names`, its DNS and IP subject alternative names;
 `fingerprint`), so a consumer can tell which device sent it whatever
 address it came from. TLS 1.2 is the oldest
 version accepted (`min_version=asnf.TlsVersion.TLS_1_3` raises it). A
-certificate or key that cannot be loaded, or a key with a password,
-raises `TlsError` (a `ConfigError`) naming the field before the port is bound. A
+certificate or key that cannot be loaded, or an encrypted key without its
+password, raises `TlsError` (a `ConfigError`) naming the field before the port is bound. A
 renewed certificate (for example from Let's Encrypt) is loaded within
 30 seconds without rebinding (a copy that keeps the modification time
 and size, such as `cp -p`, is noticed too); connections already open keep theirs, and

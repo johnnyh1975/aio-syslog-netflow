@@ -428,6 +428,10 @@ handle = await hub.subscribe(
 )
 ```
 
+An encrypted key needs its password: `key_password="..."`. If your program
+writes the key to a file only for the library, encrypt it with a random
+password that it keeps in memory.
+
 Senders are checked against the subscriptions before the handshake, so a
 sender nobody wants costs no TLS work. With `client_ca`, a sender must
 present a certificate issued by one of those CAs. Any certificate of

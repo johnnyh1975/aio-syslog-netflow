@@ -13,7 +13,7 @@ import hashlib
 import os
 import ssl
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
@@ -26,6 +26,8 @@ type StrPath = str | os.PathLike[str]
 HANDSHAKE_TIMEOUT = 10.0
 #: Most pinned sender certificates.
 MAX_FINGERPRINTS = 64
+#: Bytes of a password that ssl takes.
+MAX_KEY_PASSWORD = 1024
 _HEX = frozenset("0123456789abcdef")
 
 
@@ -73,6 +75,11 @@ class TlsSettings:
     file or past its next update, so keep it current; a changed file is
     loaded like a renewed certificate.
 
+    ``key_password`` opens an encrypted private key, so that the key need
+    not lie on the disk in the clear. A renewed key must have the same
+    password. It is left out of ``repr()``, but is there in plain text for
+    whoever reads the attribute, or stores or pickles the settings.
+
     The files may be given as strings or path objects; they are kept as
     strings, so that settings compare equal and stay JSON-friendly.
     """
@@ -85,6 +92,7 @@ class TlsSettings:
     #: the same certificates compare equal.
     client_fingerprints: tuple[str, ...]
     crl: str | None
+    key_password: str | None = field(repr=False)
 
     def __init__(
         self,
@@ -95,6 +103,7 @@ class TlsSettings:
         min_version: TlsVersion = TlsVersion.TLS_1_2,
         client_fingerprints: Iterable[str] | str = (),
         crl: StrPath | None = None,
+        key_password: str | None = None,
     ) -> None:
         object.__setattr__(self, "certfile", _as_str(certfile))
         object.__setattr__(self, "keyfile", _as_str(keyfile))
@@ -102,6 +111,7 @@ class TlsSettings:
         object.__setattr__(self, "min_version", min_version)
         object.__setattr__(self, "client_fingerprints", _fingerprints(client_fingerprints))
         object.__setattr__(self, "crl", _as_str(crl))
+        object.__setattr__(self, "key_password", key_password)
         # Config entries store strings: "1.3" is taken for TlsVersion.TLS_1_3.
         value: object = self.min_version
         if isinstance(value, str) and not isinstance(value, TlsVersion):
@@ -124,6 +134,14 @@ class TlsSettings:
                 raise ConfigError(f"tls.{name}", f"{value!r} is not a file path")
         if not isinstance(self.min_version, TlsVersion):
             raise ConfigError("tls.min_version", f"{self.min_version!r} is not one of 1.2, 1.3")
+        password = self.key_password
+        # The messages never quote it. Longer ones ssl refuses with a ValueError.
+        if password is not None and (
+            not isinstance(password, str) or not 0 < _utf8_length(password) <= MAX_KEY_PASSWORD
+        ):
+            raise ConfigError(
+                "tls.key_password", f"expected text of 1 to {MAX_KEY_PASSWORD} bytes in UTF-8"
+            )
         if self.crl is not None and self.client_ca is None:
             raise ConfigError("tls.crl", "a revocation list needs tls.client_ca")
         pins = self.client_fingerprints
@@ -150,6 +168,14 @@ class TlsSettings:
     def _trust_files(self) -> tuple[str, ...]:
         """The files that say which senders are trusted (client CA, CRL)."""
         return tuple(path for path in (self.client_ca, self.crl) if path is not None)
+
+
+def _utf8_length(text: str) -> int:
+    """Bytes of ``text``; 0 for a lone surrogate, which has no UTF-8."""
+    try:
+        return len(text.encode())
+    except UnicodeEncodeError:
+        return 0
 
 
 def _fingerprints(pins: object) -> tuple[Any, ...]:
@@ -275,24 +301,28 @@ def load_context(settings: TlsSettings) -> ssl.SSLContext:
     context.options |= ssl.OP_NO_RENEGOTIATION
     asked: list[bool] = []
 
-    def no_password() -> bytes:
+    def password() -> str:
         # Without this OpenSSL would ask on the terminal and block.
         asked.append(True)
-        return b""
+        return settings.key_password or ""
 
     _readable("tls.certfile", settings.certfile)
     if settings.keyfile is not None:
         _readable("tls.keyfile", settings.keyfile)
     try:
-        context.load_cert_chain(settings.certfile, settings.keyfile, no_password)
+        context.load_cert_chain(settings.certfile, settings.keyfile, password)
     except ssl.SSLError as error:
         reason = error.reason or str(error)
-        if asked:
-            raise TlsError(
-                "tls.keyfile", "the key is encrypted; give it without a password"
-            ) from None
         if reason == "KEY_VALUES_MISMATCH":
             raise TlsError("tls.keyfile", "the key does not belong to the certificate") from None
+        if asked and settings.key_password is None:
+            raise TlsError(
+                "tls.keyfile", "the key is encrypted; give its password in tls.key_password"
+            ) from None
+        if asked:
+            raise TlsError(
+                "tls.key_password", f"the key cannot be opened with this password ({reason})"
+            ) from None
         if settings.keyfile is None:
             raise TlsError(
                 "tls.certfile",

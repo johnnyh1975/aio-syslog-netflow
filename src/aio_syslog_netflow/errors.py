@@ -75,7 +75,7 @@ class TlsError(ConfigError):
     """A certificate, key, CA or revocation file that cannot be read or
     used when the port is opened or reloads it. ``field`` names the
     setting (``tls.certfile``, ``tls.keyfile``, ``tls.client_ca``,
-    ``tls.crl``). Unlike other :class:`ConfigError`, it depends on files
+    ``tls.crl``, ``tls.key_password``). Unlike other :class:`ConfigError`, it depends on files
     that may be fixed or renewed, so trying again later can succeed."""
 
 

@@ -140,8 +140,16 @@ def _shown(hass: HomeAssistant, values: dict[str, Any]) -> dict[str, str]:
 
 def _client(hass: HomeAssistant, mac: str) -> str:
     device = dr.async_get(hass).async_get_device(connections={(dr.CONNECTION_NETWORK_MAC, mac)})
-    name = clean(device.name_by_user or device.name or "") if device is not None else ""
-    return f"{name} ({short(mac)})" if name else short(mac)
+    names = [device.name_by_user, device.name] if device is not None else []
+    # Another integration may know the name, or have only the MAC for one.
+    for state in hass.states.async_all("device_tracker"):
+        known = state.attributes.get("mac") or state.attributes.get("mac_address")
+        if isinstance(known, str) and dr.format_mac(known) == mac:
+            names += [state.attributes.get("host_name"), state.attributes.get("friendly_name")]
+    for name in names:
+        if isinstance(name, str) and name.strip() and mac not in dr.format_mac(name.strip()):
+            return f"{clean(name.strip())} ({short(mac)})"
+    return mac
 
 
 def _clock(at: float, form: str = "%d.%m. %H:%M") -> str:

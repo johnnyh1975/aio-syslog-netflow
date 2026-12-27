@@ -131,7 +131,7 @@ class Ap:
         clients = clients or {}
         send("wlan", wlan="phy1-ap0", phy="phy1", vlan=30, clients=len(clients), ssid="Home Net")
         for mac, signal in clients.items():
-            self.air[mac] = self.air.get(mac, 0) + 6_000_000
+            self.air[mac] = self.air.get(mac, 0) + 1_000_000
             send(
                 "client", wlan="phy1-ap0", mac=mac, signal=-signal, rx=self.air[mac],
                 tx=self.air[mac], packets=1, retries=0, failed=0, airtime=self.air[mac],
@@ -294,8 +294,8 @@ def test_devices_in_the_wrong_place(monitor: Monitor) -> None:
     assert (found[0].values["signal"], found[0].values["better_signal"]) == (-76, -55)
     assert found[3].values["client"] == f"{MAC}7"
     assert found[4].values["client"] == f"{MAC}9"
-    # 199 steps of 6 s of airtime, and of 6 MB each way.
-    assert (found[4].values["airtime"], found[4].values["megabytes"]) == (19.9, 2388)
+    # 199 steps of 1 s of airtime, and of 1 MB each way.
+    assert (found[4].values["airtime"], found[4].values["megabytes"]) == (3.3, 398)
 
 
 @pytest.mark.parametrize(
@@ -352,6 +352,32 @@ def test_a_device_that_hops(monitor: Monitor) -> None:
     assert found.values["names"] == "Attic 5 GHz, Hall 2.4 GHz"
 
 
+def test_airtime_ends_where_the_radio_does_and_quiet_devices_are_left_out(
+    monitor: Monitor,
+) -> None:
+    point = Ap(monitor, ONE, "Hall")
+    for _, at in day(100):
+        point.minute(at, tx=0.5, clients={f"{MAC}1": -80})  # 0.3 s sent, 1 s claimed
+    minute = monitor.access_points[ONE].minutes[-1]
+    assert minute["use"] == [[f"{MAC}1", "phy1-ap0", 2000, 300]]
+    assert recommendations(monitor, NOW) == []
+
+
+async def test_a_name_from_a_device_tracker(hass: HomeAssistant) -> None:
+    mac = "aa:bb:cc:dd:ee:01"
+    entry = MockConfigEntry(domain="other")
+    entry.add_to_hass(hass)
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, mac)},
+        name=mac.upper(),
+    )
+    finding = Finding("memory", {"client": mac}, True, ONE)
+    assert monitoring._shown(hass, finding.values) == {"client": mac}
+    hass.states.async_set("device_tracker.tv", "home", {"mac": mac.upper(), "host_name": "tv"})
+    assert monitoring._shown(hass, finding.values) == {"client": "tv (dd:ee:01)"}
+
+
 def test_who_filled_the_channel_is_named(monitor: Monitor) -> None:
     one, two = Ap(monitor, ONE, "Hall"), Ap(monitor, TWO, "Attic", 2462)
     for left, at in day():
@@ -359,7 +385,7 @@ def test_who_filled_the_channel_is_named(monitor: Monitor) -> None:
                    clients={f"{MAC}1": -50} if left <= 20 else None)  # fmt: skip
         two.minute(at)
     [found] = recommendations(monitor, NOW)
-    assert found.values["users"] == [(f"{MAC}1", 228)]
+    assert found.values["users"] == [(f"{MAC}1", 38)]
 
 
 def test_only_the_largest_users_of_a_minute_are_kept(monitor: Monitor) -> None:
@@ -571,7 +597,7 @@ async def test_from_the_port_to_the_page(hass: HomeAssistant, udp_port: int) -> 
         print(placeholders["summary"])
         assert expected in placeholders["summary"]
         if ago == 3600:
-            assert "Fern?seher (00:00:01) 12 MB" in placeholders["summary"]
+            assert "Fern?seher (00:00:01) 2 MB" in placeholders["summary"]
     result = await hass.config_entries.options.async_init(entry.entry_id)
     for step in ("access_points", "access_points_trend"):
         result = await hass.config_entries.options.async_configure(

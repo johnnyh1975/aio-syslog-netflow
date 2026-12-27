@@ -88,8 +88,9 @@ There are three pages:
   transmit power the mean airtime of up to a week before and after, once
   both sides have a day.
 
-Devices have the name Home Assistant knows them by, and the last three
-groups of their MAC address.
+Devices have the name Home Assistant knows them by, from its devices or a
+device tracker, with the last three groups of their MAC address; without a
+name the whole address.
 
 | Recommendation | When |
 | --- | --- |
@@ -101,6 +102,9 @@ groups of their MAC address.
 | check the cable | the LAN port below 1000 Mbit/s, 100 faulty packets, or 3 changes of the link in a day |
 | cable, switch and firewall; internet; or DNS | slow or lost answers over the cable for at least 10 minutes in a day (DNS: 3 times); no Wi-Fi setting changes those |
 | weak signal | -75 dBm or less for an hour or more, and no better access point known |
+
+A device is only named when it takes at least 1 % of the airtime of its
+minutes: a sensor that says a word now and then costs nothing where it is.
 
 Recommendations on channels need six hours of measurements. The thresholds
 are rules of thumb, not standards: try one change at a time and compare.

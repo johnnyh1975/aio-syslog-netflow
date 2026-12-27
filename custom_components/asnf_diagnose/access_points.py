@@ -533,6 +533,12 @@ class Monitor:
                 _step(before[1], values, "tx") or 0
             )
             one.airtime = _step(before[1], values, "airtime") or 0
+            # Seen with ath10k: more airtime for a client than its radio
+            # sent in all. The radio's own figure is the limit.
+            phy = point.wlans.get(values["wlan"], {}).get("phy", "")
+            if phy in minute["radio"]:
+                sent = minute["radio"][phy]["tx"] / 100 * (at - before[0]) * 1e6
+                one.airtime = min(one.airtime, round(sent))
             _name_user(minute["use"], values["mac"], values["wlan"], one)
         one.abilities = values["abilities"]
         # An access point still lists a client for a while that has gone
@@ -930,6 +936,8 @@ def _same_channel(points: list[AccessPoint], now: float) -> list[Finding]:
 STILL: Final = 12
 #: Changes of place in a day from which on a client counts as hopping.
 MANY_HOPS: Final = 30
+#: Share of its time from which on the airtime of a client matters.
+LEAST_AIRTIME: Final = 0.01
 #: Clients named per recommendation.
 MAX_NAMED: Final = 5
 
@@ -975,6 +983,9 @@ def _clients(monitor: Monitor, now: float) -> list[Finding]:
             )
         (address, wlan), use = max(places.items(), key=lambda item: item[1].minutes)
         if use.minutes < 60 or use.signal_high - use.signal_low > STILL:
+            continue
+        # A sensor that says a word now and then costs nothing where it is.
+        if use.airtime < use.minutes * 60e6 * LEAST_AIRTIME:
             continue
         values = {
             "client": mac,

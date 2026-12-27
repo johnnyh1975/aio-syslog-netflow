@@ -44,18 +44,37 @@ cat > /usr/bin/ap-monitor <<'MEASURE'
 #!/bin/sh
 # Measures once a minute and hands the lines to ap-monitor-send.
 # Usage: ap-monitor HOST PORT. Changes nothing on the access point.
+# ap-monitor scan [INTERFACE] looks once for the Wi-Fis around and sends
+# them. The radio leaves its channel for that, so it only runs by hand.
 # The first word of a line is its kind; "-" is a value the driver lacks.
 #  sys     uptime_s load1 mem_available_kB mem_total_kB tmp_free_kB softflowd_% softflowd_peak_% hostname
 #  cpu     core busy_% peak_% network_%                (peak: the highest 10 seconds)
 #  port    name rx_kbit rx_peak tx_kbit tx_peak        (as the access point sees it)
-#  radio   phy MHz noise_-dBm active_ms busy_ms rx_ms tx_ms width_MHz center_MHz txpower_dBm   (ms: counters)
-#  wlan    name phy vlan clients ssid
-#  client  wlan mac signal_-dBm rx_bytes tx_bytes tx_packets retries failed airtime_us tx_100kbit rx_100kbit connected_s
+#  radio   phy MHz noise_-dBm active_ms busy_ms rx_ms tx_ms width_MHz center_MHz txpower_dBm temperature_C   (ms: counters)
+#  wlan    name phy vlan clients 802.11r ssid
+#  client  wlan mac signal_-dBm rx_bytes tx_bytes tx_packets retries failed airtime_us tx_Mbit rx_Mbit connected_s
+#          rx_packets rx_dropped inactive_ms streams abilities   (a sum: 1 HT, 2 VHT, 4 HE, 8 802.11k, 16 802.11v, 32 MBO, 64 MFP)
+#  link    name speed_Mbit up ups_and_downs rx_errors tx_errors rx_dropped tx_dropped rx_crc_errors   (counters)
+#  answer  gateway|internet|dns sent lost mean_ms worst_ms
+#  faults  radio_crashes transmit_timeouts kernel_warnings radar out_of_memory   (in the kernel log)
+#  top     version busiest_% busiest_name largest_MB largest_name firmware
+#  seen    phy bssid MHz signal_-dBm ssid               (only from a scan)
+VERSION=2
+CONFIG=/etc/init.d/ap-monitor
+if [ "$1" = scan ]; then
+  ONLY=$2 SCAN=1
+  # shellcheck disable=SC2046
+  set -- $(sed -n 's|.*command /usr/bin/ap-monitor ||p' "$CONFIG")
+fi
 HOST=$1 PORT=${2:-2055}
+INTERNET=${INTERNET:-1.1.1.1}
+DNS_NAME=${DNS_NAME:-openwrt.org}
 DIR=${DIR:-/tmp/ap-monitor}
 STEP=${STEP:-10}
 PROC=${PROC:-/proc}
 SEND=${SEND:-/usr/bin/ap-monitor-send}
+NET=${NET:-/sys/class/net}
+RADIOS=${RADIOS:-/sys/class/ieee80211}
 mkdir -p "$DIR"
 
 wlans() {
@@ -65,14 +84,16 @@ wlans() {
 # Which VLAN and name a Wi-Fi has, from the running configuration. The
 # status holds the Wi-Fi keys too; only network and name are read from it.
 map_wlans() {
-  local status name phy net ssid vlan
+  local status name phy net ssid vlan fast
   status=$(ubus call network.wireless status 2>/dev/null)
   wlans | while read -r name phy; do
     net=$(echo "$status" | jsonfilter -e "@.*.interfaces[@.ifname='$name'].config.network[0]" 2>/dev/null)
     ssid=$(echo "$status" | jsonfilter -e "@.*.interfaces[@.ifname='$name'].config.ssid" 2>/dev/null)
+    fast=$(echo "$status" | jsonfilter -e "@.*.interfaces[@.ifname='$name'].config.ieee80211r" 2>/dev/null)
+    case "$fast" in true | 1) fast=1 ;; *) fast=0 ;; esac
     vlan=$(uci -q get "network.$net.device")
     case "$vlan" in *.*) vlan=${vlan##*.} ;; *) vlan=1 ;; esac
-    echo "$name $phy $vlan ${ssid:--}"
+    echo "$name $phy $vlan $fast ${ssid:--}"
   done
 }
 
@@ -121,12 +142,98 @@ system() {
     "${1:--} ${2:--} $(uci -q get system.@system[0].hostname)"
 }
 
+# How long the gateway, the internet and the DNS server take to answer.
+# DNS is asked every fifth minute only, to stay out of its statistics.
+answers() { # round
+  local gateway server start code
+  gateway=$(ip route 2>/dev/null | awk '/^default/{print $3; exit}')
+  for one in "gateway $gateway" "internet $INTERNET"; do
+    [ -n "${one#* }" ] && ping -c 5 -w 7 "${one#* }" 2>/dev/null | awk -v n="${one%% *}" '
+      /packets transmitted/ {s=$1; l=s-$4}
+      /min\/avg\/max/ {split($0, a, "= "); split(a[2], b, "/"); m=b[2]; x=b[3]+0}
+      END {if(s) print "answer", n, s, l, (m=="" ? "-" : m), (m=="" ? "-" : x)}'
+  done
+  [ $(($1 % 5)) -eq 0 ] || return
+  # shellcheck disable=SC2086
+  server=$(cat ${RESOLV:-/tmp/resolv.conf.d/resolv.conf.auto /etc/resolv.conf} 2>/dev/null | awk '/^nameserver/{print $2; exit}')
+  [ -n "$server" ] || return
+  start=$(awk '{printf "%d", $1*1000}' "$PROC/uptime")
+  nslookup "$DNS_NAME" "$server" >/dev/null 2>&1
+  code=$?
+  awk -v s="$start" -v c="$code" '{t=$1*1000-s; if(c) print "answer dns 1 1 - -"; else printf "answer dns 1 0 %d %d\n", t, t}' "$PROC/uptime"
+}
+
+links() {
+  local name at
+  for name in lan wan; do
+    at=$NET/$name
+    [ -d "$at" ] || continue
+    echo "link $name $(for f in speed carrier carrier_changes statistics/rx_errors statistics/tx_errors \
+      statistics/rx_dropped statistics/tx_dropped statistics/rx_crc_errors; do
+      v=$(cat "$at/$f" 2>/dev/null)
+      printf '%s ' "${v:--}"
+    done)"
+  done
+}
+
+faults() {
+  dmesg | awk '
+    /firmware crashed/ {a++} /transmit queue.*timed out/ {b++} /cut here/ {c++}
+    /[Rr]adar.*detected/ {d++} /Out of memory/ {e++}
+    END {print "faults", a+0, b+0, c+0, d+0, e+0}'
+}
+
+# The busiest process of the minute (a core is 100 %) and the one with
+# the most memory. Two readings of /proc/PID/stat, before and after.
+top_process() {
+  { cat "$DIR/before"; echo "--"; cat "$PROC"/[0-9]*/stat 2>/dev/null; } |
+    awk -v step="$STEP" -v version="$VERSION" \
+      -v firmware="$(sed -n "s/^VERSION=['\"]*\([^'\"]*\).*/\1/p" /etc/os-release)" '
+    /^--$/ {after=1; next}
+    {
+      open=index($0, "("); close_=0
+      for(k=length($0); k>open; k--) if(substr($0,k,1)==")") {close_=k; break}
+      name=substr($0, open+1, close_-open-1); gsub(/ /, "_", name)
+      split(substr($0, close_+2), f, " "); ticks=f[12]+f[13]
+      if(!after) T[$1]=ticks
+      else {
+        d=ticks-T[$1]; if($1 in T && d>best) {best=d; busiest=name}
+        if(f[22]>most) {most=f[22]; largest=name}
+      }
+    }
+    END {printf "top %d %.0f %s %.0f %s %s\n", version, best/6/step, (busiest=="" ? "-" : busiest),
+      most*4/1024, (largest=="" ? "-" : largest), (firmware=="" ? "-" : firmware)}'
+}
+
+temperature() { # phy
+  local file
+  for file in "$RADIOS/$1"/device/hwmon/hwmon*/temp1_input; do
+    [ -r "$file" ] && awk '{printf "%.0f", $1/1000}' "$file" 2>/dev/null && return
+  done
+  echo -
+}
+
+# What hostapd knows of the clients: MAC and the sum of their abilities.
+abilities() { # interface
+  ubus call "hostapd.$1" get_clients 2>/dev/null | tr -d '\t",' | awk '
+    function out() {if(mac!="") print mac, sum}
+    /^[0-9a-f][0-9a-f]:[0-9a-f:]*: \{$/ {out(); mac=substr($1,1,17); sum=0; list=""; next}
+    /^ht: true/ {sum+=1} /^vht: true/ {sum+=2} /^he: true/ {sum+=4}
+    /^mbo: true/ {sum+=32} /^mfp: true/ {sum+=64}
+    /^rrm: \[/ {list="rrm"; n=0; any=0; next}
+    /^extended_capabilities: \[/ {list="ext"; n=0; next}
+    /^\]/ {if(list=="rrm" && any) sum+=8; list=""; next}
+    list=="rrm" && /^[0-9]/ {if($1>0) any=1; next}
+    list=="ext" && /^[0-9]/ {if(n==2 && int($1/8)%2) sum+=16; n++; next}
+    END {out()}'
+}
+
 radio() { # interface phy
   {
     iw dev "$1" info 2>/dev/null
     iw dev "$1" survey dump 2>/dev/null
-  } | awk -v p="$2" '
-    function out() {if(use) print "radio", p, f, n, a, b, r, x, w, c, d}
+  } | awk -v p="$2" -v e="$(temperature "$2")" '
+    function out() {if(use) print "radio", p, f, n, a, b, r, x, w, c, d, e}
     BEGIN {w=c=d="-"}
     /width:/ && /center1:/ {for(k=1;k<NF;k++) {if($k=="width:") w=$(k+1); if($k=="center1:") c=$(k+1)}}
     /txpower/ {d=$2}
@@ -136,20 +243,56 @@ radio() { # interface phy
     END {out()}'
 }
 
-clients() { # interface phy vlan ssid
-  iw dev "$1" station dump 2>/dev/null | awk -v i="$1" -v p="$2" -v v="$3" -v s="$4" '
-    function out() {if(mac!="") all=all "client " i " " mac " " g " " rb " " tb " " tp " " w " " e " " d " " tr " " rr " " c "\n"}
-    /^Station/ {out(); mac=$2; z++; g=rb=tb=tp=w=e=d=tr=rr=c="-"}
+clients() { # interface phy vlan 802.11r ssid
+  {
+    abilities "$1"
+    iw dev "$1" station dump 2>/dev/null
+  } | awk -v i="$1" -v p="$2" -v v="$3" -v q="$4" -v s="$5" '
+    function out() {if(mac!="") all=all "client " i " " mac " " g " " rb " " tb " " tp " " w " " e " " d " " tr " " rr " " c \
+      " " rp " " rd " " ia " " st " " (mac in able ? able[mac] : "-") "\n"}
+    /^[0-9a-f][0-9a-f]:/ && NF==2 {able[$1]=$2; next}
+    /^Station/ {out(); mac=$2; z++; g=rb=tb=tp=w=e=d=tr=rr=c=rp=rd=ia="-"; st=1}
     /signal:/ {g=-$2} /rx bytes:/ {rb=$3} /tx bytes:/ {tb=$3} /tx packets:/ {tp=$3}
     /tx retries:/ {w=$3} /tx failed:/ {e=$3} /tx duration:/ {d=$3}
     /tx bitrate:/ {tr=$3} /rx bitrate:/ {rr=$3} /connected time:/ {c=$3}
-    END {out(); print "wlan", i, p, v, z+0, s; printf "%s", all}'
+    /rx packets:/ {rp=$3} /rx drop misc:/ {rd=$4} /inactive time:/ {ia=$3}
+    /bitrate:/ {for(k=4;k<=NF;k++) {
+      if($k ~ /-NSS$/ && $(k+1)>st) st=$(k+1)
+      if($k=="MCS" && int($(k+1)/8)+1>st) st=int($(k+1)/8)+1}}
+    END {out(); print "wlan", i, p, v, z+0, q, s; printf "%s", all}'
 }
+
+scan() {
+  map_wlans | while read -r name phy rest; do
+    [ -n "$ONLY" ] && [ "$ONLY" != "$name" ] && continue
+    case " $done_ " in *" $phy "*) continue ;; esac
+    # Without a name only the 2.4 GHz radio looks.
+    [ -z "$ONLY" ] && ! iw dev "$name" info | grep -q 'channel [0-9]* (24' && continue
+    done_="$done_ $phy"
+    echo "Looking for Wi-Fis with $name ..." >&2
+    iw dev "$name" scan ap-force | awk -v p="$phy" '
+      function out() {if(b!="") print "seen", p, b, f, g, (s=="" ? "-" : s)}
+      /^BSS / {out(); b=substr($2,1,17); f=g="-"; s=""}
+      /^\tfreq:/ {f=int($2)} /^\tsignal:/ {g=-$2} /^\tSSID:/ {s=$0; sub(/^\tSSID: */, "", s)}
+      END {out()}'
+  done
+}
+
+if [ -n "$SCAN" ]; then
+  scan > "$DIR/scan"
+  sort -k5 -n "$DIR/scan"
+  ucode "$SEND" "$HOST" "$PORT" "$DIR/sequence-scan" 1 < "$DIR/scan"
+  echo "$(wc -l < "$DIR/scan") Wi-Fis found and sent."
+  exit
+fi
 
 round=0 before=
 while :; do
   FLOWD=$(pidof softflowd | cut -d' ' -f1)
+  cat "$PROC"/[0-9]*/stat > "$DIR/before" 2>/dev/null
+  answers $round > "$DIR/answers" &
   minute > "$DIR/minute"
+  wait
   now=$(wlans)
   if [ "$now" != "$before" ] || [ $((round % 60)) -eq 0 ]; then
     map_wlans > "$DIR/wlans"
@@ -158,13 +301,17 @@ while :; do
   {
     system
     grep -v '^flowd' "$DIR/minute"
+    cat "$DIR/answers"
+    links
+    faults
+    top_process
     seen=" "
-    while read -r name phy vlan ssid; do
+    while read -r name phy vlan fast ssid; do
       case "$seen" in
         *" $phy "*) ;;
         *) seen="$seen$phy "; radio "$name" "$phy" ;;
       esac
-      clients "$name" "$phy" "$vlan" "$ssid"
+      clients "$name" "$phy" "$vlan" "$fast" "$ssid"
     done < "$DIR/wlans"
   } > "$DIR/latest"
   ucode "$SEND" "$HOST" "$PORT" "$DIR/sequence" < "$DIR/latest"
@@ -176,7 +323,8 @@ MEASURE
 cat > /usr/bin/ap-monitor-send <<'SEND'
 'use strict';
 // Sends the lines of ap-monitor (standard input) as IPFIX (RFC 7011).
-// Usage: ucode ap-monitor-send HOST PORT SEQUENCE_FILE
+// Usage: ucode ap-monitor-send HOST PORT SEQUENCE_FILE [SCAN]
+// A scan is sent under a domain of its own, with a sequence of its own.
 // The elements are private ones under enterprise number 32473, which
 // RFC 5612 keeps for documentation. A number with all bits set stands for
 // a value the access point does not know.
@@ -184,7 +332,7 @@ import * as fs from 'fs';
 import * as socket from 'socket';
 
 const ENTERPRISE = 32473;
-const DOMAIN = 16720;		// tells these exports from softflowd's
+const DOMAIN = 16720 + int(ARGV[3] || 0);	// tells these exports from softflowd's
 const MAX_BODY = 1200;		// stays below any usual MTU
 
 // Per kind: number of its template, and [element, type] in line order.
@@ -194,9 +342,14 @@ const KINDS = {
 	sys: [ 300, [ [ 10, 4 ], [ 11, 'x100' ], [ 12, 4 ], [ 13, 4 ], [ 14, 4 ], [ 15, 1 ], [ 16, 1 ], [ 17, 's24' ] ] ],
 	cpu: [ 301, [ [ 20, 2 ], [ 21, 2 ], [ 22, 2 ], [ 23, 2 ] ] ],
 	port: [ 302, [ [ 30, 's16' ], [ 31, 4 ], [ 32, 4 ], [ 33, 4 ], [ 34, 4 ] ] ],
-	radio: [ 303, [ [ 40, 's16' ], [ 41, 2 ], [ 42, 1 ], [ 43, 8 ], [ 44, 8 ], [ 45, 8 ], [ 46, 8 ], [ 47, 2 ], [ 48, 2 ], [ 49, 'x10' ] ] ],
-	wlan: [ 304, [ [ 50, 's16' ], [ 51, 's16' ], [ 52, 2 ], [ 53, 2 ], [ 54, 's32' ] ] ],
-	client: [ 305, [ [ 60, 's16' ], [ 61, 'mac' ], [ 62, 1 ], [ 63, 8 ], [ 64, 8 ], [ 65, 4 ], [ 66, 4 ], [ 67, 4 ], [ 68, 8 ], [ 69, 'x10' ], [ 70, 'x10' ], [ 71, 4 ] ] ],
+	radio: [ 303, [ [ 40, 's16' ], [ 41, 2 ], [ 42, 1 ], [ 43, 8 ], [ 44, 8 ], [ 45, 8 ], [ 46, 8 ], [ 47, 2 ], [ 48, 2 ], [ 49, 'x10' ], [ 72, 2 ] ] ],
+	wlan: [ 304, [ [ 50, 's16' ], [ 51, 's16' ], [ 52, 2 ], [ 53, 2 ], [ 55, 1 ], [ 54, 's32' ] ] ],
+	client: [ 305, [ [ 60, 's16' ], [ 61, 'mac' ], [ 62, 1 ], [ 63, 8 ], [ 64, 8 ], [ 65, 4 ], [ 66, 4 ], [ 67, 4 ], [ 68, 8 ], [ 69, 'x10' ], [ 70, 'x10' ], [ 71, 4 ], [ 73, 4 ], [ 74, 4 ], [ 75, 4 ], [ 76, 1 ], [ 77, 1 ] ] ],
+	link: [ 306, [ [ 80, 's16' ], [ 81, 4 ], [ 82, 1 ], [ 83, 4 ], [ 84, 4 ], [ 85, 4 ], [ 86, 4 ], [ 87, 4 ], [ 88, 4 ] ] ],
+	answer: [ 307, [ [ 90, 's16' ], [ 91, 1 ], [ 92, 1 ], [ 93, 'x100' ], [ 94, 'x100' ] ] ],
+	faults: [ 308, [ [ 100, 4 ], [ 101, 4 ], [ 102, 4 ], [ 103, 4 ], [ 104, 4 ] ] ],
+	top: [ 309, [ [ 110, 2 ], [ 111, 2 ], [ 112, 's16' ], [ 113, 2 ], [ 114, 's16' ], [ 115, 's16' ] ] ],
+	seen: [ 310, [ [ 120, 's16' ], [ 121, 'mac' ], [ 122, 2 ], [ 123, 1 ], [ 124, 's32' ] ] ],
 };
 
 function number(value, size) {

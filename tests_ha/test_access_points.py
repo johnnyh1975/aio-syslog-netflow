@@ -8,6 +8,7 @@ import re
 import socket
 import struct
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from string import Formatter
 from typing import Any
@@ -15,6 +16,7 @@ from typing import Any
 import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -27,11 +29,14 @@ from custom_components.asnf_diagnose.access_points import (
     ENTERPRISE,
     FIELDS,
     KEEP_HOURS,
+    KEEP_USERS,
     MAX_ACCESS_POINTS,
+    SCAN_DOMAIN_ID,
     Finding,
     Monitor,
     acute,
     band,
+    changes,
     channel,
     decode,
     recommendations,
@@ -72,6 +77,7 @@ class Ap:
     """An access point that sends one minute after the other."""
 
     def __init__(self, monitor: Monitor, address: str, name: str, mhz: int = 2437) -> None:
+        self.power = 20
         self.monitor, self.address, self.name, self.mhz = monitor, address, name, mhz
         self.up, self.active, self.busy, self.tx = 1000, 0, 0, 0
         self.air: dict[str, int] = {}
@@ -86,6 +92,9 @@ class Ap:
         cores: tuple[int, ...] = (5, 5, 5, 5),
         flowd: int = 1,
         clients: dict[str, int] | None = None,
+        answers: dict[str, tuple[int, float | None]] | None = None,
+        link: tuple[int, int, int] = (1000, 5, 0),
+        faults: tuple[int, int] = (0, 0),
     ) -> None:
         def send(kind: str, **values: Any) -> None:
             self.monitor.feed(record(kind, self.address, at, **values))
@@ -103,8 +112,22 @@ class Ap:
         send("port", port="lan", rx=1000, rx_peak=80_000, tx=1000, tx_peak=2000)
         send(
             "radio", phy="phy1", mhz=self.mhz, noise=95, active=self.active, busy=self.busy,
-            rx=0, tx=self.tx, width=20 if self.mhz < 3000 else 80, center=self.mhz, power=20,
+            rx=0, tx=self.tx, width=20 if self.mhz < 3000 else 80, center=self.mhz,
+            power=self.power, temperature=57,
         )  # fmt: skip
+        speed, ups_and_downs, errors = link
+        send(
+            "link", port="lan", speed=speed, up=1, changes=ups_and_downs, rx_errors=errors,
+            tx_errors=0, rx_dropped=1, tx_dropped=3,
+        )  # fmt: skip
+        send("faults", crashes=faults[0], timeouts=faults[1], warnings=1, radar=0, memory=0)
+        send(
+            "top", version=2, busy=20, busiest="softflowd", megabytes=10, largest="rpcd",
+            firmware="25.12.7",
+        )  # fmt: skip
+        quick: dict[str, tuple[int, float | None]] = {"gateway": (0, 0.6), "internet": (0, 10)}
+        for target, (lost, mean) in (quick | (answers or {})).items():
+            send("answer", target=target, sent=5, lost=lost, mean=mean, worst=mean)
         clients = clients or {}
         send("wlan", wlan="phy1-ap0", phy="phy1", vlan=30, clients=len(clients), ssid="Home Net")
         for mac, signal in clients.items():
@@ -135,7 +158,8 @@ def test_the_table_is_the_one_of_the_sender() -> None:
     """KINDS in ap-monitor-send and FIELDS name the same elements, in the
     order of the lines ap-monitor writes, with sizes that match."""
     text = INSTALL.read_text()
-    assert f"const DOMAIN = {DOMAIN_ID};" in text
+    assert f"const DOMAIN = {DOMAIN_ID} + int(ARGV[3] || 0);" in text
+    assert SCAN_DOMAIN_ID == DOMAIN_ID + 1  # it is called with a 1 for a scan
     assert f"const ENTERPRISE = {ENTERPRISE};" in text
     rows = re.findall(r"^\t(\w+): \[ \d+, \[ (.*) \] \],$", text, re.M)
     sent = {
@@ -268,10 +292,142 @@ def test_devices_in_the_wrong_place(monitor: Monitor) -> None:
     assert keys(found) == ["client_place"] * 3 + ["client_band", "client_weak", "power"]
     assert found[0].values["better"] == "Attic"
     assert (found[0].values["signal"], found[0].values["better_signal"]) == (-76, -55)
-    assert found[3].values["client"] == "00:00:07"
-    assert found[4].values["client"] == "00:00:09"
+    assert found[3].values["client"] == f"{MAC}7"
+    assert found[4].values["client"] == f"{MAC}9"
     # 199 steps of 6 s of airtime, and of 6 MB each way.
     assert (found[4].values["airtime"], found[4].values["megabytes"]) == (19.9, 2388)
+
+
+@pytest.mark.parametrize(
+    ("slow", "expected"),
+    [
+        ({"gateway": (3, 50.0), "internet": (3, 90.0)}, "gateway_slow"),
+        ({"internet": (5, None)}, "internet_slow"),
+        ({"dns": (0, 900.0)}, "dns_slow"),
+    ],
+)
+def test_slow_answers_that_no_wifi_setting_changes(
+    monitor: Monitor, slow: dict[str, tuple[int, float | None]], expected: str
+) -> None:
+    one, two = Ap(monitor, ONE, "Hall"), Ap(monitor, TWO, "Attic", 2462)
+    for left, at in day(60):
+        one.minute(at, answers=slow if left <= 12 else None)
+        two.minute(at, answers=slow if left <= 20 else None)
+    [found] = recommendations(monitor, NOW)
+    assert (found.key, found.values["names"]) == (expected, "Attic, Hall")
+    assert (found.values["name"], found.values["minutes"]) == ("Attic", 20)
+
+
+def test_a_bad_cable_and_faults_of_the_driver(monitor: Monitor) -> None:
+    point = Ap(monitor, ONE, "Hall")
+    for left, at in day(60):
+        later = left <= 20
+        point.minute(at, link=(100, 9, 500) if later else (1000, 5, 0), faults=(2, 1))
+    found = {f.key: f.values for f in recommendations(monitor, NOW)}
+    assert found.keys() == {"link_slow", "link_errors"}
+    assert found["link_slow"]["speed"] == 100
+    assert (found["link_errors"]["errors"], found["link_errors"]["changes"]) == (500, 4)
+    # What the log held at the first look, or lost since, is not new.
+    point.minute(NOW, faults=(1, 1))
+    assert acute(monitor, NOW) == []
+    point.minute(NOW + 60, faults=(3, 1))
+    point.up = 0
+    point.minute(NOW + 300, faults=(1, 0))
+    [driver, restart] = sorted(acute(monitor, NOW + 300), key=lambda f: f.key)
+    assert (driver.key, restart.key) == ("driver", "restart")
+    assert (driver.values["crashes"], driver.values["timeouts"]) == (3, 0)
+
+
+def test_a_device_that_hops(monitor: Monitor) -> None:
+    one, two = Ap(monitor, ONE, "Hall"), Ap(monitor, TWO, "Attic", 5260)
+    for left, at in day(200):
+        here, there = (one, two) if left // 4 % 2 else (two, one)
+        here.minute(
+            at, clients={f"{MAC}1": -55, f"{MAC}2": -55} if here is one else {f"{MAC}1": -55}
+        )
+        there.minute(at)
+    [found] = recommendations(monitor, NOW)
+    assert (found.key, found.values["client"]) == ("client_hops", f"{MAC}1")
+    assert found.values["count"] == 50
+    assert found.values["names"] == "Attic 5 GHz, Hall 2.4 GHz"
+
+
+def test_who_filled_the_channel_is_named(monitor: Monitor) -> None:
+    one, two = Ap(monitor, ONE, "Hall"), Ap(monitor, TWO, "Attic", 2462)
+    for left, at in day():
+        one.minute(at, busy=80 if left <= 20 else 5, tx=70 if left <= 20 else 2,
+                   clients={f"{MAC}1": -50} if left <= 20 else None)  # fmt: skip
+        two.minute(at)
+    [found] = recommendations(monitor, NOW)
+    assert found.values["users"] == [(f"{MAC}1", 228)]
+
+
+def test_only_the_largest_users_of_a_minute_are_kept(monitor: Monitor) -> None:
+    point = Ap(monitor, ONE, "Hall")
+    clients = {f"02:00:00:00:01:{n:02x}": -50 for n in range(20)}
+    for _, at in day(3):
+        point.minute(at, clients=clients)
+    assert len(monitor.access_points[ONE].minutes[-1]["use"]) == KEEP_USERS
+
+
+def test_a_changed_setting_and_what_it_did(monitor: Monitor) -> None:
+    point = Ap(monitor, ONE, "Hall")
+    # Every tenth minute of four days; at half time the channel changes.
+    start = NOW - 4 * 86400
+    for n in range(4 * 144):
+        if n == 2 * 144:
+            point.mhz, point.power = 2412, 17
+        point.active += 540_000
+        point.busy += 5400 * (40 if n < 2 * 144 else 10)
+        point.minute(start + 600 * n, busy=40 if n < 2 * 144 else 10)
+    kept = monitor.access_points[ONE]
+    assert len(kept.trend) == 96
+    found = {change.what: change for change in changes(kept)}
+    assert found.keys() == {"mhz", "power"}
+    assert (found["mhz"].old, found["mhz"].new) == (2437, 2412)
+    assert (found["mhz"].before, found["mhz"].after) == (40, 10)
+
+
+def test_a_scan_replaces_the_one_before(monitor: Monitor) -> None:
+    Ap(monitor, ONE, "Hall").minute(NOW)
+    for at, count in ((NOW, 5), (NOW + 900, 2)):
+        for n in range(count):
+            monitor.feed(
+                record(
+                    "seen", ONE, at, phy="phy1", bssid=f"{MAC}{n}", mhz=2412, signal=60, ssid="x"
+                )
+            )
+    assert len(monitor.access_points[ONE].seen) == 2
+
+
+def test_records_and_a_store_of_the_first_script_are_read(monitor: Monitor) -> None:
+    """It knew neither the later kinds nor the later elements."""
+    later = {"temperature", "fast", "rx_packets", "rx_dropped", "inactive", "streams", "abilities"}
+    feed = monitor.feed
+
+    def first(flow: asnf.FlowRecord) -> None:
+        kind, _ = decode(flow) or ("", {})
+        if kind in ("sys", "cpu", "port", "radio", "wlan", "client"):
+            gone = {f"e{ENTERPRISE}.{e}" for e, name, _ in FIELDS[kind] if name in later}
+            extra = {key: value for key, value in flow.extra.items() if key not in gone}
+            feed(replace(flow, _extra=extra))
+
+    monitor.feed = first  # type: ignore[method-assign]
+    point = Ap(monitor, ONE, "Hall")
+    for _, at in day(100):
+        point.minute(at, clients={f"{MAC}9": -78})
+    assert keys(recommendations(monitor, NOW)) == ["client_weak"]
+    stored = monitor.as_stored()
+    for item in stored["access_points"]:
+        for name in ("firmware", "trend", "changes", "seen"):
+            del item[name]
+        for minute in item["minutes"]:
+            for name in ("answer", "link", "faults", "top", "use"):
+                del minute[name]
+    again = Monitor()
+    again.restore(stored)
+    assert keys(recommendations(again, NOW)) == ["client_weak"]
+    assert again.access_points[ONE].trend
 
 
 def test_what_is_wrong_now(monitor: Monitor) -> None:
@@ -375,9 +531,10 @@ async def test_from_the_port_to_the_page(hass: HomeAssistant, udp_port: int) -> 
         hall.minute(now - 60 * left, busy=80, tx=70, cores=(95, 5, 5, 5), clients={f"{MAC}1": -80})
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert "access_points" in result["menu_options"]
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "access_points"}
-    )
+    for step in ("access_points", "access_points_now"):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": step}
+        )
     assert result["type"] is FlowResultType.FORM
     placeholders = result["description_placeholders"]
     assert placeholders is not None
@@ -389,6 +546,41 @@ async def test_from_the_port_to_the_page(hass: HomeAssistant, udp_port: int) -> 
     assert "Die kürzeste Aufzeichnung umfasst" in page
     result = await hass.config_entries.options.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+    # A time looked up, and another one from the same form.
+    monitor.feed(
+        record("seen", ONE, now, phy="phy1", bssid=MAC + "5", mhz=2412, signal=60, ssid="N")
+    )
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, f"{MAC}1")},
+        name="Fern|seher",
+    )
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    for step in ("access_points", "access_points_moment"):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": step}
+        )
+    for ago, expected in ((3600, "| 95 % | 80 % (70) |"), (3 * 86400, "Keine Messwerte")):
+        at = dt_util.as_local(dt_util.utc_from_timestamp(now - ago))
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"at": at.strftime("%Y-%m-%d %H:%M:%S")}
+        )
+        placeholders = result["description_placeholders"]
+        assert placeholders is not None
+        print(placeholders["summary"])
+        assert expected in placeholders["summary"]
+        if ago == 3600:
+            assert "Fern?seher (00:00:01) 12 MB" in placeholders["summary"]
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    for step in ("access_points", "access_points_trend"):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": step}
+        )
+    placeholders = result["description_placeholders"]
+    assert placeholders is not None
+    print(placeholders["summary"])
+    assert "| 80 / 80 % | 95 % | 30 % | 10 ms | 1 |" in placeholders["summary"]
 
     # Home Assistant stops: the day is written, and read by the next start.
     hass.bus.async_fire("homeassistant_stop")

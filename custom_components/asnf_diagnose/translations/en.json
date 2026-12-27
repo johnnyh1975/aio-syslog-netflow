@@ -153,7 +153,26 @@
       },
       "access_points": {
         "title": "Access points",
+        "menu_options": {
+          "access_points_now": "Recommendations and current figures",
+          "access_points_moment": "Look up a time",
+          "access_points_trend": "The last weeks"
+        }
+      },
+      "access_points_now": {
+        "title": "Recommendations and current figures",
         "description": "{summary}"
+      },
+      "access_points_trend": {
+        "title": "The last weeks",
+        "description": "{summary}"
+      },
+      "access_points_moment": {
+        "title": "Look up a time",
+        "description": "Shows all access points from five minutes before to five minutes after this time. Figures by the minute go back 24 hours.\n\n{summary}",
+        "data": {
+          "at": "Time"
+        }
       }
     },
     "progress": {
@@ -233,6 +252,10 @@
     "access_point_restart": {
       "title": "{name} has restarted",
       "description": "{name} started {count} time(s) in the last 24 hours, last at {at}. If you did not do this, look at its log.\n\nThe issue goes away 24 hours after the last start."
+    },
+    "access_point_driver": {
+      "title": "{name}: radio or network faults",
+      "description": "In the last 24 hours {name} reported {crashes} crashes of a radio and {timeouts} timeouts of the network port, last at {at}. If they keep coming, save the log and take the access point off power for 30 seconds; a plain restart is often not enough then.\n\nThe issue goes away 24 hours after the last fault."
     }
   },
   "exceptions": {

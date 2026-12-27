@@ -14,7 +14,8 @@ A small service on each access point (`ap-monitor`, a shell script)
 measures once a minute and sends the figures as IPFIX records, the format
 NetFlow v9 became, to the port of a NetFlow entry. NetFlow from the access
 point itself (softflowd) can go to the same port. The integration keeps one
-day of figures for all access points together.
+day of figures by the minute for all access points together, and four weeks
+by the hour.
 
 | Measured | Per | From |
 | --- | --- | --- |
@@ -24,6 +25,17 @@ day of figures for all access points together.
 | Devices, with the VLAN | Wi-Fi | `iw station dump`, `network.wireless` |
 | Signal, traffic, airtime | device | `iw station dump` |
 | Throughput: highest ten seconds | LAN and WAN port | `/proc/net/dev` |
+| Speed, errors, lost links | LAN and WAN port | `/sys/class/net` |
+| Time to answer: gateway, internet, DNS server | access point | `ping`, `nslookup` |
+| Faults: crashes of a radio, network timeouts, radar, out of memory | access point | `dmesg` |
+| Busiest and largest process, firmware version | access point | `/proc`, `/etc/os-release` |
+| Temperature, channel, width, transmit power | radio | `hwmon`, `iw` |
+| What a device can do (802.11n/ac/ax, k, v, MBO, MFP) | device | `hostapd` |
+
+For the time to answer, each access point sends five pings a minute to its
+gateway and to 1.1.1.1 (Cloudflare), and asks its DNS server for
+openwrt.org every five minutes. To use others, set `INTERNET` or `DNS_NAME`
+at the top of `/usr/bin/ap-monitor`.
 
 What is not the access point's own airtime is everything else on the
 channel: neighbours, your other access points, and other radio sources. The
@@ -47,6 +59,12 @@ driver does not tell them apart.
 
 To remove it: `ssh root@192.0.2.4 'sh -s remove' < contrib/openwrt/ap-monitor-install.sh`.
 
+Look around for other Wi-Fis, by hand only, because the radio leaves its
+channel for some seconds and not every driver takes that well:
+`ssh root@192.0.2.4 'ap-monitor scan'` looks on 2.4 GHz; with the name of an
+interface (`ap-monitor scan phy0-ap0`) on that radio. The page then shows
+the other Wi-Fis per channel.
+
 A firmware update removes the service; run the script again after one.
 Measurements are held in RAM and never written to the flash.
 
@@ -58,8 +76,19 @@ airtime, and those parts then stay empty.
 
 *Settings → Devices & services → aio-syslog-netflow Diagnose → Configure*
 on the diagnose entry → *Access points: measurements and recommendations*.
-Every recommendation carries the figures it rests on. Devices are named by
-the last three groups of their MAC address, the same on every access point.
+There are three pages:
+
+- **Recommendations and current figures.** Every recommendation carries the
+  figures it rests on.
+- **Look up a time.** When it was slow at 20:15, enter that: all access
+  points from five minutes before to five minutes after, with the devices
+  that used most of each minute.
+- **The last weeks.** A line per day, and for each changed channel, width or
+  transmit power the mean airtime of up to a week before and after, once
+  both sides have a day.
+
+Devices have the name Home Assistant knows them by, and the last three
+groups of their MAC address.
 
 | Recommendation | When |
 | --- | --- |
@@ -67,19 +96,23 @@ the last three groups of their MAC address, the same on every access point.
 | another channel, or spread the load | a channel at 60 % or more for at least 15 minutes, by others or by the access point itself |
 | channels apart, or less transmit power | two access points on overlapping channels busy at the same time, one hearing the other |
 | a device suits another access point, or 5 GHz | it stayed in place for an hour or more, and was seen there with a better signal |
+| a device keeps changing its place | 30 changes or more between Wi-Fis or access points in a day, as far as one look a minute shows them |
+| check the cable | the LAN port below 1000 Mbit/s, 100 faulty packets, or 3 changes of the link in a day |
+| cable, switch and firewall; internet; or DNS | slow or lost answers over the cable for at least 10 minutes in a day (DNS: 3 times); no Wi-Fi setting changes those |
 | weak signal | -75 dBm or less for an hour or more, and no better access point known |
 
 Recommendations on channels need six hours of measurements. The thresholds
 are rules of thumb, not standards: try one change at a time and compare.
 
 These show up under *Repairs* at once: memory at 80 % or more for half an
-hour, a core full for ten minutes, a restart, and an access point that
-stopped sending.
+hour, a core full for ten minutes, a restart, faults of a radio or the
+network port, and an access point that stopped sending.
 
 ## Privacy and trust
 
 The records hold MAC addresses and Wi-Fi names and travel over your network
-unencrypted, like NetFlow. Home Assistant keeps them for a day, in its
+unencrypted, like NetFlow. Home Assistant keeps them for a day (the hourly
+figures of four weeks name no device), and the last scan, in its
 `.storage` folder (written every six hours and when it stops), and they are
 not part of the diagnostics download. Anyone in your network who can forge
 the address of an access point can forge its figures; nothing acts on them
@@ -87,7 +120,7 @@ but this page and its repair issues.
 
 ## The records
 
-IPFIX with observation domain 16720 and elements under enterprise number
+IPFIX with observation domain 16720 (a scan: 16721) and elements under enterprise number
 32473, which [RFC 5612](https://www.rfc-editor.org/rfc/rfc5612) sets aside
 for examples: these elements are private to this script and the integration
 and may change with any version. An element with all bits set means that the

@@ -153,7 +153,26 @@
       },
       "access_points": {
         "title": "Access Points",
+        "menu_options": {
+          "access_points_now": "Empfehlungen und aktuelle Werte",
+          "access_points_moment": "Zeitpunkt nachschlagen",
+          "access_points_trend": "Verlauf der letzten Wochen"
+        }
+      },
+      "access_points_now": {
+        "title": "Empfehlungen und aktuelle Werte",
         "description": "{summary}"
+      },
+      "access_points_trend": {
+        "title": "Verlauf der letzten Wochen",
+        "description": "{summary}"
+      },
+      "access_points_moment": {
+        "title": "Zeitpunkt nachschlagen",
+        "description": "Zeigt alle Access Points von fünf Minuten vor bis fünf Minuten nach diesem Zeitpunkt. Minutenwerte gibt es für die letzten 24 Stunden.\n\n{summary}",
+        "data": {
+          "at": "Zeitpunkt"
+        }
       }
     },
     "progress": {
@@ -233,6 +252,10 @@
     "access_point_restart": {
       "title": "{name} hat neu gestartet",
       "description": "{name} ist in den letzten 24 Stunden {count}-mal gestartet, zuletzt um {at}. Wenn du das nicht warst, sieh in sein Log.\n\nDer Hinweis verschwindet 24 Stunden nach dem letzten Start."
+    },
+    "access_point_driver": {
+      "title": "{name}: Funk- oder Netzwerkfehler",
+      "description": "In den letzten 24 Stunden meldete {name} {crashes} Abstürze eines Funkteils und {timeouts} Aussetzer des Netzwerkanschlusses, zuletzt um {at}. Häufen sie sich, sichere das Log und nimm den Access Point 30 Sekunden vom Strom; ein einfacher Neustart reicht dann oft nicht.\n\nDer Hinweis verschwindet 24 Stunden nach dem letzten Fehler."
     }
   },
   "exceptions": {

@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Iterable
 from datetime import timedelta
-from typing import Any
+from typing import Any, Final
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
@@ -24,8 +26,11 @@ from .access_points import (
     Monitor,
     acute,
     band,
+    changes,
     channel,
+    clean,
     recommendations,
+    short,
 )
 from .checks import displayable
 from .const import DOMAIN
@@ -105,7 +110,7 @@ def report(hass: HomeAssistant, findings: list[Finding], reported: set[str]) -> 
             is_persistent=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key=f"access_point_{finding.key}",
-            translation_placeholders=_shown(finding.values),
+            translation_placeholders=_shown(hass, finding.values),
             learn_more_url="https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/access-points.md",
         )
     for issue in reported - now:
@@ -114,25 +119,63 @@ def report(hass: HomeAssistant, findings: list[Finding], reported: set[str]) -> 
     reported.update(now)
 
 
-def _shown(values: dict[str, Any]) -> dict[str, str]:
-    """The figures as text: a time in the local zone."""
-    return {k: _clock(v) if k == "at" else str(v) for k, v in values.items()}
+type Texts = dict[str, str]
 
 
-def _clock(at: float) -> str:
-    return f"{dt_util.as_local(dt_util.utc_from_timestamp(at)):%d.%m. %H:%M}"
+def _shown(hass: HomeAssistant, values: dict[str, Any]) -> dict[str, str]:
+    """The figures as text: a time in the local zone, a client by the name
+    Home Assistant knows it by."""
+    shown = {}
+    for key, value in values.items():
+        if key == "at":
+            shown[key] = _clock(value)
+        elif key == "client":
+            shown[key] = _client(hass, value)
+        elif key == "users":
+            shown[key] = ", ".join(f"{_client(hass, mac)} ({mb} MB)" for mac, mb in value)
+        else:
+            shown[key] = str(value)
+    return shown
+
+
+def _client(hass: HomeAssistant, mac: str) -> str:
+    device = dr.async_get(hass).async_get_device(connections={(dr.CONNECTION_NETWORK_MAC, mac)})
+    name = clean(device.name_by_user or device.name or "") if device is not None else ""
+    return f"{name} ({short(mac)})" if name else short(mac)
+
+
+def _clock(at: float, form: str = "%d.%m. %H:%M") -> str:
+    return dt_util.as_local(dt_util.utc_from_timestamp(at)).strftime(form)
+
+
+def _texts(hass: HomeAssistant) -> Texts:
+    return TEXTS["de" if hass.config.language.startswith("de") else "en"]
+
+
+def _sorted(monitor: Monitor) -> list[AccessPoint]:
+    return sorted(monitor.access_points.values(), key=lambda p: p.title)
+
+
+def _table(head: list[str], rows: list[list[str]]) -> list[str]:
+    lines = [head, ["---"] * len(head), *rows]
+    return ["", *("| " + " | ".join(line) + " |" for line in lines), ""]
 
 
 def overview(hass: HomeAssistant, monitor: Monitor) -> str:
-    """The page as Markdown, in German or English."""
-    texts = TEXTS["de" if hass.config.language.startswith("de") else "en"]
+    """Recommendations and the figures of now, as Markdown."""
+    texts = _texts(hass)
     now = dt_util.utcnow().timestamp()
     findings = acute(monitor, now) + recommendations(monitor, now)
-    points = sorted(monitor.access_points.values(), key=lambda p: p.title)
     lines = [f"### {texts['recommendations']}", ""]
-    lines += [f"- {texts[f.key].format(**_shown(f.values))}" for f in findings]
+    for finding in findings:
+        shown = _shown(hass, finding.values)
+        line = f"- {texts[finding.key].format(**shown)}"
+        if shown.get("users"):
+            line += " " + texts["users"].format(users=shown["users"])
+        lines.append(line)
     if not findings:
         lines.append(f"- {texts['nothing']}")
+    points = _sorted(monitor)
     shortest = min((len(p.minutes) for p in points), default=0)
     if shortest < ENOUGH:
         lines += ["", texts["early"].format(hours=f"{shortest / 60:.1f}", enough=ENOUGH // 60)]
@@ -142,27 +185,34 @@ def overview(hass: HomeAssistant, monitor: Monitor) -> str:
     return displayable("\n".join(lines))
 
 
-def _point(point: AccessPoint, texts: dict[str, str]) -> list[str]:
+def _point(point: AccessPoint, texts: Texts) -> list[str]:
     """One access point: now, and its highest minute with the time."""
     if not point.minutes:
         return []
     last = point.minutes[-1]
-    lines = [f"**{point.title}** ({_clock(last['at'])})", ""]
+    # The minute that is still coming in may lack parts.
+    if len(point.minutes) > 1 and len(last["radio"]) < len(point.minutes[-2]["radio"]):
+        last = point.minutes[-2]
+    firmware = f", {point.firmware}" if point.firmware else ""
+    lines = [f"**{point.title}** ({_clock(last['at'])}{firmware})", ""]
     cores = [
         (busy or 0, core, m["at"]) for m in point.minutes for core, (busy, _) in m["cpu"].items()
     ]
     if cores and last["cpu"]:
         busy, core, at = max(cores)
-        lines.append(
-            "- "
-            + texts["processor"].format(
-                now=max(b or 0 for b, _ in last["cpu"].values()),
-                highest=busy,
-                core=core,
-                at=_clock(at),
-                memory="?" if last["memory"] is None else last["memory"],
-            )
+        line = texts["processor"].format(
+            now=max(b or 0 for b, _ in last["cpu"].values()),
+            highest=busy,
+            core=core,
+            at=_clock(at),
+            memory="?" if last["memory"] is None else last["memory"],
         )
+        if last["top"]:
+            line += " " + texts["top"].format(
+                busiest=last["top"][1], busy=last["top"][0], largest=last["top"][3],
+                megabytes=last["top"][2],
+            )  # fmt: skip
+        lines.append(f"- {line}")
     for phy, radio in sorted(last["radio"].items(), key=lambda item: item[1]["mhz"]):
         highest = max(
             (m["radio"][phy] | {"at": m["at"]} for m in point.minutes if phy in m["radio"]),
@@ -175,26 +225,169 @@ def _point(point: AccessPoint, texts: dict[str, str]) -> list[str]:
             for name, wlan in sorted(point.wlans.items())
             if wlan["phy"] == phy
         )
-        lines.append(
-            "- "
-            + texts["radio"].format(
-                band=band(radio["mhz"]),
-                channel=channel(radio["mhz"]),
-                busy=round(radio["busy"]),
-                own=round(radio["own"]),
-                highest=round(highest["busy"]),
-                highest_own=round(highest["own"]),
-                at=_clock(highest["at"]),
-                wlans=wlans,
-            )
+        line = texts["radio"].format(
+            band=band(radio["mhz"]),
+            channel=channel(radio["mhz"]),
+            busy=round(radio["busy"]),
+            own=round(radio["own"]),
+            highest=round(highest["busy"]),
+            highest_own=round(highest["own"]),
+            at=_clock(highest["at"]),
+            wlans=wlans,
         )
+        if radio.get("temperature") is not None:
+            line += f"; {radio['temperature']} °C"
+        lines.append(f"- {line}")
     for port in ("lan", "wan"):
-        seen = [(max(m["port"][port]), m["at"]) for m in point.minutes if port in m["port"]]
+        seen = [
+            (max(v or 0 for v in m["port"][port]), m["at"])
+            for m in point.minutes
+            if port in m["port"]
+        ]
         if seen and max(seen)[0]:
-            lines.append(
-                "- "
-                + texts["port"].format(
-                    port=port.upper(), highest=round(max(seen)[0] / 1000), at=_clock(max(seen)[1])
-                )
+            line = texts["port"].format(
+                port=port.upper(), highest=round(max(seen)[0] / 1000), at=_clock(max(seen)[1])
             )
+            if port in last["link"] and last["link"][port][0]:
+                line += "; " + texts["speed"].format(speed=last["link"][port][0])
+            lines.append(f"- {line}")
+    if answers := [
+        f"{texts[target]} {last['answer'][target][2]:.1f} ms"
+        for target in ("gateway", "internet")
+        if target in last["answer"] and last["answer"][target][2] is not None
+    ]:
+        lines.append(f"- {texts['answers']}: {', '.join(answers)}.")
+    if point.seen:
+        lines.append(f"- {_around(point, texts)}")
     return lines
+
+
+def _around(point: AccessPoint, texts: Texts) -> str:
+    """The Wi-Fis of the last scan per channel, without the own ones."""
+    own = {wlan["ssid"] for wlan in point.wlans.values()}
+    channels: dict[int, list[int]] = {}
+    for _, mhz, signal, ssid, _ in point.seen.values():
+        if ssid not in own:
+            channels.setdefault(channel(mhz), []).append(signal)
+    parts = [
+        texts["seen"].format(channel=number, count=len(signals), signal=max(signals))
+        for number, signals in sorted(channels.items())
+    ]
+    at = max(item[4] for item in point.seen.values())
+    return texts["around"].format(at=_clock(at), parts=", ".join(parts) or "-")
+
+
+#: Minutes shown on each side of the moment looked up.
+AROUND: Final = 5
+
+
+def moment(hass: HomeAssistant, monitor: Monitor, at: float) -> str:
+    """All access points in the minutes around a time, as Markdown."""
+    texts = _texts(hass)
+    lines: list[str] = []
+    for point in _sorted(monitor):
+        minutes = [m for m in point.minutes if abs(m["at"] - at) <= AROUND * 60 + 30]
+        lines += ["", f"**{point.title}**"]
+        if not minutes:
+            lines += ["", texts["no_minutes"]]
+            continue
+        phys = _by_frequency(m["radio"] for m in minutes)
+        head = [texts["time"], texts["core"], *(label for _, label in phys)]
+        rows = []
+        for minute in minutes:
+            row = [_clock(minute["at"], "%H:%M")]
+            row.append(f"{max((b or 0 for b, _ in minute['cpu'].values()), default=0)} %")
+            for phy, _ in phys:
+                radio = minute["radio"].get(phy)
+                row.append(f"{radio['busy']:.0f} % ({radio['own']:.0f})" if radio else "-")
+            row.append(_answer(minute, "gateway"))
+            row.append(_answer(minute, "internet"))
+            row.append(
+                ", ".join(
+                    f"{_client(hass, mac)} {kilobytes / 1000:.0f} MB"
+                    for mac, _, kilobytes, _ in minute["use"][:2]
+                )
+                or "-"
+            )
+            rows.append(row)
+        head += [texts["gateway"], texts["internet"], texts["devices"]]
+        lines += _table(head, rows)
+    return displayable("\n".join([texts["moment"].format(at=_clock(at)), *lines]))
+
+
+def _by_frequency(radios: Iterable[dict[str, Any]]) -> list[tuple[str, str]]:
+    """The radios and what a column of theirs is called."""
+    known: dict[str, int] = {}
+    for one in radios:
+        known |= {phy: radio["mhz"] for phy, radio in one.items()}
+    return [
+        (phy, f"{band(mhz)}, {channel(mhz)}")
+        for phy, mhz in sorted(known.items(), key=lambda item: item[1])
+    ]
+
+
+def _answer(minute: dict[str, Any], target: str) -> str:
+    if target not in minute["answer"]:
+        return "-"
+    sent, lost, mean, _ = minute["answer"][target]
+    text = "-" if mean is None else f"{mean:.0f} ms"
+    return f"{text}, {lost}/{sent} ✗" if lost else text
+
+
+#: Days shown in the trend.
+TREND_DAYS: Final = 14
+
+
+def trend(hass: HomeAssistant, monitor: Monitor) -> str:
+    """Per access point a line a day, and what its changed settings did."""
+    texts = _texts(hass)
+    lines = [texts["trend"]]
+    for point in _sorted(monitor):
+        days: dict[str, list[dict[str, Any]]] = {}
+        for hour, kept in sorted(point.trend.items()):
+            days.setdefault(_clock(hour * 3600, "%d.%m."), []).append(kept)
+        lines += ["", f"**{point.title}**"]
+        if not days:
+            lines += ["", texts["no_minutes"]]
+            continue
+        shown = list(days.items())[-TREND_DAYS:]
+        phys = _by_frequency(
+            {phy: {"mhz": r[0]} for phy, r in kept["radio"].items()}
+            for _, hours in shown
+            for kept in hours
+        )
+        rows = []
+        for day, hours in shown:
+            row = [day]
+            for phy, _ in phys:
+                radios = [kept["radio"][phy] for kept in hours if phy in kept["radio"]]
+                count = sum(r[1] for r in radios)
+                row.append(
+                    f"{sum(r[2] for r in radios) / count:.0f} / {max(r[3] for r in radios):.0f} %"
+                    if count
+                    else "-"
+                )
+            row += [f"{max(kept[what] for kept in hours)} %" for what in ("core", "memory")]
+            answered = sum(kept["answer"][0] for kept in hours)
+            total = sum(kept["answer"][1] for kept in hours)
+            row.append(f"{total / answered:.0f} ms" if answered else "-")
+            row.append(str(max(kept["clients"] for kept in hours)))
+            rows.append(row)
+        head = [
+            texts["day"], *(label for _, label in phys), texts["core"], texts["memory_short"],
+            texts["internet"], texts["devices"],
+        ]  # fmt: skip
+        lines += _table(head, rows)
+        names = dict(phys)
+        for change in changes(point):
+            old, new = change.old, change.new
+            if change.what == "mhz":
+                old, new = channel(int(old)), channel(int(new))
+            line = texts["change"].format(
+                at=_clock(change.at), radio=names.get(change.phy, change.phy),
+                what=texts[f"what_{change.what}"], old=f"{old:g}", new=f"{new:g}",
+            )  # fmt: skip
+            if change.before is not None and change.after is not None:
+                line += " " + texts["effect"].format(before=change.before, after=change.after)
+            lines.append(f"- {line}")
+    return displayable("\n".join(lines))

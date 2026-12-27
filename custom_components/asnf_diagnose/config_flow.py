@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import ssl
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -34,9 +34,10 @@ from homeassistant.util import dt as dt_util
 
 import aio_syslog_netflow as asnf
 
+from .access_points import Monitor
 from .checks import Outcome, prepare, relative, run_check, stem, summary
 from .const import DEVICE_OTHER, DEVICES, DOMAIN, KIND_DIAGNOSE, KIND_LISTENER
-from .monitoring import async_get_monitor, overview
+from .monitoring import async_get_monitor, moment, overview, trend
 
 CHECKS = ("machine", "throughput", "syslog", "netflow")
 #: The TLS files a syslog listener may have, as named in the form.
@@ -569,14 +570,60 @@ class DiagnoseOptionsFlow(OptionsFlow):
     async def async_step_access_points(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """What the access points measured, and what that suggests."""
+        """What the access points measured: three pages."""
+        return self.async_show_menu(
+            step_id="access_points",
+            menu_options=["access_points_now", "access_points_moment", "access_points_trend"],
+        )
+
+    async def async_step_access_points_now(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return await self._page("access_points_now", overview, user_input)
+
+    async def async_step_access_points_trend(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return await self._page("access_points_trend", trend, user_input)
+
+    async def _page(
+        self,
+        step_id: str,
+        page: Callable[[HomeAssistant, Monitor], str],
+        user_input: dict[str, Any] | None,
+    ) -> ConfigFlowResult:
         if user_input is not None:
             return self.async_create_entry(data=dict(self.config_entry.options))
         monitor = await async_get_monitor(self.hass)
         return self.async_show_form(
-            step_id="access_points",
+            step_id=step_id,
             data_schema=vol.Schema({}),
-            description_placeholders={"summary": overview(self.hass, monitor)},
+            description_placeholders={"summary": page(self.hass, monitor)},
+        )
+
+    async def async_step_access_points_moment(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """The minutes around a time; the form stays to look up another."""
+        summary_ = ""
+        at = dt_util.now()
+        if user_input is not None:
+            chosen = dt_util.parse_datetime(user_input["at"])
+            if chosen is not None:
+                at = dt_util.as_local(chosen)  # without a zone: the local one
+                monitor = await async_get_monitor(self.hass)
+                summary_ = moment(self.hass, monitor, at.timestamp())
+        return self.async_show_form(
+            step_id="access_points_moment",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        "at", default=at.strftime("%Y-%m-%d %H:%M:%S")
+                    ): selector.DateTimeSelector()
+                }
+            ),
+            description_placeholders={"summary": summary_},
+            last_step=False,
         )
 
     # --- helpers ----------------------------------------------------------

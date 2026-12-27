@@ -9,10 +9,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - Diagnose integration: performance of OpenWrt access points. A script for
   the access point (`contrib/openwrt/ap-monitor-install.sh`) sends processor
-  load, memory, airtime and the devices of each Wi-Fi as IPFIX records to a
-  NetFlow entry; the integration compares a day of all access points, gives
-  recommendations with the figures behind them, and shows a repair issue
-  when memory or a core is full, or an access point restarted or went silent
+  load, memory, airtime, cable errors, answer times, driver faults and the
+  devices of each Wi-Fi as IPFIX records to a NetFlow entry; the integration
+  compares all access points, gives recommendations with the figures behind
+  them, looks up a time, shows the last weeks, and shows a repair issue when
+  memory or a core is full, a radio crashed, or an access point restarted or
+  went silent
   ([docs/access-points.md](docs/access-points.md)).
 
 ## [1.5.1] - 2026-12-27

@@ -60,7 +60,9 @@ x-listeners:
     purpose: >-
       NetFlow v5/v9 and IPFIX from the device being checked; with
       contrib/openwrt/ap-monitor-install.sh also the load of OpenWrt access
-      points and the devices on their Wi-Fi.
+      points and the devices on their Wi-Fi. That script, on the access
+      point, pings the gateway and 1.1.1.1 five times a minute and asks its
+      DNS server for openwrt.org every five minutes.
 
 links:
   - url: https://github.com/johnnyh1975/aio-syslog-netflow
@@ -76,7 +78,8 @@ home_assistant_access:
       Writes check reports, optional anonymised sample captures and uploaded
       TLS files under asnf_diagnose/ in the configuration folder, and reads
       TLS files from paths you give (for example ssl/syslog.pem). Keeps one
-      day of access point measurements in .storage/asnf_diagnose.access_points.
+      day of access point measurements and four weeks of hourly figures in
+      .storage/asnf_diagnose.access_points.
 
 embedded_keys: []
 telemetry: []
@@ -93,7 +96,8 @@ generated_files:
   - path: .storage/asnf_diagnose.access_points
     note: >-
       One day of measurements of OpenWrt access points that send them, with the
-      MAC addresses of Wi-Fi devices and Wi-Fi names.
+      MAC addresses of Wi-Fi devices and Wi-Fi names, four weeks of hourly
+      figures without devices, and the Wi-Fis around from the last scan.
     x-contains: [device_metrics, mac_addresses]
   - path: asnf_diagnose/tls/
     note: Certificate, private key and client CA uploaded in the form, readable by Home Assistant's user only.

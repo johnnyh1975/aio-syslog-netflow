@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-27
+
 ### Added
 
 - `TlsSettings(key_password=...)` opens an encrypted private key, so that a

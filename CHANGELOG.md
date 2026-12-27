@@ -7,6 +7,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `TlsSettings(key_password=...)` opens an encrypted private key, so that a
+  consumer that has to write the key to a file need not write it in the clear.
+  Before, encrypted keys were refused.
 - Diagnose integration: an entry whose port is taken says who holds it, in
   English and German: another integration by name (for UDP), Home Assistant,
   or another program on the machine. While the port stays taken, a repair

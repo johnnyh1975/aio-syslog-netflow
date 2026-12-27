@@ -546,7 +546,8 @@ class TlsSettings(object)
   field min_version: TlsVersion
   field client_fingerprints: tuple[str, ...]
   field crl: str | None
-  init(certfile: 'StrPath', keyfile: 'StrPath | None' = None, client_ca: 'StrPath | None' = None, *, min_version: 'TlsVersion' = <TlsVersion.TLS_1_2: '1.2'>, client_fingerprints: 'Iterable[str] | str' = (), crl: 'StrPath | None' = None) -> 'None'
+  field key_password: str | None
+  init(certfile: 'StrPath', keyfile: 'StrPath | None' = None, client_ca: 'StrPath | None' = None, *, min_version: 'TlsVersion' = <TlsVersion.TLS_1_2: '1.2'>, client_fingerprints: 'Iterable[str] | str' = (), crl: 'StrPath | None' = None, key_password: 'str | None' = None) -> 'None'
   def validate(self) -> 'None'
 enum TlsVersion(StrEnum)
   TLS_1_2 = '1.2'

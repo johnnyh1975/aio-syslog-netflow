@@ -504,6 +504,43 @@ async def test_an_encrypted_key_is_refused_without_asking_for_a_password(
     assert caught.value.field == "tls.keyfile"
 
 
+async def test_an_encrypted_key_with_its_password(pki: Pki, tmp_path: Path, tcp_port: int) -> None:
+    key = tmp_path / "encrypted.key"
+    _openssl("pkey", "-in", pki.server[1], "-aes256", "-passout", "pass:sécret", "-out", key)
+    hub = asnf.get_hub()
+    settings = asnf.TlsSettings(str(pki.server[0]), str(key), key_password="sécret")  # noqa: S106 -- made up
+    assert "sécret" not in repr(settings)
+    got = Collector()
+    handle = await hub.subscribe(tls(tcp_port, settings), sub(got))
+    try:
+        _, writer = await connect_tls(tcp_port, client_context(pki))
+        writer.write(b"<14>hello\n")
+        await until(lambda: len(got.messages) == 1)
+        writer.close()
+    finally:
+        await handle.close()
+
+    wrong = dataclasses.replace(settings, key_password="not it")  # noqa: S106 -- made up
+    with pytest.raises(asnf.TlsError, match="with this password") as caught:
+        await hub.subscribe(tls(tcp_port, wrong), sub(Collector()))
+    assert caught.value.field == "tls.key_password"
+    assert "not it" not in str(caught.value)
+
+    # The right password, but the key of another certificate.
+    other = dataclasses.replace(settings, certfile=str(pki.client[0]))
+    with pytest.raises(asnf.TlsError, match="does not belong") as caught:
+        await hub.subscribe(tls(tcp_port, other), sub(Collector()))
+    assert caught.value.field == "tls.keyfile"
+
+
+@pytest.mark.parametrize("password", ["", "x" * 1025, "é" * 513, "\ud800", b"secret"])
+def test_a_key_password_ssl_would_not_take(password: Any) -> None:
+    settings = asnf.TlsSettings("c.pem", key_password=password)
+    with pytest.raises(asnf.ConfigError, match="1 to 1024 bytes") as caught:
+        settings.validate()
+    assert caught.value.field == "tls.key_password"
+
+
 @pytest.mark.parametrize(
     ("spec", "field"),
     [

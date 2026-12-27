@@ -33,9 +33,10 @@ by the hour.
 | What a device can do (802.11n/ac/ax, k, v, MBO, MFP) | device | `hostapd` |
 
 For the time to answer, each access point sends five pings a minute to its
-gateway and to one.one.one.one (Cloudflare), and asks its DNS server for
-openwrt.org every five minutes. To use others, set `INTERNET` or `DNS_NAME`
-at the top of `/usr/bin/ap-monitor`.
+gateway and to one.one.one.one (Cloudflare; dns.google if a filter blocks
+that name), and asks its DNS server for
+openwrt.org every five minutes. To ping another address, name it after the
+port when you install: `sh -s 192.0.2.10 2055 ADDRESS`.
 
 What is not the access point's own airtime is everything else on the
 channel: neighbours, your other access points, and other radio sources. The

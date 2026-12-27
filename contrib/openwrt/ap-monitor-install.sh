@@ -3,7 +3,7 @@
 # IPFIX records to the NetFlow port of the Diagnose integration, which
 # evaluates all access points together (docs/access-points.md).
 #
-#   install: ssh root@AP 'sh -s HOME_ASSISTANT_IP' < ap-monitor-install.sh
+#   install: ssh root@AP 'sh -s HOME_ASSISTANT_IP [PORT [PING_ADDRESS]]' < ap-monitor-install.sh
 #   remove:  ssh root@AP 'sh -s remove' < ap-monitor-install.sh
 #
 # Adds the package ucode-mod-socket and three files: /usr/bin/ap-monitor,
@@ -12,10 +12,11 @@
 # Run it again after a firmware update.
 TARGET=$1
 PORT=${2:-2055}
+INTERNET=$3
 echo "##### $(uci -q get system.@system[0].hostname)"
 case "$TARGET" in
   remove | *.*.*.*) ;;
-  *) echo "Say where to send: sh -s HOME_ASSISTANT_IP [PORT], or: sh -s remove"; exit 1 ;;
+  *) echo "Say where to send: sh -s HOME_ASSISTANT_IP [PORT [PING_ADDRESS]], or: sh -s remove"; exit 1 ;;
 esac
 if [ -x /etc/init.d/ap-monitor ]; then
   echo "Stopping the measurement that runs now ..."
@@ -43,7 +44,7 @@ echo "2/4 Writing the scripts"
 cat > /usr/bin/ap-monitor <<'MEASURE'
 #!/bin/sh
 # Measures once a minute and hands the lines to ap-monitor-send.
-# Usage: ap-monitor HOST PORT. Changes nothing on the access point.
+# Usage: ap-monitor HOST PORT [PING_ADDRESS]. Changes nothing on the access point.
 # ap-monitor scan [INTERFACE] looks once for the Wi-Fis around and sends
 # them. The radio leaves its channel for that, so it only runs by hand.
 # The first word of a line is its kind; "-" is a value the driver lacks.
@@ -59,7 +60,7 @@ cat > /usr/bin/ap-monitor <<'MEASURE'
 #  faults  radio_crashes transmit_timeouts kernel_warnings radar out_of_memory   (in the kernel log)
 #  top     version busiest_% busiest_name largest_MB largest_name firmware
 #  seen    phy bssid MHz signal_-dBm ssid               (only from a scan)
-VERSION=2
+VERSION=3
 CONFIG=/etc/init.d/ap-monitor
 if [ "$1" = scan ]; then
   ONLY=$2 SCAN=1
@@ -67,7 +68,7 @@ if [ "$1" = scan ]; then
   set -- $(sed -n 's|.*command /usr/bin/ap-monitor ||p' "$CONFIG")
 fi
 HOST=$1 PORT=${2:-2055}
-INTERNET=${INTERNET:-one.one.one.one}
+INTERNET=${3:-one.one.one.one dns.google}
 DNS_NAME=${DNS_NAME:-openwrt.org}
 DIR=${DIR:-/tmp/ap-monitor}
 STEP=${STEP:-10}
@@ -149,9 +150,16 @@ answers() { # round
   gateway=$(ip route 2>/dev/null | awk '/^default/{print $3; exit}')
   # The address is looked up once an hour, so that a DNS server that is
   # slow or gone does not count as a slow internet.
+  # A filter such as Pi-hole answers 0.0.0.0 or an address of its own for a
+  # name it blocks; that is not the internet, so the next name is tried.
   if [ ! -s "$DIR/internet" ] || [ $(($1 % 60)) -eq 0 ]; then
-    address=$(ping -4 -c 1 -w 5 "$INTERNET" 2>/dev/null | sed -n 's/^PING [^(]*(\([0-9.]*\)).*/\1/p')
-    [ -n "$address" ] && echo "$address" > "$DIR/internet"
+    for one in $INTERNET; do
+      address=$(ping -4 -c 1 -w 5 "$one" 2>/dev/null | sed -n 's/^PING [^(]*(\([0-9.]*\)).*/\1/p')
+      case "$address" in
+        "" | 0.* | 127.* | 10.* | 192.168.* | 169.254.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].*) ;;
+        *) echo "$address" > "$DIR/internet"; break ;;
+      esac
+    done
   fi
   for one in "gateway $gateway" "internet $(cat "$DIR/internet" 2>/dev/null)"; do
     [ -n "${one#* }" ] && ping -c 5 -w 7 "${one#* }" 2>/dev/null | awk -v n="${one%% *}" '
@@ -449,7 +457,7 @@ start_service() {
 	procd_close_instance
 }
 SERVICE
-sed -i "s/TARGET PORT/$TARGET $PORT/" /etc/init.d/ap-monitor
+sed -i "s/TARGET PORT/$TARGET $PORT $INTERNET/" /etc/init.d/ap-monitor
 chmod 755 /usr/bin/ap-monitor /etc/init.d/ap-monitor
 
 echo "3/4 Starting the service"

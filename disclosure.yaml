@@ -61,8 +61,9 @@ x-listeners:
       NetFlow v5/v9 and IPFIX from the device being checked; with
       contrib/openwrt/ap-monitor-install.sh also the load of OpenWrt access
       points and the devices on their Wi-Fi. That script, on the access
-      point, pings the gateway and one.one.one.one (Cloudflare) five times a
-      minute and asks its DNS server for openwrt.org every five minutes.
+      point, pings the gateway and one.one.one.one (Cloudflare; dns.google if
+      that name is blocked) five times a minute and asks its DNS server for
+      openwrt.org every five minutes.
 
 links:
   - url: https://github.com/johnnyh1975/aio-syslog-netflow

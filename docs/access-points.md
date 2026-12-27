@@ -33,7 +33,7 @@ by the hour.
 | What a device can do (802.11n/ac/ax, k, v, MBO, MFP) | device | `hostapd` |
 
 For the time to answer, each access point sends five pings a minute to its
-gateway and to 1.1.1.1 (Cloudflare), and asks its DNS server for
+gateway and to one.one.one.one (Cloudflare), and asks its DNS server for
 openwrt.org every five minutes. To use others, set `INTERNET` or `DNS_NAME`
 at the top of `/usr/bin/ap-monitor`.
 

@@ -67,7 +67,7 @@ if [ "$1" = scan ]; then
   set -- $(sed -n 's|.*command /usr/bin/ap-monitor ||p' "$CONFIG")
 fi
 HOST=$1 PORT=${2:-2055}
-INTERNET=${INTERNET:-1.1.1.1}
+INTERNET=${INTERNET:-one.one.one.one}
 DNS_NAME=${DNS_NAME:-openwrt.org}
 DIR=${DIR:-/tmp/ap-monitor}
 STEP=${STEP:-10}
@@ -145,9 +145,15 @@ system() {
 # How long the gateway, the internet and the DNS server take to answer.
 # DNS is asked every fifth minute only, to stay out of its statistics.
 answers() { # round
-  local gateway server start code
+  local gateway server start code address
   gateway=$(ip route 2>/dev/null | awk '/^default/{print $3; exit}')
-  for one in "gateway $gateway" "internet $INTERNET"; do
+  # The address is looked up once an hour, so that a DNS server that is
+  # slow or gone does not count as a slow internet.
+  if [ ! -s "$DIR/internet" ] || [ $(($1 % 60)) -eq 0 ]; then
+    address=$(ping -4 -c 1 -w 5 "$INTERNET" 2>/dev/null | sed -n 's/^PING [^(]*(\([0-9.]*\)).*/\1/p')
+    [ -n "$address" ] && echo "$address" > "$DIR/internet"
+  fi
+  for one in "gateway $gateway" "internet $(cat "$DIR/internet" 2>/dev/null)"; do
     [ -n "${one#* }" ] && ping -c 5 -w 7 "${one#* }" 2>/dev/null | awk -v n="${one%% *}" '
       /packets transmitted/ {s=$1; l=s-$4}
       /min\/avg\/max/ {split($0, a, "= "); split(a[2], b, "/"); m=b[2]; x=b[3]+0}

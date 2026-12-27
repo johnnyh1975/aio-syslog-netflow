@@ -532,13 +532,19 @@ class Monitor:
             one.bytes = (_step(before[1], values, "rx") or 0) + (
                 _step(before[1], values, "tx") or 0
             )
-            one.airtime = _step(before[1], values, "airtime") or 0
-            # Seen with ath10k: more airtime for a client than its radio
-            # sent in all. The radio's own figure is the limit.
+            to_client: float = _step(before[1], values, "airtime") or 0
+            # ath10k counts only what it sends to a client. For what the
+            # client sends, its bytes at its rate are the least it took.
+            from_client = 8 * (_step(before[1], values, "rx") or 0) / (values["rx_rate"] or 1e9)
+            # Also seen with ath10k: more airtime for a client than its
+            # radio sent in all. The radio's own figures are the limit.
             phy = point.wlans.get(values["wlan"], {}).get("phy", "")
             if phy in minute["radio"]:
-                sent = minute["radio"][phy]["tx"] / 100 * (at - before[0]) * 1e6
-                one.airtime = min(one.airtime, round(sent))
+                radio = minute["radio"][phy]
+                percent = (at - before[0]) * 1e4  # in microseconds
+                to_client = min(to_client, radio["tx"] * percent)
+                from_client = min(from_client, (radio["own"] - radio["tx"]) * percent)
+            one.airtime = round(to_client + max(0.0, from_client))
             _name_user(minute["use"], values["mac"], values["wlan"], one)
         one.abilities = values["abilities"]
         # An access point still lists a client for a while that has gone
@@ -616,8 +622,7 @@ def _name_user(users: list[list[Any]], mac: str, wlan: str, use: Use) -> None:
         return
     users.append([mac, wlan, round(use.bytes / 1000), round(use.airtime / 1000)])
     users.sort(key=lambda u: (-u[3], -u[2]))
-    # The one with most traffic stays, even if it only receives little
-    # airtime: the access point does not count what a client sends.
+    # The one with most traffic stays, even on a radio with little airtime.
     if len(users) > KEEP_USERS:
         most = max(users, key=lambda u: u[2])
         users.remove(next(u for u in reversed(users) if u is not most))
@@ -962,6 +967,10 @@ def _clients(monitor: Monitor, now: float) -> list[Finding]:
             else:
                 known[address, wlan] = Use(*_fields(use))
     titles = {a: p.title for a, p in monitor.access_points.items()}
+    first = min(
+        (p.minutes[0]["at"] for p in monitor.access_points.values() if p.minutes), default=now
+    )
+    hours = max(1, min(24, round((now - first) / 3600)))
     found: list[Finding] = []
     misplaced: dict[str, int] = {}
     for mac, places in uses.items():
@@ -976,6 +985,7 @@ def _clients(monitor: Monitor, now: float) -> list[Finding]:
                         "client": mac,
                         "ssid": next(iter(places.values())).ssid,
                         "count": hops,
+                        "hours": hours,
                         "names": ", ".join(sorted(names)),
                         "airtime": airtime,
                     },

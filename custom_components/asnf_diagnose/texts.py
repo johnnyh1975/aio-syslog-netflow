@@ -112,7 +112,7 @@ TEXTS: Final[dict[str, dict[str, str]]] = {
         "gateway_slow": "**{names}**: look at cable, switch and firewall, not at the Wi-Fi. The gateway answered slowly or not at all over the cable, on {name} for {minutes} minutes, last at {at} ({mean} ms on average, {lost} % lost).",
         "internet_slow": "Internet, not Wi-Fi: seen from **{names}**, the internet answered slowly or not at all over the cable while the gateway was fast, on {name} for {minutes} minutes, last at {at} ({mean} ms on average, {lost} % lost).",
         "dns_slow": "DNS, not Wi-Fi: seen from **{names}**, the DNS server answered slowly or not at all, on {name} {minutes} times, last at {at} ({mean} ms on average, {lost} % lost).",
-        "client_hops": "Device **{client}** ({ssid}) keeps changing its place: {count} times in 24 hours between {names} ({airtime} minutes of airtime). Less transmit power on 2.4 GHz or a test without 802.11r can help.",
+        "client_hops": "Device **{client}** ({ssid}) keeps changing its place: {count} times in {hours} hours between {names} ({airtime} minutes of airtime). Less transmit power on 2.4 GHz or a test without 802.11r can help.",
     },
     "de": {
         "recommendations": "Empfehlungen",
@@ -218,6 +218,6 @@ TEXTS: Final[dict[str, dict[str, str]]] = {
         "gateway_slow": "**{names}**: Kabel, Switch und Firewall ansehen, nicht das WLAN. Die Firewall antwortete über das Kabel langsam oder gar nicht, an {name} {minutes} Minuten lang, zuletzt um {at} (im Mittel {mean} ms, {lost} % verloren).",
         "internet_slow": "Internet, nicht WLAN: Von **{names}** aus antwortete das Internet über das Kabel langsam oder gar nicht, während die Firewall schnell war, an {name} {minutes} Minuten lang, zuletzt um {at} (im Mittel {mean} ms, {lost} % verloren).",
         "dns_slow": "DNS, nicht WLAN: Von **{names}** aus antwortete der DNS-Server langsam oder gar nicht, an {name} {minutes}-mal, zuletzt um {at} (im Mittel {mean} ms, {lost} % verloren).",
-        "client_hops": "Gerät **{client}** ({ssid}) wechselt ständig den Platz: {count}-mal in 24 Stunden zwischen {names} ({airtime} Minuten Funkzeit). Weniger Sendeleistung auf 2,4 GHz oder ein Test ohne 802.11r kann helfen.",
+        "client_hops": "Gerät **{client}** ({ssid}) wechselt ständig den Platz: {count}-mal in {hours} Stunden zwischen {names} ({airtime} Minuten Funkzeit). Weniger Sendeleistung auf 2,4 GHz oder ein Test ohne 802.11r kann helfen.",
     },
 }

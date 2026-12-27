@@ -103,6 +103,8 @@ name the whole address.
 | cable, switch and firewall; internet; or DNS | slow or lost answers over the cable for at least 10 minutes in a day (DNS: 3 times); no Wi-Fi setting changes those |
 | weak signal | -75 dBm or less for an hour or more, and no better access point known |
 
+Airtime of a device is what the driver counts for sending to it, and for what it
+sends an estimate from its bytes and rate.
 A device is only named when it takes at least 1 % of the airtime of its
 minutes: a sensor that says a word now and then costs nothing where it is.
 

@@ -77,7 +77,7 @@ class Ap:
     """An access point that sends one minute after the other."""
 
     def __init__(self, monitor: Monitor, address: str, name: str, mhz: int = 2437) -> None:
-        self.power = 20
+        self.power, self.rx = 20, 0
         self.monitor, self.address, self.name, self.mhz = monitor, address, name, mhz
         self.up, self.active, self.busy, self.tx = 1000, 0, 0, 0
         self.air: dict[str, int] = {}
@@ -88,6 +88,7 @@ class Ap:
         *,
         busy: float = 5,
         tx: float = 2,
+        rx: float = 0,
         memory: int = 30,
         cores: tuple[int, ...] = (5, 5, 5, 5),
         flowd: int = 1,
@@ -103,6 +104,7 @@ class Ap:
         self.active += 60_000
         self.busy += int(600 * busy)
         self.tx += int(600 * tx)
+        self.rx += int(600 * rx)
         send(
             "sys", uptime=self.up, load=0.1, available=1000 - 10 * memory, total=1000,
             tmp_free=9, flowd=flowd, flowd_peak=flowd, name=self.name,
@@ -112,7 +114,7 @@ class Ap:
         send("port", port="lan", rx=1000, rx_peak=80_000, tx=1000, tx_peak=2000)
         send(
             "radio", phy="phy1", mhz=self.mhz, noise=95, active=self.active, busy=self.busy,
-            rx=0, tx=self.tx, width=20 if self.mhz < 3000 else 80, center=self.mhz,
+            rx=self.rx, tx=self.tx, width=20 if self.mhz < 3000 else 80, center=self.mhz,
             power=self.power, temperature=57,
         )  # fmt: skip
         speed, ups_and_downs, errors = link
@@ -348,7 +350,7 @@ def test_a_device_that_hops(monitor: Monitor) -> None:
         there.minute(at)
     [found] = recommendations(monitor, NOW)
     assert (found.key, found.values["client"]) == ("client_hops", f"{MAC}1")
-    assert found.values["count"] == 50
+    assert (found.values["count"], found.values["hours"]) == (50, 3)
     assert found.values["names"] == "Attic 5 GHz, Hall 2.4 GHz"
 
 
@@ -361,6 +363,14 @@ def test_airtime_ends_where_the_radio_does_and_quiet_devices_are_left_out(
     minute = monitor.access_points[ONE].minutes[-1]
     assert minute["use"] == [[f"{MAC}1", "phy1-ap0", 2000, 300]]
     assert recommendations(monitor, NOW) == []
+
+
+def test_what_a_device_sends_takes_airtime_too(monitor: Monitor) -> None:
+    point = Ap(monitor, ONE, "Hall")
+    for _, at in day(3):
+        point.minute(at, busy=20, tx=2, rx=10, clients={f"{MAC}1": -50})
+    # 1 s sent to it, and 1 MB from it at 26 Mbit/s.
+    assert monitor.access_points[ONE].minutes[-1]["use"][0][3] == 1308
 
 
 async def test_a_name_from_a_device_tracker(hass: HomeAssistant) -> None:

@@ -17,6 +17,18 @@ versions follow [Semantic Versioning](https://semver.org/).
   impossible: see I11 in [docs/threat-model.md](docs/threat-model.md). UDP is
   not affected, and the lines of other devices are not checked.
 
+### Security
+
+- With `client_ca`, a sender that resumes a TLS 1.2 session is refused once its
+  certificate, one of its chain or the revocation list has expired
+  (`tls_resumed_refused`, which counts for `handle.health()` like a failed
+  handshake). OpenSSL checks none of them again when a session is resumed, so
+  the sender could go on for up to two hours. A sender whose certificate is good goes on as before.
+- A sender that keeps asking for TLS 1.3 key updates and reads none of the
+  answers is closed (`connections_not_reading`). Before, the answers filled the
+  memory for as long as it sent. A flood of key updates still keeps the event
+  loop busy: see D6 in [docs/threat-model.md](docs/threat-model.md).
+
 ### Changed
 
 - The last line a Sophos firewall sends over TCP or TLS is delivered up to
@@ -28,6 +40,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- With `client_ca`, the lines of a sender that sends and closes at once, in one
+  segment with the end of its handshake, are delivered. Before, they were
+  dropped without being counted.
+- With `client_ca`, a sender that resumed a TLS 1.2 session keeps its connection
+  when the CA or revocation file changes, unless the change concerns it. Before,
+  it was closed at each change.
+- A sender's own self-signed certificate listed in `client_ca` keeps its
+  connection when the CA or revocation file changes. Before, it was closed at
+  each change.
+- A new revocation list closes the open connections it revokes also where the
+  CA writes its name in another string type there than in its certificates.
+- A `client_ca` file that holds only a revocation list, and a path with a NUL
+  character, raise a `ConfigError` that names the field.
 - A private key of another kind than its certificate (an EC key for an RSA
   certificate) is reported as one that does not belong to the certificate.
   Before, an encrypted one was reported as a wrong password.

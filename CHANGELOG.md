@@ -12,10 +12,16 @@ versions follow [Semantic Versioning](https://semver.org/).
   load, memory, airtime, cable errors, answer times, driver faults and the
   devices of each Wi-Fi as IPFIX records to a NetFlow entry; the integration
   compares all access points, gives recommendations with the figures behind
-  them, looks up a time or a device, shows the last weeks, and shows a repair issue when
-  memory or a core is full, a radio crashed, or an access point restarted or
-  went silent
+  them, looks up a time or a device, shows the last weeks, and shows a
+  repair issue when memory or a core is full, a radio crashed, or an access
+  point restarted or went silent
   ([docs/access-points.md](docs/access-points.md)).
+
+### Changed
+
+- docs/unifi.md: the rule behind "Blocked by Firewall" is in
+  `UNIFIfirewallPolicy`; `UNIFIpolicyName`, which the docs named, is missing
+  from some of these events. A real line of Network 10.6.106 joins the tests.
 
 ## [1.5.1] - 2026-12-27
 

@@ -1,0 +1,11 @@
+{
+ "source": "Tjindarr/unifi-insights-hub, MIT, Copyright (c) 2026 Tjindarr; UniFi Network 10.6.106, the text without a syslog header",
+ "files": [
+  "server/syslog/unifi-firewall.test.ts"
+ ],
+ "commit": "786915088c665cc86c09cc19f699d9a98a33671c",
+ "changed": "private addresses and MAC addresses replaced by placeholders",
+ "lines": [
+  "CEF:0|Ubiquiti|UniFi Network|10.6.106|203|Blocked by Firewall|4|UNIFIcategory=Security UNIFIhost=HD Dream Router 7 dst=192.0.2.101 UNIFIsrcClientAlias=Living Room Cam UNIFIsrcClientHostname=cam-01 UNIFIsrcClientIp=192.0.2.102 UNIFIsrcClientMac=02:00:00:00:00:01 UNIFIsrcClientModel=Camera UNIFIfirewallPolicy=IoT to NAS FW Block UNIFIutcTime=2026-10-18T07:37:12.750Z msg=Living Room Cam was blocked from accessing 192.0.2.101 by the IoT to NAS FW Block Firewall Policy."
+ ]
+}

@@ -9,6 +9,8 @@ projects named are written, the others stay as they are:
   (tests/test_syslog.py, the ``REAL_`` constants),
 - wazuh-unifi: https://github.com/Halino/wazuh-unifi
   (tests/sample_logs.txt, the sections its author marks as real),
+- unifi-insights-hub: https://github.com/Tjindarr/unifi-insights-hub
+  (server/syslog/unifi-firewall.test.ts, the constant its author calls raw),
 - ha-syslog-devtracker: https://github.com/Bun/ha-syslog-devtracker
   (syslog.py, the example lines at its top),
 - wazuh-mikrotik-decoder: https://github.com/H2FSpawn/wazuh-mikrotik-decoder
@@ -90,6 +92,11 @@ def wazuh(source: str) -> list[str]:
     ]
 
 
+def insights_hub(source: str) -> list[str]:
+    """The constant under the comment "Raw line from UniFi Network"."""
+    return re.findall(r'^// Raw line from .*\nconst \w+ =\n  "([^"]+)";$', source, re.MULTILINE)
+
+
 def devtracker(source: str) -> list[str]:
     """The example lines at the top of the module, each with its PRI."""
     return [line.strip() for line in source.splitlines() if line.startswith("    <")]
@@ -139,6 +146,14 @@ PROJECTS: tuple[tuple[str, str, tuple[str, ...], Callable[[str], list[str]], str
         wazuh,
         "Halino/wazuh-unifi, MIT, Copyright (c) 2025 Wazuh-Unifi Contributors; "
         "UniFi Network 11.0.104 and 11.1.61",
+    ),
+    (
+        "unifi",
+        "unifi-insights-hub",
+        ("server/syslog/unifi-firewall.test.ts",),
+        insights_hub,
+        "Tjindarr/unifi-insights-hub, MIT, Copyright (c) 2026 Tjindarr; "
+        "UniFi Network 10.6.106, the text without a syslog header",
     ),
     (
         "unifi",

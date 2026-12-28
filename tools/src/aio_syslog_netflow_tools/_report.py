@@ -38,7 +38,9 @@ _PATH = re.compile(r"(?<![\w:/\\.])(?:[A-Za-z]:)?(?:[\\/]+[^\s\\/:;,'\"]+){2,}")
 #: cut before the path pattern ends a part at the space.
 _HOME = re.compile(r"(?i)(?:[A-Za-z]:)?[\\/](?:Users|home)[\\/][^\\/\n\"']+(?=[\\/])")
 #: The home folder itself, and the shell's short form of it.
-_HOME_ALONE = re.compile(r"(?i)(?:[A-Za-z]:)?[\\/](?:Users|home)[\\/][^\\/\s\"':;,]+|~[\w.-]+")
+_HOME_ALONE = re.compile(
+    r"(?i)(?:[A-Za-z]:)?[\\/](?:Users|home)[\\/][^\\/\s\"':;,]+|(?<![\w~])~[\w.-]+(?=[\\/])"
+)
 
 #: What a device may call a program or a kind of line: words, without the
 #: dots of a host name, the @ of an address or the colons of a MAC.

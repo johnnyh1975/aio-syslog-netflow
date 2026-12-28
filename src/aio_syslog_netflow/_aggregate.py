@@ -19,7 +19,7 @@ device that changes its temporary addresses stays one host.
 ``interfaces=True`` sums the traffic per exporter interface, and a
 summary carries what the window's batches reported lost.
 ``fan_out=True`` counts, per local host, how many different addresses
-and destination ports it sent to: exactly up to 64, estimated after, in
+and destination ports it sent to: exactly up to 16, estimated after, in
 bounded memory.
 """
 
@@ -35,6 +35,7 @@ from typing import Any, Final, Protocol
 
 from ._allowlist import Allowlist, _normalise_network
 from ._batch import FlowBatch
+from ._clockstep import window_span
 from ._distinct import Distinct
 from ._frozen import reduce_frozen
 from ._names import protocol_name
@@ -294,8 +295,8 @@ class FlowSummary:
     without an index is not counted there. Past 1024 interfaces, new
     interfaces count in ``other_interfaces``, once per end.
 
-    ``losses``, ``missing``, ``missing_exports``, ``recovered`` and
-    ``recovered_exports`` sum what the :class:`FlowBatch` objects added
+    ``losses``, ``missing``, ``missing_exports``, ``recovered``,
+    ``recovered_exports`` and ``undecoded`` sum what the :class:`FlowBatch` objects added
     in the window reported (see there); ``incomplete`` says whether
     anything was lost, so a view can mark the window.
 
@@ -338,6 +339,7 @@ class FlowSummary:
     protocols: tuple[ProtocolTotals, ...] = ()
     ports: tuple[PortTotals, ...] = ()
     other_ports: FlowTotals = FlowTotals(0, 0, 0)
+    undecoded: Mapping[str, int] = _NOTHING
     # Built on the first top_peers(): source -> {destination: sums}.
     _peers_by_source: dict[str, dict[str, list[int]]] | None = field(
         default=None, init=False, compare=False, repr=False
@@ -350,8 +352,9 @@ class FlowSummary:
     @property
     def incomplete(self) -> bool:
         """Whether the batches of the window reported anything lost that
-        did not come after all (``missing`` less ``recovered``)."""
-        if any(value > 0 for value in self.losses.values()):
+        did not come after all (``missing`` less ``recovered``), or that
+        came and could not be read (``undecoded``)."""
+        if self.undecoded or any(value > 0 for value in self.losses.values()):
             return True
         return any(
             value > recovered.get(exporter, 0)
@@ -626,6 +629,7 @@ class FlowAggregator:
         # a step of the wall clock would make it nil or hours long. A clock
         # given for tests measures both.
         self._elapsed = time.monotonic if clock is time.time else clock
+        self._wall = clock
         self._reset(clock())
 
     # The settings are read-only: changing one mid-window would mix keys
@@ -679,8 +683,9 @@ class FlowAggregator:
         self._protocols_aside: dict[int | None, list[int]] = {}
         # With by_port: folded pairs that had a destination port.
         self._other_ports = [0, 0, 0]
-        # losses, missing, missing_exports, recovered, recovered_exports
-        self._reported: tuple[dict[str, int], ...] = ({}, {}, {}, {}, {})
+        # losses, missing, missing_exports, recovered, recovered_exports,
+        # undecoded
+        self._reported: tuple[dict[str, int], ...] = ({}, {}, {}, {}, {}, {})
 
     def add(self, flows: FlowBatch | Iterable[FlowRecord]) -> None:
         """Add the flows of a batch (or any flow records)."""
@@ -694,6 +699,7 @@ class FlowAggregator:
                     flows.missing_exports,
                     flows.recovered,
                     flows.recovered_exports,
+                    flows.undecoded,
                 ),
                 strict=True,
             ):
@@ -856,12 +862,12 @@ class FlowAggregator:
             entry[side + 1] += packets
             entry[side + 2] += 1
 
-    def _end(self) -> float:
-        return self._start + max(0.0, self._elapsed() - self._started)
+    def _span(self) -> tuple[float, float]:
+        return window_span(self._start, self._elapsed() - self._started, self._wall)
 
     def summary(self) -> FlowSummary:
         """The window so far, without closing it."""
-        return self._summary(self._end())
+        return self._summary(*self._span())
 
     def rotate(self) -> FlowSummary:
         """Close the window: its summary, and a new empty window begins."""
@@ -873,9 +879,10 @@ class FlowAggregator:
         nothing here touches the detached window again, so its
         :meth:`FlowWindow.summary` may run in an executor thread
         (``await hass.async_add_executor_job(window.summary)``)."""
-        end = self._end()
+        start, end = self._span()
         window = object.__new__(FlowAggregator)
         window.__dict__.update(self.__dict__)
+        window._start = start
         self._reset(end)
         return FlowWindow(window, end, _token=_WINDOW)
 
@@ -907,7 +914,7 @@ class FlowAggregator:
             PortTotals(protocol, port, *values) for (protocol, port), values in sums.items()
         )
 
-    def _summary(self, end: float) -> FlowSummary:
+    def _summary(self, start: float, end: float) -> FlowSummary:
         pairs = sorted(
             (
                 PairTotals(src, dst, protocol, port, *values)
@@ -934,7 +941,7 @@ class FlowAggregator:
             key=lambda host: (-host.bytes, -(host.flows_out + host.flows_in)),
         )
         return FlowSummary(
-            start=self._start,
+            start=start,
             end=end,
             total=FlowTotals(*self._total),
             pairs=tuple(pairs),
@@ -979,6 +986,7 @@ class FlowAggregator:
             protocols=self._by_protocol(),
             ports=self._by_port(),
             other_ports=FlowTotals(*self._other_ports),
+            undecoded=MappingProxyType(dict(self._reported[5])),
         )
 
     def _fan_out_of(self, values: list[Any]) -> tuple[int | None, int | None, bool]:
@@ -1010,7 +1018,10 @@ class FlowWindow:
     def summary(self) -> FlowSummary:
         """The window's summary, built once."""
         if self._summary is None:
-            self._summary = self._aggregator._summary(self._end)  # noqa: SLF001
+            self._summary = self._aggregator._summary(  # noqa: SLF001
+                self._aggregator._start,  # noqa: SLF001
+                self._end,
+            )
         return self._summary
 
 

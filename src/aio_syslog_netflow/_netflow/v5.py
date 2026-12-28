@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from socket import inet_ntoa
 
 from ..errors import ParseError
-from .clock import _HALF, _WRAP
+from .clock import _WRAP, AHEAD
 from .record import FlowRecord, make_record
 
 VERSION = 5
@@ -141,8 +141,8 @@ def parse_v5(
                 packets,
                 octets,
                 # clock.absolute_time, inlined: this runs twice per flow.
-                export_time - ((uptime - first + _HALF) % _WRAP - _HALF) / 1000,
-                export_time - ((uptime - last + _HALF) % _WRAP - _HALF) / 1000,
+                export_time - ((uptime - first + AHEAD) % _WRAP - AHEAD) / 1000,
+                export_time - ((uptime - last + AHEAD) % _WRAP - AHEAD) / 1000,
                 input_if,
                 output_if,
                 tcp_flags,

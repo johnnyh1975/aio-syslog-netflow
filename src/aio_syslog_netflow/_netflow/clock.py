@@ -4,20 +4,23 @@ NetFlow v5 and v9 stamp a flow's first and last packet in milliseconds
 of the exporter's uptime, a 32-bit counter that wraps after 49.7 days.
 The export header carries the uptime and the wall-clock time of the same
 moment, which turns the stamps into absolute time. Differences are taken
-modulo 2**32 and read as signed, so a flow that started before the
-counter wrapped, or a stamp a few milliseconds after the header's, still
-lands next to the export time instead of 49.7 days away.
+modulo 2**32, so a flow that started before the counter wrapped still
+lands before the export. A stamp up to AHEAD after the header's (some
+exporters stamp a few milliseconds later) is read as after it; the rest
+of the range is the past, since a flow that has run for weeks is real
+and one from the future is not.
 """
 
 from __future__ import annotations
 
 _WRAP = 1 << 32
-_HALF = 1 << 31
+#: Milliseconds a stamp may lie after its export: an hour.
+AHEAD = 3_600_000
 
 
 def uptime_delta_ms(later: int, earlier: int) -> int:
     """``later - earlier`` in milliseconds across a wrap of the counter."""
-    return (later - earlier + _HALF) % _WRAP - _HALF
+    return (later - earlier + AHEAD) % _WRAP - AHEAD
 
 
 def absolute_time(stamp_ms: int, uptime_ms: int, export_time: float) -> float:

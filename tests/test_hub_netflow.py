@@ -736,8 +736,11 @@ async def test_maintenance_expires_templates_not_sent_for_a_day(udp_port: int) -
         send_udp(udp_port, ipfix([template(256, FLOW_FIELDS)]))
         listener = handle._listener
         await until(lambda: listener.stats()["templates"] == 1)
-        real = listener._wall
+        # A day passes on both clocks: the wall clock alone would be a step,
+        # which ages nothing.
+        real, clock = listener._wall, listener._clock
         listener._wall = lambda: real() + 86_400.0 + 60
+        listener._clock = lambda: clock() + 86_400.0 + 60
         listener._maintain()
         assert (listener.stats()["templates"], listener.stats()["templates_expired"]) == (0, 1)
     finally:
@@ -762,6 +765,64 @@ async def test_a_wall_clock_step_does_not_age_templates(udp_port: int) -> None:
         listener._wall = lambda: wall() + 2 * (86_400.0 + 60)
         listener._maintain()
         assert (listener.stats()["templates"], listener.stats()["templates_expired"]) == (0, 1)
+    finally:
+        await handle.close()
+
+
+async def test_a_clock_step_just_before_an_export_does_not_touch_its_template(
+    udp_port: int,
+) -> None:
+    # The step is noted before the export is read: noted at the next
+    # maintenance turn instead, it would move what the export stamped.
+    got = Flows()
+    handle = await asnf.get_hub().subscribe(
+        netflow(udp_port), sub(got, netflow=asnf.NetFlowFilter([10]))
+    )
+    try:
+        listener = handle._listener
+        listener._maintain()
+        decoder = listener._decoder
+        assert decoder is not None
+        wall = listener._wall
+        listener._wall = lambda: wall() + 86_400.0 + 60
+        send_udp(udp_port, ipfix([template(256, FLOW_FIELDS)]))
+        await until(lambda: listener.stats()["templates"] == 1)
+        (seen,) = decoder.templates.store.seen.values()
+        listener._maintain()
+        assert list(decoder.templates.store.seen.values()) == [seen]
+        assert listener.stats()["templates"] == 1
+    finally:
+        await handle.close()
+
+
+@pytest.mark.parametrize("later", [False, True])
+async def test_data_without_a_template_shows_in_health_only_after_the_first_minutes(
+    udp_port: int, later: bool
+) -> None:
+    # Every start sees data before the templates come again. It must not
+    # show once the grace is over and all is well; a template still
+    # missing then does.
+    got = Flows()
+    handle = await asnf.get_hub().subscribe(
+        netflow(udp_port), sub(got, netflow=asnf.NetFlowFilter([10]))
+    )
+    try:
+        listener = handle._listener
+        clock, after = listener._clock, 0.0
+        listener._clock = lambda: clock() + after
+        send_udp(udp_port, ipfix([a_set(256, flow())]))
+        await until(lambda: stats(handle)["missing_template"] == 1)
+        await until(lambda: any(b.undecoded for b in got.batches))
+        assert [dict(b.undecoded) for b in got.batches if b.undecoded] == [{"127.0.0.1": 1}]
+        for minute in range(1, 14):
+            for moment in (60.0 * minute - 30, 60.0 * minute):
+                after = moment
+                listener._maintain()
+            if minute == 6 and later:
+                send_udp(udp_port, ipfix([a_set(256, flow())], sequence=1))
+                await until(lambda: stats(handle)["missing_template"] == 2)
+            missing = handle.health().problems.get(asnf.HealthProblem.MISSING_TEMPLATES)
+            assert missing == (1 if later and 6 <= minute <= 11 else None), minute
     finally:
         await handle.close()
 

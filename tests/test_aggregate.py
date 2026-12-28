@@ -822,6 +822,7 @@ def test_reported_losses_are_summed_per_window() -> None:
             missing_exports={"192.0.2.252": 2},
             recovered={"192.0.2.254": 3},
             recovered_exports={"192.0.2.252": 1},
+            undecoded={"192.0.2.254": 6},
         )
     )
     agg.add([flow()])  # plain records carry no counts
@@ -831,6 +832,7 @@ def test_reported_losses_are_summed_per_window() -> None:
     assert dict(summary.missing_exports) == {"192.0.2.252": 2}
     assert dict(summary.recovered) == {"192.0.2.254": 3}
     assert dict(summary.recovered_exports) == {"192.0.2.252": 1}
+    assert dict(summary.undecoded) == {"192.0.2.254": 6}
     assert summary.incomplete
     assert summary.total.flows == 2
     with pytest.raises(TypeError):
@@ -845,6 +847,7 @@ def test_reported_losses_are_summed_per_window() -> None:
         ({"losses": {"queue_full": 1}}, True),
         ({"missing": {"192.0.2.254": 1}}, True),
         ({"missing_exports": {"192.0.2.254": 1}}, True),
+        ({"undecoded": {"192.0.2.254": 1}}, True),
         ({"recovered": {"192.0.2.254": 1}}, False),
         ({"recovered_exports": {"192.0.2.254": 1}}, False),
         ({"missing": {"192.0.2.254": 0}}, False),
@@ -1101,6 +1104,13 @@ def test_the_window_is_measured_on_a_clock_that_does_not_step(
     summary = agg.rotate()
     assert summary.seconds == 60
     assert summary.bits_per_second() == 100 * 8 / 60
+    # It ran for the last minute by the clock as it is now, and so do the
+    # windows after it: they do not keep the wrong date for good.
+    assert (summary.start, summary.end) == (wall[0] - 60, wall[0])
+    wall[0] += 60.25  # an NTP client slewing the clock is no step
+    mono[0] += 60
+    following = agg.detach().summary()
+    assert (following.start, following.end) == (summary.end, summary.end + 60)
 
 
 def test_local_networks_as_one_string_is_refused_clearly() -> None:

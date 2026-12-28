@@ -141,7 +141,8 @@ class FlowBatch(object)
   field missing_exports: Mapping[str, int]
   field recovered: Mapping[str, int]
   field recovered_exports: Mapping[str, int]
-  init(flows: 'tuple[FlowRecord, ...]', losses: 'Mapping[str, int]' = mappingproxy({}), missing: 'Mapping[str, int]' = mappingproxy({}), missing_exports: 'Mapping[str, int]' = mappingproxy({}), recovered: 'Mapping[str, int]' = mappingproxy({}), recovered_exports: 'Mapping[str, int]' = mappingproxy({})) -> None
+  field undecoded: Mapping[str, int]
+  init(flows: 'tuple[FlowRecord, ...]', losses: 'Mapping[str, int]' = mappingproxy({}), missing: 'Mapping[str, int]' = mappingproxy({}), missing_exports: 'Mapping[str, int]' = mappingproxy({}), recovered: 'Mapping[str, int]' = mappingproxy({}), recovered_exports: 'Mapping[str, int]' = mappingproxy({}), undecoded: 'Mapping[str, int]' = mappingproxy({})) -> None
   __bool__
   __hash__ = None (not hashable)
   __len__
@@ -209,7 +210,8 @@ class FlowSummary(object)
   field protocols: tuple[ProtocolTotals, ...]
   field ports: tuple[PortTotals, ...]
   field other_ports: FlowTotals
-  init(start: 'float', end: 'float', total: 'FlowTotals', pairs: 'tuple[PairTotals, ...]', other_pairs: 'FlowTotals', hosts: 'tuple[HostTotals, ...]', other_hosts: 'FlowTotals', unaddressed: 'FlowTotals', directions: 'Directions | None' = None, networks: 'tuple[NetworkTotals, ...]' = (), network_pairs: 'tuple[NetworkPairTotals, ...]' = (), interfaces: 'tuple[InterfaceTotals, ...]' = (), other_interfaces: 'FlowTotals' = FlowTotals(bytes=0, packets=0, flows=0), losses: 'Mapping[str, int]' = mappingproxy({}), missing: 'Mapping[str, int]' = mappingproxy({}), missing_exports: 'Mapping[str, int]' = mappingproxy({}), recovered: 'Mapping[str, int]' = mappingproxy({}), recovered_exports: 'Mapping[str, int]' = mappingproxy({}), totals_skipped: 'int' = 0, protocols: 'tuple[ProtocolTotals, ...]' = (), ports: 'tuple[PortTotals, ...]' = (), other_ports: 'FlowTotals' = FlowTotals(bytes=0, packets=0, flows=0)) -> None
+  field undecoded: Mapping[str, int]
+  init(start: 'float', end: 'float', total: 'FlowTotals', pairs: 'tuple[PairTotals, ...]', other_pairs: 'FlowTotals', hosts: 'tuple[HostTotals, ...]', other_hosts: 'FlowTotals', unaddressed: 'FlowTotals', directions: 'Directions | None' = None, networks: 'tuple[NetworkTotals, ...]' = (), network_pairs: 'tuple[NetworkPairTotals, ...]' = (), interfaces: 'tuple[InterfaceTotals, ...]' = (), other_interfaces: 'FlowTotals' = FlowTotals(bytes=0, packets=0, flows=0), losses: 'Mapping[str, int]' = mappingproxy({}), missing: 'Mapping[str, int]' = mappingproxy({}), missing_exports: 'Mapping[str, int]' = mappingproxy({}), recovered: 'Mapping[str, int]' = mappingproxy({}), recovered_exports: 'Mapping[str, int]' = mappingproxy({}), totals_skipped: 'int' = 0, protocols: 'tuple[ProtocolTotals, ...]' = (), ports: 'tuple[PortTotals, ...]' = (), other_ports: 'FlowTotals' = FlowTotals(bytes=0, packets=0, flows=0), undecoded: 'Mapping[str, int]' = mappingproxy({})) -> None
   def bits_per_second(self, totals: 'HasBytes | None' = None) -> 'float | None'
   property incomplete
   property seconds

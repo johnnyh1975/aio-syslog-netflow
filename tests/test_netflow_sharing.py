@@ -14,7 +14,7 @@ import aio_syslog_netflow as asnf
 from aio_syslog_netflow._health import HealthProblem
 from aio_syslog_netflow._listener import Listener
 from aio_syslog_netflow._netflow.ipfix import (
-    CHURN_WINDOW,
+    MAX_TEMPLATE_AGE,
     MAX_TEMPLATES,
     MAX_TEMPLATES_PER_EXPORTER,
     TemplateDecoder,
@@ -85,7 +85,7 @@ def test_a_change_long_after_the_last_is_not_churn() -> None:
     at = float(EXPORT_SECS)
     churned(decoder, V4, at)
     churned(decoder, V6, at + 1)
-    assert churned(decoder, V4, at + 1 + CHURN_WINDOW) == 0
+    assert churned(decoder, V4, at + 1 + MAX_TEMPLATE_AGE) == 0
 
 
 def test_a_clock_step_moves_the_last_change_too() -> None:
@@ -114,6 +114,26 @@ def test_one_exporter_is_learned_and_never_unlearned() -> None:
         assert not gap.unlearned
         sequence += 10
     assert tracker.learning == 0
+
+
+def test_an_exporter_of_single_flows_is_not_reported_as_two() -> None:
+    # One flow per export: numbering flows and numbering datagrams look
+    # the same, so its rule is never learned, and a lost datagram now and
+    # then says nothing of a second process.
+    tracker = SequenceTracker()
+    for sequence in range(4 * UNLEARNED_AFTER):
+        if sequence % 7:
+            assert not tracker.observe(EXPORTER, 0, sequence, 1).unlearned
+    assert tracker.learning == 1
+
+
+def test_two_exporters_of_single_flows_are_reported_unlearned() -> None:
+    tracker = SequenceTracker()
+    found = [
+        tracker.observe(EXPORTER, 0, (n % 2) * 1_000_000 + n // 2, 1).unlearned
+        for n in range(2 * UNLEARNED_AFTER)
+    ]
+    assert found[-1]
 
 
 def test_two_interleaved_exporters_are_reported_unlearned() -> None:

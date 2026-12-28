@@ -191,6 +191,7 @@ class RepeatFilter:
             message.app_name,
             message.procid,
             message.severity,
+            message.maybe_spliced,
             said,
         )
 

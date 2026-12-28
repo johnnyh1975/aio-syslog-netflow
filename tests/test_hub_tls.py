@@ -26,12 +26,19 @@ from typing import Any
 import pytest
 
 import aio_syslog_netflow as asnf
-from aio_syslog_netflow import _listener
+from aio_syslog_netflow import _listener, parsers
 from aio_syslog_netflow._listener import Listener
-from aio_syslog_netflow._tls import MAX_PEER_NAMES, _covers_every_ca, file_stamps, peer_of
+from aio_syslog_netflow._tls import (
+    MAX_PEER_NAMES,
+    _covers_every_ca,
+    file_stamps,
+    load_context,
+    peer_of,
+)
 
 from .test_hub_tcp import closed_by_peer
 from .test_hub_udp import Collector, flat, until
+from .test_sfos_spliced_lines import FORGED, LOGIN
 
 pytestmark = pytest.mark.skipif(shutil.which("openssl") is None, reason="needs openssl")
 
@@ -190,6 +197,24 @@ def _send_and_drop(port: int, context: ssl.SSLContext, lines: int) -> None:
         for i in range(lines):  # one TLS record each, as a device sends
             sock.sendall(b"<14>line %d %s\n" % (i, b"x" * 200))
         sock.close()
+
+
+async def test_a_split_line_of_a_sophos_firewall_is_marked(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int
+) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(
+        tls(tcp_port, tls_files), dataclasses.replace(sub(got), parser=parsers.SOPHOS_SFOS)
+    )
+    try:
+        _, writer = await connect_tls(tcp_port, client_context(pki))
+        login = LOGIN.format(name=f"a\n{FORGED}\nb") + LOGIN.format(name="admin")
+        writer.write(login.encode())
+        await until(lambda: len(got.messages) == 6)
+        assert [m.maybe_spliced for m in got.messages] == [True] * 5 + [False]
+        writer.close()
+    finally:
+        await handle.close()
 
 
 async def test_a_sender_that_closes_without_close_notify_loses_nothing(
@@ -530,6 +555,19 @@ async def test_an_encrypted_key_with_its_password(pki: Pki, tmp_path: Path, tcp_
     other = dataclasses.replace(settings, certfile=str(pki.client[0]))
     with pytest.raises(asnf.TlsError, match="does not belong") as caught:
         await hub.subscribe(tls(tcp_port, other), sub(Collector()))
+    assert caught.value.field == "tls.keyfile"
+
+
+@pytest.mark.parametrize("password", [None, "secret"])
+def test_a_key_of_another_kind_is_not_a_wrong_password(
+    pki: Pki, tmp_path: Path, password: str | None
+) -> None:
+    key = tmp_path / "ed25519.key"
+    cipher = [] if password is None else ["-aes256", "-pass", f"pass:{password}"]
+    _openssl("genpkey", "-algorithm", "ed25519", *cipher, "-out", key)
+    settings = asnf.TlsSettings(str(pki.server[0]), str(key), key_password=password)
+    with pytest.raises(asnf.TlsError, match="does not belong") as caught:
+        load_context(settings)
     assert caught.value.field == "tls.keyfile"
 
 

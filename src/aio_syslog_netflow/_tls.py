@@ -285,6 +285,12 @@ def _readable(field: str, path: str) -> None:
         raise TlsError(field, f"cannot read {path}: {error.strerror or error}") from None
 
 
+#: OpenSSL's reasons for a key that opened but belongs to another
+#: certificate: of the same kind, or of another one (an EC key for an RSA
+#: certificate), for which it then misses a certificate.
+_FOREIGN_KEY = frozenset({"KEY_VALUES_MISMATCH", "NO_CERTIFICATE_ASSIGNED"})
+
+
 def load_context(settings: TlsSettings) -> ssl.SSLContext:
     """The server context for ``settings``. Raises :class:`TlsError`.
 
@@ -313,7 +319,7 @@ def load_context(settings: TlsSettings) -> ssl.SSLContext:
         context.load_cert_chain(settings.certfile, settings.keyfile, password)
     except ssl.SSLError as error:
         reason = error.reason or str(error)
-        if reason == "KEY_VALUES_MISMATCH":
+        if reason in _FOREIGN_KEY:
             raise TlsError("tls.keyfile", "the key does not belong to the certificate") from None
         if asked and settings.key_password is None:
             raise TlsError(

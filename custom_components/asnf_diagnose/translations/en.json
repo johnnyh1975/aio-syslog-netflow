@@ -96,6 +96,7 @@
       "tls_file_missing": "A TLS file was not found.",
       "tls_without_tls": "TLS files are only used with transport TLS.",
       "invalid_listener": "These listener settings are not valid.",
+      "tls_key_encrypted": "The TLS key is encrypted, and this test integration cannot store its password. Use a key without a password here, for example a copy made with openssl pkey.",
       "invalid_tls_files": "The TLS files do not load: check that the certificate and key match and are PEM.",
       "upload_failed": "The uploaded file could not be stored. Upload it again."
     }
@@ -196,6 +197,7 @@
       "tls_file_missing": "A TLS file was not found.",
       "tls_without_tls": "TLS files are only used with transport TLS.",
       "invalid_listener": "These listener settings are not valid.",
+      "tls_key_encrypted": "The TLS key is encrypted, and this test integration cannot store its password. Use a key without a password here, for example a copy made with openssl pkey.",
       "invalid_tls_files": "The TLS files do not load: check that the certificate and key match and are PEM."
     }
   },

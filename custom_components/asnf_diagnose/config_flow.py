@@ -366,8 +366,9 @@ def syslog_spec(hass: HomeAssistant, data: dict[str, Any]) -> tuple[asnf.Listene
         paths = {key: Path(hass.config.path(value)) for key, value in files.items() if value}
         if not all(path.is_file() for path in paths.values()):
             return None, "tls_file_missing"
-        if not _tls_loads(paths["tls_cert"], paths.get("tls_key"), paths.get("tls_client_ca")):
-            return None, "invalid_tls_files"
+        problem = _tls_problem(paths["tls_cert"], paths.get("tls_key"), paths.get("tls_client_ca"))
+        if problem:
+            return None, problem
         tls = asnf.TlsSettings(paths["tls_cert"], paths.get("tls_key"), paths.get("tls_client_ca"))
     elif any(files.values()):
         return None, "tls_without_tls"
@@ -379,17 +380,26 @@ def syslog_spec(hass: HomeAssistant, data: dict[str, Any]) -> tuple[asnf.Listene
     return spec, ""
 
 
-def _tls_loads(cert: Path, key: Path | None, client_ca: Path | None) -> bool:
-    """Whether a server could start with these files: a certificate and its
-    key that match, and a readable CA. In a thread."""
+def _tls_problem(cert: Path, key: Path | None, client_ca: Path | None) -> str:
+    """Why a server could not start with these files, as an error key: it
+    needs a certificate and its key that match, and a readable CA; empty if
+    it could. In a thread."""
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    encrypted = False
+
+    def password() -> str:
+        # Without this OpenSSL would ask on Home Assistant's terminal and wait.
+        nonlocal encrypted
+        encrypted = True
+        return ""
+
     try:
-        context.load_cert_chain(cert, key)
+        context.load_cert_chain(cert, key, password)
         if client_ca is not None:
             context.load_verify_locations(client_ca)
     except (ssl.SSLError, OSError, ValueError):
-        return False
-    return True
+        return "tls_key_encrypted" if encrypted else "invalid_tls_files"
+    return ""
 
 
 def _netflow_schema(defaults: dict[str, Any]) -> vol.Schema:

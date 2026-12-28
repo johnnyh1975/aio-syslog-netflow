@@ -103,7 +103,7 @@ name the whole address.
 | another channel, or spread the load | a channel at 60 % or more for at least 15 minutes, by others or by the access point itself |
 | channels apart, or less transmit power | two access points on overlapping channels busy at the same time, one hearing the other |
 | a device suits another access point, or 5 GHz | it stayed in place for an hour or more, and was seen there with a better signal |
-| a device keeps changing its place | 30 changes or more between Wi-Fis or access points in a day, as far as one look a minute shows them |
+| a device keeps changing its place | 4 changes or more an hour between Wi-Fis or access points (30 at least), as far as one look a minute shows them, and a minute or more of airtime in a day |
 | check the cable | the LAN port below 1000 Mbit/s, 100 faulty packets, or 3 changes of the link in a day |
 | cable, switch and firewall; internet; or DNS | slow or lost answers over the cable for at least 10 minutes in a day (DNS: 3 times); no Wi-Fi setting changes those |
 | weak signal | -75 dBm or less for an hour or more, and no better access point known |

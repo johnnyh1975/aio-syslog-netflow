@@ -31,6 +31,7 @@ from custom_components.asnf_diagnose.access_points import (
     FIELDS,
     KEEP_HOURS,
     KEEP_USERS,
+    MANY_HOPS,
     MAX_ACCESS_POINTS,
     SCAN_DOMAIN_ID,
     Finding,
@@ -355,6 +356,21 @@ def test_a_device_that_hops(monitor: Monitor) -> None:
     assert found.values["names"] == (
         "Attic 5 GHz (100 min, -55 dBm), Hall 2.4 GHz (100 min, -55 dBm)"
     )
+    # A phone that sleeps hops as well, and nobody notices.
+    for uses in monitor.hours.values():
+        for use in uses.values():
+            use.airtime = 0
+    assert recommendations(monitor, NOW) == []
+
+
+def test_a_phone_carried_through_the_house_does_not_hop(monitor: Monitor) -> None:
+    one, two = Ap(monitor, ONE, "Hall"), Ap(monitor, TWO, "Attic", 5260)
+    for left, at in day(1440):
+        here, there = (one, two) if left // 20 % 2 else (two, one)
+        here.minute(at, clients={f"{MAC}1": -55})
+        there.minute(at)
+    assert sum(use.hops for uses in monitor.hours.values() for use in uses.values()) > MANY_HOPS
+    assert recommendations(monitor, NOW) == []
 
 
 def test_airtime_ends_where_the_radio_does_and_quiet_devices_are_left_out(

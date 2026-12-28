@@ -981,8 +981,14 @@ def _same_channel(points: list[AccessPoint], now: float) -> list[Finding]:
 #: Decibels between the weakest and the strongest minute of a device that
 #: stays in its place.
 STILL: Final = 12
-#: Changes of place in a day from which on a client counts as hopping.
+#: Changes of place from which on a client counts as hopping: this many, and
+#: so many an hour. A phone that is carried through a house with several
+#: access points makes two or three an hour (five of them, measured).
 MANY_HOPS: Final = 30
+HOPS_AN_HOUR: Final = 4
+#: Microseconds of airtime below which a hopping client is not worth a
+#: line: a phone that sleeps hops as well, and nobody notices.
+HOPPER_AIRTIME: Final = 60e6
 #: Share of its time from which on the airtime of a client matters.
 LEAST_AIRTIME: Final = 0.01
 #: Clients named per recommendation.
@@ -1017,13 +1023,14 @@ def _clients(monitor: Monitor, now: float) -> list[Finding]:
     misplaced: dict[str, int] = {}
     for mac, places in uses.items():
         hops = sum(place.hops for place in places.values())
-        if hops >= MANY_HOPS:
+        used = sum(place.airtime for place in places.values())
+        if hops >= max(MANY_HOPS, HOPS_AN_HOUR * hours) and used >= HOPPER_AIRTIME:
             # Where it was longest first, with the signal it had there.
             names = [
                 f"{titles.get(a, a)} {place.band} ({place.minutes} min, {place.signal} dBm)"
                 for (a, _), place in sorted(places.items(), key=lambda item: -item[1].minutes)
             ]
-            airtime = round(sum(place.airtime for place in places.values()) / 6e7, 1)
+            airtime = round(used / 6e7, 1)
             found.append(
                 Finding(
                     "client_hops",

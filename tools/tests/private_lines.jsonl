@@ -87,7 +87,7 @@
 {"line": "<30>1 2026-12-12T08:00:00Z h app - - - {\"users\":[\"jmuster\",\"anna\"],\"ssids\": [ \"MusterNetz\" ]}", "gone": ["jmuster", "MusterNetz"]}
 {"line": "<30>1 2026-12-12T08:00:00Z h app - - - user_name=Jane Muster status=ok", "gone": ["Muster"]}
 {"line": "<30>1 2026-12-12T08:00:00Z h app - - - C:\\Users\\Jane\\x.txt /home/jmuster/x \\\\nas-keller\\share", "gone": ["Jane", "jmuster", "nas-keller"]}
-{"line": "<30>1 2026-12-12T08:00:00Z h app - - - https://jmuster:Sommer2026@nas.muster.de/x?token=abc", "gone": ["jmuster", "Sommer2026", "muster"]}
+{"line": "<30>1 2026-12-12T08:00:00Z h app - - - https://jmuster:Sommer2026{AT}nas.muster.de/x?token=abc", "gone": ["jmuster", "Sommer2026", "muster"]}
 {"line": "<30>1 2026-12-12T08:00:00Z h app - - - wg0: peer AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg= handshake", "gone": ["AbCdEfGh"]}
 {"line": "<30>1 2026-12-12T08:00:00Z h app - - - ptr {IP_REVERSED}.in-addr.arpa {V6_REVERSED}.ip6.arpa", "gone": ["{IP_REVERSED}", "{V6_REVERSED}"]}
 {"line": "<30>1 2026-12-12T08:00:00Z h app - - - x {V6}/64 [{V6}%eth0]:443 ::ffff:{IP_HEX} ::ffff:{IP} {IP}:443/tcp {V6_EUI}, y", "gone": ["{V6}", "{IP_HEX}", "{V6_EUI}", "{IP}"]}

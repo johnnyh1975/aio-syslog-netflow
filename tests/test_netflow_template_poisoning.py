@@ -17,8 +17,8 @@ from aio_syslog_netflow._netflow.ipfix import (
     CONFIRM_SPACING,
     CONFLICT_QUARANTINE,
     IN_USE_WINDOW,
+    KNOWN_LONG,
     MAX_DOMAINS_PER_EXPORTER,
-    MAX_RESEND,
     MAX_SAMPLERS,
     MAX_TEMPLATE_AGE,
     MAX_TEMPLATES_PER_EXPORTER,
@@ -68,7 +68,7 @@ def unread(decoder: TemplateDecoder, at: float = NOW) -> bool:
 def long_known() -> TemplateDecoder:
     """A decoder that has heard the exporter's own template for hours."""
     decoder = TemplateDecoder()
-    decode(decoder, REAL, NOW - 3 * MAX_RESEND)
+    decode(decoder, REAL, NOW - 3 * KNOWN_LONG)
     decode(decoder, REAL, NOW - 1)
     return decoder
 

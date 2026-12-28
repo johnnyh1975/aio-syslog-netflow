@@ -162,12 +162,12 @@ CONFIRM_SPACING: Final = 10.0
 #: so its data is not decoded rather than decoded by the wrong layout
 #: (``templates_conflicted``; its data counts as ``missing_template``).
 CONFLICT_QUARANTINE: Final = CHURN_WINDOW
-#: How often an exporter that has not been heard for an hour is taken to
-#: resend its templates (the usual setting; most do so more often), and
-#: the longest interval reckoned with: a gap may also be an outage. What
-#: another layout claims counts for one such interval and CHURN_WINDOW.
+#: How often an exporter is taken to resend its templates (the usual
+#: setting; most do so more often) while the template is not KNOWN_LONG
+#: enough to have seen it. What another layout claims counts for one such
+#: interval and CHURN_WINDOW.
 USUAL_RESEND: Final = 1800.0
-MAX_RESEND: Final = 3600.0
+KNOWN_LONG: Final = 3600.0
 #: What a data set adds that does not fit its template exactly, and the
 #: most it adds up to; a set that fits takes one off. While the sum is
 #: above 0 the template is not used: one set out of order costs the next
@@ -363,16 +363,18 @@ class _Store(TemplateStore):
         # have changed them while nobody listened.
         self.unconfirmed: set[_Key] = set()
         # Since when each template is known, and the most seconds between
-        # two copies of its layout (MAX_RESEND at most): how often the
+        # two copies of its layout with data in between: how often the
         # exporter resends it. The most, as a forger can add copies, but
         # not take away the exporter's.
         self.known_since: dict[_Key, float] = {}
         self.resend: dict[_Key, float] = {}
         # Per template, how badly recent data fitted it (MISFIT), those
         # whose exporter ends its sets in something other than zero
-        # padding, and what shape its records have.
+        # padding, those that data has fitted, and what shape its records
+        # have.
         self.misfits: dict[_Key, int] = {}
         self.loose: set[_Key] = set()
+        self.fitted: set[_Key] = set()
         self._shapes: dict[_Key, tuple[list[Any], _Shape]] = {}
         # When the exporter last sent its layout again while another one
         # waited: who sends others then is a stranger, and no reason to
@@ -402,7 +404,8 @@ class _Store(TemplateStore):
             del self.quarantined[key]
         old = self.templates.get(key)
         if old is not None and old != (fields, options):
-            pending = self._claim(key)
+            # However old: an exporter may resend its templates hours apart.
+            pending = self.held.get(key)
             if (
                 self.previous.get(key) == (fields, options)
                 and self.now - self.changed_at[key] < MAX_TEMPLATE_AGE
@@ -440,7 +443,9 @@ class _Store(TemplateStore):
             self.held.pop(key, None)
         elif old is not None:
             pending = self._claim(key)
-            if pending is not None:
+            if pending is None:
+                self.held.pop(key, None)
+            else:
                 # The old layout again: the one held back was a stranger's,
                 # or a second process's that shares the ID. That tells who
                 # is who only if the old one was here long before; between
@@ -453,7 +458,9 @@ class _Store(TemplateStore):
                     self.refuted_at[key] = self.now
             gap = self.now - self.seen.get(key, self.now)
             if gap >= CONFIRM_SPACING:
-                self.resend[key] = min(max(gap, self.resend.get(key, 0.0)), MAX_RESEND)
+                if self.used_at.get(key, 0.0) > self.now - gap / 2:
+                    # Not an outage: data came while no template did.
+                    self.resend[key] = max(gap, self.resend.get(key, 0.0))
                 if self.misfits.pop(key, None):
                     # The exporter says the same as before: its sets just
                     # do not end the way they should.
@@ -488,6 +495,7 @@ class _Store(TemplateStore):
         """A layout was stored that was not there before."""
         self.misfits.pop(key, None)
         self.loose.discard(key)
+        self.fitted.discard(key)
         dispute = self.disputes.pop(key, None)
         if dispute is not None and self.now < dispute.until:
             one, other = dispute.layouts
@@ -498,7 +506,7 @@ class _Store(TemplateStore):
         """Seconds within which the exporter's own copy of the template
         comes for certain."""
         resend = self.resend.get(key, 0.0)
-        if not resend or self.now - self.known_since.get(key, self.now) < MAX_RESEND:
+        if not resend or self.now - self.known_since.get(key, self.now) < KNOWN_LONG:
             # Not known long enough to have seen how often.
             resend = max(resend, USUAL_RESEND)
         return resend + CHURN_WINDOW
@@ -520,7 +528,6 @@ class _Store(TemplateStore):
         was heard within an interval in which an exporter repeats it."""
         held = self.held.get(key)
         if held is not None and self.now - held.since >= held.patience:
-            del self.held[key]
             return None
         return held
 
@@ -533,7 +540,7 @@ class _Store(TemplateStore):
             # no table.
             self._quarantine(key)
             until = self.quarantined[key]
-            self.disputes[key] = _Dispute((stored, offered), patience, until + MAX_RESEND)
+            self.disputes[key] = _Dispute((stored, offered), patience, until + patience)
             for gone in self.disputes.keys() - self.quarantined.keys():
                 if len(self.disputes) <= self.max_templates:
                     break
@@ -565,12 +572,16 @@ class _Store(TemplateStore):
             not (fits or loose)
             and held is None
             and key not in self.unconfirmed
+            and key not in self.fitted
             and self.now - self.seen[key] < CONFIRM_SPACING
         ):
-            # Right after the exporter's own copy, and nobody else claims
-            # the template: it is how this exporter ends its sets.
+            # Right after the exporter's own copy, the first data for it,
+            # and nobody else claims the template: it is how this exporter
+            # ends its sets.
             self.loose.add(key)
             return True
+        if fits:
+            self.fitted.add(key)
         if held is not None:
             fits_held = _fits(data, body, end, held.layout[0], held.shape, loose)
             if fits and not fits_held:
@@ -643,6 +654,7 @@ class _Store(TemplateStore):
         self.refuted_at.pop(key, None)
         self.misfits.pop(key, None)
         self.loose.discard(key)
+        self.fitted.discard(key)
         self._shapes.pop(key, None)
 
     def mark_used(self, key: _Key) -> None:
@@ -1001,7 +1013,7 @@ class TemplateDecoder:
                 store.unconfirmed.add(key)
                 # It was in use before: once the exporter has sent it
                 # again, it is as good as one known for long.
-                store.known_since[key] = now - MAX_RESEND
+                store.known_since[key] = now - KNOWN_LONG
                 loaded += 1
         return loaded
 

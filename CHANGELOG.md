@@ -35,7 +35,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - NetFlow v5 and v9: a flow that began more than 24.8 days before its export
   was dated into the future.
 - IPFIX: flow times of an exporter that just restarted are None until its new
-  start time is believed, instead of being off by its uptime before. A start
+  start time is believed, instead of being off by its uptime before (by less
+  than a day they can still be off until the first new options record). A start
   time that an exporter works out anew each time, some milliseconds apart, is
   one start time.
 - The windows of `FlowAggregator` and `SyslogAggregator` follow the wall clock

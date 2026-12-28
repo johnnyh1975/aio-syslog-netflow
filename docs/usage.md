@@ -635,6 +635,11 @@ that either layout could read is not read until only one
 of the two has been heard for a resend interval and five minutes (35
 minutes where the interval is not known yet).
 
+The same happens when you change an exporter's flow settings and change
+them back within a day: its flows are missing for five minutes and until
+its next template resend, or up to two intervals longer if both layouts
+have the same length.
+
 Forged datagrams with an exporter's address can thus make data go
 unread, for as long as they keep coming: one per resend interval is
 enough. Wrong values they can cause for one resend interval at most, by
@@ -664,8 +669,10 @@ At most 1,024 records and 4,096 field values are read from one datagram,
 and a datagram over 9,216 bytes is dropped as `oversize` (`records_capped`
 counts datagrams cut short). A data set whose last record is cut short
 (bytes left after the last whole record that are not the zero padding
-RFC 7011 allows) is counted in `records_truncated`; its whole records are
-delivered. A template its exporter has not sent for a day is forgotten
+RFC 7011 allows) does not fit its template and counts as
+`missing_template`, as above; from an exporter that is known to end its
+sets like that, its whole records are delivered and it counts in
+`records_truncated`. A template its exporter has not sent for a day is forgotten
 (`templates_expired`): an exporter repeats its templates every few
 minutes, so one silent for a day is gone or has changed. Options records describe the exporter and are
 not delivered (`option_records`); the sampling rate and the exporter's

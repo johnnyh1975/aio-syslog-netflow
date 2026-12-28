@@ -14,7 +14,7 @@ from aio_syslog_netflow._netflow.ipfix import (
     CHURN_WINDOW,
     CONFIRM_SPACING,
     CONFLICT_QUARANTINE,
-    MAX_RESEND,
+    KNOWN_LONG,
     MAX_TEMPLATE_AGE,
     USUAL_RESEND,
     TemplateDecoder,
@@ -46,7 +46,7 @@ def octets(export: TemplateExport) -> list[int | None]:
 def long_known() -> TemplateDecoder:
     """As :func:`using_old`, with the template known for hours."""
     decoder = TemplateDecoder()
-    decode(decoder, NOW - 3 * MAX_RESEND, OLD)
+    decode(decoder, NOW - 3 * KNOWN_LONG, OLD)
     assert octets(decode(decoder, NOW, OLD, OLD_DATA)) == [1500]
     return decoder
 
@@ -142,6 +142,7 @@ def test_a_dispute_ends_when_only_one_side_is_heard() -> None:
     quiet = at + USUAL_RESEND + CHURN_WINDOW
     assert decode(decoder, quiet - 1, OLD_DATA).missing_template == 1
     assert octets(decode(decoder, quiet, OLD_DATA)) == [1500]
+    decode(decoder, quiet + 1, OLD)
     assert decoder.store.held == {}
 
 
@@ -159,16 +160,17 @@ def test_a_dispute_ends_with_data_that_only_one_side_can_read() -> None:
 
 def test_a_dispute_is_forgotten() -> None:
     decoder, at = in_dispute()
+    quiet = USUAL_RESEND + CHURN_WINDOW
     decoder.shift(100.0)
-    decoder.expire(at + 100 + MAX_RESEND - 1)
+    decoder.expire(at + 100 + quiet - 1)
     assert decoder.store.disputes
-    decoder.expire(at + 100 + MAX_RESEND)
+    decoder.expire(at + 100 + quiet)
     assert decoder.store.disputes == {}
 
 
 def test_a_dispute_heard_of_too_late_is_over() -> None:
     decoder, at = in_dispute()
-    assert octets(decode(decoder, at + MAX_RESEND, OLD, OLD_DATA)) == [1500]
+    assert octets(decode(decoder, at + KNOWN_LONG, OLD, OLD_DATA)) == [1500]
 
 
 def test_the_disputes_kept_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -207,6 +209,36 @@ def test_a_forger_that_repeats_both_layouts_gets_no_wrong_flows_for_good() -> No
     assert right <= 10
 
 
+@pytest.mark.parametrize("resend", [4_200, 7_200, 21_600])
+def test_an_exporter_that_resends_rarely_can_change_its_layout(resend: int) -> None:
+    decoder = TemplateDecoder()
+    swapped = template(256, SWAPPED)
+    lost = wrong = 0
+    # Data every five minutes; the layout changes with the fourth copy.
+    for second in range(0, 7 * resend, 300):
+        at = NOW + second
+        if second % resend == 0:
+            decode(decoder, at, OLD if second < 3 * resend else swapped)
+        export = decode(decoder, at + 1, OLD_DATA)
+        lost += export.missing_template
+        if second >= 3 * resend:  # the same bytes mean something else now
+            wrong += octets(export) == [1500]
+        else:
+            assert octets(export) == [1500]
+    assert wrong == 0
+    assert lost == resend // 300
+    assert octets(decode(decoder, NOW + 7 * resend, OLD_DATA)) == [10]
+
+
+def test_an_outage_is_no_resend_interval() -> None:
+    decoder = using_old()
+    for minute in range(1, 200, 10):
+        decode(decoder, NOW + minute * 60, OLD, OLD_DATA)
+        decode(decoder, NOW + minute * 60 + 500, OLD_DATA)
+    decode(decoder, NOW + 80_000, OLD, OLD_DATA)
+    assert decoder.store.resend[EXPORTER, 0, 256] < 700
+
+
 # --- data that does not fit --------------------------------------------------
 
 
@@ -227,6 +259,13 @@ def test_a_restarted_exporter_whose_template_was_lost_is_not_read() -> None:
     decode(decoder, NOW + 660, NEW, NEW_DATA)
     decode(decoder, NOW + 670, NEW_DATA)
     assert octets(decode(decoder, NOW + 671, NEW_DATA)) == [1500]
+
+
+def test_a_restart_just_after_a_copy_of_the_template_is_noticed() -> None:
+    decoder = using_old()
+    decode(decoder, NOW + 60, OLD, OLD_DATA)
+    for second in range(65, 100):
+        assert octets(decode(decoder, NOW + second, NEW_DATA)) == []
 
 
 def test_one_set_that_does_not_fit_costs_little() -> None:

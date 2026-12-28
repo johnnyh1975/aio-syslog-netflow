@@ -41,6 +41,9 @@ IP address as CN and SAN, no mutual TLS):
   affected.
 - 30 minutes over one connection on Home Assistant (15 December 2026,
   1.0.0b2): 31,229 lines, none lost.
+- About 90 minutes on Home Assistant with version 1.6.0 (28 December 2026):
+  180 lines, none counted as lost, none marked as possibly forged
+  (`maybe_spliced`), through the firewall's change of connection.
 - Not tested yet: the legacy "Device standard format".
 
 **Which to choose.** Inside your own network, UDP is the more robust

@@ -165,7 +165,7 @@ BUSY_AIR: Final = 60
 MEMORY_FULL: Final = 80
 WEAK: Final = -75
 
-_UNSAFE = re.compile(r"[^\w .:+-]")
+_UNSAFE = re.compile(r"[^\w .:+-]|(?<=www)\.", re.IGNORECASE)
 
 
 def is_measurement(flow: asnf.FlowRecord) -> bool:

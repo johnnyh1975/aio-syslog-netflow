@@ -24,7 +24,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from test_listener import add_entry, until
 
 import aio_syslog_netflow as asnf
-from custom_components.asnf_diagnose import diagnostics, monitoring
+from custom_components.asnf_diagnose import access_points, diagnostics, monitoring
 from custom_components.asnf_diagnose.access_points import (
     DOMAIN_ID,
     ENTERPRISE,
@@ -725,3 +725,12 @@ async def test_a_store_that_cannot_be_read_starts_empty(
     hass_storage[monitoring.STORE_KEY] = {"version": 1, "data": {"access_points": [{}]}}
     monitor = await monitoring.async_get_monitor(hass)
     assert monitor.access_points == {}
+
+
+@pytest.mark.parametrize(
+    "name", ["www.evil.invalid", "WWW.evil.invalid", "[x](http://evil.invalid)"]
+)
+def test_a_name_from_the_network_makes_no_link(name: str) -> None:
+    text = access_points.clean(name).lower()
+    for active in ("www.", "](", "://"):
+        assert active not in text

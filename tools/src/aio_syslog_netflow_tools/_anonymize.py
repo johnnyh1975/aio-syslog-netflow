@@ -353,7 +353,7 @@ _WORDS = re.compile(
     # The bound: a long run of digits and hyphens is not read again and again.
     rf"|(?P<word>[\d_-]{{0,64}}[^\W\d_][\w{_MARKS}-]*)"
 )
-_PIECE = re.compile(r"([a-z]+)(\d{1,4})")
+_PIECE = re.compile(r"([a-z]{1,40})(\d{1,4})")
 _QUANTITY = re.compile(
     r"\d{1,9}(?:[bkmgtsdhwvcfpnx]|[kmgt]i?bi?t?|[kmgt]?bps|[mun]s|min|sec|dbm?|[kmg]?hz"
     r"|ma|mv|kwh?|st|nd|rd|th|ax|ac|be)"

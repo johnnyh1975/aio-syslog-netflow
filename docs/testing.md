@@ -15,7 +15,7 @@ change keeps are in [CONTRIBUTING.md](../CONTRIBUTING.md).
 | Corpus (`tests/corpus/`) | real and documented lines and datagrams, expectations written by hand from the format's documentation | with the test suite |
 | Run-time bounds (`tests/test_regex_time.py`, `tests/test_linear_time.py`) | no input makes a parser or regex take more than linear time | with the test suite |
 | Public API snapshot (`tests/api/public_api.txt`) | no signature, field or exported name changes unnoticed | with the test suite |
-| Tools (`tools/tests/`, about 400 tests) | the `asnf-*` commands, their reports and the anonymiser | every push and pull request |
+| Tools (`tools/tests/`, about 490 tests) | the `asnf-*` commands, their reports and the anonymiser | every push and pull request |
 | Home Assistant (`tests_ha/`, about 100 tests) | the diagnose integration in a real Home Assistant core, a current one and the oldest supported: setup, unload, reload, reconfigure, a shared port, uploads, repair issues, diagnostics | every push and pull request; plus hassfest and HACS validation |
 | Decoder benchmark (`scripts/bench.py ab`) | a pull request against its base on the same runner; fails if a workload got more than 20 % slower | every pull request that touches `src/` |
 | Soak (`scripts/soak.py`) | an hour of every kind of port at once, see below | scheduled every night (`soak.yml`), and by hand for longer runs |

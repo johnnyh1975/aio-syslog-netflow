@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 from aio_syslog_netflow_tools import verify_netflow, verify_syslog
-from aio_syslog_netflow_tools._anonymize import Anonymizer, known_word
+from aio_syslog_netflow_tools._anonymize import Anonymizer, is_sensitive_key, known_word
 from aio_syslog_netflow_tools._report import OK, Report
 from aio_syslog_netflow_tools._vocabulary import VOCABULARY
 
@@ -107,6 +107,7 @@ def test_words_no_log_uses_become_stand_ins() -> None:
         "UNIFIconnectedToDevicePort=3 fw_rule_id=5 src_country=DEU MARK=1a0000",
         "phy2-ap0: EAPOL-4WAY-HS-COMPLETED 02:00:00:00:00:01",
         "[WAN_LOCAL-D-2147483647] [LAN_IN-default-A]",
+        "%ASA-6-302013: Built inbound TCP connection 123456",
     ],
 )
 def test_the_usual_words_of_logs_stay(text: str) -> None:
@@ -152,6 +153,31 @@ def test_the_lines_of_known_devices_keep_what_the_parsers_read(tmp_path: Path) -
         assert set(shown.fields) == set(before.fields), text
         for key in kept:
             assert shown.fields.get(key) == before.fields.get(key), text
+        for key, value in before.fields.items():
+            # Ports, counters and ids; a user, a host or a device may be a number.
+            if re.fullmatch(r"-?[0-9]+", str(value)) and not is_sensitive_key(key):
+                assert shown.fields[key] == value, (key, text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'log_id="010101600001" con_id="0123456789" fw_rule_id="0123456"',
+        'logid="0000000013" session 00012345 closed, 0000001 packets',
+        "012801000123,2026/12/28 10:57:33,TRAFFIC,end,2049",
+        "error code 1064 near line 3, exit code 4711, reason code 1234",
+        "offset +1234567 us, count +12345678",
+        "time 10-57-33-123, kernel 6-12-34-100, version 1-2-3-4",
+        "password 3 attempts left, pin 12 high",
+        "firmware 10.12.1.4.2 installed",
+        "basic ratelimit2",
+        'key_type="KEY_TYPE__RSA" key_param="RSA 2048"',
+        "mode (1,2,3,4) port 80,443,8080,22",
+    ],
+)
+def test_numbers_that_name_nobody_stay(text: str) -> None:
+    anonymizer = Anonymizer()
+    assert anonymizer.scrub(anonymizer.text(text)) == text
 
 
 def test_an_anonymised_text_does_not_change_again() -> None:

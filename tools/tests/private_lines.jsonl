@@ -165,3 +165,11 @@
 {"line": "<30>Dec 12 10:57:33 gw kernel: [Kinder_IN-D-2147483647] IN=eth4 OUT= SRC=192.¦0.¦2.¦1", "gone": ["Kinder"]}
 {"line": "<30>Dec 12 10:57:33 gw app: Jan logged in, April too", "gone": ["Jan", "April"]}
 {"line": "<30>Dec 12 10:57:33 gw app: login GuestSommer home1984", "gone": ["Sommer", "1984"]}
+{"line": "<30>Dec 12 10:57:33 fw dialer: call to 01712345678: busy", "gone": ["1712345678"]}
+{"line": "<30>Dec 12 10:57:33 fw app: tel:+491712345678", "gone": ["1712345678"]}
+{"line": "<30>Dec 12 10:57:33 fw app: position 52.52/13.40", "gone": ["52.52"]}
+{"line": "<30>Dec 12 10:57:33 fw app: called +49 (171) 2345678", "gone": ["2345678"]}
+{"line": "<30>Dec 12 10:57:33 fw kernel: usb 1-1: SerialNumber: 0123456789", "gone": ["0123456789"]}
+{"line": "<30>Dec 12 10:57:33 fw pppd[1]: user 0049891234567 up", "gone": ["891234567"]}
+{"line": "<30>Dec 12 10:57:33 fw app: peer 2ndfloor-ip-7-153-22-9 left", "gone": ["153-22"]}
+{"line": "<30>Dec 12 10:57:33 fw app: Mark logged in", "gone": ["Mark"]}

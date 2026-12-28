@@ -53,12 +53,17 @@ from ._vocabulary import NUMBERED, VOCABULARY, WORDS_AND_NAMES
 # the first number has: versions and object ids start small.
 _IPV4 = re.compile(
     r"(?<!\d)(?<!\d\.)(?:0{0,3}\d{1,3}\.){3}0{0,3}\d{1,3}(?!\d|\.\d(?!\d))"
-    r"|(?<!\d)(?<!\d\.)[1-9]\d{1,2}(?:\.\d{1,3}){3}(?=\.\d(?!\d|\.\d))"
+    r"|(?<!\d)(?<!\d\.)(?<!version )(?<!firmware )[1-9]\d{1,2}(?:\.\d{1,3}){3}(?=\.\d(?!\d|\.\d))"
 )
 #: The same with hyphens (``ip-192-0-2-7``), and with commas in an FTP
-#: command (``PORT 192,0,2,7,195,80``).
+#: command (``PORT 192,0,2,7,195,80``). A small number first is a time or
+#: a version (``10-57-33-123``) unless a word says otherwise.
 _IPV4_DASHED = re.compile(
-    r"(?<!\d)(?<!\d[_-])\d{1,3}(?P<sep>[_-])\d{1,3}(?:(?P=sep)\d{1,3}){2}(?![_-]?\d)"
+    r"(?i)(?<!\d)(?<!\d[_-])"
+    r"(?:(?:(?<=\bip[ _-])|(?<=\bhost[ _-])|(?<=\bdhcp[ _-])|(?<=\bpool[ _-])"
+    r"|(?<=\bclient[ _-])|(?<=\bdyn[ _-])|(?<=\bstatic[ _-]))(?=\d)"
+    r"|(?=[6-9]\d|[12]\d\d)|(?<=[a-z][_-])(?=\d\d))"
+    r"\d{1,3}(?P<sep>[_-])\d{1,3}(?:(?P=sep)\d{1,3}){2}(?![_-]?\d)"
 )
 _IPV4_FTP = re.compile(r"(?i)(?<=port )\d{1,3}(?:,\d{1,3}){3}|(?<=mode \()\d{1,3}(?:,\d{1,3}){3}")
 #: An IPv6 address as reverse DNS writes it.
@@ -135,7 +140,8 @@ _JSON_NUMBER = re.compile(
 _TOKEN = re.compile(
     r"\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]+"
     r"|(?i:\bbearer)\s+[\w.~+/-]{8,}=*"
-    r"|(?i:\bbasic)\s+(?:[A-Za-z0-9+/]{4,}={1,2}|(?=[A-Za-z+/]*\d)[A-Za-z0-9+/]{8,})"
+    r"|(?i:\bbasic)\s+(?:[A-Za-z0-9+/]{4,}={1,2}|(?=[a-z0-9+/]*[A-Z])(?=[A-Za-z+/]*\d)"
+    r"(?:[A-Za-z0-9+/]{4}){2,}\b)"
     r"|(?i:(?<=\bauthorization: ))\w+ [^\s\"',]+"
     r"|\b(?:sk|pk|rk)_(?:live|test)_\w{8,}"
     r"|\b(?:ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abprs])[-_]\w{8,}"
@@ -149,10 +155,14 @@ _NAMED_SECRET = re.compile(
 )
 #: The same without a colon: a number, or a word with one in it, after
 #: the name of a secret (``password is hunter2``, ``PIN 4711``), and the
-#: digits of a code.
+#: digits of a code. Three digits or fewer are a count
+#: (``password 3 attempts left``).
 _SPOKEN_SECRET = re.compile(
     r"(?i)(?P<lead>\b(?:(?:password|passwd|passphrase|passcode|psk|wep|pin|otp|secret)(?: is| was)?"
-    r"[ :]{1,2}(?![\w.-]{1,64}=[^=\s])(?=[^\s\"',;]{0,64}\d)|code[ :]{1,2}(?=\d{4,8}\b)))"
+    r"[ :]{1,2}(?!\d{1,3}\b)(?![\w.-]{1,64}=[^=\s])(?=[^\s\"',;]{0,64}\d)"
+    r"|(?<!error )(?<!exit )(?<!status )(?<!reason )(?<!return )(?<!http )"
+    r"(?<!response )(?<!result )"
+    r"code[ :]{1,2}(?=\d{4,8}\b)))"
     r"(?P<secret>[^\s\"',;)]+)"
 )
 #: What a RADIUS server writes when it logs passwords:
@@ -160,11 +170,17 @@ _SPOKEN_SECRET = re.compile(
 _RADIUS_LOGIN = re.compile(
     r"(?<=[:)] \[)(?P<user>[^\s/\[\]]{1,128})/(?P<secret>[^\]]{1,128})(?=\])"
 )
-#: A telephone number: with a country's or an area's code.
+#: A telephone number: with a country's or an area's code and what
+#: separates them, long and with a "+", or after a word that says so. Other
+#: digits that start with zeros are ids (Sophos' ``log_id``).
 _PHONE = re.compile(
-    r"(?<![\w.,:/=+-])(?:\+\d{1,3}(?:[ /-]?\(?\d{2,5}\)?){2,6}|\+\d{7,15}"
-    r"|0\d{2,5}[ /-]\d{4,10}|0\d{6,14})"
-    r"(?![\w.:/-])"
+    r"(?i)(?:(?<![\w.,:/=+\"'-])(?:\+[1-9]\d{0,3}(?:[ /(-]{1,2}\d{1,9}\)?){1,6}(?<=\d{3})"
+    r"|(?:\+|00)[1-9]\d{9,14}|0[1-9]\d{1,4}[/-]\d{4,10})"
+    r"|(?:(?<=\bcall )|(?<=\bcalled )|(?<=\bcalling )|(?<=\bcaller )|(?<=\bfrom )|(?<=\bto )"
+    r"|(?<=\bphone )|(?<=\btel )|(?<=\bsms )|(?<=\bnumber )|(?<=\bdial )|(?<=\bdialing )"
+    r"|(?<=\bphone: )|(?<=\btel: )|(?<=\btel:)|(?<=\bsip:))"
+    r"(?:\+|0)[\d/-]{6,15}\d)"
+    r"(?![\w./-]|:\d)"
 )
 #: A long run of base64: a WireGuard or SSH key, a certificate.
 _KEY_MATERIAL = re.compile(
@@ -177,12 +193,12 @@ _COORDINATES = re.compile(
     r"|\d{1,3}\s?\u00b0\s?\d{1,2}\s?['\u2032]\s?(?:[\d.]{1,8}\s?(?:[\"\u2033]|''))?\s?[NSEWO]\b"
     r"|(?i:(?<=\blat )|(?<=\blon )|(?<=\blat: )|(?<=\blon: ))-?\d{1,3}\.\d{4,}(?![\w.])"
     r"|(?i:(?<=\bgeo )|(?<=\blat )|(?<=\bgps )|(?<=\bposition )|(?<=\bcoordinates ))"
-    r"-?\d{1,3}\.\d+(?:,\s*|\s+)-?\d{1,3}\.\d+(?![\w.])"
+    r"-?\d{1,3}\.\d+(?:,\s*|\s+|/)-?\d{1,3}\.\d+(?![\w.])"
 )
 #: A mobile or device number named in free text (``IMEI 356938035643809``).
 _DEVICE_NUMBER = re.compile(
     r"(?i)(?P<lead>\b(?:imei|imsi|iccid|msisdn|meid)\b[\s:=#]*)(?P<number>\+?\d{10,22})\b"
-    r"|(?P<lead_serial>\b(?:serial(?: number| no\.?)?|s/n|sn)\b[\s:=#]{1,3})"
+    r"|(?P<lead_serial>\b(?:serial(?: ?number| no\.?)?|s/n|sn)\b[\s:=#]{1,3})"
     r"(?P<serial>(?=[\w-]{0,30}\d)[\w-]{4,40})"
 )
 #: A host name of two or more labels in free text, as resolvers log them
@@ -343,7 +359,9 @@ _WORDS = re.compile(
     r"|\b0x0*[0-9a-fA-F]{1,6}\b"
     # The kernel's packet mark, and Sophos' countries.
     r"|\bMARK=[0-9a-f]{1,8}\b"
-    r"|\b(?:src|dst)_country(?:_code)?=\"?(?:[A-Z]{2,3}|R1)\b)"
+    r"|\b(?:src|dst)_country(?:_code)?=\"?(?:[A-Z]{2,3}|R1)\b"
+    # Cisco's message ids: ``%ASA-6-302013``.
+    r"|%[A-Z][A-Z0-9_]{1,30}-\d-[A-Z0-9_]{3,40}\b)"
     # A rule's label, as EdgeOS, VyOS and UniFi write it: ``[WAN_IN-D-2000]``,
     # ``[WAN_LOCAL-default-D]``. The chain's name may be the user's.
     r"|(?<=\[)(?P<chain>[^\s\[\]]{1,96}?)"

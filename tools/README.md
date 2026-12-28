@@ -244,7 +244,8 @@ identical lines kept once. Before writing, it replaces:
   `otp`, ...) with `[secret]`, numbers too, and bearer tokens, JSON web
   tokens, HTTP Basic credentials and prefixed service keys (`sk_live_…`,
   `ghp_…`) anywhere; in free text what follows `password:`, and a value with a
-  digit after `password`, `PIN` or `code`;
+  digit after `password`, `PIN` or `code`, but not a count of up to three
+  digits;
 - positions (`latitude`, `lat`, `lon`, `gps`, JSON numbers and decimal
   degree pairs in free text), and device and phone numbers (`serial`,
   `iccid`, `msisdn`, `phone`, an IMEI or serial number named in free text,

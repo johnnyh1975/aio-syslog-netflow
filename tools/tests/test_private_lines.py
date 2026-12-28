@@ -54,6 +54,7 @@ VALUES = {
 
 
 def _filled(text: str) -> str:
+    text = text.replace("\u00a6", "")  # keeps an address from reading as one
     return re.sub(r"\{([A-Z][A-Z0-9_]*)\}", lambda match: VALUES[match[1]], text)
 
 
@@ -81,6 +82,7 @@ def test_no_part_of_a_dump_shows_what_is_private(
     tmp_path: Path, line: str, gone: tuple[str, ...]
 ) -> None:
     """The line alone in its capture: nothing else gives a value away."""
+    assert gone
     assert all(value.lower() in line.lower() for value in gone)
     (record,) = _dump(tmp_path / "dump", line)
     for name, value in record.items():
@@ -101,10 +103,55 @@ def test_words_no_log_uses_become_stand_ins() -> None:
         "IN=eth0 OUT= SRC=192.0.2.1 DST=192.0.2.2 LEN=40 TOS=0x00 PROTO=TCP SPT=1 WINDOW=1024 SYN",
         "2026-12-12T08:00:00.123456+01:00 state=ESTABLISHED id=0x1f rtt=12ms",
         "wlan0: STA 02:00:00:00:00:01 IEEE 802.11: associated (aid 2)",
+        "enp3s0 eno1 wlp2s0 em0 vmx0 br-lan.30 bond0 tailscale0 sfp-sfpplus1 PIM sent on igb1",
+        "UNIFIconnectedToDevicePort=3 fw_rule_id=5 src_country=DEU MARK=1a0000",
+        "phy2-ap0: EAPOL-4WAY-HS-COMPLETED 02:00:00:00:00:01",
+        "[WAN_LOCAL-D-2147483647] [LAN_IN-default-A]",
     ],
 )
 def test_the_usual_words_of_logs_stay(text: str) -> None:
     assert Anonymizer().words(text) == text
+
+
+def _corpus() -> list[tuple[str, parsers.Parser]]:
+    """The device lines the library is tested with; the tools' own source
+    package comes without them."""
+    named = {
+        "linux": parsers.LINUX_FIREWALL,
+        "mikrotik": parsers.MIKROTIK,
+        "openwrt": parsers.OPENWRT,
+        "openwrt-device": parsers.OPENWRT,
+        "pf": parsers.PF_FILTERLOG,
+        "sophos": parsers.SOPHOS_SFOS,
+        "sophos-legacy": parsers.SOPHOS_SFOS,
+        "unifi": parsers.UNIFI,
+    }
+    found = []
+    for path in sorted((Path(__file__).parents[2] / "tests" / "corpus").glob("*/*.json")):
+        if (parser := named.get(path.parent.name)) is None:
+            continue
+        case = json.loads(path.read_text("utf-8"))
+        for line in case.get("lines", [case.get("msg")]):
+            text = line if isinstance(line, str) else line.get("line") or line.get("input")
+            found.append((text, parser))
+    return found
+
+
+def test_the_lines_of_known_devices_keep_what_the_parsers_read(tmp_path: Path) -> None:
+    corpus = _corpus()
+    if not corpus:
+        pytest.skip("no corpus beside the tools")
+    kept = ("action", "event", "event_name", "event_id", "protocol", "direction", "log_component")
+    for text, parser in corpus:
+        original = testing.message(text, parser=parser)
+        (record,) = _records(tmp_path / "dump", [original])
+        name = f"{record['app_name']}: " if record["app_name"] else ""
+        shown = testing.message(f"<14>Dec 12 10:57:33 gw {name}{record['msg']}", parser=parser)
+        name = f"{original.app_name}: " if original.app_name else ""
+        before = testing.message(f"<14>Dec 12 10:57:33 gw {name}{original.msg}", parser=parser)
+        assert set(shown.fields) == set(before.fields), text
+        for key in kept:
+            assert shown.fields.get(key) == before.fields.get(key), text
 
 
 def test_an_anonymised_text_does_not_change_again() -> None:
@@ -213,7 +260,26 @@ def test_the_commands_tell_the_report_which_hosts_to_hide(command: object) -> No
 
 @pytest.mark.parametrize(
     "unit",
-    ["password: ", "a_", "a:", "0a 5c ", "0a-", "Key-", "word ", "1.", "::", "{'a': '", "a=b,"],
+    [
+        ".:",
+        "password 1",
+        "1-",
+        "192.0.2.1.",
+        "[a-",
+        "+49 ",
+        "authorization: ",
+        "password: ",
+        "a_",
+        "a:",
+        "0a 5c ",
+        "0a-",
+        "Key-",
+        "word ",
+        "1.",
+        "::",
+        "{'a': '",
+        "a=b,",
+    ],
 )
 def test_long_hostile_lines_cost_little(unit: str) -> None:
     import time

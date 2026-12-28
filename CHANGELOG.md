@@ -20,8 +20,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   network names in the wording of many programs (OpenSSH, sudo, OpenVPN,
   strongSwan, dnsmasq, MikroTik, UniFi, pfSense), `password: …` in free text,
   several spellings of a MAC address, and the last value of a line that was cut
-  off. **Do not share a capture that was made with an earlier version without
-  reading every line of it.** Captures of NetFlow were not affected.
+  off. **Do not share a capture that was made with an earlier version.** Read
+  every line of a new one as well: a name that is an ordinary word stays.
+  Captures of NetFlow were not affected.
 - Reports show no user name from a Windows path or a home folder, and no host
   name that was given to `--source`.
 

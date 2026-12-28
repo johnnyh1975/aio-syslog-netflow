@@ -41,16 +41,26 @@ import ipaddress
 import re
 from collections.abc import Iterable
 
-from ._vocabulary import VOCABULARY
+from ._vocabulary import NUMBERED, VOCABULARY, WORDS_AND_NAMES
 
 # Digits and dots around it would make it part of a longer number; a
 # letter or "_" before it does not (``host_192.0.2.7``), and neither does
 # a full stop after it that ends a sentence (``from 192.0.2.7.``).
 # Up to three leading zeros are read as the same address
 # (``0010.0.0.1``), as some devices write octets zero-padded. Full stops
-# before it may be an ellipsis (``...192.0.2.7``), a fifth number of two
-# or more digits after it a port (tcpdump's ``192.0.2.7.443``).
-_IPV4 = re.compile(r"(?<!\d)(?<!\d\.)(?:0{0,3}\d{1,3}\.){3}0{0,3}\d{1,3}(?!\d|\.\d(?!\d))")
+# before it may be an ellipsis (``...192.0.2.7``), a fifth number after it
+# a port (tcpdump's ``192.0.2.7.443``), if it has two digits or more, or
+# the first number has: versions and object ids start small.
+_IPV4 = re.compile(
+    r"(?<!\d)(?<!\d\.)(?:0{0,3}\d{1,3}\.){3}0{0,3}\d{1,3}(?!\d|\.\d(?!\d))"
+    r"|(?<!\d)(?<!\d\.)[1-9]\d{1,2}(?:\.\d{1,3}){3}(?=\.\d(?!\d|\.\d))"
+)
+#: The same with hyphens (``ip-192-0-2-7``), and with commas in an FTP
+#: command (``PORT 192,0,2,7,195,80``).
+_IPV4_DASHED = re.compile(
+    r"(?<!\d)(?<!\d[_-])\d{1,3}(?P<sep>[_-])\d{1,3}(?:(?P=sep)\d{1,3}){2}(?![_-]?\d)"
+)
+_IPV4_FTP = re.compile(r"(?i)(?<=port )\d{1,3}(?:,\d{1,3}){3}|(?<=mode \()\d{1,3}(?:,\d{1,3}){3}")
 #: An IPv6 address as reverse DNS writes it.
 _V6_ARPA = re.compile(r"(?i)(?<![\w.])(?:[0-9a-f]\.){4,32}(?=ip6\b)")
 #: Runs of the characters an IPv6 address is written with. Each run is
@@ -125,6 +135,8 @@ _JSON_NUMBER = re.compile(
 _TOKEN = re.compile(
     r"\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]+"
     r"|(?i:\bbearer)\s+[\w.~+/-]{8,}=*"
+    r"|(?i:\bbasic)\s+(?:[A-Za-z0-9+/]{4,}={1,2}|(?=[A-Za-z+/]*\d)[A-Za-z0-9+/]{8,})"
+    r"|(?i:(?<=\bauthorization: ))\w+ [^\s\"',]+"
     r"|\b(?:sk|pk|rk)_(?:live|test)_\w{8,}"
     r"|\b(?:ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abprs])[-_]\w{8,}"
 )
@@ -135,6 +147,25 @@ _NAMED_SECRET = re.compile(
     r"(?:password|passwd|passphrase|secret|token|api_?key|credential|community|psk|pwd)"
     r"[\w-]{0,20}\\?[\"']?\s?:\s?\\?[\"']?)(?P<secret>[^\s\"'\\,;|}\]][^\"'\\,;|}\]\n]*)"
 )
+#: The same without a colon: a number, or a word with one in it, after
+#: the name of a secret (``password is hunter2``, ``PIN 4711``), and the
+#: digits of a code.
+_SPOKEN_SECRET = re.compile(
+    r"(?i)(?P<lead>\b(?:(?:password|passwd|passphrase|passcode|psk|wep|pin|otp|secret)(?: is| was)?"
+    r"[ :]{1,2}(?![\w.-]{1,64}=[^=\s])(?=[^\s\"',;]{0,64}\d)|code[ :]{1,2}(?=\d{4,8}\b)))"
+    r"(?P<secret>[^\s\"',;)]+)"
+)
+#: What a RADIUS server writes when it logs passwords:
+#: ``Login incorrect (...): [jdoe/hunter2] (from client ...)``.
+_RADIUS_LOGIN = re.compile(
+    r"(?<=[:)] \[)(?P<user>[^\s/\[\]]{1,128})/(?P<secret>[^\]]{1,128})(?=\])"
+)
+#: A telephone number: with a country's or an area's code.
+_PHONE = re.compile(
+    r"(?<![\w.,:/=+-])(?:\+\d{1,3}(?:[ /-]?\(?\d{2,5}\)?){2,6}|\+\d{7,15}"
+    r"|0\d{2,5}[ /-]\d{4,10}|0\d{6,14})"
+    r"(?![\w.:/-])"
+)
 #: A long run of base64: a WireGuard or SSH key, a certificate.
 _KEY_MATERIAL = re.compile(
     r"(?<![\w+/=])(?=[a-z0-9+/]*[A-Z])(?=[A-Z0-9+/]*[a-z])(?=[A-Za-z+/]*\d)"
@@ -143,11 +174,16 @@ _KEY_MATERIAL = re.compile(
 #: Decimal degrees as a pair (``52.520008, 13.404954``): a position.
 _COORDINATES = re.compile(
     r"(?<![\w.])-?\d{1,3}\.\d{4,}(?:,\s*|\s+)-?\d{1,3}\.\d{4,}(?![\w.])"
+    r"|\d{1,3}\s?\u00b0\s?\d{1,2}\s?['\u2032]\s?(?:[\d.]{1,8}\s?(?:[\"\u2033]|''))?\s?[NSEWO]\b"
     r"|(?i:(?<=\blat )|(?<=\blon )|(?<=\blat: )|(?<=\blon: ))-?\d{1,3}\.\d{4,}(?![\w.])"
+    r"|(?i:(?<=\bgeo )|(?<=\blat )|(?<=\bgps )|(?<=\bposition )|(?<=\bcoordinates ))"
+    r"-?\d{1,3}\.\d+(?:,\s*|\s+)-?\d{1,3}\.\d+(?![\w.])"
 )
 #: A mobile or device number named in free text (``IMEI 356938035643809``).
 _DEVICE_NUMBER = re.compile(
     r"(?i)(?P<lead>\b(?:imei|imsi|iccid|msisdn|meid)\b[\s:=#]*)(?P<number>\+?\d{10,22})\b"
+    r"|(?P<lead_serial>\b(?:serial(?: number| no\.?)?|s/n|sn)\b[\s:=#]{1,3})"
+    r"(?P<serial>(?=[\w-]{0,30}\d)[\w-]{4,40})"
 )
 #: A host name of two or more labels in free text, as resolvers log them
 #: (``query[A] nas.home.example from ...``). The last label is letters
@@ -295,6 +331,7 @@ _COMMON_NAMES = frozenset(
 #: hold letters (times, stand-ins, hexadecimal flags, the keys of pairs),
 #: and every other run of letters, digits, "_" and "-" with a letter in it.
 _MONTHS = "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec"
+_MARKS = r"\u0300-\u036f\u064b-\u065f\u0900-\u0dff\u0e31-\u0e4e\u200c\u200d"
 _WORDS = re.compile(
     r"(?P<kept>\d{4}[-:/]\d\d[-:/]\d\d[-T ]\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|[+-]\d\d:?\d\d)?"
     rf"|\b(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),? )?(?:{_MONTHS})\s{{1,2}}\d{{1,2}}\b"
@@ -302,14 +339,27 @@ _WORDS = re.compile(
     r"|\b02:00:00:00:00:[0-9a-f]{2}\b"
     r"|\b2001:db8::[0-9a-f]{1,4}\b"
     r"|\b0200000000[0-9a-f]{2}\b"
-    r"|\b0x[0-9a-fA-F]{1,8}\b"
-    r"|(?<![\w.-])[A-Za-z_][\w.-]{0,31}(?==)"
-    r"|(?P<quote>\\?[\"'])[A-Za-z_][\w.-]{0,31}(?P=quote)(?=\s?:))"
+    # Eight digits can be an address.
+    r"|\b0x0*[0-9a-fA-F]{1,6}\b"
+    # The kernel's packet mark, and Sophos' countries.
+    r"|\bMARK=[0-9a-f]{1,8}\b"
+    r"|\b(?:src|dst)_country(?:_code)?=\"?(?:[A-Z]{2,3}|R1)\b)"
+    # A rule's label, as EdgeOS, VyOS and UniFi write it: ``[WAN_IN-D-2000]``,
+    # ``[WAN_LOCAL-default-D]``. The chain's name may be the user's.
+    r"|(?<=\[)(?P<chain>[^\s\[\]]{1,96}?)"
+    r"(?P<rule>-(?:[ABDR]|RET|DNAT)-\d{1,10}|-(?:\d{1,6}|default|DEFLT|EST|INV|REL)-[A-Z])(?=\])"
+    r"|(?<![\w.-])(?P<key>[A-Za-z_][\w.-]{0,63})(?==)"
+    r"|(?P<quote>\\?[\"'])(?P<name>[^\W\d][\w.-]{0,63})(?P=quote)(?=\s?:)"
     # The bound: a long run of digits and hyphens is not read again and again.
-    r"|(?P<word>[\d_-]{0,64}[^\W\d_][\w-]*)"
+    rf"|(?P<word>[\d_-]{{0,64}}[^\W\d_][\w{_MARKS}-]*)"
 )
-_PIECE = re.compile(r"([a-z]+)(\d{0,4})")
-_QUANTITY = re.compile(r"\d+(?:[a-z]{1,2}|[kmg]bps|min|sec|dbm|[kmgt]ib)")
+_PIECE = re.compile(r"([a-z]+)(\d{1,4})")
+_QUANTITY = re.compile(
+    r"\d{1,9}(?:[bkmgtsdhwvcfpnx]|[kmgt]i?bi?t?|[kmgt]?bps|[mun]s|min|sec|dbm?|[kmg]?hz"
+    r"|ma|mv|kwh?|st|nd|rd|th|ax|ac|be)"
+)
+#: ``enp3s0``, ``eno1``, ``wlp2s0f1``, ``enp1s0f0np0``.
+_INTERFACE = re.compile(r"(?:en|wl|ww)p\d{1,3}s\d{1,3}(?:f\d{1,2})?(?:np\d|d\d|u\d){0,2}")
 _CAMEL = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
 #: The body of a CEF line whose ``CEF:`` was read as the program's name.
 _CEF_BODY = re.compile(r"\d\|[^|\n]{0,64}\|[^|\n]{0,64}\|")
@@ -328,7 +378,7 @@ GENERIC_ACCOUNTS = frozenset(
 #: Short numbers and percentages (``3``, ``5.30%``): Sophos' System Health
 #: lines use ``user=`` for CPU time and ``users=`` for a count of users.
 #: Longer digit runs (phone numbers, IMEIs, ids) are still replaced.
-_NUMBER = re.compile(r"\d{1,6}(?:\.\d+)?%?")
+_NUMBER = re.compile(r"-?\d{1,6}(?:\.\d+)?%?")
 #: Kinds whose values are replaced even when they are short numbers: a
 #: serial number, a phone number or a position says who or where.
 _ALWAYS_REPLACED = frozenset({"device", "phone", "place"})
@@ -468,13 +518,16 @@ SENSITIVE_KEYS = frozenset(
         "ap_name",
         # UniFi: what an administrator changed, old and new, as one text.
         "unifisettingschanges",
+        "unifiadmin",
     }
 )
 #: Parts that start or end with a stem but name nothing identifying.
 _HARMLESS_PARTS = frozenset({"profile", "profiles", "domains_count"})
 #: Last parts that make a key harmless whatever it is about: the port,
 #: version or model of a device.
-_HARMLESS_ENDINGS = frozenset({"port", "version", "model", "qty", "count"})
+_HARMLESS_ENDINGS = frozenset(
+    {"port", "version", "model", "qty", "count", "rssi", "band", "channel", "width"}
+)
 #: Keys that contain a stem but carry no identifying value. Only plain
 #: categories belong here: nothing a person names.
 SAFE_KEYS = frozenset(
@@ -570,23 +623,37 @@ def known_word(token: str) -> bool:
     return all(_known_piece(piece) for piece in re.split(r"[-_]", token) if piece)
 
 
+def known_key(key: str) -> bool:
+    """Whether ``key`` is one that a program gives, not a name: made of
+    words logs are written in, with dots as well."""
+    return all(known_word(part) for part in key.removeprefix("UNIFI").split("."))
+
+
 def _known_piece(piece: str) -> bool:
     low = piece.lower()
-    if low in VOCABULARY or len(low) == 1:
+    if _in_vocabulary(piece) or (len(low) == 1 and low.isascii()):
         return True
     if low.isdigit():
-        return len(low) <= 6
+        return len(low) <= 5  # six are half a MAC address (``ESP_1A2B3C``)
     word = _PIECE.fullmatch(low)
-    if word is not None and word.group(1) in VOCABULARY:
-        return True
-    if _QUANTITY.fullmatch(low) is not None:
+    if word is not None:
+        # One digit after any word, more only where numbers are usual:
+        # ``admin123`` and ``guest2026`` are passwords.
+        if word.group(1) in NUMBERED:
+            return True
+        if len(word.group(2)) == 1 and _in_vocabulary(piece[: word.end(1)]):
+            return True
+    if _QUANTITY.fullmatch(low) or _INTERFACE.fullmatch(low):
         return True
     parts = _CAMEL.findall(piece)
-    return (
-        len(parts) > 1
-        and "".join(parts) == piece
-        and all(part.lower() in VOCABULARY for part in parts)
-    )
+    return len(parts) > 1 and "".join(parts) == piece and all(map(_in_vocabulary, parts))
+
+
+def _in_vocabulary(word: str) -> bool:
+    low = word.lower()
+    if low in WORDS_AND_NAMES:  # ``bond0``, ``PIM``, but not ``Bond``
+        return word in (low, word.upper())
+    return low in VOCABULARY
 
 
 class Anonymizer:
@@ -690,19 +757,27 @@ class Anonymizer:
 
     def words(self, text: str) -> str:
         """``text`` with every word replaced that is neither a stand-in,
-        nor the key of a pair, nor one that logs are written in. The last
+        nor one that logs are written in, keys of pairs too: a device may
+        write ``jdoe=home`` or ``'jdoe': wrong code``. The last
         step for a line that is to be shared, after :meth:`scrub`."""
-        kept = _safe_spans(text)
 
-        def replace(match: re.Match[str]) -> str:
-            word = match.group("word")
-            if word is None or word in self._value_out or known_word(word):
-                return match.group(0)
-            if word.removesuffix("-domain") in self._value_out:
-                return word
-            if any(start <= match.start() < end for start, end in kept):
+        def shown(word: str) -> str:
+            if known_word(word) or word.removesuffix("-domain") in self._value_out:
                 return word
             return self.value("word", word)
+
+        def replace(match: re.Match[str]) -> str:
+            if (word := match.group("word")) is not None:
+                return shown(word)
+            if (chain := match.group("chain")) is not None:
+                return shown(chain) + match.group("rule")
+            for group in ("key", "name"):
+                if (key := match.group(group)) is not None:
+                    if known_key(key):
+                        return match.group(0)
+                    quote = match.group("quote") or ""
+                    return quote + shown(key) + quote
+            return match.group(0)
 
         return _WORDS.sub(replace, text)
 
@@ -786,14 +861,24 @@ class Anonymizer:
         cef = "CEF:" in line or _CEF_BODY.match(line) is not None
         line = (_CEF_PAIR if cef else _PAIR).sub(self._pair, line)
         line = _NAMED_SECRET.sub(self._named_secret, line)
+        if "Login " in line:
+            line = _RADIUS_LOGIN.sub(
+                lambda m: f"{self._sensitive('user', m.group('user'))}/{SECRET}", line
+            )
+        line = _SPOKEN_SECRET.sub(self._named_secret, line)
         line = _JSON_NUMBER.sub(self._json_number, line)
         line = _URL.sub(lambda m: self.value("url", m.group(0)), line)
         line = _TOKEN.sub(SECRET, line)
         line = _KEY_MATERIAL.sub(lambda m: self.value("value", m.group(0)), line)
         line = _DEVICE_NUMBER.sub(
-            lambda m: m.group("lead") + self.value("device", m.group("number")), line
+            lambda m: (
+                (m.group("lead") or m.group("lead_serial"))
+                + self.value("device", m.group("number") or m.group("serial"))
+            ),
+            line,
         )
         line = _COORDINATES.sub(lambda m: self.value("place", m.group(0)), line)
+        line = _PHONE.sub(lambda m: self.value("phone", m.group(0)), line)
         line = self.phrases(line)
         line = self._hosts_in(line)
         return self.addresses(line)
@@ -848,7 +933,16 @@ class Anonymizer:
         line = _BARE_MAC_IN_TEXT.sub(lambda m: self.mac(m.group(0)).replace(":", ""), line)
         line = _V6_ARPA.sub("[ipv6].", line)
         line = _IPV4.sub(lambda m: self.ipv4(m.group(0)), line)
+        line = _IPV4_DASHED.sub(lambda m: self._ipv4_with(m.group("sep"), m.group(0)), line)
+        line = _IPV4_FTP.sub(lambda m: self._ipv4_with(",", m.group(0)), line)
         return self._ipv6_in(line)
+
+    def _ipv4_with(self, separator: str, text: str) -> str:
+        """An address whose numbers are not joined by dots; anything else
+        (four short numbers of another meaning) stays."""
+        if sum(char.isdigit() for char in text) < 6:
+            return text
+        return self.ipv4(text.replace(separator, ".")).replace(".", separator)
 
     def _mac_run(self, match: re.Match[str]) -> str:
         """A run of six or more hex pairs: the addresses in it replaced,
@@ -964,14 +1058,13 @@ def _v6_span(text: str, *, word_before: bool) -> tuple[int, int] | None:
     """Where in ``text`` (a run of hex digits, colons and dots) an IPv6
     address is, or None. Only candidates up to the longest address form
     are tried, so a long run costs little."""
-    ends = [len(text)]
-    stripped = text
-    while stripped and stripped[-1] in ".:":
-        stripped = stripped[:-1]
-        ends.append(len(stripped))
+    # An address ends in "::" at most; what more there is belongs to the text.
+    body = len(text.rstrip(".:"))
+    ends = range(min(len(text), body + 2), body - 1, -1)
     starts = [] if word_before else [0]
     # After a colon (``addr:2001:db8::5``) or an ellipsis.
-    starts += [i + 1 for i, char in enumerate(text) if char in ":."]
+    first = max(0, body - _V6_MAX - 1)
+    starts += [i + 1 for i, char in enumerate(text[first:], first) if char in ":."]
     for start in starts:
         for stop in ends:
             if not 2 <= stop - start <= _V6_MAX:

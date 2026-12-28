@@ -396,6 +396,17 @@ def test_the_first_minute_after_connecting_counts(monitor: Monitor) -> None:
     assert used == [0, 0, 1000, 9000, 500]
 
 
+def test_a_radio_that_counts_all_it_hears_as_received(monitor: Monitor) -> None:
+    """ath10k does so for hours at a time: busy is then sent plus received."""
+    point = Ap(monitor, ONE, "Hall")
+    for _, at in day(3):
+        point.minute(at, busy=20, tx=2, rx=18, clients={f"{MAC}1": -50})
+    minute = monitor.access_points[ONE].minutes[-1]
+    # 2 % sent, and 1 MB at 26 Mbit/s from the device.
+    assert minute["radio"]["phy1"]["own"] == 2.5
+    assert minute["use"][0][3] == 1308
+
+
 async def test_a_device_and_how_well_it_was_received(hass: HomeAssistant) -> None:
     monitor = Monitor()
     point = Ap(monitor, ONE, "Hall")

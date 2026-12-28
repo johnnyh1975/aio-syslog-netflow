@@ -421,7 +421,15 @@ class Monitor:
         active, busy = steps["active"], steps["busy"]
         if not active or busy is None or busy > active or at - before[0] > LONGEST_STEP:
             return
-        own = min(busy, (steps["tx"] or 0) + (steps["rx"] or 0))
+        sent = min(busy, steps["tx"] or 0)
+        own = min(busy, sent + (steps["rx"] or 0))
+        # ath10k counts as received what is for the access point, and for
+        # hours at a time everything it hears. A channel without any other
+        # Wi-Fi or noise is not a thing, so then only what it sent is known
+        # to be its own; _client adds what its devices sent.
+        counts_all = own >= busy * 0.99
+        if counts_all:
+            own = sent
         _put(
             minute["radio"],
             phy,
@@ -433,7 +441,8 @@ class Monitor:
                 "temperature": values["temperature"],
                 "busy": round(100 * busy / active, 1),
                 "own": round(100 * own / active, 1),
-                "tx": round(100 * (steps["tx"] or 0) / active, 1),
+                "tx": round(100 * sent / active, 1),
+                "counts_all": counts_all,
             },
         )
 
@@ -563,7 +572,11 @@ class Monitor:
                 radio = minute["radio"][phy]
                 percent = (at - before[0]) * 1e4  # in microseconds
                 to_client = min(to_client, radio["tx"] * percent)
-                from_client = min(from_client, (radio["own"] - radio["tx"]) * percent)
+                if radio["counts_all"]:
+                    from_client = min(from_client, (radio["busy"] - radio["own"]) * percent)
+                    radio["own"] = round(radio["own"] + from_client / percent, 1)
+                else:
+                    from_client = min(from_client, (radio["own"] - radio["tx"]) * percent)
             one.airtime = round(to_client + max(0.0, from_client))
             _name_user(minute["use"], values["mac"], values["wlan"], one)
         one.abilities = values["abilities"]

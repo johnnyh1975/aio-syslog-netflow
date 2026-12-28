@@ -40,7 +40,9 @@ port when you install: `sh -s 192.0.2.10 2055 ADDRESS`.
 
 What is not the access point's own airtime is everything else on the
 channel: neighbours, your other access points, and other radio sources. The
-driver does not tell them apart.
+driver does not tell them apart. ath10k at times counts everything it hears
+as its own; then the page takes what the access point sent and an estimate
+of what its devices sent.
 
 ## Set up
 

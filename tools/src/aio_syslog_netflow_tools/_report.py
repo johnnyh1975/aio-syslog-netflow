@@ -15,6 +15,7 @@ import json
 import platform
 import re
 import sys
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TextIO
@@ -35,6 +36,37 @@ _PATH = re.compile(r"(?<![\w:/\\.])(?:[A-Za-z]:)?(?:[\\/]+[^\s\\/:;,'\"]+){2,}")
 #: A home folder, whose name may hold spaces (``C:\\Users\\John Doe``):
 #: cut before the path pattern ends a part at the space.
 _HOME = re.compile(r"(?i)(?:[A-Za-z]:)?[\\/](?:Users|home)[\\/][^\\/\n\"']+(?=[\\/])")
+
+#: What a device may call a program or a kind of line: words, without the
+#: dots of a host name, the @ of an address or the colons of a MAC.
+_LABEL = re.compile(r"[A-Za-z?][A-Za-z0-9 /&()_+?-]{0,79}")
+_SEPARATORS = re.compile(r"[ _+-]")
+_MAC_DIGITS = re.compile(r"[0-9A-Fa-f]{12}")
+#: Stands in the report for names that are not shown.
+OTHER = "(other names)"
+
+
+def is_label(text: str) -> bool:
+    """Whether ``text``, which a device sent, can be shown in a report as
+    the name of a kind of thing: a few plain words, and no MAC address.
+    The anonymiser replaces names it has met; what a device writes where a
+    program's name belongs it may never have met."""
+    return (
+        _LABEL.fullmatch(text) is not None and _MAC_DIGITS.search(_SEPARATORS.sub("", text)) is None
+    )
+
+
+def labels(counted: Counter[str], most: int) -> dict[str, int]:
+    """The ``most`` frequent names a device sent that can be shown, and
+    under :data:`OTHER` how often one came that cannot."""
+    shown: Counter[str] = Counter()
+    other = 0
+    for name, count in counted.items():
+        if is_label(name):
+            shown[name] = count
+        else:
+            other += count
+    return dict(shown.most_common(most)) | ({OTHER: other} if other else {})
 
 
 @dataclass(slots=True)

@@ -26,8 +26,31 @@ versions follow [Semantic Versioning](https://semver.org/).
   impossible: see I11 in [docs/threat-model.md](docs/threat-model.md). UDP is
   not affected, and the lines of other devices are not checked.
 
+### Security
+
+- With `client_ca`, a sender that resumes a TLS 1.2 session is refused once its
+  certificate, one of its chain or the revocation list has expired
+  (`tls_resumed_refused`, which counts for `handle.health()` like a failed
+  handshake). OpenSSL checks none of them again when a session is resumed, so
+  the sender could go on for up to two hours. A sender whose certificate is good goes on as before.
+- A sender that keeps asking for TLS 1.3 key updates and reads none of the
+  answers is closed (`connections_not_reading`). Before, the answers filled the
+  memory for as long as it sent. A flood of key updates still keeps the event
+  loop busy: see D6 in [docs/threat-model.md](docs/threat-model.md).
+- `asnf-verify-syslog` and the Diagnose integration name only well-known
+  programs in a report. A device that leaves its host name out of its lines had
+  its own name, or its MAC address, shown there in clear, in a report meant to be
+  shared. Other names are counted as `(other names)` now, and the anonymised
+  sample lines show a stand-in for them. The same goes for a
+  Sophos log type, component or key that is not a few plain words, or holds a
+  MAC address, also in the integration's diagnostics download.
+- Diagnose integration: what a device sends is shown on the result page as plain
+  text. Before, a link or an image in it would have worked.
+
 ### Changed
 
+- The Diagnose integration needs Home Assistant 2025.3 or newer. On 2025.2 an
+  entry whose port was taken failed with an error of its own.
 - The last line a Sophos firewall sends over TCP or TLS is delivered up to
   0.1 s later (1 s if the next one has begun), to see how the next one starts.
   Its `received_at` stays the time it arrived.
@@ -37,12 +60,35 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- With `client_ca`, the lines of a sender that sends and closes at once, in one
+  segment with the end of its handshake, are delivered. Before, they were
+  dropped without being counted.
+- With `client_ca`, a sender that resumed a TLS 1.2 session keeps its connection
+  when the CA or revocation file changes, unless the change concerns it. Before,
+  it was closed at each change.
+- A sender's own self-signed certificate listed in `client_ca` keeps its
+  connection when the CA or revocation file changes. Before, it was closed at
+  each change.
+- A new revocation list closes the open connections it revokes also where the
+  CA writes its name in another string type there than in its certificates.
+- A `client_ca` file that holds only a revocation list, and a path with a NUL
+  character, raise a `ConfigError` that names the field.
 - A connection that comes in the moment a TCP or TLS listener closes no longer
   leaves an error of asyncio behind (`TypeError` or, in debug mode,
   `AssertionError`) and its socket open until it is freed.
 - A private key of another kind than its certificate (an EC key for an RSA
   certificate) is reported as one that does not belong to the certificate.
   Before, an encrypted one was reported as a wrong password.
+- Diagnose integration, uploaded TLS files: a new upload overwrites no file in
+  use, neither the entry's own when the form then refuses it, nor another
+  entry's. The files are deleted with the entry; before, the private key stayed.
+- Diagnose integration: an entry whose port is used with other settings, for
+  example by a running check, tries again and says so in a repair issue. Before,
+  it stayed off until it was reloaded by hand.
+- Diagnose integration: a check whose entry is reloaded says that it was
+  cancelled, a form sent twice starts one check, a time zone that is a path and
+  a network wider than /8 are form errors, the same sender spelled in two ways
+  is one entry, and *Reconfigure* keeps a title you gave the entry.
 - Diagnose integration: an encrypted TLS key is refused with a message that
   says so. Before, the message named the certificate, and OpenSSL could wait for a
   password on Home Assistant's terminal.

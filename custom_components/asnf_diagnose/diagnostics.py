@@ -9,7 +9,7 @@ import re
 from collections.abc import Callable
 from typing import Any, Final
 
-from aio_syslog_netflow_tools import Report
+from aio_syslog_netflow_tools import Report, is_label
 from homeassistant.components.diagnostics import REDACTED, async_redact_data
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
@@ -17,7 +17,7 @@ from homeassistant.util import dt as dt_util
 import aio_syslog_netflow as asnf
 
 from . import DiagnoseConfigEntry
-from .const import DOMAIN
+from .const import DOMAIN, TLS_FILES
 from .memory import library_objects, process_memory
 from .monitoring import async_get_monitor, shareable
 
@@ -108,7 +108,7 @@ def _entry_state(
     shown = ("kind", "payload", "transport", "port", "device")
     reason = entry.reason
     if reason is not None:
-        for name in ("tls_cert", "tls_key", "tls_client_ca"):
+        for name in TLS_FILES:
             if path := entry.data.get(name):
                 reason = reason.replace(hass.config.path(path), REDACTED).replace(path, REDACTED)
         reason = hide(reason)
@@ -121,23 +121,36 @@ def _entry_state(
     }
 
 
-#: Fields of a parsed line that name what kind of event it is, never who.
+#: Fields of a parsed line that name what kind of event it is, never who
+#: (shown if they read like it: a line can be forged).
 _KIND_FIELDS: Final = ("log_type", "log_component", "log_subtype")
 #: The same for the other devices, whose parsers pass some of these on as
 #: the device sent them: only a single word or number is shown.
 _WORD_FIELDS: Final = ("event", "event_id", "action")
 _WORD: Final = re.compile(r"[A-Za-z0-9_-]{1,64}")
+#: An event's number; twelve digits could be a MAC address.
+_NUMBER: Final = re.compile(r"[0-9]{1,6}")
+
+
+def _is_word(text: str) -> bool:
+    if _NUMBER.fullmatch(text) is not None:
+        return True
+    return _WORD.fullmatch(text) is not None and is_label(text)
 
 
 def _recent(message: asnf.SyslogMessage) -> dict[str, Any]:
     entry: dict[str, Any] = {"format": message.format.value, "severity": message.severity}
     if message.parser is not None:
         entry["parser"] = message.parser
-        entry |= {name: message.fields[name] for name in _KIND_FIELDS if name in message.fields}
+        entry |= {
+            name: message.fields[name]
+            for name in _KIND_FIELDS
+            if is_label(message.fields.get(name, ""))
+        }
         entry |= {
             name: message.fields[name]
             for name in _WORD_FIELDS
-            if _WORD.fullmatch(message.fields.get(name, ""))
+            if _is_word(message.fields.get(name, ""))
         }
     return entry
 

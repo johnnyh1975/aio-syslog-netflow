@@ -37,3 +37,8 @@ EVENT: Final = f"{DOMAIN}_event"
 
 #: Seconds between health checks of a listening entry.
 HEALTH_EVERY: Final = 60.0
+
+#: The fields of a TLS entry that name files, and where uploaded ones are
+#: kept, in the configuration folder.
+TLS_FILES: Final = ("tls_cert", "tls_key", "tls_client_ca")
+UPLOAD_DIR: Final = f"{DOMAIN}/tls"

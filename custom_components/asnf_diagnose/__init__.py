@@ -15,6 +15,7 @@ import aio_syslog_netflow as asnf
 
 from .const import DEVICE_OTHER, KIND_LISTENER
 from .listener import Listener, async_setup_listener, async_unload_listener
+from .uploads import async_forget_uploads, named_files
 
 type DiagnoseConfigEntry = ConfigEntry[Listener | None]
 
@@ -39,6 +40,11 @@ async def async_migrate_entry(hass: HomeAssistant, entry: DiagnoseConfigEntry) -
             data["events"] = bool(data.pop("sfos_events", False))
         hass.config_entries.async_update_entry(entry, data=data, minor_version=2)
     return entry.version == 1
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: DiagnoseConfigEntry) -> None:
+    """Delete the certificate and key that were uploaded for the entry."""
+    await async_forget_uploads(hass, named_files(entry.data))
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: DiagnoseConfigEntry) -> bool:

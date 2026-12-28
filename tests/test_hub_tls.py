@@ -7,20 +7,28 @@ line tool, so no key is ever committed. Names are from example.org.
 from __future__ import annotations
 
 import asyncio
+import base64
+import contextlib
+import ctypes.util
 import dataclasses
+import gc
 import hashlib
 import ipaddress
+import math
 import os
 import pickle
 import shutil
 import socket
 import ssl
 import subprocess
+import sys
 import threading
 import time
+import weakref
 from dataclasses import dataclass
-from datetime import UTC
+from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -31,9 +39,13 @@ from aio_syslog_netflow._listener import Listener
 from aio_syslog_netflow._tls import (
     MAX_PEER_NAMES,
     _covers_every_ca,
+    certificate_id,
     file_stamps,
     load_context,
     peer_of,
+    read_deadlines,
+    trusted_certificates,
+    valid_until,
 )
 
 from .test_hub_tcp import closed_by_peer
@@ -586,6 +598,7 @@ def test_a_key_password_ssl_would_not_take(password: Any) -> None:
         (asnf.ListenerSpec(asnf.Transport.TCP, 6514, tls=asnf.TlsSettings("c.pem")), "tls"),
         (asnf.ListenerSpec("tls", 6514, tls=asnf.TlsSettings("")), "tls.certfile"),  # type: ignore[arg-type]
         (asnf.ListenerSpec("tls", 6514, tls=asnf.TlsSettings("c.pem", keyfile="")), "tls.keyfile"),  # type: ignore[arg-type]
+        (asnf.ListenerSpec("tls", 6514, tls=asnf.TlsSettings("c\0.pem")), "tls.certfile"),  # type: ignore[arg-type]
         (
             asnf.ListenerSpec("tls", 6514, tls=asnf.TlsSettings("c.pem", min_version="1.1")),  # type: ignore[arg-type]
             "tls.min_version",
@@ -1167,7 +1180,7 @@ def test_a_certificate_without_version_field_and_bad_ones() -> None:
     # tbsCertificate: serial, signature algorithm, issuer (v1, no [0] version).
     tbs = bytes([0x02, 0x01, 0x07, 0x30, 0x00]) + name
     cert = bytes([0x30, len(tbs) + 2, 0x30, len(tbs)]) + tbs
-    assert certificate_id(cert) == (name, b"\x07")
+    assert certificate_id(cert) == ((frozenset(),), b"\x07")
     with pytest.raises(ValueError, match="not a certificate"):
         certificate_id(bytes([0x30, 0x0B, 0x30, 0x09, 0x04, 0x01, 0x07, 0x30, 0x00]) + name)
     with pytest.raises(ValueError, match="DER length"):
@@ -1242,7 +1255,9 @@ def chain(tmp_path_factory: pytest.TempPathFactory) -> Chain:
     return Chain(root, (cert, key), leaf, bundle)
 
 
-def crl_of(ca: tuple[Path, Path], into: Path, revoked: tuple[Path, ...] = ()) -> str:
+def crl_of(
+    ca: tuple[Path, Path], into: Path, revoked: tuple[Path, ...] = (), *, expired: bool = False
+) -> str:
     """A revocation list of ``ca`` as PEM text, listing ``revoked``."""
     work = into / f"crl-{len(list(into.glob('crl-*')))}"
     work.mkdir()
@@ -1258,7 +1273,8 @@ def crl_of(ca: tuple[Path, Path], into: Path, revoked: tuple[Path, ...] = ()) ->
     for cert in revoked:
         _openssl("ca", "-config", config, "-revoke", cert)
     crl = work / "crl.pem"
-    _openssl("ca", "-config", config, "-gencrl", "-out", crl)
+    dates = ("-crl_lastupdate", "20200101000000Z", "-crl_nextupdate", "20200102000000Z")
+    _openssl("ca", "-config", config, "-gencrl", "-out", crl, *(dates if expired else ()))
     return crl.read_text()
 
 
@@ -1359,3 +1375,590 @@ async def test_a_list_that_cannot_be_read_for_open_connections_closes_them(
         writer.close()
     finally:
         await handle.close()
+
+
+# --- resumed sessions, senders in a hurry and senders that never read -----------
+
+
+def _send_12(
+    port: int, context: ssl.SSLContext, line: bytes, session: ssl.SSLSession | None = None
+) -> tuple[bool, ssl.SSLSession | None]:
+    """Send ``line`` over TLS 1.2, going on with ``session`` if given;
+    whether the server took it up, and the session."""
+    with socket.create_connection(("127.0.0.1", port)) as raw:
+        raw.settimeout(5)
+        with context.wrap_socket(
+            raw, server_hostname="syslog.example.org", session=session
+        ) as sock:
+            reused, given = bool(sock.session_reused), sock.session
+            with contextlib.suppress(OSError):  # refused
+                sock.sendall(line)
+                sock.unwrap()
+            return reused, given
+
+
+async def test_a_sender_that_resumes_its_sessions_loses_nothing(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int, tmp_path: Path
+) -> None:
+    crl = tmp_path / "current.pem"
+    shutil.copy(make_crl(pki, tmp_path), crl)
+    settings = dataclasses.replace(
+        tls_files,
+        client_ca=str(pki.client_ca),
+        crl=str(crl),
+        client_fingerprints=(sha256_of(pki.client[0]),),
+    )
+    context = client_context(pki, pki.client)
+    context.maximum_version = ssl.TLSVersion.TLSv1_2
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(got))
+    # The certificate cannot be loaded any more: the sessions go on.
+    _overwrite(settings.certfile, "half written")
+    try:
+        session, taken = None, []
+        for number in range(5):
+            line = b"<14>line %d\n" % number
+            reused, session = await asyncio.to_thread(_send_12, tcp_port, context, line, session)
+            taken.append(reused)
+        await until(lambda: len(got.messages) == 5)
+        assert taken == [False, True, True, True, True]
+        assert sorted(m.msg for m in got.messages) == [f"line {n}" for n in range(5)]
+        assert {m.tls_peer.common_name for m in got.messages if m.tls_peer} == {"client"}
+        assert flat(handle)["tls_resumed_refused"] == 0
+    finally:
+        await handle.close()
+
+
+@pytest.mark.parametrize("ended", ["certificate", "list"])
+async def test_a_resumed_session_ends_with_the_certificate_and_the_list(
+    pki: Pki,
+    tls_files: asnf.TlsSettings,
+    tcp_port: int,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    ended: str,
+) -> None:
+    """OpenSSL checks neither the certificate nor the revocation list again
+    when a TLS 1.2 session is resumed (RFC 5246, 7.3): one that has expired
+    since would go on sending for as long as the session lasts."""
+    settings = dataclasses.replace(
+        tls_files,
+        client_ca=str(pki.client_ca),
+        # Pinned: the check comes before the pins are looked at.
+        client_fingerprints=(sha256_of(pki.client[0]),),
+        crl=str(make_crl(pki, tmp_path)) if ended == "list" else None,
+    )
+    context = client_context(pki, pki.client)
+    context.maximum_version = ssl.TLSVersion.TLSv1_2
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(got))
+    listener = handle._listener
+    before = listener.tls_context
+    try:
+        _, session = await asyncio.to_thread(_send_12, tcp_port, context, b"<14>first\n")
+        await until(lambda: len(got.messages) == 1)
+        # Both are good for two days. The listener's clock goes on by three;
+        # OpenSSL has its own, so a full handshake still passes here.
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setattr(listener, "_wall", lambda: time.time() + 3 * 86_400)
+            reused, _ = await asyncio.to_thread(
+                _send_12, tcp_port, context, b"<14>resumed\n", session
+            )
+            assert reused
+            await until(lambda: flat(handle)["tls_resumed_refused"] == 1)
+        await until(lambda: flat(handle)["connections_open"] == 0)
+        # The sender ended the first; the second was refused, no second reason.
+        stats = flat(handle)
+        assert (stats["connections_ended"], stats["connections_broken"]) == (1, 0)
+        assert "has expired since the session began" in caplog.text
+        assert handle.health().problems == {asnf.HealthProblem.TLS_HANDSHAKE_FAILURES: 1}
+        # The refusal ended the session: a renewed certificate gets in.
+        await until(lambda: listener.tls_context is not before)
+        reused, _ = await asyncio.to_thread(_send_12, tcp_port, context, b"<14>again\n", session)
+        assert not reused
+        await until(lambda: len(got.messages) == 2)
+        assert [m.msg for m in got.messages] == ["first", "again"]
+        stats = flat(handle)
+        assert (stats["tls_resumed_refused"], stats["tls_reloads"]) == (1, 0)
+    finally:
+        await handle.close()
+
+
+async def test_a_session_whose_checks_are_forgotten_is_refused(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_listener, "MAX_VERIFIED", 1)
+    settings = dataclasses.replace(tls_files, client_ca=str(pki.client_ca))
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(Collector()))
+    contexts = [client_context(pki, cert) for cert in (pki.client, pki.other_client)]
+    sessions = []
+    try:
+        for context in contexts:
+            context.maximum_version = ssl.TLSVersion.TLSv1_2
+            sessions.append((await asyncio.to_thread(_send_12, tcp_port, context, b"<14>x\n"))[1])
+        for context, session, refusals in zip(contexts[::-1], sessions[::-1], (0, 1), strict=True):
+            await asyncio.to_thread(_send_12, tcp_port, context, b"<14>x\n", session)
+            await until(lambda: flat(handle)["connections_open"] == 0)
+            assert flat(handle)["tls_resumed_refused"] == refusals
+    finally:
+        await handle.close()
+
+
+async def test_a_stale_list_of_a_ca_that_is_not_checked_stops_no_resumed_session(
+    pki: Pki, chain: Chain, tls_files: asnf.TlsSettings, tcp_port: int, tmp_path: Path
+) -> None:
+    """Without a list from every CA, ssl looks for the sender's own
+    certificate only: the lists of the CAs above it do not count."""
+    ca, crl = tmp_path / "ca.pem", tmp_path / "lists.pem"
+    ca.write_text(chain.bundle.read_text() + pki.client_ca.read_text())
+    crl.write_text(
+        crl_of(chain.root, tmp_path, expired=True) + crl_of(chain.intermediate, tmp_path)
+    )
+    settings = dataclasses.replace(tls_files, client_ca=str(ca), crl=str(crl))
+    context = client_context(pki, chain.leaf)
+    context.maximum_version = ssl.TLSVersion.TLSv1_2
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(got))
+    try:
+        _, session = await asyncio.to_thread(_send_12, tcp_port, context, b"<14>first\n")
+        reused, _ = await asyncio.to_thread(_send_12, tcp_port, context, b"<14>second\n", session)
+        assert reused
+        await until(lambda: len(got.messages) == 2)
+        assert flat(handle)["tls_resumed_refused"] == 0
+    finally:
+        await handle.close()
+
+
+async def test_a_renewed_list_counts_for_the_sessions_after_it(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int, tmp_path: Path
+) -> None:
+    """What was checked goes with its context: neither an old deadline nor
+    the memory of an old list stays."""
+    crl = tmp_path / "current.pem"
+    shutil.copy(make_crl(pki, tmp_path), crl)
+    settings = dataclasses.replace(tls_files, client_ca=str(pki.client_ca), crl=str(crl))
+    context = client_context(pki, pki.client)
+    context.maximum_version = ssl.TLSVersion.TLSv1_2
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(Collector()))
+    listener = handle._listener
+    old = listener.tls_context
+    assert old is not None
+    try:
+        await asyncio.to_thread(_send_12, tcp_port, context, b"<14>first\n")
+        await until(lambda: flat(handle)["connections_open"] == 0)
+        fingerprint = sha256_of(pki.client[0])
+        assert listener.resumed_chain(old, fingerprint)
+        crl.write_bytes(_list_until(_tlv(0x17, b"200102000000Z")))
+        with pytest.MonkeyPatch.context() as patched:
+            # Reading the deadlines is enough here: ssl need not take the list.
+            patched.setattr(_listener, "load_context", lambda _: load_context(tls_files))
+            assert await listener.reload_tls()
+        assert listener._tls_deadlines == read_deadlines(str(crl))
+        new = listener.tls_context
+        assert new is not None
+        assert listener.resumed_chain(new, fingerprint) is None
+        # A handshake that began before the reload ends after it.
+        late: Any = SimpleNamespace(chain=lambda: (_der(pki.client[0]),))
+        listener.remember_chain(old, late, fingerprint)
+        assert listener.resumed_chain(new, fingerprint) is None
+        gone = weakref.ref(old)
+        del old
+        gc.collect()
+        assert gone() is None
+        assert len(listener._verified) == 0
+    finally:
+        await handle.close()
+
+
+def test_only_a_self_issued_certificate_is_trusted_as_it_is(
+    pki: Pki, tls_files: asnf.TlsSettings, tmp_path: Path
+) -> None:
+    """ssl takes a sender's certificate that a CA issued only with that CA,
+    also if it is listed in client_ca."""
+    ca = tmp_path / "ca.pem"
+    ca.write_text(pki.client_ca.read_text() + pki.client[0].read_text())
+    settings = dataclasses.replace(tls_files, client_ca=str(ca))
+    trusted = trusted_certificates(load_context(settings), settings)
+    assert trusted == {_der(pki.client_ca)}
+
+
+async def test_a_resumed_connection_is_checked_when_the_trust_changes(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int, tmp_path: Path
+) -> None:
+    """ssl names no chain for a resumed session: the one checked when the
+    session began counts."""
+    crl = tmp_path / "current.pem"
+    shutil.copy(make_crl(pki, tmp_path), crl)
+    settings = dataclasses.replace(tls_files, client_ca=str(pki.client_ca), crl=str(crl))
+    context = client_context(pki, pki.client)
+    context.maximum_version = ssl.TLSVersion.TLSv1_2
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(got))
+
+    def resume(session: ssl.SSLSession | None) -> ssl.SSLSocket:
+        raw = socket.create_connection(("127.0.0.1", tcp_port))
+        sock = context.wrap_socket(raw, server_hostname="syslog.example.org", session=session)
+        sock.sendall(b"<14>open\n")
+        return sock
+
+    try:
+        _, session = await asyncio.to_thread(_send_12, tcp_port, context, b"<14>first\n")
+        with await asyncio.to_thread(resume, session) as sock:
+            assert sock.session_reused
+            await until(lambda: len(got.messages) == 2)
+            shutil.copy(make_crl(pki, tmp_path, (pki.other_client[0],)), crl)
+            assert await handle._listener.reload_tls()
+            stats = flat(handle)
+            assert (stats["tls_kept_for_new_client_ca"], stats["connections_open"]) == (1, 1)
+            shutil.copy(make_crl(pki, tmp_path, (pki.client[0],)), crl)
+            assert await handle._listener.reload_tls()
+            assert flat(handle)["tls_closed_revoked"] == 1
+            assert await asyncio.to_thread(sock.recv, 1) == b""
+    finally:
+        await handle.close()
+
+
+def test_until_when_a_checked_chain_is_good(pki: Pki, tmp_path: Path) -> None:
+    der = _der(pki.client[0])
+    issuer = certificate_id(der)[0]
+    expires = ssl.cert_time_to_seconds(ssl._ssl._test_decode_cert(str(pki.client[0]))["notAfter"])  # type: ignore[attr-defined]
+    assert valid_until([der], {}, whole=True) == expires
+    assert valid_until([der], {issuer: 5.0}, whole=False) == 5.0
+    assert valid_until([der], {(): 5.0}, whole=True) == expires  # another CA's list
+    assert valid_until([der], None, whole=True) == 0.0
+    # Any certificate of the chain can be the first to expire; a list
+    # counts for the sender's own only, unless ssl checks the whole chain.
+    short = tmp_path / "short.pem"
+    _openssl(
+        "req", "-x509", "-new", "-key", pki.client[1], "-out", short, "-days", "1",
+        "-subj", "/CN=short",
+    )  # fmt: skip
+    other = _der(short)
+    assert valid_until([der, other], {}, whole=True) == valid_until([other], {}, whole=True)
+    assert valid_until([der, other], {}, whole=True) < expires
+    lists = {certificate_id(other)[0]: 5.0}
+    assert valid_until([der, other], lists, whole=True) == 5.0
+    assert valid_until([der, other], lists, whole=False) > 5.0
+    # The latest list of a CA counts, as in OpenSSL.
+    old, new = make_crl(pki, tmp_path, expired=True), make_crl(pki, tmp_path)
+    both = tmp_path / "both.pem"
+    both.write_bytes(new.read_bytes() + old.read_bytes())
+    due = read_deadlines(str(old))
+    assert due == {issuer: datetime(2020, 1, 2, tzinfo=UTC).timestamp()}
+    assert read_deadlines(str(both)) == read_deadlines(str(new)) != due
+    assert read_deadlines(None) == {}
+    assert read_deadlines(str(tmp_path / "missing.pem")) is None
+
+
+def _list_until(*fields: bytes) -> bytes:
+    """A revocation list with these fields after its thisUpdate."""
+    der = _tlv(
+        0x30,
+        _tlv(0x30, _tlv(0x30), _issuer(0x13, b"CA"), _tlv(0x17, b"260101000000Z"), *fields),
+    )
+    return b"-----BEGIN X509 CRL-----\n%s\n-----END X509 CRL-----\n" % base64.b64encode(der)
+
+
+def test_the_times_of_a_revocation_list(tmp_path: Path) -> None:
+    """RFC 5280, "Validity"."""
+    path = tmp_path / "list.pem"
+
+    def until_when(*fields: bytes) -> float | None:
+        path.write_bytes(_list_until(*fields))
+        found = read_deadlines(str(path))
+        return None if found is None else next(iter(found.values()))
+
+    assert until_when(_tlv(0x17, b"491231235959Z")) == datetime(
+        2049, 12, 31, 23, 59, 59, tzinfo=UTC
+    ).timestamp()  # fmt: skip
+    assert until_when(_tlv(0x17, b"500101000000Z")) == datetime(1950, 1, 1, tzinfo=UTC).timestamp()
+    assert (
+        until_when(_tlv(0x18, b"20600101000000Z"))
+        == datetime(2060, 1, 1, tzinfo=UTC).timestamp()  # fmt: skip
+    )
+    assert until_when() == until_when(_tlv(0x30)) == math.inf  # no next update
+    assert until_when(_tlv(0x17, b"no time")) is None
+
+
+async def test_a_resumed_session_is_taken_without_a_client_ca(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int
+) -> None:
+    # There is no certificate of the sender's to check again.
+    context = client_context(pki)
+    context.maximum_version = ssl.TLSVersion.TLSv1_2
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, tls_files), sub(got))
+    try:
+        _, session = await asyncio.to_thread(_send_12, tcp_port, context, b"<14>first\n")
+        await asyncio.to_thread(_send_12, tcp_port, context, b"<14>second\n", session)
+        await until(lambda: len(got.messages) == 2)
+        assert flat(handle)["tls_resumed_refused"] == 0
+    finally:
+        await handle.close()
+
+
+def test_the_server_context_sends_no_tickets_and_refuses_renegotiation(
+    tls_files: asnf.TlsSettings,
+) -> None:
+    context = load_context(tls_files)
+    assert context.num_tickets == 0
+    assert context.options & ssl.OP_NO_TICKET
+    assert context.options & ssl.OP_NO_RENEGOTIATION
+
+
+def _send_in_one_flight(port: int, context: ssl.SSLContext, lines: bytes) -> None:
+    """Finish the handshake, send ``lines`` and close, all in one segment."""
+    incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+    session = context.wrap_bio(incoming, outgoing, server_hostname="syslog.example.org")
+    with socket.create_connection(("127.0.0.1", port)) as sock:
+        sock.settimeout(5)
+        while True:
+            try:
+                session.do_handshake()
+                break
+            except ssl.SSLWantReadError:
+                sock.sendall(outgoing.read())
+                incoming.write(sock.recv(65536))
+        session.write(lines)
+        with contextlib.suppress(ssl.SSLError):
+            session.unwrap()  # writes close_notify; the answer is not awaited
+        sock.sendall(outgoing.read())
+        sock.shutdown(socket.SHUT_WR)
+        with contextlib.suppress(OSError):
+            while sock.recv(4096):
+                pass
+
+
+@pytest.mark.parametrize("pinned", ["client", "other_client"])
+async def test_a_sender_that_sends_and_closes_at_once_loses_nothing(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int, pinned: str
+) -> None:
+    pin = sha256_of(getattr(pki, pinned)[0])
+    settings = dataclasses.replace(
+        tls_files, client_ca=str(pki.client_ca), client_fingerprints=(pin,)
+    )
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(got))
+    try:
+        await asyncio.to_thread(
+            _send_in_one_flight, tcp_port, client_context(pki, pki.client), b"<14>one\n<14>two"
+        )
+        if pinned == "client":
+            await until(lambda: len(got.messages) == 2)
+            assert [m.msg for m in got.messages] == ["one", "two"]
+            assert {m.tls_peer.common_name for m in got.messages if m.tls_peer} == {"client"}
+        else:
+            await until(lambda: flat(handle)["tls_fingerprint_rejected"] == 1)
+            await asyncio.sleep(0.1)
+            assert got.messages == []
+        await until(lambda: flat(handle)["connections_open"] == 0)
+    finally:
+        await handle.close()
+
+
+async def test_a_sender_that_does_not_read_its_tls_answers_is_closed(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, tls_files), sub(got))
+    try:
+        reader, writer = await connect_tls(tcp_port, client_context(pki))
+        writer.write(b"<14>line\n")
+        await until(lambda: len(got.messages) == 1)
+        (connection,) = handle._listener._connections
+        assert connection._transport is not None
+        limits: Any = connection._transport.get_write_buffer_limits()
+        assert limits[1] == _listener.UNREAD_ANSWERS
+        # What asyncio calls once more than UNREAD_ANSWERS wait.
+        connection.pause_writing()
+        connection.pause_writing()  # closed already: counted once
+        assert await closed_by_peer(reader)
+        assert flat(handle)["connections_not_reading"] == 1
+        assert "asks for TLS answers and does not read them" in caplog.text
+        writer.close()
+    finally:
+        await handle.close()
+
+
+#: Asks for a new key over and over and never reads the answers (RFC 8446,
+#: 4.6.3). Python's ssl cannot send a KeyUpdate, so this calls libssl.
+_KEY_UPDATES = """
+import ctypes as C, socket, sys
+lib = C.CDLL(sys.argv[1]); P = C.c_void_p
+for name in ("TLS_client_method", "SSL_CTX_new", "SSL_new"):
+    getattr(lib, name).restype = P
+lib.SSL_CTX_new.argtypes = lib.SSL_new.argtypes = [P]
+lib.SSL_connect.argtypes = lib.SSL_do_handshake.argtypes = [P]
+lib.SSL_set_fd.argtypes = lib.SSL_key_update.argtypes = [P, C.c_int]
+sock = socket.socket()
+sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2048)
+sock.connect(("127.0.0.1", int(sys.argv[2])))
+tls = lib.SSL_new(lib.SSL_CTX_new(lib.TLS_client_method()))
+lib.SSL_set_fd(tls, sock.fileno())
+assert lib.SSL_connect(tls) == 1
+for _ in range(1_000_000):
+    lib.SSL_key_update(tls, 1)
+    if lib.SSL_do_handshake(tls) != 1:
+        break
+"""
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="calls the system's libssl")
+async def test_a_flood_of_key_updates_does_not_grow_the_memory(
+    tls_files: asnf.TlsSettings, tcp_port: int
+) -> None:
+    library = ctypes.util.find_library("ssl")
+    if library is None:
+        pytest.skip("no libssl")
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, tls_files), sub(Collector()))
+    sender = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", _KEY_UPDATES, library, str(tcp_port)
+    )
+    try:
+        await until(lambda: flat(handle)["connections_not_reading"] == 1, seconds=30)
+        await until(lambda: flat(handle)["connections_open"] == 0)
+    finally:
+        if sender.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                sender.kill()
+        await sender.wait()
+        await handle.close()
+
+
+# --- a changed trust ---------------------------------------------------------------
+
+
+async def test_a_self_signed_sender_stays_when_the_client_ca_file_changes(
+    pki: Pki, tls_files: asnf.TlsSettings, tcp_port: int, tmp_path: Path
+) -> None:
+    """A device's own self-signed certificate can be listed in client_ca as
+    it is; it is no CA certificate."""
+    key, cert = tmp_path / "device.key", tmp_path / "device.pem"
+    _key(key)
+    _openssl(
+        "req", "-x509", "-new", "-key", key, "-out", cert, "-days", "2", "-subj", "/CN=device",
+        "-addext", "basicConstraints=critical,CA:FALSE",
+    )  # fmt: skip
+    client_ca = tmp_path / "client-ca.pem"
+    shutil.copy(cert, client_ca)
+    settings = dataclasses.replace(tls_files, client_ca=str(client_ca))
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(got))
+    try:
+        _, writer = await connect_tls(tcp_port, client_context(pki, (cert, key)))
+        writer.write(b"<14>before\n")
+        await until(lambda: len(got.messages) == 1)
+        client_ca.write_text(cert.read_text() + pki.client_ca.read_text())
+        assert await handle._listener.reload_tls()
+        assert not await handle._listener.reload_tls()  # nothing changed since
+        stats = flat(handle)
+        assert (stats["tls_kept_for_new_client_ca"], stats["tls_closed_for_new_client_ca"]) == (
+            1,
+            0,
+        )
+        writer.write(b"<14>after\n")
+        await until(lambda: len(got.messages) == 2)
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_a_sender_revoked_during_its_handshake_is_closed_at_the_next_maintenance(
+    pki: Pki,
+    tls_files: asnf.TlsSettings,
+    tcp_port: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    crl = tmp_path / "current.pem"
+    shutil.copy(make_crl(pki, tmp_path), crl)
+    revoking = make_crl(pki, tmp_path, (pki.client[0],))
+    settings = dataclasses.replace(tls_files, client_ca=str(pki.client_ca), crl=str(crl))
+    got = Collector()
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(got))
+    listener = handle._listener
+    real = asyncio.BaseEventLoop.start_tls
+
+    async def start_tls(loop: Any, transport: Any, protocol: Any, *args: Any, **kwargs: Any) -> Any:
+        upgraded = await real(loop, transport, protocol, *args, **kwargs)
+        if kwargs.get("server_side"):
+            # The handshake is done; its result has not been looked at yet.
+            shutil.copy(revoking, crl)
+            assert await listener.reload_tls()
+            assert flat(handle)["tls_closed_revoked"] == 0
+        return upgraded
+
+    monkeypatch.setattr(asyncio.BaseEventLoop, "start_tls", start_tls)
+    try:
+        reader, writer = await connect_tls(tcp_port, client_context(pki, pki.client))
+        writer.write(b"<14>let in by the old list\n")
+        await until(lambda: len(got.messages) == 1)
+        listener._maintain()
+        assert flat(handle)["tls_closed_revoked"] == 1
+        assert await closed_by_peer(reader)
+        writer.close()
+    finally:
+        await handle.close()
+
+
+async def test_files_that_cannot_be_loaded_keep_the_old_revocation_list_too(
+    pki: Pki,
+    tls_files: asnf.TlsSettings,
+    tcp_port: int,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    crl = tmp_path / "current.pem"
+    shutil.copy(make_crl(pki, tmp_path), crl)
+    settings = dataclasses.replace(tls_files, client_ca=str(pki.client_ca), crl=str(crl))
+    handle = await asnf.get_hub().subscribe(tls(tcp_port, settings), sub(Collector()))
+    try:
+        shutil.copy(make_crl(pki, tmp_path, (pki.client[0],)), crl)
+        _overwrite(settings.certfile, "half written")
+        assert not await handle._listener.reload_tls()
+        assert "keeps its certificate, client CA and revocation list" in caplog.text
+    finally:
+        await handle.close()
+
+
+def _tlv(tag: int, *parts: bytes) -> bytes:
+    content = b"".join(parts)
+    assert len(content) < 128
+    return bytes([tag, len(content)]) + content
+
+
+def _cert_of(issuer: bytes) -> bytes:
+    """The start of a certificate: serial number, algorithm, issuer."""
+    return _tlv(0x30, _tlv(0x30, _tlv(0x02, b"\x07"), _tlv(0x30), issuer))
+
+
+def _issuer(tag: int, text: bytes, oid: bytes = b"\x55\x04\x03") -> bytes:
+    return _tlv(0x30, _tlv(0x31, _tlv(0x30, _tlv(0x06, oid), _tlv(tag, text))))
+
+
+def test_names_are_compared_as_openssl_does() -> None:
+    """RFC 5280, 7.1, and x509_name_canon in OpenSSL's crypto/x509/x_name.c:
+    a CA's lists may write its name in another string type."""
+    printable = certificate_id(_cert_of(_issuer(0x13, b"Home CA")))
+    for same in (
+        _issuer(0x0C, b"home  ca "),
+        _issuer(0x1E, "HOME CA".encode("utf-16-be")),
+        _issuer(0x1C, "Home CA".encode("utf-32-be")),
+    ):
+        assert certificate_id(_cert_of(same)) == printable
+    for other in (
+        _issuer(0x13, b"Home CB"),
+        _issuer(0x13, b"Home CA", b"\x55\x04\x0a"),
+        _issuer(0x03, b"Home CA"),  # a bit string: compared as it is
+        _tlv(0x30),
+    ):
+        assert certificate_id(_cert_of(other)) != printable
+
+
+def test_a_client_ca_file_must_hold_a_certificate(
+    pki: Pki, tls_files: asnf.TlsSettings, tmp_path: Path
+) -> None:
+    crl = make_crl(pki, tmp_path)
+    with pytest.raises(asnf.TlsError, match="holds no certificate") as caught:
+        load_context(dataclasses.replace(tls_files, client_ca=str(crl)))
+    assert caught.value.field == "tls.client_ca"

@@ -448,7 +448,9 @@ only revocation lists, no certificates; keep it current, since OpenSSL
 refuses every sender once the list is past its next update; when the
 list changes, open connections of senders it now revokes are closed
 within 30 s, `tls_closed_revoked`, whether the list revokes their own
-certificate or one of their chain; a list the library cannot read for
+certificate or one of their chain, as long as the certificate, key and
+CA files can be loaded too: otherwise the old list stays in force,
+`tls_reload_failures`; a list the library cannot read for
 them (not PEM, or more than 100,000 entries) closes every open
 connection, `tls_crl_unreadable`, as it cannot tell which are revoked;
 when the file holds a list from every CA in `client_ca`, new connections
@@ -459,7 +461,11 @@ senders' certificates with `client_fingerprints=["AB:CD:...", ...]`
 prints it; up to 64). A certificate of the CA that is not pinned is
 refused right after the handshake, before anything it sent is read
 (`tls_fingerprint_rejected`, which counts for `handle.health()` like a
-failed handshake). With `client_ca`, every message carries the
+failed handshake). OpenSSL checks no certificate again when a sender resumes
+an earlier TLS 1.2 session. With `client_ca`, the library does: once the
+certificate, one of its chain or the revocation list has expired, the sender
+is refused (`tls_resumed_refused`, which counts for `handle.health()` too).
+With `client_ca`, every message carries the
 sender's verified certificate as `message.tls_peer` (`common_name`, the
 subject's common name; `names`, its DNS and IP subject alternative names;
 `fingerprint`), so a consumer can tell which device sent it whatever
@@ -471,6 +477,9 @@ renewed certificate (for example from Let's Encrypt) is loaded within
 30 seconds without rebinding (a copy that keeps the modification time
 and size, such as `cp -p`, is noticed too); connections already open keep theirs, and
 a renewal that cannot be loaded keeps the old one (`tls_reload_failures`).
+Write a changed CA or list to a new file and rename it over the old one: a
+file read half-written may end between two certificates, and then closes
+the senders of the missing ones.
 Finished handshakes are counted as `tls_handshakes`, failed ones as
 `tls_handshake_failures`; every TCP or TLS connection let in as
 `connections_accepted`. Framing is as
@@ -499,10 +508,11 @@ silent longest if that is over an hour (`connections_evicted`, the
 latter also `connections_gave_way`; see
 [limits.md](limits.md)). Other ends are counted by reason too:
 `connections_ended` (the sender closed it), `connections_broken` (reset,
-or keepalive found it gone), `connections_closed_acl` (no subscription
+or keepalive found it gone), `connections_not_reading` (the sender kept asking for TLS answers and read
+none, until 64 KB waited for it here besides what the kernel holds), `connections_closed_acl` (no subscription
 wants the sender any more, closed as soon as `update()` or `close()`
 changed that), `tls_on_plain_port`, `tls_handshake_failures`,
-`tls_fingerprint_rejected`, `tls_closed_for_new_client_ca` and
+`tls_fingerprint_rejected`, `tls_resumed_refused`, `tls_closed_for_new_client_ca` and
 `tls_closed_revoked` (with those a list could not be read for,
 `tls_crl_unreadable`).
 

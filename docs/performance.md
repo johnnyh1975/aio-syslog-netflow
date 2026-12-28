@@ -157,9 +157,14 @@ A sender that closes without `close_notify` lost 0.1 to 6 % of a 2 s
 run at first, with no error counted: the listener sent two TLS 1.3
 session tickets, the sender never read them, so its close became a
 reset, and the kernel here discarded what the listener had not read
-yet. The listener sends no tickets now (senders do not resume sessions
+yet. The listener sends no tickets now (senders need not resume sessions
 anyway), and such a close loses nothing; a test sends 6,000 lines that
 way. The benchmark's sender still closes properly.
+
+One sender that sends nothing but TLS 1.3 key updates kept the event loop
+busy for 98 % of nine seconds, in steps of about 0.3 s; four of them held it
+for up to 1.4 s at once (December 2026, one core of the same kind of
+machine). asyncio answers them on its own and does not tell the library.
 
 ## NetFlow v9 and IPFIX
 

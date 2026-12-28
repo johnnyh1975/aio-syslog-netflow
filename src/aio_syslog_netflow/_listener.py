@@ -50,6 +50,7 @@ from dataclasses import dataclass, field
 from datetime import tzinfo
 from types import MappingProxyType
 from typing import Any, cast
+from weakref import WeakKeyDictionary
 
 from . import parsers
 from ._allowlist import Allowlist, IPAddress
@@ -70,14 +71,20 @@ from ._syslog.splice import LineStart, start_of
 from ._tls import (
     HANDSHAKE_TIMEOUT,
     MAX_REVOKED,
+    CertificateId,
     FileStamp,
+    Name,
     Revoked,
     TlsPeer,
     certificate_id,
+    checks_whole_chain,
     file_stamps,
     load_context,
     peer_of,
+    read_deadlines,
     read_revoked,
+    trusted_certificates,
+    valid_until,
 )
 from ._transport import Transport
 from .errors import ConfigError, ParseError, PayloadError
@@ -231,6 +238,7 @@ _COUNTERS = (
     "connections_broken",
     "connections_ended",
     "connections_closed_acl",
+    "connections_not_reading",
     "paused_reading",
     "no_pri",
     "pri_leading_zero",
@@ -245,6 +253,7 @@ _COUNTERS = (
     "tls_handshakes",
     "tls_handshake_failures",
     "tls_fingerprint_rejected",
+    "tls_resumed_refused",
     "tls_reloads",
     "tls_reload_failures",
     "tls_closed_for_new_client_ca",
@@ -530,6 +539,14 @@ class Listener:
         # Connections in their handshake when the client CA or the CRL
         # changed: checked at the next maintenance, once their chain is read.
         self._trust_pending: set[_TcpConnection] = set()
+        # Until when the revocation lists are current, by issuer.
+        self._tls_deadlines: dict[Name, float] | None = {}
+        # What the full TLS 1.2 handshake of each sender certificate (by
+        # fingerprint) showed, for a sender that resumes the session. By
+        # context, as OpenSSL keeps the sessions: both go together.
+        self._verified: WeakKeyDictionary[ssl.SSLContext, dict[str, _Verified]] = (
+            WeakKeyDictionary()
+        )
         #: The client CA's certificates and what the CRL revokes (None:
         #: the list could not be read, so every open connection goes).
         self._trust: tuple[frozenset[bytes], Revoked | None] = (frozenset(), frozenset())
@@ -573,6 +590,9 @@ class Listener:
                 settings = self.spec.tls
                 self._tls_stamps = await self._loop.run_in_executor(None, file_stamps, settings)
                 self.tls_context = await self._loop.run_in_executor(None, load_context, settings)
+                self._tls_deadlines = await self._loop.run_in_executor(
+                    None, read_deadlines, settings.crl
+                )
             sock = bind_socket(socket.SOCK_STREAM, self.spec.port, self.spec.bind)
             try:
                 # Without start_serving this does not suspend, so the server
@@ -1450,8 +1470,10 @@ class Listener:
         finally:
             self._schedule_maintenance()
 
-    async def reload_tls(self) -> bool:
+    async def reload_tls(self, *, fresh: bool = False) -> bool:
         """Load the certificate again if its files changed; ``True`` if it was.
+        With ``fresh``, unchanged files too: a new context holds none of
+        the sessions that senders could resume.
 
         New connections get the new context; open ones keep theirs. A
         renewal that cannot be loaded (a half-written file, a key that no
@@ -1461,7 +1483,8 @@ class Listener:
         if settings is None:
             return False
         stamps = await self._loop.run_in_executor(None, file_stamps, settings)
-        if stamps == self._tls_stamps:
+        changed = stamps != self._tls_stamps
+        if not changed and not fresh:
             return False
         try:
             context = await self._loop.run_in_executor(None, load_context, settings)
@@ -1469,15 +1492,22 @@ class Listener:
             self._counters["tls_reload_failures"] += 1
             if self._throttle.allow("tls_reload_failures"):
                 _LOGGER.warning(
-                    "Syslog on TLS port %s keeps its certificate: the changed one cannot be "
+                    "Syslog on TLS port %s keeps its certificate%s: the changed files cannot be "
                     "loaded (%s)",
                     self.spec.port,
+                    ", client CA and revocation list" if settings._trust_files() else "",
                     error,
                 )
             return False
+        if not changed:
+            if not self._closed:
+                self.tls_context = context
+            return False
+        deadlines = await self._loop.run_in_executor(None, read_deadlines, settings.crl)
         revoked: Revoked | None = frozenset()
         if settings.crl is not None:
             revoked = await self._loop.run_in_executor(None, read_revoked, settings.crl)
+        anchors = await self._loop.run_in_executor(None, trusted_certificates, context, settings)
         if self._closed:
             return False
         # Taken only once loaded, so a failed attempt is tried again at the
@@ -1486,6 +1516,7 @@ class Listener:
         new_trust = trust > 0 and stamps[-trust:] != self._tls_stamps[-trust:]
         self._tls_stamps = stamps
         self.tls_context = context
+        self._tls_deadlines = deadlines
         self._counters["tls_reloads"] += 1
         _LOGGER.info("Syslog on TLS port %s loaded its renewed certificate", self.spec.port)
         if new_trust and revoked is None:
@@ -1504,16 +1535,9 @@ class Listener:
             # verified chain holds a certificate the new CA file still has
             # stay: closing them could silence a sender that does not
             # connect again. The others reconnect under the new trust.
-            anchors = frozenset(bytes(der) for der in context.get_ca_certs(binary_form=True))
             self._trust = (anchors, revoked)
-            self._trust_pending.clear()
-            for connection in [c for c in self._connections if c.context is not context]:
-                if connection.handshaking:
-                    # Let in by the old trust a moment ago; its chain cannot
-                    # be read until it is done: checked at the next maintenance.
-                    self._trust_pending.add(connection)
-                    continue
-                self._check_trust(connection)
+            self._trust_pending = {c for c in self._connections if c.context is not context}
+            self._check_pending_trust()
         return True
 
     def _check_trust(self, connection: _TcpConnection) -> None:
@@ -1521,7 +1545,7 @@ class Listener:
         certificate of its chain and the current CRL does not revoke it."""
         anchors, revoked = self._trust
         context = self.tls_context
-        if not connection.chain() & anchors:
+        if anchors.isdisjoint(connection.chain()):
             connection.close()
             self._counters["tls_closed_for_new_client_ca"] += 1
         elif revoked is None or (revoked and connection.chain_ids() & revoked):
@@ -1540,6 +1564,8 @@ class Listener:
             self._counters["tls_kept_for_new_client_ca"] += 1
 
     def _check_pending_trust(self) -> None:
+        """Check the connections the old trust let in. One in its handshake
+        has no chain to read yet: it is checked at the next maintenance."""
         for connection in list(self._trust_pending):
             if connection not in self._connections:
                 self._trust_pending.discard(connection)  # closed meanwhile
@@ -1574,6 +1600,53 @@ class Listener:
                 source,
                 self.spec.port,
                 "none" if peer is None else peer.fingerprint,
+            )
+
+    def remember_chain(
+        self, context: ssl.SSLContext, connection: _TcpConnection, fingerprint: str
+    ) -> None:
+        """Keep what a full TLS 1.2 handshake checked: OpenSSL checks
+        nothing of it again when the sender resumes the session."""
+        chain = connection.chain()
+        verified = self._verified.setdefault(context, {})
+        verified.pop(fingerprint, None)
+        if len(verified) >= MAX_VERIFIED:
+            del verified[next(iter(verified))]  # the oldest
+        until = valid_until(chain, self._tls_deadlines, whole=checks_whole_chain(context))
+        verified[fingerprint] = _Verified(chain, until)
+
+    def resumed_chain(self, context: ssl.SSLContext, fingerprint: str) -> tuple[bytes, ...] | None:
+        """The chain checked when the resumed session began; None if a full
+        handshake would not pass any more, or that cannot be told."""
+        verified = self._verified.get(context, {}).get(fingerprint)
+        if verified is None or self._wall() >= verified.until:
+            return None
+        return verified.chain
+
+    def resumed_refused(self, source: IPAddress) -> None:
+        """A sender goes on with a TLS 1.2 session that is no longer good."""
+        self._count_trouble("tls_resumed_refused", source)
+        if self._tls_task is None or self._tls_task.done():
+            self._tls_task = self._loop.create_task(self.reload_tls(fresh=True))
+        if self._throttle.allow("tls_resumed_refused"):
+            _LOGGER.warning(
+                "%s resumed a TLS session on port %s and was refused: its certificate, one of "
+                "its chain or the revocation list has expired since the session began, or more "
+                "than %s certificates use the port",
+                source,
+                self.spec.port,
+                MAX_VERIFIED,
+            )
+
+    def not_reading(self, source: IPAddress | None) -> None:
+        """A sender makes TLS answer it and never reads the answers."""
+        self._counters["connections_not_reading"] += 1
+        if self._throttle.allow("connections_not_reading"):
+            _LOGGER.warning(
+                "Closed the connection of %s on port %s: it asks for TLS answers and does not "
+                "read them",
+                source,
+                self.spec.port,
             )
 
     def handshake_failed(self, source: IPAddress, error: BaseException) -> None:
@@ -1686,7 +1759,8 @@ class Listener:
             connections_rejected=troubles.get("connections_rejected", 0),
             # A pinned port refusing a certificate is a failed handshake to the sender.
             tls_handshake_failures=troubles.get("tls_handshake_failures", 0)
-            + troubles.get("tls_fingerprint_rejected", 0),
+            + troubles.get("tls_fingerprint_rejected", 0)
+            + troubles.get("tls_resumed_refused", 0),
             tls_reload_failures=get("tls_reload_failures", 0),
             missing=missing,
             missing_template=member.missing_template_total,
@@ -1912,6 +1986,21 @@ SPLICE_HOLD = 0.1
 #: after 200 ms (TCP_RTO_MIN) or more. Also how long a stream that begins
 #: inside a line does not tell how its sender's lines start.
 SPLICE_HOLD_BEGUN = 1.0
+#: Most bytes of TLS answers that may wait for a sender to read them. The
+#: listener itself never writes; TLS 1.3 answers a KeyUpdate (some 30 bytes).
+UNREAD_ANSWERS = 65_536
+#: Most sender certificates whose checked chain is remembered, for TLS 1.2
+#: senders that resume a session; the oldest goes first.
+MAX_VERIFIED = 256
+
+
+@dataclass(frozen=True, slots=True)
+class _Verified:
+    """What the full handshake of a session checked, and until when a
+    sender would pass it again."""
+
+    chain: tuple[bytes, ...]
+    until: float
 
 
 class _TcpConnection(asyncio.Protocol):
@@ -1975,6 +2064,10 @@ class _TcpConnection(asyncio.Protocol):
         # read the sender's certificate (and checked a pin) is held, and
         # taken only once it has: it is the sender's, and may be refused.
         self._held: list[bytes] | None = None
+        # The stream ended while its data was held.
+        self._held_end = False
+        # The sender's verified chain if it resumed a session: ssl has none.
+        self._resumed: tuple[bytes, ...] | None = None
         #: The sender's verified certificate, once the handshake is done.
         self.peer: TlsPeer | None = None
 
@@ -2048,7 +2141,22 @@ class _TcpConnection(asyncio.Protocol):
             return
         listener.count("tls_handshakes")
         self._transport = upgraded
-        self.peer = peer_of(upgraded.get_extra_info("ssl_object"))
+        upgraded.set_write_buffer_limits(high=UNREAD_ANSWERS)
+        session = upgraded.get_extra_info("ssl_object")
+        self.peer = peer_of(session)
+        if self.peer is not None and session.session_reused:
+            self._resumed = listener.resumed_chain(context, self.peer.fingerprint)
+            if self._resumed is None:
+                # The new context the listener loads does not know the
+                # session: a sender with a renewed certificate makes a full
+                # handshake next.
+                self._held = None
+                listener.resumed_refused(source)
+                self._closed_here = True
+                upgraded.abort()
+                return
+        elif self.peer is not None and session.version() == "TLSv1.2":
+            listener.remember_chain(context, self, self.peer.fingerprint)
         pins = listener.spec.tls.client_fingerprints if listener.spec.tls is not None else ()
         if pins and (self.peer is None or self.peer.fingerprint not in pins):
             self._held = None
@@ -2058,9 +2166,13 @@ class _TcpConnection(asyncio.Protocol):
             return
         held, self._held = self._held, None
         for data in held or ():
-            if upgraded.is_closing():  # the sender is no longer wanted
+            if self._closed_here:  # the sender is no longer wanted
                 break
             self._receive(data)
+        if self._held_end:
+            # A sender that sends and closes at once: all of it came with
+            # the last flight of the handshake.
+            self._take_partial()
         if not self._reading:
             # The listener paused reading while the handshake ran.
             upgraded.pause_reading()
@@ -2272,6 +2384,13 @@ class _TcpConnection(asyncio.Protocol):
                 break
         return not self._backlog
 
+    def pause_writing(self) -> None:
+        """More than :data:`UNREAD_ANSWERS` wait for the sender to read
+        them: left alone, it could fill the memory with them."""
+        if not self._closed_here:
+            self._listener.not_reading(self.source)
+            self.abort()
+
     def eof_received(self) -> bool | None:
         self._take_partial()
         return None  # close the connection
@@ -2301,6 +2420,9 @@ class _TcpConnection(asyncio.Protocol):
         truncated too. What was read but not framed yet is framed first, a
         portion per turn."""
         if self.source is None or self._ended:
+            return
+        if self._held is not None:
+            self._held_end = True
             return
         self._ended = True
         self._cut_off = self._closed_here
@@ -2371,13 +2493,16 @@ class _TcpConnection(asyncio.Protocol):
         certificate after it, is still under way."""
         return self._handshaking or self._held is not None
 
-    def chain(self) -> set[bytes]:
-        """The DER certificates of the sender's verified chain (empty without one)."""
+    def chain(self) -> tuple[bytes, ...]:
+        """The DER certificates of the sender's verified chain, its own
+        first (empty without one)."""
+        if self._resumed is not None:
+            return self._resumed
         tls = self._transport.get_extra_info("ssl_object") if self._transport else None
         chain = tls.get_verified_chain() if tls is not None else None
-        return {bytes(der) for der in chain or ()}
+        return tuple(bytes(der) for der in chain or ())
 
-    def chain_ids(self) -> set[tuple[bytes, bytes]]:
+    def chain_ids(self) -> set[CertificateId]:
         """(issuer, serial number) of every certificate of the sender's
         verified chain, its own first: a revoked intermediate CA revokes
         the connection too."""
@@ -2392,7 +2517,7 @@ class _TcpConnection(asyncio.Protocol):
             ids.add(own)
         return ids
 
-    def certificate_id(self) -> tuple[bytes, bytes] | None:
+    def certificate_id(self) -> CertificateId | None:
         """(issuer, serial number) of the sender's certificate, if any."""
         tls = self._transport.get_extra_info("ssl_object") if self._transport else None
         der = tls.getpeercert(binary_form=True) if tls is not None else None

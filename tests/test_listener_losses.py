@@ -13,6 +13,7 @@ import pytest
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow import _listener
 from aio_syslog_netflow._health import HealthStatus
+from aio_syslog_netflow._tls import CertificateId
 
 from .conftest import send_udp
 from .test_hub_udp import Collector, until
@@ -121,10 +122,10 @@ async def test_a_connection_in_its_handshake_is_checked_after_a_trust_change(
 ) -> None:
     listener, _ = await started(spec(TCP, tcp_port), subscription(Collector()))
     closed: list[str] = []
-    revoked_id = (b"issuer", b"1")
-    fine = (b"issuer", b"2")
+    revoked_id: CertificateId = ((), b"1")
+    fine: CertificateId = ((), b"2")
 
-    def fake(name: str, *, chain: bytes, certificate: tuple[bytes, bytes]) -> Any:
+    def fake(name: str, *, chain: bytes, certificate: CertificateId) -> Any:
         connection = _Fake(
             handshaking=True,
             source=name,

@@ -90,7 +90,7 @@
       "reconfigure_successful": "Saved. The entry was reloaded."
     },
     "error": {
-      "invalid_source": "Enter an IP address or a network such as 192.0.2.0/24.",
+      "invalid_source": "Enter an IP address or a network such as 192.0.2.0/24, no wider than /8 (IPv6: /48).",
       "invalid_time_zone": "Unknown time zone. Use a name such as Europe/Berlin.",
       "tls_cert_missing": "TLS needs a certificate file.",
       "tls_file_missing": "A TLS file was not found.",
@@ -191,7 +191,7 @@
       "netflow": "Listening: {count} flows after {elapsed} s."
     },
     "error": {
-      "invalid_source": "Enter an IP address or a network such as 192.0.2.0/24.",
+      "invalid_source": "Enter an IP address or a network such as 192.0.2.0/24, no wider than /8 (IPv6: /48).",
       "invalid_time_zone": "Unknown time zone. Use a name such as Europe/Berlin.",
       "tls_cert_missing": "TLS needs a certificate file.",
       "tls_file_missing": "A TLS file was not found.",
@@ -199,6 +199,9 @@
       "invalid_listener": "These listener settings are not valid.",
       "tls_key_encrypted": "The TLS key is encrypted, and this test integration cannot store its password. Use a key without a password here, for example a copy made with openssl pkey.",
       "invalid_tls_files": "The TLS files do not load: check that the certificate and key match and are PEM."
+    },
+    "abort": {
+      "check_cancelled": "The check was cancelled, because the entry was reloaded or removed. Start it again."
     }
   },
   "selector": {
@@ -266,6 +269,10 @@
     "access_point_driver": {
       "title": "{name}: radio or network faults",
       "description": "In the last 24 hours {name} reported {crashes} crashes of a radio and {timeouts} timeouts of the network port, last at {at}. If they keep coming, save the log and take the access point off power for 30 seconds; a plain restart is often not enough then.\n\nThe issue goes away 24 hours after the last fault."
+    },
+    "port_other_settings": {
+      "title": "{title}: the port is in use with other settings",
+      "description": "{transport} port {port} is already used with other settings, by another entry, a running check or another integration that uses the same library. Syslog and NetFlow can't share a port, and TLS entries need the same certificate and key. Make the settings match, or choose another port here and on the device.\n\nThe entry keeps trying. This issue goes away by itself once the port is free or the settings match."
     }
   },
   "exceptions": {
@@ -280,6 +287,9 @@
     },
     "port_held": {
       "message": "{transport} port {port} is already used on this machine. Stop what uses it, or choose another port here and on the device."
+    },
+    "port_other_settings": {
+      "message": "{transport} port {port} is already used with other settings, by another entry, a running check or another integration that uses the same library. Syslog and NetFlow can't share a port, and TLS entries need the same certificate and key. Make the settings match, or choose another port here and on the device."
     }
   }
 }

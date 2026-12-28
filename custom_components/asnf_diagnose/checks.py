@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -107,12 +108,12 @@ def summary(outcome: Outcome) -> str:
     lines = [f"**{head}**", ""]
     for result in report.results:
         marker = _MARKERS.get(result.status, "•")
-        detail = f": {report.hide(result.detail)}" if result.detail else ""
+        detail = f": {_plain(report.hide(result.detail))}" if result.detail else ""
         lines.append(f"- {marker} **{result.name}**{detail}")
     if report.facts:
         lines.append("")
         lines.extend(
-            f"- {name}: {report.hide(_fact(value))}" for name, value in report.facts.items()
+            f"- {name}: {_plain(report.hide(_fact(value)))}" for name, value in report.facts.items()
         )
     return displayable("\n".join(lines))
 
@@ -120,6 +121,16 @@ def summary(outcome: Outcome) -> str:
 #: The frontend shows these characters of a placeholder as entities
 #: (``&#39;``, ``&gt;``); their look-alikes read the same.
 _LOOK_ALIKES = str.maketrans({"'": "\u2019", "<": "\u2039", ">": "\u203a", "&": "+"})
+
+
+#: What Markdown reads as formatting, links and images.
+_MARKDOWN = re.compile(r"([\\\\`*_\[\]()!|#~]|:(?=//)|(?<=www)\.)")
+
+
+def _plain(text: str) -> str:
+    """``text`` so that Markdown shows it as it is: parts of it come from
+    the device, and a link or an image in it must not work."""
+    return _MARKDOWN.sub(r"\\\1", text)
 
 
 def displayable(text: str) -> str:

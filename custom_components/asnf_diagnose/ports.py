@@ -27,7 +27,9 @@ BY_INTEGRATION: Final = "port_held_by_integration"
 BY_HOME_ASSISTANT: Final = "port_held_by_home_assistant"
 BY_PROGRAM: Final = "port_held_by_program"
 UNKNOWN: Final = "port_held"
-HOLDERS: Final = (BY_INTEGRATION, BY_HOME_ASSISTANT, BY_PROGRAM, UNKNOWN)
+#: The library holds it itself, for a listener with other settings.
+OTHER_SETTINGS: Final = "port_other_settings"
+HOLDERS: Final = (BY_INTEGRATION, BY_HOME_ASSISTANT, BY_PROGRAM, UNKNOWN, OTHER_SETTINGS)
 
 PROC: Final = Path("/proc")
 #: The state of a listening TCP socket in /proc/net/tcp (TCP_LISTEN in
@@ -95,10 +97,16 @@ def receiving_integration(loop: asyncio.AbstractEventLoop, port: int) -> str | N
     return None
 
 
+def port_texts(spec: asnf.ListenerSpec) -> dict[str, str]:
+    """The placeholders every text about a port has."""
+    udp = spec.transport is asnf.Transport.UDP
+    return {"transport": "UDP" if udp else "TCP", "port": str(spec.port)}
+
+
 async def find_holder(hass: HomeAssistant, spec: asnf.ListenerSpec) -> tuple[str, dict[str, str]]:
     """The key of the text that says who holds the port, and its placeholders."""
     udp = spec.transport is asnf.Transport.UDP
-    texts = {"transport": "UDP" if udp else "TCP", "port": str(spec.port)}
+    texts = port_texts(spec)
     ours = await hass.async_add_executor_job(held_by_this_process, spec.port, udp)
     if ours is None:
         return UNKNOWN, texts

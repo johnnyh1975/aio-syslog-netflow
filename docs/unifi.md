@@ -97,12 +97,17 @@ Dec 12 10:57:33 gateway CEF:0|Ubiquiti|UniFi Network|11.1.61|100|Internet Down|1
 | `action` | `act`: `blocked` becomes `block`, `allowed` becomes `allow`. Always `block` if the event's name says "Blocked" |
 | `application`, `count`, `message` | `app`, `cnt`, `msg` |
 | `in_interface`, `out_interface` | `deviceInboundInterface`, `deviceOutboundInterface` (names of networks here) |
-| everything else | under UniFi's key: `UNIFIclientMac`, `UNIFIwifiName`, `UNIFIpolicyName`, ... |
+| everything else | under UniFi's key: `UNIFIclientMac`, `UNIFIwifiName`, `UNIFIfirewallPolicy`, ... |
 
 An event without `src` or `dst` gets `src_ip` from `UNIFIsrcClientIp` and
 `dst_ip` from `UNIFIdstClientIp` or `UNIFIdstDeviceIp`, where these are
 addresses. The message's `timestamp` is `UNIFIutcTime`, which has the
 zone and fraction the header lacks.
+
+The rule that blocked (event 203) is in `UNIFIfirewallPolicy`: every real
+line seen has it, from Network 10.6.106 to 11.1.61. `UNIFIpolicyName` repeats
+it in some of them only; in event 201 it names the threat policy. Event 203
+can also come without protocol and ports.
 
 Compare `event_id`, not `event_name`: names change between versions. Seen
 in real lines (those marked * by [another

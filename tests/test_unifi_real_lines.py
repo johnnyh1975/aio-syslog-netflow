@@ -249,6 +249,20 @@ EVENTS = {
             {"UNIFIadmin": "Admin User", "src_ip": "192.0.2.105", "event_severity": "4"},
         ),
     ],
+    "unifi-insights-hub": [
+        Expected(
+            "|10.6.106|203|",
+            "2026-10-18T07:37:12.750+00:00",
+            {
+                "action": "block",
+                "src_ip": "192.0.2.102",
+                "dst_ip": "192.0.2.101",
+                "UNIFIsrcClientAlias": "Living Room Cam",
+                "UNIFIfirewallPolicy": "IoT to NAS FW Block",
+            },
+            added=("action", "src_ip"),
+        ),
+    ],
     "wazuh-unifi": [
         Expected(
             "|544|",

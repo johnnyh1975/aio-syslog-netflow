@@ -104,7 +104,7 @@ happened. See [pf.md](pf.md); neither is checked on a device yet.
 A UniFi gateway sends its firewall's lines and events in the Common
 Event Format. `parser=asnf.parsers.UNIFI` reads both, with the same names
 where they mean the same (`action`, `src_ip`, `dst_port`, ...) and UniFi's
-own keys as sent (`UNIFIpolicyName`). See [unifi.md](unifi.md); not checked
+own keys as sent (`UNIFIfirewallPolicy`). See [unifi.md](unifi.md); not checked
 on a device yet either.
 
 `parser=asnf.parsers.OPENWRT` reads what an OpenWrt router or access

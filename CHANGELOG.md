@@ -64,6 +64,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   CA writes its name in another string type there than in its certificates.
 - A `client_ca` file that holds only a revocation list, and a path with a NUL
   character, raise a `ConfigError` that names the field.
+- A connection that comes in the moment a TCP or TLS listener closes no longer
+  leaves an error of asyncio behind (`TypeError` or, in debug mode,
+  `AssertionError`) and its socket open until it is freed.
 - A private key of another kind than its certificate (an EC key for an RSA
   certificate) is reported as one that does not belong to the certificate.
   Before, an encrypted one was reported as a wrong password.

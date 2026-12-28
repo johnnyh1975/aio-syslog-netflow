@@ -822,32 +822,25 @@ async def test_unusable_kept_templates_do_not_stop_the_entry(
     await hass.async_block_till_done()
 
 
-async def test_a_template_file_that_cannot_be_read_does_not_stop_the_entry(
+async def test_a_broken_disk_neither_stops_the_entry_nor_keeps_the_port(
     hass: HomeAssistant,
     udp_port: int,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    async def unreadable(_: object) -> None:
-        raise OSError("input/output error")
+    class Broken:
+        async def async_load(self) -> None:
+            raise OSError("input/output error")
 
-    monkeypatch.setattr(templates.Store, "async_load", unreadable)
+        async def async_save(self, _: object) -> None:
+            raise OSError("no space left on device")
+
+    monkeypatch.setattr(templates, "store", lambda *_: Broken())
     entry = await add_entry(hass, udp_port, ["127.0.0.1"], payload="netflow")
     assert templates.UNUSABLE in caplog.text
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
-
-
-async def test_the_port_is_free_even_if_the_templates_cannot_be_kept(
-    hass: HomeAssistant, udp_port: int, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    async def full(*_: object) -> None:
-        raise OSError("no space left on device")
-
-    entry = await add_entry(hass, udp_port, ["127.0.0.1"], payload="netflow")
-    monkeypatch.setattr(templates, "async_save", full)
-    await hass.config_entries.async_unload(entry.entry_id)
-    await hass.async_block_till_done()
+    assert "The NetFlow templates cannot be kept" in caplog.text
     assert port_is_free(udp_port)
 
 

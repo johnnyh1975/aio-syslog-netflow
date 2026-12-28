@@ -295,11 +295,9 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
 
     async def on_stop(_: Event) -> None:
         # Home Assistant does not unload entries when it stops.
-        try:
-            if not syslog:
-                await templates.async_save(hass, entry.entry_id, handle)
-        finally:
-            await handle.close()
+        if not syslog:
+            await templates.async_save(hass, entry.entry_id, handle)
+        await handle.close()
 
     entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, on_stop))
 
@@ -395,9 +393,7 @@ def report_health(hass: HomeAssistant, entry: ConfigEntry, health: asnf.Health) 
 async def async_unload_listener(
     hass: HomeAssistant, entry: ConfigEntry, listener: Listener
 ) -> None:
-    try:
-        if listener.payload == "netflow":
-            await templates.async_save(hass, entry.entry_id, listener.handle)
-    finally:
-        await listener.handle.close()
+    if listener.payload == "netflow":
+        await templates.async_save(hass, entry.entry_id, listener.handle)
+    await listener.handle.close()
     ir.async_delete_issue(hass, DOMAIN, issue_id(entry))

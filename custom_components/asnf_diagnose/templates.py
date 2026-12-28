@@ -52,7 +52,12 @@ def use(kept: Any, handle: asnf.SubscriptionHandle) -> None:
 
 
 async def async_save(hass: HomeAssistant, entry_id: str, handle: asnf.SubscriptionHandle) -> None:
-    await store(hass, entry_id).async_save(handle.export_templates())
+    """Keep the port's templates. No error reaches the caller, who has the
+    port to close next."""
+    try:
+        await store(hass, entry_id).async_save(handle.export_templates())
+    except Exception:  # a full disk, say
+        _LOGGER.warning("The NetFlow templates cannot be kept", exc_info=True)
 
 
 async def async_forget(hass: HomeAssistant, entry_id: str) -> None:

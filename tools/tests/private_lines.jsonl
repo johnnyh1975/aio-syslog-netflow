@@ -1,0 +1,175 @@
+{"line": "<30>Dec 12 10:57:33 gw-keller dnsmasq-dhcp[1]: DHCPACK(br-lan) {IP} {MAC} Janes-iPhone", "gone": ["Janes", "{MAC}", "{IP}"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller dnsmasq-dhcp[1]: 1234567 client provides name: Janes-iPhone", "gone": ["Janes"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller dnsmasq-dhcp[1]: DHCPREPLY(br-lan) {V6} {DUID}{MAC}", "gone": ["{MAC}", "{V6}", "{DUID}"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller dnsmasq[1]: query[A] nas-keller from {IP}", "gone": ["nas-keller"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller dnsmasq[1]: query[SRV] _ldap._tcp.dc._msdcs.musterfirma.de from {IP}", "gone": ["musterfirma"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller dnsmasq[1]: DHCP {IP} is Janes-iPhone", "gone": ["Janes"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller dropbear[1]: Password auth succeeded for 'jmuster' from {IP}:50122", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller dropbear[1]: Pubkey auth succeeded for 'jmuster' with ssh-rsa key SHA256:AbCdEf123456 from {IP}:50122", "gone": ["jmuster", "AbCdEf"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller dropbear[1]: Exit (jmuster) from <{IP}:50122>: Disconnect received", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller dispatcher.uc: luci: failed login on / for jmuster from {IP}", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller odhcpd[1]: DHCPV6 SOLICIT IA_NA from {DUID_BARE}{MAC_BARE} on br-lan: ok {V6}/128", "gone": ["{MAC_BARE}", "{V6}"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller crond[1]: USER jmuster pid 13654 cmd /home/jmuster/backup.sh", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller hostapd: wlan0: STA {MAC} RADIUS: starting accounting session", "gone": ["{MAC}"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller hostapd: wlan0: AP-STA-POSSIBLE-PSK-MISMATCH {MAC}", "gone": ["{MAC}"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller wpa_supplicant[1]: wlan0: Trying to associate with {MAC} (SSID='MusterNetz' freq=2412 MHz)", "gone": ["MusterNetz"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller netifd: Interface 'wan_stadtwerke' is now up", "gone": ["stadtwerke"]}
+{"line": "dhcp,info defconf assigned {IP} to {MAC}", "gone": ["{MAC}"]}
+{"line": "dhcp,info defconf assigned {IP} for {MAC} Janes-iPhone", "gone": ["Janes"]}
+{"line": "dhcp,info defconf deassigned {IP} for {MAC} Janes-iPhone", "gone": ["Janes"]}
+{"line": "system,info,account user jmuster logged in from {IP} via winbox", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller system,info,account user jmuster logged out from {IP} via ssh", "gone": ["jmuster"]}
+{"line": "system,info filter rule added by winbox:jmuster@{IP}/terminal (*1 = /ip firewall filter add comment=\"Muster Regel\" src-address={IP})", "gone": ["jmuster", "Muster Regel"]}
+{"line": "system,info item changed by jmuster", "gone": ["jmuster"]}
+{"line": "system,info ppp secret changed by ssh:jmuster@{IP} (/ppp secret set muster-vpn password=Sommer2026)", "gone": ["jmuster", "muster-vpn", "Sommer2026"]}
+{"line": "wireless,info {MAC}@MusterNetz: connected, signal strength -51", "gone": ["MusterNetz", "{MAC}"]}
+{"line": "wireless,info {MAC}@wifi1(MusterNetz) connected, signal strength -51", "gone": ["MusterNetz", "{MAC}"]}
+{"line": "l2tp,ppp,info,account jmuster logged in, {IP} from {WAN}", "gone": ["jmuster", "{WAN}"]}
+{"line": "l2tp,ppp,info <l2tp-jmuster>: authenticated", "gone": ["jmuster"]}
+{"line": "l2tp,ppp,error <{WAN}>: user jmuster authentication failed", "gone": ["jmuster"]}
+{"line": "interface,info ether5-muster-buero link up (speed 1G, full duplex)", "gone": ["muster-buero"]}
+{"line": "firewall,info muster-kinder forward: in:bridge out:pppoe-stadtwerke, src-mac {MAC}, proto TCP, {IP}:1->{WAN}:443, len 52", "gone": ["muster-kinder", "stadtwerke"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller sshd[1]: Accepted password for jmuster from {IP} port 50122 ssh2", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller sshd[1]: Accepted publickey for jmuster from {IP} port 50122 ssh2: ED25519 SHA256:AbCdEf123456", "gone": ["jmuster", "AbCdEf"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller sshd[1]: Failed password for invalid user jmuster from {IP} port 50122 ssh2", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller sshd[1]: Invalid user jmuster from {IP} port 50122", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller sshd[1]: Connection closed by authenticating user jmuster {IP} port 50122 [preauth]", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller sshd[1]: User jmuster from {IP} not allowed because not listed in AllowUsers", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller sshd[1]: pam_unix(sshd:session): session opened for user jmuster(uid=1000) by (uid=0)", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller sshd[1]: pam_unix(sshd:session): session closed for user jmuster", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller sudo[1]:  jmuster : TTY=pts/0 ; PWD=/home/jmuster ; USER=root ; COMMAND=/usr/bin/cat /home/jmuster/steuer.txt", "gone": ["jmuster", "steuer"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller CRON[1]: (jmuster) CMD (/home/jmuster/bin/backup.sh)", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller systemd-logind[1]: New session 12 of user jmuster.", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller systemd[1]: Started Session 12 of User jmuster.", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller dhcpd[1]: DHCPACK on {IP} to {MAC} (Janes-iPhone) via eth1", "gone": ["Janes"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller dhclient[1]: DHCPOFFER of {WAN} from {WAN1}", "gone": ["{WAN}"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller commit: Successful change to active configuration by user jmuster on /dev/pts/0", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller kernel: [1.2] IN=eth0 OUT= MAC={MAC2}:{MAC}:08:00 SRC={IP} DST={WAN} LEN=40 PROTO=TCP SPT=1 DPT=2", "gone": ["{MAC}", "{IP}"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller kernel: IPv4: martian source 255.255.255.255 from {IP}, on dev eth0 ll header: 00000000: ff ff ff ff ff ff {MAC_SPACED} 08 00", "gone": ["{MAC_SPACED}"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller smbd[1]: connect to service Muster-Fotos initially as user jmuster (uid=1000, gid=100)", "gone": ["jmuster", "Muster-Fotos"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller postfix/smtpd[1]: connect from p5499a1b2.dip0.provider.example[{WAN}]", "gone": ["p5499", "{WAN}"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller openvpn[1]: jmuster/{WAN}:1194 MULTI_sva: pool returned IPv4={POOL}", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller openvpn[1]: {WAN}:1194 [jmuster] Peer Connection Initiated with [AF_INET]{WAN}:1194", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller openvpn[1]: user 'jmuster' authenticated", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller openvpn[1]: {WAN}:1194 VERIFY OK: depth=0, C=DE, L=Musterstadt, O=Musterfirma, CN=jmuster", "gone": ["jmuster", "Musterstadt", "Musterfirma"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller charon[1]: 05[IKE] <con-muster|7> IKE_SA con-muster[7] established between {IP}[fw.musterfirma.de]...{WAN}[jmuster]", "gone": ["con-muster", "musterfirma", "jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller charon[1]: 05[IKE] EAP-Identity request configured, got 'jmuster'", "gone": ["jmuster"]}
+{"line": "<37>Dec 10 07:58:01 php-fpm[1]: /index.php: Successful login for user 'jmuster' from: {IP} (Local Database)", "gone": ["jmuster"]}
+{"line": "<37>Dec 10 07:58:01 php-fpm[1]: /index.php: webConfigurator authentication error for user 'jmuster' from: {IP}", "gone": ["jmuster"]}
+{"line": "<37>Dec 10 07:58:01 php-fpm[1]: /firewall_rules_edit.php: Configuration Change: jmuster@{IP} (Local Database): Firewall: Rules - changed Muster Kinderzimmer.", "gone": ["jmuster", "Kinderzimmer"]}
+{"line": "<37>1 2026-12-10T07:58:01+01:00 fw.keller.home audit 1 - - user jmuster@{IP} changed configuration to /conf/backup/config-1.xml in /firewall_rules.php Muster Regel", "gone": ["jmuster", "keller"]}
+{"line": "<37>1 2026-12-10T07:58:01+01:00 fw.keller.home audit 1 - - /index.php: User jmuster authenticated successfully for WebGui [using OPNsense\\Auth\\Local]", "gone": ["jmuster", "keller"]}
+{"line": "<37>Dec 10 07:58:01 dpinger[1]: WAN_STADTWERKE {WAN1}: Alarm latency 5000us stddev 100us loss 22%", "gone": ["STADTWERKE", "{WAN1}"]}
+{"line": "<37>Dec 10 07:58:01 shutdown[1]: reboot by jmuster: ", "gone": ["jmuster"]}
+{"line": "<134>Dec 10 07:58:01 filterlog[1]: 5,,,1000000103,igb1.20,match,block,in,6,0x00,0x00000,1,udp,17,99,{V6},ff02::fb,5353,5353,99", "gone": ["{V6}"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller hostapd[1]: U7-Pro-Schlafzimmer,{MAC_BARE},U7-Pro-8.0.1: hostapd[2]: ath0: STA {MAC} IEEE 802.11: associated", "gone": ["Schlafzimmer", "{MAC_BARE}", "{MAC}"]}
+{"line": "<30>Dec 12 10:57:33 U7-Pro-Schlafzimmer {MAC_BARE},U7-Pro-8.0.1+1234: stahtd[1]: [STA-TRACKER].stahtd_dump_event(): {\"message_type\":\"STA_ASSOC_TRACKER\",\"mac\":\"{MAC}\",\"vap\":\"ath3\",\"event_type\":\"failure\",\"assoc_status\":\"0\",\"ip_assign_type\":\"N/A\",\"arp_reply_gw_seen\":\"yes\",\"dns_resp_seen\":\"yes\"}", "gone": ["Schlafzimmer", "{MAC_BARE}", "{MAC}"]}
+{"line": "<30>Dec 12 10:57:33 gateway CEF:0|Ubiquiti|UniFi Network|11.1.61|544|Network Accessed|4|UNIFIcategory=Audit UNIFIhost=Keller UNIFIaccessMethod=web UNIFIadmin=Jane Muster src={IP} msg=Jane Muster accessed UniFi Network using the web.", "gone": ["Jane", "Muster"]}
+{"line": "<30>Dec 12 10:57:33 gateway CEF:0|Ubiquiti|UniFi Network|11.1.61|400|WiFi Client Connected|1|UNIFIhost=Haus Keller UNIFIclientAlias=Phone of Jane Muster UNIFIwifiName=Familie Muster UNIFIclientMac={MAC} msg=Phone of Jane Muster connected to Familie Muster.", "gone": ["Jane", "Muster", "Keller"]}
+{"line": "<30>Dec 12 10:57:33 gateway CEF:0|Ubiquiti|UniFi Network|11.1.61|546|Config Modified|5|UNIFIhost=gw UNIFIsettingsChanges=x_passphrase: Sommer2026; name: MusterNetz UNIFIsettingsEntry=MusterNetz msg=x made changes to MusterNetz", "gone": ["Sommer2026", "MusterNetz"]}
+{"line": "<30>Dec 12 10:57:33 gateway CEF:0|Ubiquiti|UniFi Network|11.1.61|203|Blocked by Firewall|4|UNIFIhost=gw UNIFIfirewallPolicy=Kinderzimmer Sperre UNIFIsrcZone=Kinderzimmer UNIFIwanIsp=Stadtwerke Musterort msg=x was blocked by the Kinderzimmer Sperre Firewall Policy.", "gone": ["Kinderzimmer", "Stadtwerke"]}
+{"line": "<30>device_name=\"fw-keller\" timestamp=\"2026-12-11T20:12:02+0100\" log_type=\"Firewall\" log_component=\"Firewall Rule\" fw_rule_name=\"Kinderzimmer sperren\" nat_rule_name=\"Muster NAT\" gw_name_request=\"Stadtwerke\" src_ip=\"{IP}\" src_mac=\"{MAC}\" src_zone=\"Kinder\" dst_zone=\"Muster\"", "gone": ["Kinderzimmer", "Muster", "Stadtwerke", "keller"]}
+{"line": "<30>device_name=\"fw-keller\" timestamp=\"2026-12-11T20:12:02+0100\" log_type=\"Event\" log_component=\"IPSec\" con_name=\"Muster-Oma\" src_ip=\"{WAN}\" remotenetwork=\"{NET}/24\" localgateway=\"{WAN}\" remoteid=\"oma{AT}muster.de\" message=\"Muster-Oma - IPSec Connection Muster-Oma between {WAN} and {WAN2} for Child Muster-Oma-1 established.\"", "gone": ["Muster", "{NET}", "{WAN}"]}
+{"line": "<30>device_name=\"fw-keller\" timestamp=\"2026-12-11T20:12:02+0100\" log_type=\"Event\" log_component=\"DHCP Server\" log_subtype=\"System\" status=\"Renew\" src_ip=\"{IP}\" src_mac=\"Janes-iPhone\" message=\"Lease {IP} renewed for {MAC} Janes-iPhone\" raw_data=\"{IP} {MAC} Janes-iPhone\"", "gone": ["Janes"]}
+{"line": "<30>device_name=\"fw-keller\" timestamp=\"2026-12-11T20:12:02+0100\" log_type=\"Event\" log_component=\"GUI\" log_subtype=\"Admin\" user_name=\"jmuster\" src_ip=\"{IP}\" additional_information=\"\" message=\"Firewall Rule 'Kinderzimmer' was updated by 'jmuster' from '{IP}' using 'GUI'\"", "gone": ["Kinderzimmer", "jmuster"]}
+{"line": "<132>1 2026-12-12T08:00:00.123456Z - homeassistant - - - Login attempt or request with invalid authentication from janes-iphone.fritz.box ({IP}). Requested URL: '/auth/login_flow/abc123'. (Mozilla/5.0)", "gone": ["janes", "{IP}"]}
+{"line": "<132>1 2026-12-12T08:00:00.123456Z - homeassistant - - - Entity device_tracker.jane_muster_iphone has an invalid state", "gone": ["jane_muster"]}
+{"line": "<132>1 2026-12-12T08:00:00.123456Z - homeassistant - - - Setup failed: {'host': 'nas-keller', 'username': 'jmuster', 'password': 'Sommer2026'}", "gone": ["nas-keller", "jmuster", "Sommer2026"]}
+{"line": "<30>1 2026-12-12T08:00:00Z h app - - - mac:{MAC} up", "gone": ["{MAC}"]}
+{"line": "<30>1 2026-12-12T08:00:00Z h app - - - device:{MAC} up", "gone": ["{MAC}"]}
+{"line": "<30>1 2026-12-12T08:00:00Z h app - - - {MAC}:disconnected", "gone": ["{MAC}"]}
+{"line": "<30>1 2026-12-12T08:00:00Z h app - - - AA-STA-{MAC} up", "gone": ["{MAC}"]}
+{"line": "<30>1 2026-12-12T08:00:00Z h app - - - station {MAC_UNDERSCORED} and {MAC_HALVES} {MAC_BARE} {MAC_SHORT}", "gone": ["{MAC_UNDERSCORED}", "{MAC_HALVES}", "{MAC_BARE}", "{MAC_SHORT}"]}
+{"line": "<30>1 2026-12-12T08:00:00Z h app - - - to nas.muster.de({WAN}) and /srv.muster.de/", "gone": ["muster"]}
+{"line": "<30>1 2026-12-12T08:00:00Z h app - - - my_nas.muster.de jane{AT}nas-keller jürgen{AT}müller.de müller-haus.de", "gone": ["muster", "jane", "jürgen", "ller"]}
+{"line": "<30>1 2026-12-12T08:00:00Z h app - - - User: jmuster SSID: MusterNetz password: Sommer2026 hostname: nas-keller", "gone": ["jmuster", "MusterNetz", "Sommer2026", "nas-keller"]}
+{"line": "<30>1 2026-12-12T08:00:00Z h app - - - payload=\"{\\\"user\\\":\\\"jmuster\\\",\\\"password\\\":\\\"Sommer2026\\\",\\\"ssid\\\":\\\"MusterNetz\\\"}\"", "gone": ["jmuster", "Sommer2026", "MusterNetz"]}
+{"line": "<30>1 2026-12-12T08:00:00Z h app - - - {\"users\":[\"jmuster\",\"anna\"],\"ssids\": [ \"MusterNetz\" ]}", "gone": ["jmuster", "MusterNetz"]}
+{"line": "<30>1 2026-12-12T08:00:00Z h app - - - user_name=Jane Muster status=ok", "gone": ["Muster"]}
+{"line": "<30>1 2026-12-12T08:00:00Z h app - - - C:\\Users\\Jane\\x.txt /home/jmuster/x \\\\nas-keller\\share", "gone": ["Jane", "jmuster", "nas-keller"]}
+{"line": "<30>1 2026-12-12T08:00:00Z h app - - - https://jmuster:Sommer2026{AT}nas.muster.de/x?token=abc", "gone": ["jmuster", "Sommer2026", "muster"]}
+{"line": "<30>1 2026-12-12T08:00:00Z h app - - - wg0: peer AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg= handshake", "gone": ["AbCdEfGh"]}
+{"line": "<30>1 2026-12-12T08:00:00Z h app - - - ptr {IP_REVERSED}.in-addr.arpa {V6_REVERSED}.ip6.arpa", "gone": ["{IP_REVERSED}", "{V6_REVERSED}"]}
+{"line": "<30>1 2026-12-12T08:00:00Z h app - - - x {V6}/64 [{V6}%eth0]:443 ::ffff:{IP_HEX} ::ffff:{IP} {IP}:443/tcp {V6_EUI}, y", "gone": ["{V6}", "{IP_HEX}", "{V6_EUI}", "{IP}"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller nginx: 1#1: *5 user \"jmuster\": password mismatch, client: 192.¦168.¦7.¦42, server: _, request: \"GET / HTTP/1.1\"", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller nginx: 1#1: *5 user \"jmuster\" was not found in \"/etc/nginx/.htpasswd\", client: 192.¦168.¦7.¦42", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: presence {'jmuster': 'home', 'kinderzimmer': 21.5}", "gone": ["jmuster", "kinderzimmer"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: {\"kinderzimmer\":{\"temp\":21},\"Janes-iPhone\": true}", "gone": ["kinderzimmer", "Janes"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: authentication failure for 'jmuster': wrong code", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: states jane=home oma=away nas.musterfirma.de=up", "gone": ["jane", "oma", "musterfirma"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller httpd: Authorization: Basic amFuZTpoaQ== rejected", "gone": ["amFuZTpoaQ"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller radiusd[1]: (5) Login incorrect (mschap: MS-CHAP2-Response is incorrect): [jmuster/Sommer2026] (from client ap-schlafzimmer port 0 cli A4-¦83-¦E7-¦12-¦34-¦56)", "gone": ["jmuster", "Sommer", "schlaf", "34-56"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller radiusd[1]: Login OK: [oma/123456] (from client localhost port 0)", "gone": ["oma", "123456"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: login with password 271828 failed, PIN 4711", "gone": ["271828", "4711"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: password is admin123 for guest", "gone": ["admin123"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: \"pin\": 4711, pin: 4711, code: 271828", "gone": ["4711", "271828"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller asterisk[1]: Call from +4915112345678 to 03012345678 (SIP/12)", "gone": ["15112345678", "3012345678"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: +49 151 2345678 / 030-1234567", "gone": ["2345678", "1234567"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller smartd[1]: Device: /dev/sda [SAT], WDC WD40EFRX-68N32N0, S/N:WD-WCC7K1234567, WWN:5-0014ee-2b1234567, FW:82.00A82", "gone": ["WCC7K1234567", "2b1234567"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: unit 20231234AB started, serial 98765432", "gone": ["20231234AB", "98765432"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: host ip-84-153-22-7 dhcp-192-168-7-42 up", "gone": ["84-153-22-7", "192-168-7-42"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller vsftpd: PORT 192,168,7,42,195,80 and 84-153-22-7", "gone": ["192,168,7,42", "84-153-22-7"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: addr=0xc0a8072a peer 0x5499162a next 0xC0A8072A", "gone": ["c0a8072a", "5499162a"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: ESP_123456 shelly-654321 joined", "gone": ["123456", "654321"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller tcpdump: IP 192.¦168.¦7.¦42.¦7 > 84.¦153.¦22.¦7.¦9: UDP", "gone": ["192.¦168.¦7.¦42", "84.153"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: status=jmuster category=\"Kinderzimmer\" application=Janes-Tool status=\"offline jmuster\"", "gone": ["jmuster", "Kinderzimmer", "Janes"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller nut: status=\"on battery at Muster Str 5\"", "gone": ["Muster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: Benutzer müller hat sich von Gerät Küche abgemeldet", "gone": ["müller", "ller", "Küche"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: utilisateur émilie connecté depuis salon-2; usuario josé; ужин Иван; 田中 太郎", "gone": ["milie", "salon", "jos", "Иван", "田中", "太郎"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: user 李 明 login मीरा", "gone": ["李", "म"]}
+{"line": "<30>Dec 12 10:57:33 gw app: Müller nfd", "gone": ["ller"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller kernel: [1.2] IN=br-kinder OUT=wg-oma MAC=aa:¦bb:¦cc:¦dd:¦ee:¦01:a4:¦83:¦e7:¦12:¦34:¦56:08:00 SRC=192.¦168.¦7.¦42 DST=84.¦153.¦22.¦7 PROTO=TCP", "gone": ["kinder", "oma", "a4:¦83:¦e7:¦12:¦34:¦56"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller netifd: wlan0.Kinder enp3s0-mueller", "gone": ["Kinder", "mueller"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: firmware 5.10.0-mueller+1 build jenkins@nas-keller #12", "gone": ["mueller", "keller"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller postfix/smtp[1]: 4XyZ: to=<jane@¦muster.¦de>, relay=mx.muster.de[84.¦153.¦22.¦7]:25, status=bounced (host mx.muster.de said: 550 jane unknown)", "gone": ["jane", "muster", "84.153"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller slapd[1]: conn=1 op=0 BIND dn=\"uid=jmuster,ou=people,dc=muster,dc=de\" method=128", "gone": ["jmuster", "muster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller sssd: uid=jmuster,ou=Familie,dc=muster,dc=de cn=Jane Muster,ou=x", "gone": ["jmuster", "muster", "Familie"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller smbd[1]: MUSTER\\jmuster opened file Steuer/2025 Jane.pdf read=Yes write=No", "gone": ["muster", "Steuer", "Jane"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: Jane’s iPhone; Jane&#39;s; Jane%27s", "gone": ["Jane"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller zigbee2mqtt: MQTT publish: topic 'zigbee2mqtt/kinderzimmer/lampe', payload '{\"0x00158d0001a2b3c4\":1}'", "gone": ["kinderzimmer", "lampe", "00158d0001a2b3c4"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller apache2: 192.¦168.¦7.¦42 - jmuster [12/Dec/2026:¦10:¦57:¦33 +0100] \"GET /~jane/fotos/ HTTP/1.1\" 200", "gone": ["jmuster", "jane", "fotos"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller CRON[1]: (jane) CMD (rsync -a /srv/fotos jane@nas:/backup)", "gone": ["jane", "fotos"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: Mr May, Pim Job, Dot Bond, Free Wall, Will Case logged in", "gone": ["May", "Pim", "Bond", "Will"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller hostapd: SSID \"M\\xc3\\xbcller\" J\\x61ne \\u004aane", "gone": ["ller", "ane"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: user:jane pass:hunter2 host:nas-keller", "gone": ["jane", "hunter2", "keller"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: Jane_Muster-iPhone.local. joined; _airplay._tcp.local Wohnzimmer\\032TV", "gone": ["Jane", "Wohnzimmer"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: geo 52.52 13.40; 52°31'12\"N 13°24'18\"E", "gone": ["52.52", "31'12"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: fd12:¦3456:¦789a:¦1:¦:¦/64 2a02:¦810d:¦8a40:¦:¦ 2a02-810d-8a40-1c2e--17.ipv6-literal.net", "gone": ["fd12", "2a02", "8a40"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: prefix 2a02:¦810d:¦8a40:¦1c2e and 84.153.22.", "gone": ["2a02", "8a40"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: eui64 a683:¦e7ff:¦fe12:¦3456 a683e7fffe123456", "gone": ["fe12", "e7fffe12"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: subject=/C=DE/L=Musterstadt/O=Muster GmbH/CN=nas.muster.de issuer: Muster CA", "gone": ["Muster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: INSERT INTO users(name) VALUES('jane','muster')", "gone": ["jane", "muster"]}
+{"line": "<30>Dec 12 10:57:33 gw-keller app: wifi psk hunter22 key: Sommer2026 wep 1234567890", "gone": ["hunter22", "Sommer", "1234567890"]}
+{"line": "<30>Dec 12 10:57:33 fw dropbear: authentication failure for 'jmuster': wrong code", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 fw py: state {'kinderzimmer': 21.5}", "gone": ["kinderzimmer"]}
+{"line": "<30>Dec 12 10:57:33 fw js: {\"Janes-iPhone\": true}", "gone": ["Janes-iPhone"]}
+{"line": "<30>Dec 12 10:57:33 fw x: jane=home oma=away", "gone": ["jane"]}
+{"line": "<30>Dec 12 10:57:33 fw up: nas.musterfirma.de=up", "gone": ["musterfirma"]}
+{"line": "<30>Dec 12 10:57:33 fw rx: Authorization: Basic amFuZTpoaQ==", "gone": ["amFuZTpoaQ"]}
+{"line": "<30>Dec 12 10:57:33 fw x: status=jmuster", "gone": ["jmuster"]}
+{"line": "<30>Dec 12 10:57:33 fw x: category=\"Kinderzimmer\"", "gone": ["Kinderzimmer"]}
+{"line": "<30>Dec 12 10:57:33 fw tcpdump: IP 192.¦168.¦7.¦42.¦7 > 84.¦153.¦22.¦7.¦9: UDP", "gone": ["84.¦153.¦22.¦7"]}
+{"line": "<30>Dec 12 10:57:33 fw x: peer ip-84-153-22-7 up", "gone": ["84-153-22-7"]}
+{"line": "<30>Dec 12 10:57:33 fw vsftpd: PORT 192,168,7,42,195,80", "gone": ["192,168,7,42"]}
+{"line": "<30>Dec 12 10:57:33 fw x: login with password 271828", "gone": ["271828"]}
+{"line": "<30>Dec 12 10:57:33 fw x: password is admin123", "gone": ["admin123"]}
+{"line": "<30>Dec 12 10:57:33 fw x: password is Guest2026", "gone": ["Guest2026"]}
+{"line": "<30>Dec 12 10:57:33 fw x: SMS sent to +4915112345678", "gone": ["4915112345678"]}
+{"line": "<30>Dec 12 10:57:33 fw x: disk serial 20231234AB", "gone": ["20231234AB"]}
+{"line": "<30>Dec 12 10:57:33 fw x: joined ESP_123456", "gone": ["ESP_123456"]}
+{"line": "<30>Dec 12 10:57:33 fw x: user 李 logged in", "gone": ["李"]}
+{"line": "<30>Dec 12 10:57:33 fw x: lat 52.52 13.40", "gone": ["52.52"]}
+{"line": "<30>Dec 12 10:57:33 fw x: Pim logged in", "gone": ["Pim"]}
+{"line": "<30>Dec 12 10:57:33 fw x: James Bond", "gone": ["Bond"]}
+{"line": "<30>Dec 12 10:57:33 fw x: host kitchen-bridge", "gone": ["kitchen"]}
+{"line": "<30>Dec 12 10:57:33 gw kernel: [Kinder_IN-D-2147483647] IN=eth4 OUT= SRC=192.¦0.¦2.¦1", "gone": ["Kinder"]}
+{"line": "<30>Dec 12 10:57:33 gw app: Jan logged in, April too", "gone": ["Jan", "April"]}
+{"line": "<30>Dec 12 10:57:33 gw app: login GuestSommer home1984", "gone": ["Sommer", "1984"]}
+{"line": "<30>Dec 12 10:57:33 fw dialer: call to 01712345678: busy", "gone": ["1712345678"]}
+{"line": "<30>Dec 12 10:57:33 fw app: tel:+491712345678", "gone": ["1712345678"]}
+{"line": "<30>Dec 12 10:57:33 fw app: position 52.52/13.40", "gone": ["52.52"]}
+{"line": "<30>Dec 12 10:57:33 fw app: called +49 (171) 2345678", "gone": ["2345678"]}
+{"line": "<30>Dec 12 10:57:33 fw kernel: usb 1-1: SerialNumber: 0123456789", "gone": ["0123456789"]}
+{"line": "<30>Dec 12 10:57:33 fw pppd[1]: user 0049891234567 up", "gone": ["891234567"]}
+{"line": "<30>Dec 12 10:57:33 fw app: peer 2ndfloor-ip-7-153-22-9 left", "gone": ["153-22"]}
+{"line": "<30>Dec 12 10:57:33 fw app: Mark logged in", "gone": ["Mark"]}

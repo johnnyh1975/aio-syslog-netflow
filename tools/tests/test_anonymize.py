@@ -271,8 +271,9 @@ def test_long_runs_of_hex_and_colons_cost_little() -> None:
     anonymizer = Anonymizer()
     line = "option 61 client-id " + "ab:" * 2700 + "cd_end"
     started = time.perf_counter()
-    assert anonymizer.text(line) == line
+    out = anonymizer.text(line)
     assert time.perf_counter() - started < 1.0
+    assert "ab:ab" not in out
     quoted = 'k="' + 'x" y' * 1500
     started = time.perf_counter()
     anonymizer.text(quoted)

@@ -13,6 +13,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   that came and could not be read; `FlowSummary.incomplete` is true with it.
   Before, such a window looked complete.
 
+### Changed
+
+- `asnf-verify-syslog --dump` and "save anonymised sample lines" of the
+  Diagnose integration now replace every word that logs do not usually use
+  with `word1`, `word2`, …. Lines of devices the tools do not know are harder
+  to read for it.
+
 ### Fixed
 
 - NetFlow v9 and IPFIX: after an exporter restarted and dealt out its template
@@ -46,6 +53,20 @@ versions follow [Semantic Versioning](https://semver.org/).
   in it.
 - The documentation of `fan_out` named the wrong limit: counts are exact up to
   16, estimated after.
+
+### Security
+
+- Syslog captures made with `asnf-verify-syslog --dump` could still show names,
+  addresses and passwords. The anonymiser replaced what it
+  recognised and kept the rest, and it did not recognise user, device and
+  network names in the wording of many programs (OpenSSH, sudo, OpenVPN,
+  strongSwan, dnsmasq, MikroTik, UniFi, pfSense), `password: …` in free text,
+  several spellings of a MAC address, and the last value of a line that was cut
+  off. **Do not share a capture that was made with an earlier version.** Read
+  every line of a new one as well: a name that is an ordinary word stays.
+  Captures of NetFlow were not affected.
+- Reports show no user name from a Windows path or a home folder, and no host
+  name that was given to `--source`.
 
 ## [1.6.0] - 2026-12-28
 

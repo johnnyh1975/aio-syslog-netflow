@@ -227,8 +227,10 @@ identical lines kept once. Before writing, it replaces:
 - IPv4 addresses with addresses from the documentation ranges (192.0.2.0/24,
   198.51.100.0/24, 203.0.113.0/24), zero-padded ones too, IPv6 addresses with
   2001:db8::/32;
-- MAC addresses (`aa:bb:…`, `aa-bb-…`, `aabb.ccdd.eeff`, and twelve bare hex
-  digits as the value of a `…mac…` key) with 02:00:00:00:00:NN;
+- MAC addresses (`aa:bb:…`, `aa-bb-…`, `aa_bb_…`, `aa bb …`,
+  `aabb.ccdd.eeff`, `aabbcc-ddeeff`, inside a DHCP client id, and twelve bare
+  hex digits with a letter among them or as the value of a `…mac…` key) with
+  02:00:00:00:00:NN;
 - e-mail addresses with userN@example.com;
 - the values of keys that name a user, host, device, serial number, URL, file,
   hash or place, in `key="…"`, `key=…` and JSON `"key": "…"` form, with
@@ -240,18 +242,44 @@ identical lines kept once. Before writing, it replaces:
 - the values of keys that hold a secret (`password`, `passwd`, `psk`,
   `wpa_passphrase`, `secret`, `token`, `api_key`, `community`, `key`, `pin`,
   `otp`, ...) with `[secret]`, numbers too, and bearer tokens, JSON web
-  tokens and prefixed service keys (`sk_live_…`, `ghp_…`) anywhere;
+  tokens, HTTP Basic credentials and prefixed service keys (`sk_live_…`,
+  `ghp_…`) anywhere; in free text what follows `password:`, and a value with a
+  digit after `password`, `PIN` or `code`, but not a count of up to three
+  digits;
 - positions (`latitude`, `lat`, `lon`, `gps`, JSON numbers and decimal
   degree pairs in free text), and device and phone numbers (`serial`,
-  `iccid`, `msisdn`, `phone`, an IMEI named in free text), even when they
-  are short numbers;
+  `iccid`, `msisdn`, `phone`, an IMEI or serial number named in free text,
+  telephone numbers with a country's or an area's code), even when they are
+  short numbers;
 - URLs and host names in free text (`query[A] nas.home.example`), but not
   file names such as `dnsmasq.conf`;
 - the host name in the syslog header (also in a Sophos UTM header and after an
   RFC 3339 time stamp, as rsyslog forwards), and every replaced name wherever
   else it appears in the capture, in any case, with a host's first label and
   its domain. Numbers are never replaced this way, apart from the secrets,
-  positions and device numbers above.
+  positions and device numbers above;
+- every word that is left and that logs do not usually use, with `word1`,
+  `word2`, …, the names of keys too (`jdoe=home`). The tool has a list of about
+  2,700 words that logs are written in (`accepted`, `disassociated`,
+  `established`, protocols, services); any other word may be the name of a
+  person, a room or a device, and there is no way to tell. In lines of a device
+  the tools do not know, ordinary words of that device become stand-ins too,
+  which makes them harder to read.
+
+The `raw` text of a line of 1,024 characters or more is cut there; it loses its
+last word, because half a name or address is not recognised.
+
+What stays: times, ports, byte counts, rule and session numbers, the usual names
+of interfaces (`eth0`, `br-lan`), a port or version of a device, the product,
+and:
+
+- a name that is itself an ordinary word (a user called `backup`, a network
+  called `Guest`);
+- a password, a serial or telephone number that is only digits, where no word
+  says what it is.
+
+Who has other logs of the same network can match lines by times and numbers.
+Read every line of a capture before you share it.
 
 Product markers such as Sophos' `device="SFW"` stay, so the capture still
 shows which device sent it. On Sophos Firewall v19 and later `device_name` is

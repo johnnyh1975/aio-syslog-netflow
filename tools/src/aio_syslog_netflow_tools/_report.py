@@ -11,6 +11,7 @@ into issues. Two lessons from there are kept:
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import platform
 import re
@@ -36,6 +37,8 @@ _PATH = re.compile(r"(?<![\w:/\\.])(?:[A-Za-z]:)?(?:[\\/]+[^\s\\/:;,'\"]+){2,}")
 #: A home folder, whose name may hold spaces (``C:\\Users\\John Doe``):
 #: cut before the path pattern ends a part at the space.
 _HOME = re.compile(r"(?i)(?:[A-Za-z]:)?[\\/](?:Users|home)[\\/][^\\/\n\"']+(?=[\\/])")
+#: The home folder itself, and the shell's short form of it.
+_HOME_ALONE = re.compile(r"(?i)(?:[A-Za-z]:)?[\\/](?:Users|home)[\\/][^\\/\s\"':;,]+|~[\w.-]+")
 
 #: What a device may call a program or a kind of line: words, without the
 #: dots of a host name, the @ of an address or the colons of a MAC.
@@ -98,6 +101,15 @@ class Report:
                 self.paths.append(str(path))
         self.paths.sort(key=len, reverse=True)
 
+    def known_hosts(self, *hosts: str) -> None:
+        """Hosts from the command line (``--source fw.home.example``),
+        which no other line may name in a way that gives them away."""
+        for host in hosts:
+            try:
+                ipaddress.ip_network(host, strict=False)
+            except ValueError:
+                self.anonymizer.host(host)
+
     def header(self) -> None:
         self._print(f"{self.title}")
         self._print(
@@ -157,9 +169,18 @@ class Report:
         }
         # Meant for a public issue: the addresses of the device and of this
         # machine are replaced, as in a dump.
-        # Non-ASCII names must match as written, so no \u escapes before hiding.
-        text = json.dumps(data, indent=2, default=str, ensure_ascii=False)
-        path.write_text(self.hide(text) + "\n", "utf-8")
+        # Each text on its own: JSON's escapes would hide a Windows path.
+        text = json.dumps(self._hidden(data), indent=2, ensure_ascii=False)
+        path.write_text(text + "\n", "utf-8")
+
+    def _hidden(self, value: object) -> object:
+        if isinstance(value, dict):
+            return {self.hide(str(key)): self._hidden(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [self._hidden(item) for item in value]
+        if value is None or isinstance(value, (bool, int, float)):
+            return value
+        return self.hide(str(value))
 
     def hide(self, text: str) -> str:
         """``text`` as it may be shared: addresses and names in known
@@ -169,6 +190,7 @@ class Report:
             if path in text:
                 text = text.replace(path, "…/" + re.split(r"[\\/]", path.rstrip("\\/"))[-1])
         text = _HOME.sub("", text)  # what follows is cut below
+        text = _HOME_ALONE.sub("~", text)
         text = _PATH.sub(lambda m: "…/" + re.split(r"[\\/]", m.group(0))[-1], text)
         return self.anonymizer.scrub(self.anonymizer.addresses(self.anonymizer.phrases(text)))
 

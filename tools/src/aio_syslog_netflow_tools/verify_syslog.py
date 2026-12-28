@@ -68,9 +68,9 @@ MAX_PENDING = 100_000
 _PROGRAMS = frozenset(
     "audit authpriv avahi-daemon banip cef charon charon-systemd chronyd commit configd cron "
     "crond dhclient dhcp dhcpcd dhcpd dispatcher.uc dnsmasq dnsmasq-dhcp dockerd dpinger "
-    "dropbear filterlog firewall halt hostapd httpd init ipsec keepalived keepalived_vrrp "
-    "kernel klogd lighttpd logger logread mdnsd miniupnpd mosquitto mwan3track named "
-    "netfilter netifd networkmanager nginx ntpd odhcp6c odhcpd openvpn php-fpm postfix ppp "
+    "dropbear filterlog firewall halt homeassistant hostapd httpd init ipsec keepalived "
+    "keepalived_vrrp kernel klogd lighttpd logger logread mdnsd miniupnpd mosquitto mwan3track "
+    "named netfilter netifd networkmanager nginx ntpd odhcp6c odhcpd openvpn php-fpm postfix ppp "
     "pppd procd racoon radvd reboot root rsyslogd shutdown smbd snmpd snort softflowd sshd "
     "sshd-auth sshd-session stahtd strongswan sudo suricata syslog syslog-ng syslogd system "
     "systemd systemd-logind systemd-networkd systemd-resolved ubus udhcpc uhttpd unbound user "
@@ -190,18 +190,20 @@ def write_dump(
 ) -> int:
     """Anonymised samples as JSON lines; returns how many."""
     anonymizer = anonymizer or Anonymizer()
+    anonymizer.reserve(message.raw or message.msg for message in samples)
     records = [_record(anonymizer, message) for message in samples]
     # Second pass: names learnt from any line, replaced in every line.
     for record in records:
         for key in ("app_name", "procid", "msgid", "msg", "raw"):
             if record[key] is not None:
-                record[key] = anonymizer.scrub(record[key])
+                record[key] = anonymizer.words(anonymizer.scrub(record[key]))
     with path.open("w", encoding="utf-8") as file:
         file.write(
             json.dumps(
                 {
                     "_note": "Anonymised by asnf-verify-syslog. Review every line before "
-                    "sharing: free text can still name people, places or devices.",
+                    "sharing: a name that is an ordinary word stays, and so do times, ports "
+                    "and byte counts.",
                     "library": asnf.__version__,
                 }
             )
@@ -228,8 +230,20 @@ def _record(anonymizer: Anonymizer, message: asnf.SyslogMessage) -> dict[str, An
         "procid": _text(anonymizer, message.procid),
         "msgid": _text(anonymizer, message.msgid),
         "msg": anonymizer.text(message.msg),
-        "raw": anonymizer.text(message.raw) if message.raw is not None else None,
+        "raw": _text(anonymizer, _whole(message.raw)),
     }
+
+
+#: What the library keeps of a message's raw text, in characters.
+RAW_LIMIT = 1024
+
+
+def _whole(raw: str | None) -> str | None:
+    """``raw`` without the word it may have been cut in: half an address
+    or name looks like none, and stays."""
+    if raw is None or len(raw) < RAW_LIMIT:
+        return raw
+    return raw[: max(raw.rfind(" "), 0)]
 
 
 def _app_name(anonymizer: Anonymizer, name: str | None) -> str | None:
@@ -627,6 +641,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(str(err))
     report = Report("asnf-verify-syslog: what your device sends")
     report.known_paths(args.dump, args.report, args.tls_cert, args.tls_key, args.tls_client_ca)
+    report.known_hosts(*args.source)
 
     async def body() -> int:
         report.header()

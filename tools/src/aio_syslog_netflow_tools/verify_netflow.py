@@ -542,6 +542,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(str(err))
     report = Report("asnf-verify-netflow: what your device exports")
     report.known_paths(args.dump, args.report)
+    report.known_hosts(*args.source)
 
     async def body() -> int:
         report.header()

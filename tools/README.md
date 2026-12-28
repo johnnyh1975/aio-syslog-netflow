@@ -227,8 +227,9 @@ identical lines kept once. Before writing, it replaces:
 - IPv4 addresses with addresses from the documentation ranges (192.0.2.0/24,
   198.51.100.0/24, 203.0.113.0/24), zero-padded ones too, IPv6 addresses with
   2001:db8::/32;
-- MAC addresses (`aa:bb:…`, `aa-bb-…`, `aabb.ccdd.eeff`, and twelve bare hex
-  digits as the value of a `…mac…` key) with 02:00:00:00:00:NN;
+- MAC addresses in any spelling (`aa:bb:…`, `aa-bb-…`, `aa_bb_…`, `aa bb …`,
+  `aabb.ccdd.eeff`, `aabbcc-ddeeff`, twelve bare hex digits, inside a DHCP
+  client id) with 02:00:00:00:00:NN;
 - e-mail addresses with userN@example.com;
 - the values of keys that name a user, host, device, serial number, URL, file,
   hash or place, in `key="…"`, `key=…` and JSON `"key": "…"` form, with
@@ -251,7 +252,21 @@ identical lines kept once. Before writing, it replaces:
   RFC 3339 time stamp, as rsyslog forwards), and every replaced name wherever
   else it appears in the capture, in any case, with a host's first label and
   its domain. Numbers are never replaced this way, apart from the secrets,
-  positions and device numbers above.
+  positions and device numbers above;
+- every word that is left and that logs do not usually use, with `word1`,
+  `word2`, …. The tool has a list of about 2,500 words that logs are written
+  in (`accepted`, `disassociated`, `established`, protocols, services); any
+  other word may be the name of a person, a room or a device, and there is no
+  way to tell. In lines of a device the tools do not know, ordinary words of
+  that device become stand-ins too, which makes them harder to read.
+
+A line cut off at the end loses its last word, because half a name or address
+is not recognised.
+
+What stays: times, ports, byte counts, rule and session numbers, interface
+names, a port or version of a device, the product, and a name that is itself an
+ordinary word (a user called `backup`). Who has other logs of the same network
+can match lines by them. Read a capture before you share it.
 
 Product markers such as Sophos' `device="SFW"` stay, so the capture still
 shows which device sent it. On Sophos Firewall v19 and later `device_name` is

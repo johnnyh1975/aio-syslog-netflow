@@ -28,6 +28,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A connection that comes in the moment a TCP or TLS listener closes no longer
+  leaves an error of asyncio behind (`TypeError` or, in debug mode,
+  `AssertionError`) and its socket open until it is freed.
 - A private key of another kind than its certificate (an EC key for an RSA
   certificate) is reported as one that does not belong to the certificate.
   Before, an encrypted one was reported as a wrong password.

@@ -7,6 +7,7 @@ import gc
 import logging
 import socket
 import struct
+import sys
 import time
 from datetime import UTC
 
@@ -348,6 +349,40 @@ async def test_reading_pauses_at_the_high_water_mark(tcp_port: int) -> None:
         second.close()
     finally:
         await handle.close()
+
+
+@pytest.mark.parametrize("turns", range(4))
+async def test_a_connection_that_comes_while_the_listener_closes_leaves_no_error(
+    tcp_port: int, turns: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """asyncio hands an accepted connection to its server a loop turn
+    later, and fails there if the server has been closed meanwhile."""
+    errors: list[str] = []
+    monkeypatch.setattr(sys, "unraisablehook", lambda found: errors.append(repr(found.exc_value)))
+    loop = asyncio.get_running_loop()
+    loop.set_debug(True)  # else asyncio says nothing of it
+    loop.set_exception_handler(lambda _, context: errors.append(str(context)))
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(Collector()))
+    with socket.create_connection(("127.0.0.1", tcp_port)):
+        for _ in range(turns):
+            await asyncio.sleep(0)
+        await handle.close()
+    await asyncio.sleep(0.01)
+    gc.collect()
+    assert errors == []
+
+
+async def test_a_close_that_is_cancelled_releases_the_port(tcp_port: int) -> None:
+    handle = await asnf.get_hub().subscribe(tcp(tcp_port), sub(Collector()))
+    listener = handle._listener
+    closing = asyncio.create_task(listener.close())
+    await asyncio.sleep(0)
+    closing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await closing
+    with socket.create_server(("127.0.0.1", tcp_port)):
+        pass
+    await handle.close()
 
 
 async def test_connections_that_do_not_close_in_time_are_aborted(

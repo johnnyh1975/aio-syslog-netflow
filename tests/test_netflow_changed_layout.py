@@ -14,10 +14,13 @@ from aio_syslog_netflow._netflow.ipfix import (
     CHURN_WINDOW,
     CONFIRM_SPACING,
     CONFLICT_QUARANTINE,
+    MAX_RESEND,
     MAX_TEMPLATE_AGE,
+    USUAL_RESEND,
     TemplateDecoder,
     TemplateExport,
     _fits,
+    _shape,
 )
 
 from .netflow import EXPORT_SECS, FLOW_FIELDS, Field, a_set, flow, ipfix, options_template, template
@@ -38,6 +41,14 @@ def decode(decoder: TemplateDecoder, at: float, *sets: bytes) -> TemplateExport:
 
 def octets(export: TemplateExport) -> list[int | None]:
     return [record.bytes for record in export.records]
+
+
+def long_known() -> TemplateDecoder:
+    """As :func:`using_old`, with the template known for hours."""
+    decoder = TemplateDecoder()
+    decode(decoder, NOW - 3 * MAX_RESEND, OLD)
+    assert octets(decode(decoder, NOW, OLD, OLD_DATA)) == [1500]
+    return decoder
 
 
 def using_old() -> TemplateDecoder:
@@ -93,26 +104,157 @@ def test_a_flip_back_long_after_the_change_is_a_change() -> None:
     decoder = using_old()
     decode(decoder, NOW + 1, NEW)
     decode(decoder, NOW + 1 + CONFIRM_SPACING, NEW)
-    later = NOW + 2 + CONFIRM_SPACING + CHURN_WINDOW
+    later = NOW + 2 + CONFIRM_SPACING + MAX_TEMPLATE_AGE
     decode(decoder, later, OLD)
     decode(decoder, later + CONFIRM_SPACING, OLD)
     assert (decoder.store.redefined, decoder.store.conflicted) == (2, 0)
 
 
-def test_the_first_layout_after_a_quarantine_is_doubted() -> None:
+def in_dispute() -> tuple[TemplateDecoder, float]:
+    """After a forged layout of the same length won and the exporter's own
+    copy came: the time its quarantine ends."""
     decoder = using_old()
-    decode(decoder, NOW + 1, NEW)
-    decode(decoder, NOW + 1 + CONFIRM_SPACING, NEW)
-    decode(decoder, NOW + 2 + CONFIRM_SPACING, NEW_DATA)
-    decode(decoder, NOW + 3 + CONFIRM_SPACING, OLD)
+    swapped = template(256, SWAPPED)
+    decode(decoder, NOW + 20, swapped)
+    decode(decoder, NOW + 20 + CONFIRM_SPACING, swapped)
+    decode(decoder, NOW + 60, OLD)
     assert decoder.store.conflicted == 1
-    after = NOW + 3 + CONFIRM_SPACING + CONFLICT_QUARANTINE
-    decode(decoder, after, NEW)  # the forger speaks first
-    export = decode(decoder, after + 1, OLD_DATA)
-    assert (export.records, export.missing_template) == ([], 1)
-    # Its second copy ends the doubt of a layout nobody else claims.
-    decode(decoder, after + CONFIRM_SPACING, NEW)
-    assert decoder.store.doubted == {}
+    return decoder, NOW + 60 + CONFLICT_QUARANTINE
+
+
+@pytest.mark.parametrize("first", [template(256, SWAPPED), OLD])
+def test_whoever_speaks_first_after_a_conflict_is_not_believed_alone(first: bytes) -> None:
+    decoder, at = in_dispute()
+    decoder.expire(at)  # a maintenance turn in between forgets nothing
+    decode(decoder, at, first)
+    assert decode(decoder, at + 1, OLD_DATA).missing_template == 1
+    decode(decoder, at + 60, first)
+    assert decode(decoder, at + 61, OLD_DATA).missing_template == 1
+    other = OLD if first != OLD else template(256, SWAPPED)
+    decode(decoder, at + 70, other)
+    assert decoder.store.conflicted == 2
+    assert not decoder.store.templates
+
+
+def test_a_dispute_ends_when_only_one_side_is_heard() -> None:
+    decoder, at = in_dispute()
+    decode(decoder, at, OLD)
+    quiet = at + USUAL_RESEND + CHURN_WINDOW
+    assert decode(decoder, quiet - 1, OLD_DATA).missing_template == 1
+    assert octets(decode(decoder, quiet, OLD_DATA)) == [1500]
+    assert decoder.store.held == {}
+
+
+def test_a_dispute_ends_with_data_that_only_one_side_can_read() -> None:
+    decoder = using_old()
+    decode(decoder, NOW + 20, NEW)
+    decode(decoder, NOW + 20 + CONFIRM_SPACING, NEW)
+    decode(decoder, NOW + 60, OLD)
+    at = NOW + 60 + CONFLICT_QUARANTINE
+    decode(decoder, at, NEW)
+    # The data says the exporter uses the other one.
+    assert decode(decoder, at + CONFIRM_SPACING, OLD_DATA).missing_template == 1
+    assert octets(decode(decoder, at + 1 + CONFIRM_SPACING, OLD_DATA)) == [1500]
+
+
+def test_a_dispute_is_forgotten() -> None:
+    decoder, at = in_dispute()
+    decoder.shift(100.0)
+    decoder.expire(at + 100 + MAX_RESEND - 1)
+    assert decoder.store.disputes
+    decoder.expire(at + 100 + MAX_RESEND)
+    assert decoder.store.disputes == {}
+
+
+def test_a_dispute_heard_of_too_late_is_over() -> None:
+    decoder, at = in_dispute()
+    assert octets(decode(decoder, at + MAX_RESEND, OLD, OLD_DATA)) == [1500]
+
+
+def test_the_disputes_kept_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    decoder = TemplateDecoder()
+    monkeypatch.setattr(decoder.store, "max_templates", 3)
+    swapped = SWAPPED
+    for round_ in range(4):
+        at = NOW + round_ * (CONFLICT_QUARANTINE + 60)
+        decoder.expire(at)
+        for tid in (300 + 2 * round_, 301 + 2 * round_):
+            decode(decoder, at, template(tid, FLOW_FIELDS), a_set(tid, flow()))
+            decode(decoder, at + 1, template(tid, swapped))
+            decode(decoder, at + 1 + CONFIRM_SPACING, template(tid, swapped))
+            decode(decoder, at + 30, template(tid, FLOW_FIELDS))
+    assert decoder.store.conflicted == 8
+    assert len(decoder.store.disputes) == 3
+
+
+def test_a_forger_that_repeats_both_layouts_gets_no_wrong_flows_for_good() -> None:
+    # Copies of the exporter's own template in between once made the
+    # exporter look like the stranger. One forged copy per resend then.
+    decoder = using_old()
+    swapped = template(256, SWAPPED)
+    wrong = right = 0
+    for second in range(0, 4 * 3600, 10):
+        at = NOW + 600 + second
+        if second % 600 == 0:
+            decode(decoder, at, OLD)
+        if second == 20:
+            decode(decoder, at, OLD)
+        if second in (30, 50) or second % 600 == 10:
+            decode(decoder, at, swapped)
+        for each in octets(decode(decoder, at + 5, OLD_DATA)):
+            wrong, right = wrong + (each != 1500), right + (each == 1500)
+    assert wrong <= 60  # one resend interval
+    assert right <= 10
+
+
+# --- data that does not fit --------------------------------------------------
+
+
+def longer(count: int) -> bytes:
+    return a_set(256, LONG_FLOW * count)
+
+
+def test_a_restarted_exporter_whose_template_was_lost_is_not_read() -> None:
+    # Nobody claims the template: only the data shows it.
+    decoder = using_old()
+    records = [
+        record
+        for second in range(60, 660)
+        for record in decode(decoder, NOW + second, longer(second % 7 + 1)).records
+    ]
+    assert records == []
+    # Its template comes with the next resend, and data soon after.
+    decode(decoder, NOW + 660, NEW, NEW_DATA)
+    decode(decoder, NOW + 670, NEW_DATA)
+    assert octets(decode(decoder, NOW + 671, NEW_DATA)) == [1500]
+
+
+def test_one_set_that_does_not_fit_costs_little() -> None:
+    decoder = using_old()
+    lost = [
+        decode(decoder, NOW + 60 + n, NEW_DATA if n == 0 else OLD_DATA).missing_template
+        for n in range(6)
+    ]
+    assert lost == [1, 1, 1, 1, 0, 0]
+
+
+def test_an_exporter_that_pads_oddly_is_read() -> None:
+    odd = a_set(256, flow() + b"\x01\x02\x03")
+    decoder = TemplateDecoder()
+    assert octets(decode(decoder, NOW, OLD, odd)) == [1500]
+    assert octets(decode(decoder, NOW + 600, odd)) == [1500]
+    # Seen late only, it shows with the exporter's next copy.
+    decoder = using_old()
+    assert decode(decoder, NOW + 60, odd).missing_template == 1
+    decode(decoder, NOW + 70, OLD)
+    assert octets(decode(decoder, NOW + 600, odd)) == [1500]
+
+
+def test_a_misfit_of_a_loaded_template_lets_the_exporters_copy_replace_it() -> None:
+    decoder = restarted(using_old(), NOW + 3600)
+    decode(decoder, NOW + 3601, OLD_DATA)  # fits by chance
+    assert decode(decoder, NOW + 3602, NEW_DATA).missing_template == 1
+    assert octets(decode(decoder, NOW + 3700, NEW, NEW_DATA)) == [1500]
 
 
 # --- templates kept over a restart -----------------------------------------
@@ -131,7 +273,7 @@ def test_a_loaded_template_reads_the_data_after_a_restart() -> None:
     decoder = restarted(using_old(), NOW + 60)
     assert octets(decode(decoder, NOW + 61, OLD_DATA)) == [1500]
     decode(decoder, NOW + 120, OLD)
-    assert decoder.store.doubted == {}
+    assert decoder.store.unconfirmed == set()
 
 
 def test_a_loaded_template_that_became_stale_reads_nothing_wrongly() -> None:
@@ -164,12 +306,14 @@ def test_an_empty_set_says_nothing_about_a_layout() -> None:
 
 
 def test_a_clock_step_moves_what_the_doubts_wait_for() -> None:
-    decoder = using_old()
+    decoder = long_known()
     decode(decoder, NOW + 1, NEW)
     decode(decoder, NOW + 2, OLD)
     decode(decoder, NOW + 3, NEW)
     store = decoder.store
+    known = store.known_since[EXPORTER, 0, 256]
     decoder.shift(1000.0)
+    assert store.known_since[EXPORTER, 0, 256] == known + 1000
     assert store.held[EXPORTER, 0, 256].since == NOW + 1003
     assert store.refuted_at == {(EXPORTER, 0, 256): NOW + 1002}
 
@@ -181,8 +325,9 @@ def test_a_dropped_template_leaves_nothing_behind() -> None:
     decode(decoder, NOW + 100, OLD)
     decoder.expire(NOW + MAX_TEMPLATE_AGE + 101)
     store = decoder.store
-    for table in (store.held, store.doubted, store.resend, store.refuted_at, store.previous):
-        assert table == {}
+    for name, table in vars(store).items():
+        if isinstance(table, (dict, set)):
+            assert not table, name
 
 
 # --- whether a set fits a layout -------------------------------------------
@@ -208,12 +353,14 @@ TEXT = [("a", 0, 4), ("name", 0, 65535)]
         (TEXT, b"xxx", False),
         ([("a", 0, 65535), ("b", 0, 65535)], b"\x01", False),
         ([("a", 0, 65535), ("b", 0, 65535)], b"\x01x", False),
+        # More records than are read: what follows does not matter.
+        (TEXT, b"xxxx\x00" * 1024 + b"\x01\x02\x03\x04\x05\x06", True),
     ],
 )
 def test_whether_a_set_is_made_of_whole_records(
     fields: list[tuple[str, int, int]], data: bytes, fits: bool
 ) -> None:
-    assert _fits(b"head" + data, 4, 4 + len(data), fields) is fits
+    assert _fits(b"head" + data, 4, 4 + len(data), fields, _shape(fields)) is fits
 
 
 # --- the exporter's start time ---------------------------------------------
@@ -235,12 +382,36 @@ def test_flow_times_wait_for_a_new_start_time_to_be_believed() -> None:
     (kept,) = decode(decoder, NOW, init, layout, said(booted), record(1_000_000_000)).records
     assert kept.end == pytest.approx(NOW, abs=1)
     # Restarted 5 s ago: with the start time from before, the flow would
-    # lie 11 days off.
+    # lie 11 days off. So also before the new start time was sent.
     again = NOW + 60
-    (flow_after,) = decoder.decode(
-        ipfix([said(again - 5), record(5_000)], export_time=int(again)),
-        exporter=EXPORTER,
-        received_at=again,
-    ).records
-    assert (flow_after.start, flow_after.end) == (None, None)
-    assert flow_after.extra["flowEndSysUpTime"] == 5_000
+    for sets in ([record(5_000)], [said(again - 5), record(5_000)]):
+        (flow_after,) = decoder.decode(
+            ipfix(sets, export_time=int(again)), exporter=EXPORTER, received_at=again
+        ).records
+        assert (flow_after.start, flow_after.end) == (None, None)
+        assert flow_after.extra["flowEndSysUpTime"] == 5_000
+
+
+def test_a_start_time_worked_out_anew_each_time_is_one_start_time() -> None:
+    decoder = TemplateDecoder()
+    init = options_template(300, [(149, 4)], [(160, 8)])
+    layout = template(256, [(8, 4), (12, 4), (22, 4), (21, 4), (1, 8)])
+    addresses = bytes([192, 0, 2, 10, 198, 51, 100, 20])
+
+    def export(at: float, booted: float) -> float | None:
+        said = a_set(300, bytes(4) + int(booted * 1000).to_bytes(8))
+        uptime = int((at - NOW + 50_000) * 1000) if booted < NOW else int((at - booted) * 1000)
+        data = a_set(256, addresses + uptime.to_bytes(4) * 2 + bytes(8))
+        (record,) = decoder.decode(
+            ipfix([init, layout, said, data], export_time=int(at)),
+            exporter=EXPORTER,
+            received_at=at,
+        ).records
+        return record.end
+
+    for n in range(20):
+        at = NOW + n * 60
+        assert export(at, NOW - 50_000 + (n % 3) * 0.002) == pytest.approx(at, abs=1)
+    # And when it really restarted, two readings of the new one confirm it.
+    assert export(NOW + 2000, NOW + 1990) is None
+    assert export(NOW + 2020, NOW + 1990.002) == pytest.approx(NOW + 2020, abs=1)

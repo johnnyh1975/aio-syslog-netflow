@@ -23,8 +23,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   counts in `missing_template`. The new layout is believed as soon as the data
   shows it. The same holds for templates loaded with `import_templates()`.
 - A forged layout that got through was noticed by the exporter's own next copy
-  only if that came within five minutes; now within two resend intervals,
-  however long.
+  only if that came within five minutes, and could stay for good. Now that copy
+  always ends it, and neither layout is believed again before only one of them
+  is heard. The price: forged datagrams can keep more data unread than before
+  (counted, and shown in `handle.health()`).
 - `handle.health()` no longer reports `missing_templates` for data of the first
   five minutes. It left that phase out while it lasted, and showed it for some
   minutes right after it.
@@ -33,7 +35,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - NetFlow v5 and v9: a flow that began more than 24.8 days before its export
   was dated into the future.
 - IPFIX: flow times of an exporter that just restarted are None until its new
-  start time is believed, instead of being off by its uptime before.
+  start time is believed, instead of being off by its uptime before. A start
+  time that an exporter works out anew each time, some milliseconds apart, is
+  one start time.
 - The windows of `FlowAggregator` and `SyslogAggregator` follow the wall clock
   after it was set (NTP's first sync). Before, they kept the wrong date until
   the process ended.

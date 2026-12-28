@@ -18,8 +18,11 @@ from aio_syslog_netflow._netflow.ipfix import (
     CONFLICT_QUARANTINE,
     IN_USE_WINDOW,
     MAX_DOMAINS_PER_EXPORTER,
+    MAX_RESEND,
     MAX_SAMPLERS,
+    MAX_TEMPLATE_AGE,
     MAX_TEMPLATES_PER_EXPORTER,
+    USUAL_RESEND,
     TemplateDecoder,
 )
 
@@ -62,8 +65,16 @@ def unread(decoder: TemplateDecoder, at: float = NOW) -> bool:
     return (export.records, export.missing_template) == ([], 1)
 
 
-def test_one_forged_redefinition_does_not_garble_the_flows() -> None:
+def long_known() -> TemplateDecoder:
+    """A decoder that has heard the exporter's own template for hours."""
     decoder = TemplateDecoder()
+    decode(decoder, REAL, NOW - 3 * MAX_RESEND)
+    decode(decoder, REAL, NOW - 1)
+    return decoder
+
+
+def test_one_forged_redefinition_does_not_garble_the_flows() -> None:
+    decoder = long_known()
     assert decode(decoder, REAL) == GOOD
     forged = ipfix([template(256, SWAPPED)])
     decode(decoder, forged)
@@ -90,8 +101,7 @@ def test_a_forged_layout_twice_in_one_datagram_is_still_held_back() -> None:
 
 
 def test_the_old_layout_again_drops_the_held_one_and_counts_churn() -> None:
-    decoder = TemplateDecoder()
-    decode(decoder, REAL)
+    decoder = long_known()
     decode(decoder, ipfix([template(256, SWAPPED)]))
     decode(decoder, REAL)
     decode(decoder, ipfix([template(256, SWAPPED)]))
@@ -211,9 +221,19 @@ def test_a_forged_layout_that_won_is_refused_once_the_real_one_returns() -> None
     # Both are refused until the quarantine is over ...
     for data in (forged, REAL):
         assert decode(decoder, data, later + 2) == []
-    # ... then the next copy is learned.
+    # ... then the next copy is learned, but not read by while the other
+    # sender may still be about: which of the two speaks first says
+    # nothing. A copy of the other layout is the next conflict.
     after = later + 1 + CONFLICT_QUARANTINE
-    assert decode(decoder, REAL, after) == GOOD
+    assert decode(decoder, REAL, after) == []
+    assert decode(decoder, forged, after + 60) == []
+    assert decoder.store.conflicted == 2
+    after += 60 + CONFLICT_QUARANTINE
+    assert decode(decoder, REAL, after) == []
+    quiet = USUAL_RESEND + CHURN_WINDOW
+    assert decode(decoder, REAL, after + quiet - 1) == []
+    assert decode(decoder, REAL, after + quiet) == GOOD
+    assert decoder.store.conflicted == 2
 
 
 def test_a_change_back_long_after_is_no_conflict() -> None:
@@ -222,7 +242,7 @@ def test_a_change_back_long_after_is_no_conflict() -> None:
     changed = ipfix([template(256, SWAPPED)])
     decode(decoder, changed)
     decode(decoder, changed, NOW + CONFIRM_SPACING)
-    much_later = NOW + CONFIRM_SPACING + CHURN_WINDOW
+    much_later = NOW + CONFIRM_SPACING + MAX_TEMPLATE_AGE
     decode(decoder, ipfix([template(256, FLOW_FIELDS)]), much_later)
     decode(decoder, REAL, much_later + CONFIRM_SPACING)
     assert decode(decoder, DATA, much_later + CONFIRM_SPACING) == GOOD

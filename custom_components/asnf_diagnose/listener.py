@@ -246,6 +246,9 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
         # escapes or bidirectional controls from the device.
         strip_control=syslog,
     )
+    # Before the port is taken: nothing may wait between that and the
+    # entry being set up, or a cancelled setup leaves the port taken.
+    kept = None if syslog else await templates.async_load(hass, entry.entry_id)
     try:
         spec = spec_for(hass, data)
         handle = await asnf.get_hub().subscribe(spec, subscription)
@@ -278,7 +281,7 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
     report_free(hass, entry)
     listener = Listener(handle, data["payload"], detector=detector)
     if not syslog:
-        await templates.async_load(hass, entry.entry_id, handle)
+        templates.use(kept, handle)
 
         async def keep_templates(_: Any = None) -> None:
             await templates.async_save(hass, entry.entry_id, handle)
@@ -292,9 +295,11 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
 
     async def on_stop(_: Event) -> None:
         # Home Assistant does not unload entries when it stops.
-        if not syslog:
-            await templates.async_save(hass, entry.entry_id, handle)
-        await handle.close()
+        try:
+            if not syslog:
+                await templates.async_save(hass, entry.entry_id, handle)
+        finally:
+            await handle.close()
 
     entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, on_stop))
 
@@ -390,7 +395,9 @@ def report_health(hass: HomeAssistant, entry: ConfigEntry, health: asnf.Health) 
 async def async_unload_listener(
     hass: HomeAssistant, entry: ConfigEntry, listener: Listener
 ) -> None:
-    if listener.payload == "netflow":
-        await templates.async_save(hass, entry.entry_id, listener.handle)
-    await listener.handle.close()
+    try:
+        if listener.payload == "netflow":
+            await templates.async_save(hass, entry.entry_id, listener.handle)
+    finally:
+        await listener.handle.close()
     ir.async_delete_issue(hass, DOMAIN, issue_id(entry))

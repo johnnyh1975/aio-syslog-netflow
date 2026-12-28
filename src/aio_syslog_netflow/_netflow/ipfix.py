@@ -162,6 +162,22 @@ CONFIRM_SPACING: Final = 10.0
 #: so its data is not decoded rather than decoded by the wrong layout
 #: (``templates_conflicted``; its data counts as ``missing_template``).
 CONFLICT_QUARANTINE: Final = CHURN_WINDOW
+#: How often an exporter that has not been heard for an hour is taken to
+#: resend its templates (the usual setting; most do so more often), and
+#: the longest interval reckoned with: a gap may also be an outage. What
+#: another layout claims counts for one such interval and CHURN_WINDOW.
+USUAL_RESEND: Final = 1800.0
+MAX_RESEND: Final = 3600.0
+#: What a data set adds that does not fit its template exactly, and the
+#: most it adds up to; a set that fits takes one off. While the sum is
+#: above 0 the template is not used: one set out of order costs the next
+#: three, an exporter that uses the ID for another layout since a restart
+#: costs all until its template comes.
+MISFIT: Final = 3
+MAX_MISFITS: Final = 8
+#: Milliseconds by which two start times of an exporter may differ and be
+#: the same: one that works it out anew each time as now less its uptime.
+START_JITTER: Final = 5_000
 #: More bytes than any exporter pads a set with (RFC 7011, "Padding",
 #: names alignment to 4 or 8), and the lengths of a field that say how
 #: long a value is comes with the value ("Variable-Length Information
@@ -271,6 +287,9 @@ _NO_CONTEXT: Final = _Context()
 
 #: A template's layout: its fields, and whether it is an options template.
 _Layout = tuple[list[Any], bool]
+#: The bytes of a layout's shortest record, and whether that is every
+#: record's length.
+_Shape = tuple[int, bool]
 
 
 @dataclass(slots=True)
@@ -280,10 +299,29 @@ class _Held:
     layout: _Layout
     message: int
     since: float
+    #: Seconds after ``since`` for which the claim counts.
+    patience: float
     #: Whether data that only the old layout can read came since: then
     #: its sender still uses the old one, and the new one is a stranger's
     #: (or a second process's that shares the ID).
     contested: bool = False
+    #: Whether it is one side of a conflict lately: another copy of it is
+    #: the next conflict, not a confirmation.
+    disputed: bool = False
+    #: As for the stored ones, worked out once.
+    shape: _Shape = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.shape = _shape(self.layout[0])
+
+
+@dataclass(slots=True)
+class _Dispute:
+    """The two layouts of a conflict, kept past its quarantine."""
+
+    layouts: tuple[_Layout, _Layout]
+    patience: float
+    until: float
 
 
 _Key = tuple[str, int, int]
@@ -318,14 +356,24 @@ class _Store(TemplateStore):
         # and how often that happened.
         self.previous: dict[_Key, _Layout] = {}
         self.quarantined: dict[_Key, float] = {}
-        # Layouts to doubt until a second copy confirms them, and since
-        # when: loaded ones (the exporter may have changed them while
-        # nobody listened), and the first after a quarantine (its
-        # claimants are still about). Data they do not fit is not read.
-        self.doubted: dict[_Key, float] = {}
-        # Seconds between the last two copies of each believed layout: how
-        # often the exporter resends it.
+        # The sides of recent conflicts: who speaks first afterwards is
+        # not believed alone either.
+        self.disputes: dict[_Key, _Dispute] = {}
+        # Loaded templates that the exporter has not sent since: it may
+        # have changed them while nobody listened.
+        self.unconfirmed: set[_Key] = set()
+        # Since when each template is known, and the most seconds between
+        # two copies of its layout (MAX_RESEND at most): how often the
+        # exporter resends it. The most, as a forger can add copies, but
+        # not take away the exporter's.
+        self.known_since: dict[_Key, float] = {}
         self.resend: dict[_Key, float] = {}
+        # Per template, how badly recent data fitted it (MISFIT), those
+        # whose exporter ends its sets in something other than zero
+        # padding, and what shape its records have.
+        self.misfits: dict[_Key, int] = {}
+        self.loose: set[_Key] = set()
+        self._shapes: dict[_Key, tuple[list[Any], _Shape]] = {}
         # When the exporter last sent its layout again while another one
         # waited: who sends others then is a stranger, and no reason to
         # leave the exporter's data unread.
@@ -354,23 +402,24 @@ class _Store(TemplateStore):
             del self.quarantined[key]
         old = self.templates.get(key)
         if old is not None and old != (fields, options):
-            if self.previous.get(key) == (fields, options) and self._lately(key, self.changed_at):
-                # Back to the layout before the last change: two senders
-                # claim the template. Neither is believed.
-                used = key in self.used_at
-                self._drop(key)
-                if used:
-                    self._quarantine(key)
-                self.conflicted += 1
-                self.churned += 1
+            pending = self._claim(key)
+            if (
+                self.previous.get(key) == (fields, options)
+                and self.now - self.changed_at[key] < MAX_TEMPLATE_AGE
+            ) or (pending is not None and pending.disputed and not pending.contested):
+                # Back to the layout before the last change, or a dispute
+                # that goes on: two senders claim the template. Neither
+                # is believed.
+                self._conflict(key, old, (fields, options))
                 return False
-            if key not in self.provisional and self._protected(key):
+            # A loaded template that data did not fit is out of date.
+            stale = key in self.unconfirmed and key in self.misfits
+            if key not in self.provisional and self._protected(key) and not stale:
                 if not self.acceptable(fields, options):  # type: ignore[no-untyped-call]
                     self.rejected += 1
                     return False
-                pending = self.held.get(key)
                 if pending is None or pending.layout != (fields, options):
-                    self.held[key] = _Held((fields, options), self.message, self.now)
+                    self._hold(key, (fields, options))
                     self.held_back += 1
                     # Two processes sharing the ID send their layouts in
                     # turn: each turn counts as churn, as a change would.
@@ -381,30 +430,42 @@ class _Store(TemplateStore):
                     return False
                 if pending.message == self.message or self.now - pending.since < CONFIRM_SPACING:
                     return False
-                if pending.contested or self._lately(key, self.refuted_at):
+                if pending.contested or self._refuted(key):
                     # Two senders claim the template, and the data or the
                     # exporter's own copies say which layout is its.
                     # Waits anew.
-                    self.held[key] = _Held((fields, options), self.message, self.now)
+                    self._hold(key, (fields, options))
                     self.churned += 1
                     return False
             self.held.pop(key, None)
         elif old is not None:
-            if self.held.pop(key, None) is not None:
+            pending = self._claim(key)
+            if pending is not None:
                 # The old layout again: the one held back was a stranger's,
-                # or a second process's that shares the ID.
+                # or a second process's that shares the ID. That tells who
+                # is who only if the old one was here long before; between
+                # two that came lately, both claims stand.
                 self.churned += 1
-                self.refuted_at[key] = self.now
+                if pending.contested:
+                    del self.held[key]
+                elif not pending.disputed and self._established(key):
+                    del self.held[key]
+                    self.refuted_at[key] = self.now
             gap = self.now - self.seen.get(key, self.now)
             if gap >= CONFIRM_SPACING:
-                self.resend[key] = gap
-                self.doubted.pop(key, None)
+                self.resend[key] = min(max(gap, self.resend.get(key, 0.0)), MAX_RESEND)
+                if self.misfits.pop(key, None):
+                    # The exporter says the same as before: its sets just
+                    # do not end the way they should.
+                    self.loose.add(key)
         redefined = self.redefined
         changed = cast(bool, super().put(exporter, domain, tid, fields, options))  # type: ignore[no-untyped-call]
         if self.templates.get(key) == (fields, options):
             self.seen[key] = self.now
-            if until is not None:
-                self.doubted[key] = self.now  # the forger may speak first
+            self.known_since.setdefault(key, self.now)
+            self.unconfirmed.discard(key)
+            if old != (fields, options):
+                self._start_afresh(key)
             if key in self.provisional:
                 # The exporter's own copy of a loaded template that has
                 # decoded nothing yet: a stale copy, not a redefinition.
@@ -415,8 +476,6 @@ class _Store(TemplateStore):
                     # loaded layout coming back is a flip back (a conflict).
                     self.previous[key] = old
                     self.changed_at[key] = self.now
-                else:
-                    self.doubted.pop(key, None)  # the exporter says the same
         if self.redefined != redefined and old is not None:
             self.previous[key] = old
             last = self.changed_at.get(key)
@@ -425,62 +484,140 @@ class _Store(TemplateStore):
             self.changed_at[key] = self.now
         return changed
 
-    def _lately(self, key: _Key, when: dict[_Key, float]) -> bool:
-        """Whether what ``when`` holds for the template (its last change,
-        say) is less than CHURN_WINDOW ago, or than twice the exporter's
-        resend interval if that is longer: a forged layout then shows as
-        soon as the exporter sends its own again."""
-        at = when.get(key)
-        if at is None:
-            return False
-        window = max(CHURN_WINDOW, min(2 * self.resend.get(key, 0.0), MAX_TEMPLATE_AGE))
-        return self.now - at < window
+    def _start_afresh(self, key: _Key) -> None:
+        """A layout was stored that was not there before."""
+        self.misfits.pop(key, None)
+        self.loose.discard(key)
+        dispute = self.disputes.pop(key, None)
+        if dispute is not None and self.now < dispute.until:
+            one, other = dispute.layouts
+            rival = other if self.templates[key] == one else one
+            self.held[key] = _Held(rival, self.message, self.now, dispute.patience, disputed=True)
+
+    def _patience(self, key: _Key) -> float:
+        """Seconds within which the exporter's own copy of the template
+        comes for certain."""
+        resend = self.resend.get(key, 0.0)
+        if not resend or self.now - self.known_since.get(key, self.now) < MAX_RESEND:
+            # Not known long enough to have seen how often.
+            resend = max(resend, USUAL_RESEND)
+        return resend + CHURN_WINDOW
+
+    def _established(self, key: _Key) -> bool:
+        """Whether the stored layout was there long enough that another
+        sender's would have shown."""
+        return self.now - self.known_since.get(key, self.now) >= self._patience(key)
+
+    def _refuted(self, key: _Key) -> bool:
+        at = self.refuted_at.get(key)
+        return at is not None and self.now - at < self._patience(key)
+
+    def _hold(self, key: _Key, layout: _Layout) -> None:
+        self.held[key] = _Held(layout, self.message, self.now, self._patience(key))
+
+    def _claim(self, key: _Key) -> _Held | None:
+        """The layout that waits to replace the stored one, if its sender
+        was heard within an interval in which an exporter repeats it."""
+        held = self.held.get(key)
+        if held is not None and self.now - held.since >= held.patience:
+            del self.held[key]
+            return None
+        return held
+
+    def _conflict(self, key: _Key, stored: _Layout, offered: _Layout) -> None:
+        used = key in self.used_at or key in self.held
+        patience = self._patience(key)
+        self._drop(key)
+        if used:
+            # Only a template that decoded data: a flood of flips fills
+            # no table.
+            self._quarantine(key)
+            until = self.quarantined[key]
+            self.disputes[key] = _Dispute((stored, offered), patience, until + MAX_RESEND)
+            for gone in self.disputes.keys() - self.quarantined.keys():
+                if len(self.disputes) <= self.max_templates:
+                    break
+                del self.disputes[gone]
+        self.conflicted += 1
+        self.churned += 1
 
     def readable(self, key: _Key, data: bytes, body: int, end: int) -> bool:
         """Whether a data set may be read by the layout stored for ``key``.
 
-        Usually nothing speaks against it. While another layout claims the
-        template, or the stored one is doubted, a set must fit the stored
-        layout exactly, and must not fit one that waits to replace it as
-        well: what cannot be told is not read (``missing_template``)
-        rather than read wrongly, unless the exporter refuted such a
-        layout lately. Data that only the waiting layout fits is what a
-        changed exporter sends, and makes it the stored one."""
-        held = self.held.get(key)
-        rival = held is not None or key in self.doubted
-        if not rival and (key not in self.previous or not self._lately(key, self.changed_at)):
-            return True
+        A set must fit the stored layout exactly: an exporter that
+        restarted may use the ID for another one, and its template may
+        have been lost. While another layout claims the template, the set
+        must not fit that one as well: what cannot be told is not read
+        (``missing_template``) rather than read wrongly, unless the
+        exporter refuted that claim lately. Data that only the waiting
+        layout fits is what a changed exporter sends, and makes it the
+        stored one."""
         if body >= end:
             return True
         layout = self.templates[key]
-        fits = _fits(data, body, end, layout[0])
-        if held is None:
-            return fits
-        fits_held = _fits(data, body, end, held.layout[0])
-        if fits and not fits_held:
-            held.contested = True
-        elif (
-            fits_held
-            and not fits
-            and not held.contested
-            and not self._lately(key, self.refuted_at)
-            and self.now - held.since >= CONFIRM_SPACING
+        shape = self._shapes.get(key)
+        if shape is None or shape[0] is not layout[0]:
+            shape = self._shapes[key] = (layout[0], _shape(layout[0]))
+        loose = key in self.loose
+        fits = _fits(data, body, end, layout[0], shape[1], loose)
+        held = self._claim(key)
+        if (
+            not (fits or loose)
+            and held is None
+            and key not in self.unconfirmed
+            and self.now - self.seen[key] < CONFIRM_SPACING
         ):
-            # Data and template agree: the exporter changed its layout.
-            # This set is left; the next is read by the new one.
-            del self.held[key]
-            self.previous[key] = layout
-            self.changed_at[key] = self.now
-            self.doubted[key] = self.now
-            super().put(*key, *held.layout)  # type: ignore[no-untyped-call]
-            self.seen[key] = self.now
-        return fits and (not fits_held or self._lately(key, self.refuted_at))
+            # Right after the exporter's own copy, and nobody else claims
+            # the template: it is how this exporter ends its sets.
+            self.loose.add(key)
+            return True
+        if held is not None:
+            fits_held = _fits(data, body, end, held.layout[0], held.shape, loose)
+            if fits and not fits_held:
+                held.contested = True
+            elif fits_held and not fits:
+                if (
+                    not held.contested
+                    and not self._refuted(key)
+                    and self.now - held.since >= CONFIRM_SPACING
+                ):
+                    self._believe_data(key, held)
+                return False
+            elif fits and not self._refuted(key):
+                return False
+        if loose:
+            return True
+        return self._judge(key, fits)
+
+    def _believe_data(self, key: _Key, held: _Held) -> None:
+        """Data and template agree: the exporter changed its layout. The
+        set that says so is left; the next is read by the new one."""
+        del self.held[key]
+        self.previous[key] = self.templates[key]
+        self.changed_at[key] = self.now
+        super().put(*key, *held.layout)  # type: ignore[no-untyped-call]
+        self.seen[key] = self.now
+        self.unconfirmed.discard(key)
+        self.disputes.pop(key, None)
+        self._start_afresh(key)
+
+    def _judge(self, key: _Key, fits: bool) -> bool:
+        score = self.misfits.get(key, 0)
+        if not fits:
+            self.misfits[key] = min(score + MISFIT, MAX_MISFITS)
+            return False
+        if not score:
+            return True
+        if score == 1:
+            del self.misfits[key]
+        else:
+            self.misfits[key] = score - 1
+        return False
 
     def _quarantine(self, key: _Key) -> None:
-        """Refuse ``key`` for CONFLICT_QUARANTINE. Only a template that
-        decoded data is quarantined, and the table is bounded as the store
-        is (per exporter and in all): past a bound the quarantine that
-        ends first goes, so a flood of flips cannot grow it."""
+        """Refuse ``key`` for CONFLICT_QUARANTINE. The table is bounded as the store is
+        (per exporter and in all): past a bound the quarantine that ends
+        first goes, so a flood of flips cannot grow it."""
         quarantined = self.quarantined
         quarantined.pop(key, None)
         mine = [k for k in quarantined if k[0] == key[0]]
@@ -500,9 +637,13 @@ class _Store(TemplateStore):
         self.held.pop(key, None)
         self.held_at.pop(key, None)
         self.previous.pop(key, None)
-        self.doubted.pop(key, None)
+        self.unconfirmed.discard(key)
+        self.known_since.pop(key, None)
         self.resend.pop(key, None)
         self.refuted_at.pop(key, None)
+        self.misfits.pop(key, None)
+        self.loose.discard(key)
+        self._shapes.pop(key, None)
 
     def mark_used(self, key: _Key) -> None:
         super().mark_used(key)  # type: ignore[no-untyped-call]
@@ -517,31 +658,45 @@ class _Store(TemplateStore):
         return used is not None and self.now - used < IN_USE_WINDOW
 
 
-def _fits(data: bytes, body: int, end: int, fields: list[Any]) -> bool:
+def _shape(fields: list[Any]) -> _Shape:
+    fixed = all(length != _VARIABLE for _, _, length in fields)
+    return record_min_length(fields), fixed  # type: ignore[no-untyped-call]
+
+
+def _fits(  # noqa: PLR0913 -- the bytes, their bounds and what they are held against
+    data: bytes, body: int, end: int, fields: list[Any], shape: _Shape, loose: bool = False
+) -> bool:
     """Whether the data set from ``body`` to ``end`` is made of whole
     records of this layout, with nothing after them but zero padding
-    shorter than MAX_PADDING and than a record."""
-    if all(length != _VARIABLE for _, _, length in fields):
-        size = sum(length for _, _, length in fields)
-        whole = (end - body) // size if size else 0
+    shorter than MAX_PADDING and than a record. With ``loose``, whatever
+    is shorter than a record may follow."""
+    size, fixed = shape
+    if fixed:
+        whole = (end - body) // size
         body += whole * size
     else:
-        size, whole = record_min_length(fields), 0  # type: ignore[no-untyped-call]
-        while end - body >= size and whole < MAX_RECORDS:
+        whole = 0
+        while end - body >= size:
+            if whole == MAX_RECORDS:
+                return True  # no more are read
             at = body
             for _, _, length in fields:
                 if length == _VARIABLE:
                     if at >= end:
-                        return False
+                        break
                     length, at = data[at], at + 1  # noqa: PLW2901 -- its length on the wire
                     if length == _LONG:
                         length, at = int.from_bytes(data[at : at + 2]), at + 2  # noqa: PLW2901
                 at += length
-            if at > end:
-                break
-            body, whole = at, whole + 1
+            else:
+                if at <= end:
+                    body, whole = at, whole + 1
+                    continue
+            break
+    if not whole or loose:
+        return whole > 0
     left = data[body:end]
-    return whole > 0 and len(left) < min(MAX_PADDING, size) and not any(left)
+    return len(left) < min(MAX_PADDING, size) and not any(left)
 
 
 def parse_template_header(data: bytes) -> TemplateHeader:
@@ -719,6 +874,8 @@ class TemplateDecoder:
         store.expired += len(stale)
         for key in [k for k, until in store.quarantined.items() if until <= now]:
             del store.quarantined[key]
+        for key in [k for k, dispute in store.disputes.items() if dispute.until <= now]:
+            del store.disputes[key]
         # What options said ages the same way: an exporter that stopped
         # sampling usually stops sending its sampler's options too, and its
         # flows must not be scaled by the old rate for ever.
@@ -754,9 +911,11 @@ class TemplateDecoder:
         for key in held_at:
             held_at[key] += seconds
         held = self.store.held
-        for table in (self.store.doubted, self.store.refuted_at):
+        for table in (self.store.known_since, self.store.refuted_at):
             for key in table:
                 table[key] += seconds
+        for dispute in self.store.disputes.values():
+            dispute.until += seconds
         for waiting in held.values():
             waiting.since += seconds
         for context in self._contexts.values():
@@ -839,7 +998,10 @@ class TemplateDecoder:
             store.put(address, stored, tid, fields, options)
             if key in store.templates:
                 store.provisional.add(key)
-                store.doubted[key] = now
+                store.unconfirmed.add(key)
+                # It was in use before: once the exporter has sent it
+                # again, it is as good as one known for long.
+                store.known_since[key] = now - MAX_RESEND
                 loaded += 1
         return loaded
 
@@ -864,6 +1026,7 @@ class TemplateDecoder:
             self._contexts.move_to_end(key)
         context.seen_at = now
         if start:
+            start = _same_start(context, start)
             context.init_time_ms = self._settle(context, "init", context.init_time_ms, start, now)
         if rate is not None:
             sampler = _sampler(option)
@@ -965,6 +1128,20 @@ class TemplateDecoder:
             context.pending[name] = (offered, message, now)
             self.options_held_back += 1
         return current
+
+
+def _same_start(context: _Context, start: int) -> int:
+    """``start``, or the start time known already that it is another
+    reading of (START_JITTER)."""
+    waiting, before = context.pending.get("init"), context.previous.get("init")
+    for known in (
+        context.init_time_ms,
+        waiting[0] if waiting is not None else None,
+        before[0] if before is not None else None,
+    ):
+        if known is not None and abs(known - start) <= START_JITTER:
+            return known
+    return start
 
 
 def _samplers_tracked(context: _Context) -> set[object]:
@@ -1107,6 +1284,12 @@ def _take_time(  # noqa: PLR0913 -- the record, where to look, and three anchors
     # Both are milliseconds of a 32-bit uptime that wraps after 49.7 days:
     # the exporter's uptime at the export, then the same rule as for v9.
     exported_ms = int(header.export_time * 1000) - started
+    ended = _int(flow.get("flowEndSysUpTime"))
+    last = absolute_time(stamp if ended is None else ended, exported_ms % _UPTIME_WRAP, anchor)
+    if anchor - last > CLOCK_TOLERANCE:
+        # Nobody reports a flow a day after its end: the exporter has
+        # restarted, and its new start time has not come yet.
+        return None
     seconds = absolute_time(stamp, exported_ms % _UPTIME_WRAP, anchor)
     return _relative(flow, uptime, seconds, anchor, out_of_range)
 

@@ -1069,7 +1069,7 @@ class Listener:
             member.gap_total += export.missing - export.recovered
             if now - self._started_at > TEMPLATE_GRACE:
                 member.missing_template_total += export.missing_template
-            unread = export.missing_template + export.capped + export.records_truncated
+            unread = export.missing_template + export.capped
             if unread:
                 member.undecoded[exporter] = member.undecoded.get(exporter, 0) + unread
             member.churned_total += export.templates_churned

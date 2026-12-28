@@ -615,26 +615,38 @@ record in the last 30 minutes is in use: new templates of its address do
 not push it out (they are refused, `templates_refused`), and a changed
 layout replaces it only when a second datagram brings it, at least
 10 seconds after the first, with no copy of the old one between
-(`templates_held_back` counts the first). A layout that comes back
-within five minutes of being replaced means two senders claim the
-template, one of them perhaps forged: it is then dropped and refused for
-five minutes (`templates_conflicted`), and its data counts as
-`missing_template` rather than being read with the wrong layout.
+(`templates_held_back` counts the first).
 
-While a changed layout waits, both could be right, so a data set is read
-only if it is made of whole records of the layout in use and could not
-be records of the waiting one; any other counts as `missing_template`.
-The data then decides: sets that fit only the new layout, 10 seconds
-after it was first seen or later, make it the one in use without waiting
-for the exporter's next resend, and a copy of the old layout ends the
-wait. An exporter that restarts with its template IDs dealt out anew
-therefore costs some seconds of counted data, or, where both layouts
-have the same length, up to one resend interval, but no flows with
-values from the wrong fields. A datagram forged with an exporter's
-address has no more effect than that. What remains possible is said in
-the [threat model](threat-model.md) (I1): a forged layout of the same
-length, sent twice between two resends, is believed until the exporter's
-own copy comes.
+A data set is read only if it is made of whole records of the layout in
+use, and, while another layout waits, only if it could not be records of
+that one; any other counts as `missing_template`. The data decides, too:
+sets that fit only the new layout, 10 seconds after it was first seen or
+later, make it the one in use without waiting for the exporter's next
+resend. An exporter that restarts and deals out its template IDs anew
+therefore costs some seconds of counted data, or up to one resend
+interval where the two layouts cannot be told apart by their length or
+the first template was lost. A few sets may fit the old layout by chance
+before that shows.
+
+A layout that comes back within a day of being replaced means two
+senders claim the template, one of them perhaps forged: it is dropped
+and refused for five minutes (`templates_conflicted`). After that, data
+that either layout could read is not read until only one
+of the two has been heard for a resend interval and five minutes (35
+minutes where the interval is not known yet).
+
+Forged datagrams with an exporter's address can thus make data go
+unread, for as long as they keep coming: one per resend interval is
+enough. Wrong values they can cause for one resend interval at most, by
+sending a layout of the same length twice at least 10 seconds apart; the
+exporter's own next copy shows it. See the
+[threat model](threat-model.md) (I1).
+
+An exporter that sends a single flow per datagram never shows whether it
+numbers flows or datagrams, so its losses are not reported (`missing`
+stays 0). A datagram that the network delivers twice is counted in
+`out_of_order` where the numbering shows it, and its flows are delivered
+twice.
 
 Templates and sequence
 numbers are kept per sender address and observation domain, not per
@@ -694,9 +706,11 @@ loads them again after `subscribe`. Templates not sent for a day, or
 already learned anew, are left out, and so are those that would push out
 a live one. A loaded template is only a guess at what the exporter uses
 now: data that does not fit it exactly counts as `missing_template`, and
-the exporter's next copy replaces it at once if it differs. An exporter
-set up anew in the meantime, with a layout of exactly the same length,
-is the one case nothing shows before that copy comes.
+the exporter's next copy then replaces it at once. If the exporter was
+set up anew in the meantime with a layout of exactly the same length,
+nothing shows that before its next copy: until then its flows are read
+wrongly, and then not at all until its second copy or a resend interval
+later.
 Options (sampling rate, start time) are not saved; they are read again
 from the exporter's next options records.
 

@@ -25,21 +25,30 @@ _LOGGER = logging.getLogger(__name__)
 #: How often they are written, in case Home Assistant ends without
 #: stopping: the library loads none that was not sent for a day.
 SAVE_EVERY = timedelta(hours=6)
+UNUSABLE = "The NetFlow templates kept cannot be used"
 
 
 def store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
     return Store(hass, 1, f"{DOMAIN}.templates.{entry_id}", private=True)
 
 
-async def async_load(hass: HomeAssistant, entry_id: str, handle: asnf.SubscriptionHandle) -> None:
-    """Give the port the templates kept. Nothing here stops the entry:
-    the devices send their templates again soon."""
+async def async_load(hass: HomeAssistant, entry_id: str) -> Any:
+    """The templates kept, None without any. Nothing here stops the
+    entry: the devices send their templates again soon."""
     try:
-        saved = await store(hass, entry_id).async_load()
-        if saved is not None:
-            handle.import_templates(saved)
-    except Exception:  # an unreadable file, or not what was written
-        _LOGGER.warning("The NetFlow templates kept cannot be used", exc_info=True)
+        return await store(hass, entry_id).async_load()
+    except Exception:  # an unreadable file
+        _LOGGER.warning(UNUSABLE, exc_info=True)
+        return None
+
+
+def use(kept: Any, handle: asnf.SubscriptionHandle) -> None:
+    if kept is None:
+        return
+    try:
+        handle.import_templates(kept)
+    except Exception:  # not what was written
+        _LOGGER.warning(UNUSABLE, exc_info=True)
 
 
 async def async_save(hass: HomeAssistant, entry_id: str, handle: asnf.SubscriptionHandle) -> None:

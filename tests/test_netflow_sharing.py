@@ -14,7 +14,7 @@ import aio_syslog_netflow as asnf
 from aio_syslog_netflow._health import HealthProblem
 from aio_syslog_netflow._listener import Listener
 from aio_syslog_netflow._netflow.ipfix import (
-    CHURN_WINDOW,
+    MAX_TEMPLATE_AGE,
     MAX_TEMPLATES,
     MAX_TEMPLATES_PER_EXPORTER,
     TemplateDecoder,
@@ -85,7 +85,7 @@ def test_a_change_long_after_the_last_is_not_churn() -> None:
     at = float(EXPORT_SECS)
     churned(decoder, V4, at)
     churned(decoder, V6, at + 1)
-    assert churned(decoder, V4, at + 1 + CHURN_WINDOW) == 0
+    assert churned(decoder, V4, at + 1 + MAX_TEMPLATE_AGE) == 0
 
 
 def test_a_clock_step_moves_the_last_change_too() -> None:

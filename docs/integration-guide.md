@@ -276,9 +276,11 @@ await store.async_save(handle.export_templates())  # e.g. on unload
 ```
 
 Save on unload, when Home Assistant stops (it does not unload entries
-then), and every few hours in case it ends without stopping. A template
-that became stale while nobody listened is harmless: data that does not
-fit it is counted, not read, and the exporter's next copy replaces it.
+then), and every few hours in case it ends without stopping. Data that
+does not fit a kept template is counted, not read, and the exporter's
+next copy then replaces it, so one that became stale while nobody
+listened does little harm (the exception is in the
+[usage guide](usage.md): a new layout of exactly the same length).
 [`custom_components/asnf_diagnose/templates.py`](../custom_components/asnf_diagnose/templates.py)
 is a working example.
 

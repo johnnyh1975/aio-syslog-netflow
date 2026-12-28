@@ -72,9 +72,8 @@ class FlowBatch:
     ``missing`` minus ``recovered`` over time is the best estimate.
 
     ``undecoded`` counts, per exporter, data that came and could not be
-    read: data sets whose template is not known yet or in doubt, sets
-    that ended in a record cut short, and datagrams past the bounds of
-    one. How many flows they held nobody knows.
+    read: data sets whose template is not known yet or in doubt, and
+    datagrams past the bounds of one. How many flows they held nobody knows.
 
     A batch may hold no flows and only these counts; it is true all the
     same, so test ``batch.flows`` for traffic.

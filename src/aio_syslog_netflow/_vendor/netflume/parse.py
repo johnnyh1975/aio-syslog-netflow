@@ -814,7 +814,11 @@ def parse_v9_or_ipfix(data, exporter, store, stats=None, ie=IE):
             # also one holding no record; the caller charges for it.
             stats["data_sets"] += 1
             fields, is_options = store.get(exporter, domain, set_id)
-            if not fields:
+            # aio-syslog-netflow: nor is a set read by a layout that the
+            # store doubts, as one the exporter may have replaced.
+            readable = getattr(store, "readable", None)
+            if not fields or (readable is not None and not readable(
+                    (exporter, domain, set_id), data, body, set_end)):
                 stats["deferred"] += 1
                 continue
             sink = options if is_options else records

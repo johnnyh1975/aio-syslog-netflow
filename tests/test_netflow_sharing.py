@@ -116,6 +116,26 @@ def test_one_exporter_is_learned_and_never_unlearned() -> None:
     assert tracker.learning == 0
 
 
+def test_an_exporter_of_single_flows_is_not_reported_as_two() -> None:
+    # One flow per export: numbering flows and numbering datagrams look
+    # the same, so its rule is never learned, and a lost datagram now and
+    # then says nothing of a second process.
+    tracker = SequenceTracker()
+    for sequence in range(4 * UNLEARNED_AFTER):
+        if sequence % 7:
+            assert not tracker.observe(EXPORTER, 0, sequence, 1).unlearned
+    assert tracker.learning == 1
+
+
+def test_two_exporters_of_single_flows_are_reported_unlearned() -> None:
+    tracker = SequenceTracker()
+    found = [
+        tracker.observe(EXPORTER, 0, (n % 2) * 1_000_000 + n // 2, 1).unlearned
+        for n in range(2 * UNLEARNED_AFTER)
+    ]
+    assert found[-1]
+
+
 def test_two_interleaved_exporters_are_reported_unlearned() -> None:
     tracker = SequenceTracker()
     unlearned = []

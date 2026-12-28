@@ -71,6 +71,11 @@ class FlowBatch:
     exports that arrive out of order are reported missing first, and
     ``missing`` minus ``recovered`` over time is the best estimate.
 
+    ``undecoded`` counts, per exporter, data that came and could not be
+    read: data sets whose template is not known yet or in doubt, sets
+    that ended in a record cut short, and datagrams past the bounds of
+    one. How many flows they held nobody knows.
+
     A batch may hold no flows and only these counts; it is true all the
     same, so test ``batch.flows`` for traffic.
     """
@@ -81,6 +86,7 @@ class FlowBatch:
     missing_exports: Mapping[str, int] = _NO_LOSSES
     recovered: Mapping[str, int] = _NO_LOSSES
     recovered_exports: Mapping[str, int] = _NO_LOSSES
+    undecoded: Mapping[str, int] = _NO_LOSSES
 
     # Comparable, but not hashable: the mappings inside are not.
     __hash__ = None  # type: ignore[assignment]

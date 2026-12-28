@@ -63,7 +63,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Final, cast
 
-from .._vendor.netflume.parse import V9_DOMAIN, TemplateStore, parse_v9_or_ipfix
+from .._vendor.netflume.parse import (
+    V9_DOMAIN,
+    TemplateStore,
+    parse_v9_or_ipfix,
+    record_min_length,
+)
 from ..errors import ParseError
 from .clock import absolute_time
 from .elements import ELEMENTS, IDS
@@ -138,10 +143,12 @@ CHURN_WINDOW: Final = 300.0
 #: Seconds since a template last decoded a record within which it is in
 #: use. A template in use is not pushed out by new templates from its
 #: address (they are refused, ``templates_refused``), and a different
-#: layout for it replaces it only once it came in two datagrams with no
-#: copy of the old one between (``templates_held_back`` counts the
-#: first). One forged datagram can then no longer garble or empty an
-#: exporter's data; a real change takes effect one template resend later.
+#: layout for it is held back (``templates_held_back``): it replaces the
+#: old one once data came that only it can read, or once it came in two
+#: datagrams with no copy of the old one between. While it waits, only
+#: data that the old layout alone can read is read. A forged layout then
+#: costs counted data at most, and the data after a real change is not
+#: read by the old layout.
 IN_USE_WINDOW: Final = 1800.0
 #: Seconds that must lie between the two datagrams that bring a new layout
 #: for a template in use. Two forged copies sent close together are not
@@ -155,6 +162,13 @@ CONFIRM_SPACING: Final = 10.0
 #: so its data is not decoded rather than decoded by the wrong layout
 #: (``templates_conflicted``; its data counts as ``missing_template``).
 CONFLICT_QUARANTINE: Final = CHURN_WINDOW
+#: More bytes than any exporter pads a set with (RFC 7011, "Padding",
+#: names alignment to 4 or 8), and the lengths of a field that say how
+#: long a value is comes with the value ("Variable-Length Information
+#: Element"): in the template, and in the value's first byte.
+MAX_PADDING: Final = 8
+_VARIABLE: Final = 65535
+_LONG: Final = 255
 #: The format of :meth:`TemplateDecoder.export_state`.
 STATE_VERSION: Final = 1
 _MAX_U32: Final = (1 << 32) - 1
@@ -255,6 +269,23 @@ class _Context:
 
 _NO_CONTEXT: Final = _Context()
 
+#: A template's layout: its fields, and whether it is an options template.
+_Layout = tuple[list[Any], bool]
+
+
+@dataclass(slots=True)
+class _Held:
+    """A new layout for a template in use, waiting to be believed."""
+
+    layout: _Layout
+    message: int
+    since: float
+    #: Whether data that only the old layout can read came since: then
+    #: its sender still uses the old one, and the new one is a stranger's
+    #: (or a second process's that shares the ID).
+    contested: bool = False
+
+
 _Key = tuple[str, int, int]
 
 
@@ -279,14 +310,26 @@ class _Store(TemplateStore):
         # until a second datagram brings them (IN_USE_WINDOW).
         self.message = 0
         self.used_at: dict[_Key, float] = {}
-        self.held: dict[_Key, tuple[tuple[list[Any], bool], int, float]] = {}
+        self.held: dict[_Key, _Held] = {}
         self.held_at: dict[_Key, float] = {}
         self.held_back = 0
         # The layout each template had before its last change, templates
         # refused until a time after a flip back (CONFLICT_QUARANTINE),
         # and how often that happened.
-        self.previous: dict[_Key, tuple[list[Any], bool]] = {}
+        self.previous: dict[_Key, _Layout] = {}
         self.quarantined: dict[_Key, float] = {}
+        # Layouts to doubt until a second copy confirms them, and since
+        # when: loaded ones (the exporter may have changed them while
+        # nobody listened), and the first after a quarantine (its
+        # claimants are still about). Data they do not fit is not read.
+        self.doubted: dict[_Key, float] = {}
+        # Seconds between the last two copies of each believed layout: how
+        # often the exporter resends it.
+        self.resend: dict[_Key, float] = {}
+        # When the exporter last sent its layout again while another one
+        # waited: who sends others then is a stranger, and no reason to
+        # leave the exporter's data unread.
+        self.refuted_at: dict[_Key, float] = {}
         self.conflicted = 0
 
     def has_room(self, exporter: str, domain: int) -> bool:
@@ -309,12 +352,10 @@ class _Store(TemplateStore):
             if self.now < until:
                 return False
             del self.quarantined[key]
+            self.doubted[key] = self.now
         old = self.templates.get(key)
         if old is not None and old != (fields, options):
-            if (
-                self.previous.get(key) == (fields, options)
-                and self.now - self.changed_at.get(key, float("-inf")) < CHURN_WINDOW
-            ):
+            if self.previous.get(key) == (fields, options) and self._lately(key, self.changed_at):
                 # Back to the layout before the last change: two senders
                 # claim the template. Neither is believed.
                 used = key in self.used_at
@@ -325,9 +366,12 @@ class _Store(TemplateStore):
                 self.churned += 1
                 return False
             if key not in self.provisional and self._protected(key):
+                if not self.acceptable(fields, options):  # type: ignore[no-untyped-call]
+                    self.rejected += 1
+                    return False
                 pending = self.held.get(key)
-                if pending is None or pending[0] != (fields, options):
-                    self.held[key] = ((fields, options), self.message, self.now)
+                if pending is None or pending.layout != (fields, options):
+                    self.held[key] = _Held((fields, options), self.message, self.now)
                     self.held_back += 1
                     # Two processes sharing the ID send their layouts in
                     # turn: each turn counts as churn, as a change would.
@@ -336,13 +380,27 @@ class _Store(TemplateStore):
                         self.churned += 1
                     self.held_at[key] = self.now
                     return False
-                if pending[1] == self.message or self.now - pending[2] < CONFIRM_SPACING:
+                if pending.message == self.message or self.now - pending.since < CONFIRM_SPACING:
+                    return False
+                if pending.contested or self._lately(key, self.refuted_at):
+                    # Two senders claim the template, and the data or the
+                    # exporter's own copies say which layout is its.
+                    # Waits anew.
+                    self.held[key] = _Held((fields, options), self.message, self.now)
+                    self.churned += 1
                     return False
             self.held.pop(key, None)
-        elif old is not None and self.held.pop(key, None) is not None:
-            # The old layout again: the one held back was a stranger's, or
-            # a second process's that shares the ID.
-            self.churned += 1
+        elif old is not None:
+            if self.held.pop(key, None) is not None:
+                # The old layout again: the one held back was a stranger's,
+                # or a second process's that shares the ID.
+                self.churned += 1
+                self.refuted_at[key] = self.now
+            gap = self.now - self.seen.get(key, self.now)
+            if gap >= CONFIRM_SPACING:
+                self.resend[key] = gap
+                if key not in self.provisional:
+                    self.doubted.pop(key, None)
         redefined = self.redefined
         changed = cast(bool, super().put(exporter, domain, tid, fields, options))  # type: ignore[no-untyped-call]
         if self.templates.get(key) == (fields, options):
@@ -357,6 +415,8 @@ class _Store(TemplateStore):
                     # loaded layout coming back is a flip back (a conflict).
                     self.previous[key] = old
                     self.changed_at[key] = self.now
+                else:
+                    self.doubted.pop(key, None)  # the exporter says the same
         if self.redefined != redefined and old is not None:
             self.previous[key] = old
             last = self.changed_at.get(key)
@@ -364,6 +424,57 @@ class _Store(TemplateStore):
                 self.churned += 1
             self.changed_at[key] = self.now
         return changed
+
+    def _lately(self, key: _Key, when: dict[_Key, float]) -> bool:
+        """Whether what ``when`` holds for the template (its last change,
+        say) is less than CHURN_WINDOW ago, or than twice the exporter's
+        resend interval if that is longer: a forged layout then shows as
+        soon as the exporter sends its own again."""
+        at = when.get(key)
+        if at is None:
+            return False
+        window = max(CHURN_WINDOW, min(2 * self.resend.get(key, 0.0), MAX_TEMPLATE_AGE))
+        return self.now - at < window
+
+    def readable(self, key: _Key, data: bytes, body: int, end: int) -> bool:
+        """Whether a data set may be read by the layout stored for ``key``.
+
+        Usually nothing speaks against it. While another layout claims the
+        template, or the stored one is doubted, a set must fit the stored
+        layout exactly, and must not fit one that waits to replace it as
+        well: what cannot be told is not read (``missing_template``)
+        rather than read wrongly, unless the exporter refuted such a
+        layout lately. Data that only the waiting layout fits is what a
+        changed exporter sends, and makes it the stored one."""
+        held = self.held.get(key)
+        rival = held is not None or key in self.doubted
+        if not rival and (key not in self.previous or not self._lately(key, self.changed_at)):
+            return True
+        if body >= end:
+            return True
+        layout = self.templates[key]
+        fits = _fits(data, body, end, layout[0])
+        if held is None:
+            return fits
+        fits_held = _fits(data, body, end, held.layout[0])
+        if fits and not fits_held:
+            held.contested = True
+        elif (
+            fits_held
+            and not fits
+            and not held.contested
+            and not self._lately(key, self.refuted_at)
+            and self.now - held.since >= CONFIRM_SPACING
+        ):
+            # Data and template agree: the exporter changed its layout.
+            # This set is left; the next is read by the new one.
+            del self.held[key]
+            self.previous[key] = layout
+            self.changed_at[key] = self.now
+            self.doubted[key] = self.now
+            super().put(*key, *held.layout)  # type: ignore[no-untyped-call]
+            self.seen[key] = self.now
+        return fits and (not fits_held or self._lately(key, self.refuted_at))
 
     def _quarantine(self, key: _Key) -> None:
         """Refuse ``key`` for CONFLICT_QUARANTINE. Only a template that
@@ -389,6 +500,9 @@ class _Store(TemplateStore):
         self.held.pop(key, None)
         self.held_at.pop(key, None)
         self.previous.pop(key, None)
+        self.doubted.pop(key, None)
+        self.resend.pop(key, None)
+        self.refuted_at.pop(key, None)
 
     def mark_used(self, key: _Key) -> None:
         super().mark_used(key)  # type: ignore[no-untyped-call]
@@ -401,6 +515,33 @@ class _Store(TemplateStore):
     def _protected(self, key: _Key) -> bool:
         used = self.used_at.get(key)
         return used is not None and self.now - used < IN_USE_WINDOW
+
+
+def _fits(data: bytes, body: int, end: int, fields: list[Any]) -> bool:
+    """Whether the data set from ``body`` to ``end`` is made of whole
+    records of this layout, with nothing after them but zero padding
+    shorter than MAX_PADDING and than a record."""
+    if all(length != _VARIABLE for _, _, length in fields):
+        size = sum(length for _, _, length in fields)
+        whole = (end - body) // size if size else 0
+        body += whole * size
+    else:
+        size, whole = record_min_length(fields), 0  # type: ignore[no-untyped-call]
+        while end - body >= size and whole < MAX_RECORDS:
+            at = body
+            for _, _, length in fields:
+                if length == _VARIABLE:
+                    if at >= end:
+                        return False
+                    length, at = data[at], at + 1  # noqa: PLW2901 -- its length on the wire
+                    if length == _LONG:
+                        length, at = int.from_bytes(data[at : at + 2]), at + 2  # noqa: PLW2901
+                at += length
+            if at > end:
+                break
+            body, whole = at, whole + 1
+    left = data[body:end]
+    return whole > 0 and len(left) < min(MAX_PADDING, size) and not any(left)
 
 
 def parse_template_header(data: bytes) -> TemplateHeader:
@@ -613,8 +754,11 @@ class TemplateDecoder:
         for key in held_at:
             held_at[key] += seconds
         held = self.store.held
-        for key, (layout, message, at) in held.items():
-            held[key] = (layout, message, at + seconds)
+        for table in (self.store.doubted, self.store.refuted_at):
+            for key in table:
+                table[key] += seconds
+        for waiting in held.values():
+            waiting.since += seconds
         for context in self._contexts.values():
             context.seen_at += seconds
             for name, (value, message, at) in context.pending.items():
@@ -695,6 +839,7 @@ class TemplateDecoder:
             store.put(address, stored, tid, fields, options)
             if key in store.templates:
                 store.provisional.add(key)
+                store.doubted[key] = now
                 loaded += 1
         return loaded
 
@@ -952,7 +1097,11 @@ def _take_time(  # noqa: PLR0913 -- the record, where to look, and three anchors
         return _relative(
             flow, uptime, absolute_time(stamp, header.sys_uptime, anchor), anchor, out_of_range
         )
-    started = _int(flow.get("systemInitTimeMilliseconds")) or context.init_time_ms
+    started = _int(flow.get("systemInitTimeMilliseconds"))
+    if not started and "init" not in context.pending:
+        # While another start time waits for its second datagram, the
+        # exporter may have restarted: times would be off by its uptime.
+        started = context.init_time_ms
     if not started:
         return None
     # Both are milliseconds of a 32-bit uptime that wraps after 49.7 days:

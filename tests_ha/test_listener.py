@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
@@ -27,7 +28,7 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
 import aio_syslog_netflow as asnf
-from custom_components.asnf_diagnose import diagnostics, listener, ports
+from custom_components.asnf_diagnose import diagnostics, listener, ports, templates
 from custom_components.asnf_diagnose import memory as memory_module
 from custom_components.asnf_diagnose.const import HEALTH_EVERY
 from custom_components.asnf_diagnose.listener import Listener
@@ -704,6 +705,130 @@ async def test_diagnostics_name_the_kind_of_flows_not_their_addresses(
     assert "198.51.100.20" not in str(found)
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+
+
+FIELDS = [(8, 4), (12, 4), (1, 8)]  # source, destination, bytes
+LONGER = [(148, 8), *FIELDS]
+
+
+def ipfix(*sets: bytes) -> bytes:
+    body = b"".join(sets)
+    now = int(dt_util.utcnow().timestamp())
+    return struct.pack("!HHIII", 10, 16 + len(body), now, 0, 0) + body
+
+
+def layout(fields: list[tuple[int, int]]) -> bytes:
+    body = struct.pack("!HH", 256, len(fields)) + b"".join(
+        struct.pack("!HH", *each) for each in fields
+    )
+    return struct.pack("!HH", 2, 4 + len(body)) + body
+
+
+def one_flow(fields: list[tuple[int, int]]) -> bytes:
+    values = {
+        8: socket.inet_aton("192.0.2.10"),
+        12: socket.inet_aton("198.51.100.20"),
+        1: (1500).to_bytes(8),
+        148: (7).to_bytes(8),
+    }
+    body = b"".join(values[element] for element, _ in fields)
+    return struct.pack("!HH", 256, 4 + len(body)) + body
+
+
+def templates_file(entry: MockConfigEntry) -> str:
+    return f"{DOMAIN}.templates.{entry.entry_id}"
+
+
+@pytest.mark.parametrize("how", ["reload", "stop", "crash"])
+async def test_the_templates_are_kept_over_a_restart(
+    hass: HomeAssistant, hass_storage: dict[str, Any], udp_port: int, how: str
+) -> None:
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"], payload="netflow")
+    send(udp_port, ipfix(layout(FIELDS), one_flow(FIELDS)))
+    await until(lambda: probe(entry).received == 1)
+    if how == "stop":
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    elif how == "crash":  # written every few hours, not only at the end
+        async_fire_time_changed(hass, dt_util.utcnow() + templates.SAVE_EVERY)
+    await hass.async_block_till_done()
+    if how != "reload":
+        assert len(hass_storage[templates_file(entry)]["data"]["templates"]) == 1
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    # Data alone, no template: the device sends that every few minutes.
+    send(udp_port, ipfix(one_flow(FIELDS)))
+    await until(lambda: probe(entry).received == 1)
+    assert probe(entry).handle.stats()["listener"]["missing_template"] == 0
+    found = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    assert "198.51.100.20" not in str(found)
+    assert "sourceIPv4Address" not in str(found)
+
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert templates_file(entry) not in hass_storage
+
+
+async def test_a_template_changed_while_home_assistant_was_off_reads_nothing_wrongly(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"], payload="netflow")
+    send(udp_port, ipfix(layout(FIELDS), one_flow(FIELDS)))
+    await until(lambda: probe(entry).received == 1)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    def missing() -> int:
+        count: int = probe(entry).handle.stats()["listener"]["missing_template"]
+        return count
+
+    # The device uses the template's number for another layout now: its
+    # data is counted, not read by the layout kept.
+    send(udp_port, ipfix(one_flow(LONGER)))
+    await until(lambda: missing() == 1)
+    assert probe(entry).received == 0
+    # Its next copy of the template replaces the one kept at once.
+    send(udp_port, ipfix(layout(LONGER), one_flow(LONGER)))
+    await until(lambda: probe(entry).received == 1)
+    assert missing() == 1
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("kept", [{"version": 0}, ["not", "a", "mapping"], {"templates": 5}])
+async def test_unusable_kept_templates_do_not_stop_the_entry(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    udp_port: int,
+    caplog: pytest.LogCaptureFixture,
+    kept: Any,
+) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=data(udp_port, ["127.0.0.1"], payload="netflow"),
+        version=1,
+        minor_version=2,
+    )
+    key = templates_file(entry)
+    hass_storage[key] = {"version": 1, "minor_version": 1, "key": key, "data": kept}
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert "The NetFlow templates kept cannot be used" in caplog.text
+    send(udp_port, ipfix(layout(FIELDS), one_flow(FIELDS)))
+    await until(lambda: probe(entry).received == 1)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_a_syslog_entry_keeps_no_templates(
+    hass: HomeAssistant, hass_storage: dict[str, Any], udp_port: int
+) -> None:
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"])
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert templates_file(entry) not in hass_storage
 
 
 async def _flow(hass: HomeAssistant, step: str) -> str:

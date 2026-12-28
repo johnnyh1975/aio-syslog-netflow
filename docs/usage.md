@@ -619,11 +619,24 @@ layout replaces it only when a second datagram brings it, at least
 within five minutes of being replaced means two senders claim the
 template, one of them perhaps forged: it is then dropped and refused for
 five minutes (`templates_conflicted`), and its data counts as
-`missing_template` rather than being read with the wrong layout. A
-datagram forged with an exporter's address therefore cannot change how
-its flows are read, and forgeries that keep at it cost counted data, not
-wrong flows; a real change on the exporter takes effect with its next
-template resend. Templates and sequence
+`missing_template` rather than being read with the wrong layout.
+
+While a changed layout waits, both could be right, so a data set is read
+only if it is made of whole records of the layout in use and could not
+be records of the waiting one; any other counts as `missing_template`.
+The data then decides: sets that fit only the new layout, 10 seconds
+after it was first seen or later, make it the one in use without waiting
+for the exporter's next resend, and a copy of the old layout ends the
+wait. An exporter that restarts with its template IDs dealt out anew
+therefore costs some seconds of counted data, or, where both layouts
+have the same length, up to one resend interval, but no flows with
+values from the wrong fields. A datagram forged with an exporter's
+address has no more effect than that. What remains possible is said in
+the [threat model](threat-model.md) (I1): a forged layout of the same
+length, sent twice between two resends, is believed until the exporter's
+own copy comes.
+
+Templates and sequence
 numbers are kept per sender address and observation domain, not per
 source port: two exporting processes on one address that use the same
 observation domain disturb each other's templates and numbering. That is
@@ -679,7 +692,11 @@ accepts as data JSON can hold (in Home Assistant, put it in a `Store`, for
 example when the integration unloads), and `handle.import_templates(state)`
 loads them again after `subscribe`. Templates not sent for a day, or
 already learned anew, are left out, and so are those that would push out
-a live one; a loaded template is replaced by the exporter's next copy.
+a live one. A loaded template is only a guess at what the exporter uses
+now: data that does not fit it exactly counts as `missing_template`, and
+the exporter's next copy replaces it at once if it differs. An exporter
+set up anew in the meantime, with a layout of exactly the same length,
+is the one case nothing shows before that copy comes.
 Options (sampling rate, start time) are not saved; they are read again
 from the exporter's next options records.
 
@@ -796,9 +813,19 @@ its WAN port (`bytes_in`) and left on it (`bytes_out`). Divided by
 `summary.end - summary.start`, that is the line's load. Every summary
 also carries what the batches of the window reported lost (`missing`,
 `missing_exports`, `losses`, and the `recovered` counts);
+`summary.undecoded` counts data that came and could not be read, for
+example before its template was known.
 `summary.incomplete` is true when anything was lost and did not come
-after all (`missing` beyond `recovered`, per exporter), so a view can mark
+after all (`missing` beyond `recovered`, per exporter) or could not be
+read, so a view can mark
 that window instead of showing a dip in traffic.
+
+An exporter that meters each packet both where it enters and where it
+leaves reports every forwarded flow twice, and the totals are then double:
+the library adds up what it is told. Set the exporter to meter one
+direction (usually ingress on every interface). Such records say which
+they are, if at all, in `flow.extra["flowDirection"]` (0 in, 1 out), so
+a consumer can also leave one kind out before `add()`.
 
 `fan_out=True` (needs `local_networks`) counts, for every local host,
 how many different addresses it sent flows to (`host.peer_count`) and how

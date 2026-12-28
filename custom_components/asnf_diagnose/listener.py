@@ -28,6 +28,7 @@ from homeassistant.util import dt as dt_util
 
 import aio_syslog_netflow as asnf
 
+from . import templates
 from .const import DOMAIN, EVENT, HEALTH_EVERY, PARSERS
 from .memory import sample
 from .ports import OTHER_SETTINGS, find_holder, port_texts, report_free, report_held
@@ -276,6 +277,13 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
         raise ConfigEntryError(str(err)) from err
     report_free(hass, entry)
     listener = Listener(handle, data["payload"], detector=detector)
+    if not syslog:
+        await templates.async_load(hass, entry.entry_id, handle)
+
+        async def keep_templates(_: Any = None) -> None:
+            await templates.async_save(hass, entry.entry_id, handle)
+
+        entry.async_on_unload(async_track_time_interval(hass, keep_templates, templates.SAVE_EVERY))
     # Counters of a port another entry already listens on start above 0.
     stats = handle.stats()["listener"]
     listener.connection_counts = {
@@ -284,6 +292,8 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
 
     async def on_stop(_: Event) -> None:
         # Home Assistant does not unload entries when it stops.
+        if not syslog:
+            await templates.async_save(hass, entry.entry_id, handle)
         await handle.close()
 
     entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, on_stop))
@@ -380,5 +390,7 @@ def report_health(hass: HomeAssistant, entry: ConfigEntry, health: asnf.Health) 
 async def async_unload_listener(
     hass: HomeAssistant, entry: ConfigEntry, listener: Listener
 ) -> None:
+    if listener.payload == "netflow":
+        await templates.async_save(hass, entry.entry_id, listener.handle)
     await listener.handle.close()
     ir.async_delete_issue(hass, DOMAIN, issue_id(entry))

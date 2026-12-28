@@ -5,6 +5,43 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The Diagnose integration keeps the NetFlow v9 and IPFIX templates of an
+  entry over a restart of Home Assistant, so flows can be read at once.
+- `FlowBatch.undecoded` and `FlowSummary.undecoded` count, per exporter, data
+  that came and could not be read; `FlowSummary.incomplete` is true with it.
+  Before, such a window looked complete.
+
+### Fixed
+
+- NetFlow v9 and IPFIX: after an exporter restarted and dealt out its template
+  IDs anew, its data was read with the old layout until the new one was
+  believed, up to a whole resend interval: flows with values from the wrong
+  fields, with impossible byte counts among them. Data is now read only if it
+  fits the layout in use exactly and could not be the waiting one's; the rest
+  counts in `missing_template`. The new layout is believed as soon as the data
+  shows it. The same holds for templates loaded with `import_templates()`.
+- A forged layout that got through was noticed by the exporter's own next copy
+  only if that came within five minutes; now within two resend intervals,
+  however long.
+- `handle.health()` no longer reports `missing_templates` for data of the first
+  five minutes. It left that phase out while it lasted, and showed it for some
+  minutes right after it.
+- `handle.health()` no longer reports `exporters_sharing` for an exporter that
+  sends one flow per datagram and loses a datagram now and then.
+- NetFlow v5 and v9: a flow that began more than 24.8 days before its export
+  was dated into the future.
+- IPFIX: flow times of an exporter that just restarted are None until its new
+  start time is believed, instead of being off by its uptime before.
+- The windows of `FlowAggregator` and `SyslogAggregator` follow the wall clock
+  after it was set (NTP's first sync). Before, they kept the wrong date until
+  the process ended.
+- A clock step just before a datagram no longer moves the age of the templates
+  in it.
+- The documentation of `fan_out` named the wrong limit: counts are exact up to
+  16, estimated after.
+
 ## [1.6.0] - 2026-12-28
 
 ### Added

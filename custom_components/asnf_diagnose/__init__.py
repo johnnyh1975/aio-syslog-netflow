@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant
 
 import aio_syslog_netflow as asnf
 
+from . import templates
 from .const import DEVICE_OTHER, KIND_LISTENER
 from .listener import Listener, async_setup_listener, async_unload_listener
 from .uploads import async_forget_uploads, named_files
@@ -43,7 +44,9 @@ async def async_migrate_entry(hass: HomeAssistant, entry: DiagnoseConfigEntry) -
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: DiagnoseConfigEntry) -> None:
-    """Delete the certificate and key that were uploaded for the entry."""
+    """Delete the certificate and key that were uploaded for the entry,
+    and the NetFlow templates kept for it."""
+    await templates.async_forget(hass, entry.entry_id)
     await async_forget_uploads(hass, named_files(entry.data))
 
 

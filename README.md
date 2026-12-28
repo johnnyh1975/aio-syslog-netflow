@@ -154,9 +154,10 @@ asnf-verify-netflow --source 192.0.2.1 # what your device exports
 ```
 
 `--dump` writes an anonymised capture (addresses, MACs, host and user
-names, e-mail addresses, URLs and certificate names replaced), which is
-what the device parsers and NetFlow decoding are tested against. Read it
-before you share it: anonymising free text is best effort.
+names, e-mail addresses, URLs, certificate names and every word that logs do
+not usually use are replaced), which is what the device parsers and NetFlow
+decoding are tested against. Read it before you share it: times, ports and
+byte counts stay, and so does a name that is an ordinary word.
 
 ### On Home Assistant itself: no second computer
 

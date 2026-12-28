@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-28
+
 ### Added
 
 - The Diagnose integration keeps the NetFlow v9 and IPFIX templates of an

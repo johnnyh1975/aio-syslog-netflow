@@ -351,7 +351,9 @@ def test_a_device_that_hops(monitor: Monitor) -> None:
     [found] = recommendations(monitor, NOW)
     assert (found.key, found.values["client"]) == ("client_hops", f"{MAC}1")
     assert (found.values["count"], found.values["hours"]) == (50, 3)
-    assert found.values["names"] == "Attic 5 GHz, Hall 2.4 GHz"
+    assert found.values["names"] == (
+        "Attic 5 GHz (100 min, -55 dBm), Hall 2.4 GHz (100 min, -55 dBm)"
+    )
 
 
 def test_airtime_ends_where_the_radio_does_and_quiet_devices_are_left_out(

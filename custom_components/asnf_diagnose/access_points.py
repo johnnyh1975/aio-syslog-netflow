@@ -983,7 +983,11 @@ def _clients(monitor: Monitor, now: float) -> list[Finding]:
     for mac, places in uses.items():
         hops = sum(place.hops for place in places.values())
         if hops >= MANY_HOPS:
-            names = {f"{titles.get(a, a)} {place.band}" for (a, _), place in places.items()}
+            # Where it was longest first, with the signal it had there.
+            names = [
+                f"{titles.get(a, a)} {place.band} ({place.minutes} min, {place.signal} dBm)"
+                for (a, _), place in sorted(places.items(), key=lambda item: -item[1].minutes)
+            ]
             airtime = round(sum(place.airtime for place in places.values()) / 6e7, 1)
             found.append(
                 Finding(
@@ -993,7 +997,7 @@ def _clients(monitor: Monitor, now: float) -> list[Finding]:
                         "ssid": next(iter(places.values())).ssid,
                         "count": hops,
                         "hours": hours,
-                        "names": ", ".join(sorted(names)),
+                        "names": ", ".join(names),
                         "airtime": airtime,
                     },
                 )

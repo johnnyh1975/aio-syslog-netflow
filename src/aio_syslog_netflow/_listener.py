@@ -59,7 +59,7 @@ from ._bind import bind_socket, receive_buffer
 from ._budget import ByteRing, WorkBudget
 from ._config import DEFAULT_CONNECTIONS, ListenerSpec, Payload, Subscription
 from ._exporters import ExporterStats, ExporterTable
-from ._health import HEALTH_WINDOW, Health, Sample, assess
+from ._health import HEALTH_WINDOW, TEMPLATE_GRACE, Health, Sample, assess
 from ._kernel import counts_drops, read_drops, read_rmem_max, socket_inode
 from ._localtime import LOCAL_TIME
 from ._netflow.decoder import NetflowDecoder, Refusal
@@ -420,11 +420,15 @@ class _Member:
     # Late exports that filled a gap reported before, in the same units.
     recovered: dict[str, int] = field(default_factory=dict)
     recovered_exports: dict[str, int] = field(default_factory=dict)
+    # Data that came and could not be read, per exporter (FlowBatch.undecoded).
+    undecoded: dict[str, int] = field(default_factory=dict)
     last_delivery: float = float("-inf")
     losses_seen: dict[str, int] = field(default_factory=dict)
     #: Running sums for health(), of the exporters this subscription takes
     #: only: flows or exports missing less those recovered, and data sets
-    #: whose template had not come yet.
+    #: whose template had not come yet (those of the first TEMPLATE_GRACE
+    #: seconds left out: every start has them, and they must not show once
+    #: the grace is over and all is well).
     gap_total: int = 0
     missing_template_total: int = 0
     #: Templates changing back and forth, and exports of exporters whose
@@ -1012,10 +1016,12 @@ class Listener:
         # left after admission), so that its sequence number is not
         # later mistaken for lost flows.
         exporter = item.source
+        decoder = cast(NetflowDecoder, self._decoder)
+        # Before each export, not only at each maintenance turn: what is
+        # stamped after a step must not be moved by it.
+        self._note_clock_step(decoder)
         began = time.perf_counter()
-        export = cast(NetflowDecoder, self._decoder).decode(
-            item.data, exporter=exporter, received_at=item.received_at
-        )
+        export = decoder.decode(item.data, exporter=exporter, received_at=item.received_at)
         if isinstance(export, Refusal):
             # The exporter is known: only the subscriptions that take it
             # lost the datagram, as for oversize ones.
@@ -1061,7 +1067,11 @@ class Listener:
             member.pending.extend(flows)
             member.pending_bytes += cost
             member.gap_total += export.missing - export.recovered
-            member.missing_template_total += export.missing_template
+            if now - self._started_at > TEMPLATE_GRACE:
+                member.missing_template_total += export.missing_template
+            unread = export.missing_template + export.capped
+            if unread:
+                member.undecoded[exporter] = member.undecoded.get(exporter, 0) + unread
             member.churned_total += export.templates_churned
             member.unlearned_total += export.unlearned
             member.outlier_total += export.outlier + export.crowded
@@ -1188,6 +1198,7 @@ class Listener:
                     or member.missing_exports
                     or member.recovered
                     or member.recovered_exports
+                    or member.undecoded
                     # Losses are news even when nothing else came: every
                     # message may have been lost, or filtered.
                     or self._new_losses(member)
@@ -1230,9 +1241,11 @@ class Listener:
                         MappingProxyType(member.missing_exports),
                         MappingProxyType(member.recovered),
                         MappingProxyType(member.recovered_exports),
+                        MappingProxyType(member.undecoded),
                     )
                     member.missing, member.missing_exports = {}, {}
                     member.recovered, member.recovered_exports = {}, {}
+                    member.undecoded = {}
                 else:
                     batch = Batch(messages, self._losses_since(member))
                 self._call(member, batch)
@@ -1456,12 +1469,7 @@ class Listener:
             if self.spec.tls is not None and (self._tls_task is None or self._tls_task.done()):
                 self._tls_task = self._loop.create_task(self.reload_tls())
             if self._decoder is not None:
-                offset = self._wall() - self._clock()
-                if self._wall_offset is not None and abs(offset - self._wall_offset) > CLOCK_STEP:
-                    # The wall clock was set (NTP's first sync on a board
-                    # without a real-time clock): templates did not age.
-                    self._decoder.templates.shift(offset - self._wall_offset)
-                self._wall_offset = offset
+                self._note_clock_step(self._decoder)
                 self._decoder.templates.expire(self._wall())
         except Exception:
             self._counters["internal_errors"] += 1
@@ -1469,6 +1477,16 @@ class Listener:
                 _LOGGER.exception("Maintenance of the listener on port %s failed", self.spec.port)
         finally:
             self._schedule_maintenance()
+
+    def _note_clock_step(self, decoder: NetflowDecoder) -> None:
+        offset = self._wall() - self._clock()
+        if self._wall_offset is None:
+            self._wall_offset = offset
+        elif abs(offset - self._wall_offset) > CLOCK_STEP:
+            # The wall clock was set (NTP's first sync on a board without
+            # a real-time clock): templates did not age.
+            decoder.templates.shift(offset - self._wall_offset)
+            self._wall_offset = offset
 
     async def reload_tls(self, *, fresh: bool = False) -> bool:
         """Load the certificate again if its files changed; ``True`` if it was.

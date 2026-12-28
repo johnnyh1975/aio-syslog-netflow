@@ -37,6 +37,13 @@ and sdist hash are in `vendor.txt`.
   - `0005-cap-templates-per-message.patch`: template IDs below 256 are
     refused, and `max_new_per_message` bounds the new template IDs one
     message may add; both count in `rejected`.
+  - `0006` to `0012`: layouts are kept per version where a hook asks for
+    it, templates in use are spared from eviction, records cut short are
+    counted, templates of fixed length are read faster, and text and
+    floats come out clean.
+  - `0013-ask-the-store-before-reading-a-set.patch`: a store with a
+    `readable()` method is asked before a data set is read; a set it
+    refuses is reported like one whose template is missing.
 - **Tests:** netflume's tests run with ours, imports pointed at this copy.
   Their made-up addresses are upstream's; the private-data check skips
   these paths for that reason.

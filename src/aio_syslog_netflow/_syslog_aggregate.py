@@ -23,6 +23,7 @@ from typing import Final
 from . import _fieldnames
 from ._aggregate import FOLD_SHARE, MAX_ENTRIES, MIN_ENTRIES
 from ._batch import Batch
+from ._clockstep import window_span
 from ._frozen import reduce_frozen
 from ._names import Severity
 from ._syslog.message import SyslogMessage
@@ -192,6 +193,7 @@ class SyslogAggregator:
         self._max_senders = max_senders
         self._max_values = max_values
         self._elapsed = time.monotonic if clock is time.time else clock
+        self._wall = clock
         self._reset(clock())
 
     @property
@@ -272,12 +274,12 @@ class SyslogAggregator:
         finally:
             self._messages += added
 
-    def _end(self) -> float:
-        return self._start + max(0.0, self._elapsed() - self._started)
+    def _span(self) -> tuple[float, float]:
+        return window_span(self._start, self._elapsed() - self._started, self._wall)
 
     def summary(self) -> SyslogSummary:
         """The window so far, without closing it."""
-        return self._summary(self._end())
+        return self._summary(*self._span())
 
     def rotate(self) -> SyslogSummary:
         """Close the window: its summary, and a new empty window begins."""
@@ -287,16 +289,17 @@ class SyslogAggregator:
         """Close the window and hand it over unbuilt; a new empty window
         begins. Its :meth:`SyslogWindow.summary` may run in an executor
         thread: nothing here touches the detached window again."""
-        end = self._end()
+        start, end = self._span()
         window = object.__new__(SyslogAggregator)
         window.__dict__.update(self.__dict__)
+        window._start = start
         self._reset(end)
         return SyslogWindow(window, end, _token=_WINDOW)
 
-    def _summary(self, end: float) -> SyslogSummary:
+    def _summary(self, start: float, end: float) -> SyslogSummary:
         senders = sorted(self._senders.items(), key=lambda item: (-item[1][0], item[0]))
         return SyslogSummary(
-            start=self._start,
+            start=start,
             end=end,
             messages=self._messages,
             severities=_counts(self._severities),
@@ -338,7 +341,10 @@ class SyslogWindow:
     def summary(self) -> SyslogSummary:
         """The window's summary, built once."""
         if self._summary is None:
-            self._summary = self._aggregator._summary(self._end)  # noqa: SLF001
+            self._summary = self._aggregator._summary(  # noqa: SLF001
+                self._aggregator._start,  # noqa: SLF001
+                self._end,
+            )
         return self._summary
 
 

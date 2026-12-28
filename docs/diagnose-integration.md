@@ -72,6 +72,10 @@ entry receives from the device all the time and
 
 - checks the subscription's health every minute and shows a repair issue
   while it is not ok (see [Health](#health));
+- keeps the NetFlow v9 and IPFIX templates of the entry's devices over a
+  restart (written on unload, on stop and every six hours, in Home
+  Assistant's own storage, deleted with the entry), so flows can be read
+  at once instead of after each device's next resend;
 - offers a diagnostics download with the state of every entry and why
   one does not run (`entries`), and with its counters and health (addresses
   replaced; formats, severities and the kind of recent messages, such

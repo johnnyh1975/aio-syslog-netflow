@@ -464,16 +464,22 @@ def _slope_per_hour(points: list[tuple[float, float]]) -> float:
     return cov / var * 3600
 
 
-def _free_port(kind: socket.SocketKind) -> int:
-    with socket.socket(socket.AF_INET, kind) as probe:
-        probe.bind(("127.0.0.1", 0))
-        port: int = probe.getsockname()[1]
-    return port
+def _free_port(kind: socket.SocketKind, taken: set[int]) -> int:
+    """A free port that is not in ``taken``, and is from then on: all are
+    chosen before the first is opened, and the system may name one twice."""
+    while True:
+        with socket.socket(socket.AF_INET, kind) as probe:
+            probe.bind(("127.0.0.1", 0))
+            port: int = probe.getsockname()[1]
+        if port not in taken:
+            taken.add(port)
+            return port
 
 
 async def _run(args: argparse.Namespace) -> dict[str, Any]:
     loop = asyncio.get_running_loop()
     directory = Path(tempfile.mkdtemp(prefix="asnf-soak-"))
+    taken: set[int] = set()
     pki = _pki(directory)
     server = asnf.TlsSettings(certfile=pki["server_cert"], keyfile=pki["server_key"])
     mutual = asnf.TlsSettings(
@@ -492,7 +498,9 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
         tls: asnf.TlsSettings | None = None,
     ) -> Port:
         kind = socket.SOCK_DGRAM if transport is asnf.Transport.UDP else socket.SOCK_STREAM
-        spec = asnf.ListenerSpec(transport, _free_port(kind), payload, bind="127.0.0.1", tls=tls)
+        spec = asnf.ListenerSpec(
+            transport, _free_port(kind, taken), payload, bind="127.0.0.1", tls=tls
+        )
         shared = plain if payload is syslog else options
         # Every port: the main subscription, a second one that must see
         # the same, and a third whose source never sends.

@@ -3,7 +3,8 @@
 Anyone on the LAN can send a datagram with an exporter's address. Before
 1.2 one such datagram changed a template's layout (the exporter's records
 then decoded wrongly) or pushed out every template of the exporter until
-it sent them again. Addresses are from the documentation ranges of
+it sent them again. While a layout of the same length waits, the records
+could be either's: they are counted, not read. Addresses are from the documentation ranges of
 RFC 5737.
 """
 
@@ -16,9 +17,12 @@ from aio_syslog_netflow._netflow.ipfix import (
     CONFIRM_SPACING,
     CONFLICT_QUARANTINE,
     IN_USE_WINDOW,
+    KNOWN_LONG,
     MAX_DOMAINS_PER_EXPORTER,
     MAX_SAMPLERS,
+    MAX_TEMPLATE_AGE,
     MAX_TEMPLATES_PER_EXPORTER,
+    USUAL_RESEND,
     TemplateDecoder,
 )
 
@@ -55,12 +59,36 @@ def decode(decoder: TemplateDecoder, data: bytes, at: float = NOW) -> list[tuple
 GOOD = [("192.0.2.10", "198.51.100.20", 443, 10, 1500)]
 
 
-def test_one_forged_redefinition_does_not_garble_the_flows() -> None:
+def unread(decoder: TemplateDecoder, at: float = NOW) -> bool:
+    """Whether DATA is counted rather than read by either layout."""
+    export = decoder.decode(DATA, exporter=EXPORTER, received_at=at)
+    return (export.records, export.missing_template) == ([], 1)
+
+
+def long_known() -> TemplateDecoder:
+    """A decoder that has heard the exporter's own template for hours."""
     decoder = TemplateDecoder()
+    decode(decoder, REAL, NOW - 3 * KNOWN_LONG)
+    decode(decoder, REAL, NOW - 1)
+    return decoder
+
+
+def test_one_forged_redefinition_does_not_garble_the_flows() -> None:
+    decoder = long_known()
     assert decode(decoder, REAL) == GOOD
-    decode(decoder, ipfix([template(256, SWAPPED)]))
-    assert decode(decoder, DATA) == GOOD
+    forged = ipfix([template(256, SWAPPED)])
+    decode(decoder, forged)
+    # Both layouts have the same length: nothing says which one the data
+    # follows, so it is counted, not read, until the exporter speaks.
+    assert unread(decoder)
     assert decoder.store.held_back == 1
+    assert decoder.store.redefined == 0
+    assert decode(decoder, REAL) == GOOD
+    # Refuted once, a stranger's layout costs nothing any more.
+    decode(decoder, forged)
+    assert decode(decoder, DATA) == GOOD
+    decode(decoder, forged, NOW + CONFIRM_SPACING)
+    assert decode(decoder, DATA, NOW + CONFIRM_SPACING) == GOOD
     assert decoder.store.redefined == 0
 
 
@@ -68,12 +96,12 @@ def test_a_forged_layout_twice_in_one_datagram_is_still_held_back() -> None:
     decoder = TemplateDecoder()
     decode(decoder, REAL)
     decode(decoder, ipfix([template(256, SWAPPED), template(256, SWAPPED)]))
-    assert decode(decoder, DATA) == GOOD
+    assert unread(decoder)
+    assert decoder.store.redefined == 0
 
 
 def test_the_old_layout_again_drops_the_held_one_and_counts_churn() -> None:
-    decoder = TemplateDecoder()
-    decode(decoder, REAL)
+    decoder = long_known()
     decode(decoder, ipfix([template(256, SWAPPED)]))
     decode(decoder, REAL)
     decode(decoder, ipfix([template(256, SWAPPED)]))
@@ -172,7 +200,7 @@ def test_two_copies_close_together_change_nothing() -> None:
     forged = ipfix([template(256, SWAPPED)])
     decode(decoder, forged)
     decode(decoder, forged, NOW + CONFIRM_SPACING - 1)
-    assert decode(decoder, DATA, NOW + CONFIRM_SPACING - 1) == GOOD
+    assert unread(decoder, NOW + CONFIRM_SPACING - 1)
     assert decoder.store.redefined == 0
 
 
@@ -193,9 +221,19 @@ def test_a_forged_layout_that_won_is_refused_once_the_real_one_returns() -> None
     # Both are refused until the quarantine is over ...
     for data in (forged, REAL):
         assert decode(decoder, data, later + 2) == []
-    # ... then the next copy is learned.
+    # ... then the next copy is learned, but not read by while the other
+    # sender may still be about: which of the two speaks first says
+    # nothing. A copy of the other layout is the next conflict.
     after = later + 1 + CONFLICT_QUARANTINE
-    assert decode(decoder, REAL, after) == GOOD
+    assert decode(decoder, REAL, after) == []
+    assert decode(decoder, forged, after + 60) == []
+    assert decoder.store.conflicted == 2
+    after += 60 + CONFLICT_QUARANTINE
+    assert decode(decoder, REAL, after) == []
+    quiet = USUAL_RESEND + CHURN_WINDOW
+    assert decode(decoder, REAL, after + quiet - 1) == []
+    assert decode(decoder, REAL, after + quiet) == GOOD
+    assert decoder.store.conflicted == 2
 
 
 def test_a_change_back_long_after_is_no_conflict() -> None:
@@ -204,7 +242,7 @@ def test_a_change_back_long_after_is_no_conflict() -> None:
     changed = ipfix([template(256, SWAPPED)])
     decode(decoder, changed)
     decode(decoder, changed, NOW + CONFIRM_SPACING)
-    much_later = NOW + CONFIRM_SPACING + CHURN_WINDOW
+    much_later = NOW + CONFIRM_SPACING + MAX_TEMPLATE_AGE
     decode(decoder, ipfix([template(256, FLOW_FIELDS)]), much_later)
     decode(decoder, REAL, much_later + CONFIRM_SPACING)
     assert decode(decoder, DATA, much_later + CONFIRM_SPACING) == GOOD
@@ -480,7 +518,7 @@ def test_a_clock_step_keeps_templates_in_use_protected() -> None:
     decoder.shift(step)
     # Still in use, and the layout held back waits as long as before.
     decode(decoder, forged, NOW + step + 1)
-    assert decode(decoder, DATA, NOW + step + 1) == GOOD
+    assert unread(decoder, NOW + step + 1)
     assert decoder.store.redefined == 0
 
 

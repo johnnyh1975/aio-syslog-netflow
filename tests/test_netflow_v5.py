@@ -165,8 +165,11 @@ def test_every_record_carries_the_sampling_rate() -> None:
         # The counter wrapped between the two stamps.
         (1_000, 2**32 - 1_000, 2_000),
         (2**32 - 1_000, 1_000, -2_000),
-        (2**31 - 1, 0, 2**31 - 1),
-        (2**31, 0, -(2**31)),
+        # Far back is the past, up to an hour short of a wrap (49.7 days);
+        # ahead of the export at most an hour.
+        (2**31, 0, 2**31),
+        (0, 3_600_000, -3_600_000),
+        (0, 3_600_001, 2**32 - 3_600_001),
     ],
 )
 def test_uptime_differences_across_the_wrap(later: int, earlier: int, delta: int) -> None:
@@ -300,7 +303,8 @@ def test_records_come_back_field_by_field(
             record["tcp_flags"],
             record["tos"],
         )
-        # Every stamp lands within 2**31 ms (24.8 days) of the export; a
-        # float this large near 1.8e9 seconds is exact only to about 1e-6.
+        # Every stamp lands within a wrap (49.7 days) before the export and
+        # an hour after it; a float this large near 1.8e9 seconds is exact
+        # only to about 1e-6.
         assert flow.start is not None
-        assert abs(flow.start - EXPORT_SECS) <= 2**31 / 1000 + 1e-3
+        assert -(2**32) / 1000 <= flow.start - EXPORT_SECS <= 3_600 + 1e-3

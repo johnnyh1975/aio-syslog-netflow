@@ -615,15 +615,45 @@ record in the last 30 minutes is in use: new templates of its address do
 not push it out (they are refused, `templates_refused`), and a changed
 layout replaces it only when a second datagram brings it, at least
 10 seconds after the first, with no copy of the old one between
-(`templates_held_back` counts the first). A layout that comes back
-within five minutes of being replaced means two senders claim the
-template, one of them perhaps forged: it is then dropped and refused for
-five minutes (`templates_conflicted`), and its data counts as
-`missing_template` rather than being read with the wrong layout. A
-datagram forged with an exporter's address therefore cannot change how
-its flows are read, and forgeries that keep at it cost counted data, not
-wrong flows; a real change on the exporter takes effect with its next
-template resend. Templates and sequence
+(`templates_held_back` counts the first).
+
+A data set is read only if it is made of whole records of the layout in
+use, and, while another layout waits, only if it could not be records of
+that one; any other counts as `missing_template`. The data decides, too:
+sets that fit only the new layout, 10 seconds after it was first seen or
+later, make it the one in use without waiting for the exporter's next
+resend. An exporter that restarts and deals out its template IDs anew
+therefore costs some seconds of counted data, or up to one resend
+interval where the two layouts cannot be told apart by their length or
+the first template was lost. A few sets may fit the old layout by chance
+before that shows.
+
+A layout that comes back within a day of being replaced means two
+senders claim the template, one of them perhaps forged: it is dropped
+and refused for five minutes (`templates_conflicted`). After that, data
+that either layout could read is not read until only one
+of the two has been heard for a resend interval and five minutes (35
+minutes where the interval is not known yet).
+
+The same happens when you change an exporter's flow settings and change
+them back within a day: its flows are missing for five minutes and until
+its next template resend, or up to two intervals longer if both layouts
+have the same length.
+
+Forged datagrams with an exporter's address can thus make data go
+unread, for as long as they keep coming: one per resend interval is
+enough. Wrong values they can cause for one resend interval at most, by
+sending a layout of the same length twice at least 10 seconds apart; the
+exporter's own next copy shows it. See the
+[threat model](threat-model.md) (I1).
+
+An exporter that sends a single flow per datagram never shows whether it
+numbers flows or datagrams, so its losses are not reported (`missing`
+stays 0). A datagram that the network delivers twice is counted in
+`out_of_order` where the numbering shows it, and its flows are delivered
+twice.
+
+Templates and sequence
 numbers are kept per sender address and observation domain, not per
 source port: two exporting processes on one address that use the same
 observation domain disturb each other's templates and numbering. That is
@@ -639,8 +669,10 @@ At most 1,024 records and 4,096 field values are read from one datagram,
 and a datagram over 9,216 bytes is dropped as `oversize` (`records_capped`
 counts datagrams cut short). A data set whose last record is cut short
 (bytes left after the last whole record that are not the zero padding
-RFC 7011 allows) is counted in `records_truncated`; its whole records are
-delivered. A template its exporter has not sent for a day is forgotten
+RFC 7011 allows) does not fit its template and counts as
+`missing_template`, as above; from an exporter that is known to end its
+sets like that, its whole records are delivered and it counts in
+`records_truncated`. A template its exporter has not sent for a day is forgotten
 (`templates_expired`): an exporter repeats its templates every few
 minutes, so one silent for a day is gone or has changed. Options records describe the exporter and are
 not delivered (`option_records`); the sampling rate and the exporter's
@@ -679,7 +711,13 @@ accepts as data JSON can hold (in Home Assistant, put it in a `Store`, for
 example when the integration unloads), and `handle.import_templates(state)`
 loads them again after `subscribe`. Templates not sent for a day, or
 already learned anew, are left out, and so are those that would push out
-a live one; a loaded template is replaced by the exporter's next copy.
+a live one. A loaded template is only a guess at what the exporter uses
+now: data that does not fit it exactly counts as `missing_template`, and
+the exporter's next copy then replaces it at once. If the exporter was
+set up anew in the meantime with a layout of exactly the same length,
+nothing shows that before its next copy: until then its flows are read
+wrongly, and then not at all until its second copy or a resend interval
+later.
 Options (sampling rate, start time) are not saved; they are read again
 from the exporter's next options records.
 
@@ -796,9 +834,19 @@ its WAN port (`bytes_in`) and left on it (`bytes_out`). Divided by
 `summary.end - summary.start`, that is the line's load. Every summary
 also carries what the batches of the window reported lost (`missing`,
 `missing_exports`, `losses`, and the `recovered` counts);
+`summary.undecoded` counts data that came and could not be read, for
+example before its template was known.
 `summary.incomplete` is true when anything was lost and did not come
-after all (`missing` beyond `recovered`, per exporter), so a view can mark
+after all (`missing` beyond `recovered`, per exporter) or could not be
+read, so a view can mark
 that window instead of showing a dip in traffic.
+
+An exporter that meters each packet both where it enters and where it
+leaves reports every forwarded flow twice, and the totals are then double:
+the library adds up what it is told. Set the exporter to meter one
+direction (usually ingress on every interface). Such records say which
+they are, if at all, in `flow.extra["flowDirection"]` (0 in, 1 out), so
+a consumer can also leave one kind out before `add()`.
 
 `fan_out=True` (needs `local_networks`) counts, for every local host,
 how many different addresses it sent flows to (`host.peer_count`) and how

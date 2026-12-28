@@ -331,8 +331,13 @@ class SequenceTracker:
             if numbering is Numbering.FLOWS:
                 state.expected = sequence
         if numbering is None:
+            step = (sent.sequence - state.last) % _WRAP
             _learn(state, sent)
-            state.exports += 1
+            # After an export of one flow (or of none that could be read)
+            # every rule expects the same, so none can be learned, and a
+            # step ahead speaks for no second process.
+            if not (state.count < 2 and 0 < step <= CONFIRM_JUMP):
+                state.exports += 1
             unlearned = state.numbering is None and state.exports >= UNLEARNED_AFTER
             return Gap(numbering=state.numbering, unlearned=unlearned)
         following = (sequence + _span(numbering, count)) % _WRAP

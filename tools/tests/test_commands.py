@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 from aio_syslog_netflow_tools import validate, verify_netflow, verify_syslog
 from aio_syslog_netflow_tools._cli import explain_bind_error, free_port, until
-from aio_syslog_netflow_tools._report import FAILED, OK, SKIPPED, WARN, Report
+from aio_syslog_netflow_tools._report import FAILED, OK, OTHER, SKIPPED, WARN, Report, is_label
 
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow import testing
@@ -926,3 +926,101 @@ def test_free_text_of_one_app_leaves_room_for_others() -> None:
     capture.finish()
     assert len(capture.samples) == verify_syslog.SAMPLES_PER_APP + 1
     assert capture.samples[-1].app_name == "netifd"
+
+
+# --- names a device sends ----------------------------------------------------
+
+
+async def _names_reported(udp_port: int, *lines: bytes) -> dict[str, dict[str, int]]:
+    """The facts of a report on ``lines`` that count a device's words."""
+    report = _report()
+
+    async def sender() -> None:
+        await asyncio.sleep(0.2)
+        _send(udp_port, *lines)
+
+    task = asyncio.create_task(sender())
+    await verify_syslog.receive(
+        report,
+        asnf.ListenerSpec(asnf.Transport.UDP, udp_port),
+        ["127.0.0.1"],
+        duration=0.8,
+        zone=None,
+        samples=0,
+        dump=None,
+    )
+    await task
+    text = str([(result.name, result.detail) for result in report.results])
+    assert "jane" not in text.lower()
+    assert "nas.home" not in text
+    return {name: value for name, value in report.facts.items() if isinstance(value, dict)}
+
+
+def test_the_capture_shows_a_stand_in_for_a_name_that_is_no_program(tmp_path: Path) -> None:
+    from aio_syslog_netflow.testing import message as received
+
+    lines = [
+        "<30>Dec 24 10:00:00 Janes-Phone: joined",
+        "<30>Dec 24 10:00:00 192.0.2.5 Janes-Phone: joined",
+        "<30>Dec 24 10:00:00 U7PG2,020000000001,v4.3.20: joined",
+        "<30>Dec 24 10:00:00 gate hostapd: Janes-Phone left",
+    ]
+    messages = [received(line, keep_raw=True) for line in lines]
+    verify_syslog.write_dump(tmp_path / "dump", messages)
+    text = (tmp_path / "dump").read_text()
+    for name in ("Janes-Phone", "020000000001"):
+        assert name not in text
+    records = [json.loads(line) for line in text.splitlines()[1:]]
+    names = [record["app_name"] for record in records]
+    assert names[0] == names[1] != names[2]
+    assert names[3] == "hostapd"
+    assert names[0] in records[3]["msg"]
+
+
+async def test_the_report_shows_no_app_name_that_may_be_a_host_or_a_person(
+    udp_port: int,
+) -> None:
+    """RFC 3164 lines often leave the host name out: then the word that
+    reads as a program may be the device's own name. So it is behind the
+    host name a relay adds."""
+    header = b"<30>Dec 12 10:00:00 "
+    facts = await _names_reported(
+        udp_port,
+        header + b"Janes-Phone: joined",
+        header + b"U7PG2,020000000001,v4.3.20: joined",
+        header + b"hostapd: joined",
+        header + b"gate hostapd: joined",
+        header + b"gate CRON: joined",
+        header + b"192.0.2.5 Janes-Phone: joined",
+        header + b"Janes-Phone Janes-Phone: joined",
+        header + b"relay Janes-Phone: joined",
+        header + b"gate jane@example.org: joined",
+        header + b"gate nas.example.org: joined",
+        header + b"gate https://example.org/x: joined",
+        header + b"gate HOST-02-00-00-00-00-01: joined",
+    )
+    assert facts["most frequent app names"] == {
+        "hostapd": 2,
+        "CRON": 1,
+        OTHER: 9,
+    }
+
+
+async def test_the_report_shows_no_sophos_name_that_is_none(udp_port: int) -> None:
+    facts = await _names_reported(
+        udp_port,
+        b'<30>device_name="fw" timestamp="2026-12-12T21:11:20+0100" log_type="Firewall" '
+        b'log_component="Firewall Rule"',
+        b'<30>device_name="fw" timestamp="2026-12-12T21:11:20+0100" log_type="Firewall" '
+        b'log_component="jane@example.org" jane.doe="1" jane.doe="2" nas.home=a b c x="1"',
+    )
+    assert "jane" not in str(facts)
+    assert facts["Sophos log types / components"] == {"Firewall / Firewall Rule": 1, OTHER: 1}
+
+
+def test_labels_are_few_plain_words() -> None:
+    for shown in ("Firewall / Firewall Rule", "? / ?", "SSL VPN", "dnsmasq-dhcp", "wpa_supplicant"):
+        assert is_label(shown), shown
+    for hidden in ("", "a" * 81, "nas.home", "jane@home", "02:00:00:00:00:01", "x02-00-00-00-00-01",
+                   "x 0200 0000 0001", "https://x", "zw\u00f6lf", "a\nb"):  # fmt: skip
+        assert not is_label(hidden), hidden

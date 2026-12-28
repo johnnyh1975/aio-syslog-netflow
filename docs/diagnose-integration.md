@@ -20,9 +20,9 @@ a device.
    Diagnose*, then choose the diagnose entry or a listening entry.
 
 HACS installs a release tag; the integration is available from the first
-release that contains it. Home Assistant 2025.2 or newer (the first on
-Python 3.13); the progress bar needs 2025.5, the live count of messages
-2025.11. Older versions show the progress text without them.
+release that contains it. It needs Home Assistant 2025.3 or newer; the
+progress bar needs 2025.5, the live count of messages 2025.11. Older
+versions show the progress text without them.
 
 Home Assistant OS opens no ports by itself: a device reaches the
 listener on the port you choose, as long as nothing else holds it. To
@@ -120,10 +120,11 @@ only its own senders. For a port something else holds see
 A listening entry over TLS takes its certificate, key and (for mutual
 TLS) client CA either as uploads in the form or as paths in the
 configuration folder, such as `ssl/syslog.pem` from a certificate add-on.
-Uploaded files are kept as `asnf_diagnose/tls/<port>-cert.pem`,
-`-key.pem` and `-client_ca.pem` in the configuration folder, readable by
-Home Assistant's user only, and the entry points at them; uploading again
-replaces them.
+Uploaded files are kept in `asnf_diagnose/tls/` in the configuration
+folder (`-cert.pem`, `-key.pem` and `-client_ca.pem`, each named by a digest of what
+it holds), readable by Home Assistant's user only, and the entry points at them. Files the form
+refuses are not kept. Uploading again replaces them, and removing the entry
+deletes them, unless another entry uses them too.
 
 To change a listening entry later, for example to turn on
 events, choose *Reconfigure* in the entry's menu. The form shows the
@@ -193,6 +194,7 @@ second try on a repair issue says the same.
 | the port is used by the ... integration | turn off its receiver, or choose another port here and on the device |
 | it is used inside Home Assistant, by another integration | the same; which one could not be told (always so for TCP) |
 | it is used by another program | stop the app (add-on) or service, or choose another port |
+| it is used with other settings | another entry, a check that is running, or another integration with this library listens there: syslog and NetFlow cannot share a port, and TLS entries need the same certificate and key (files uploaded with version 1.5.1 or older: upload them again in each of these entries with *Reconfigure*); or wait for the check to end |
 | it is used on this machine | nothing more could be found out, for example because this is not Linux |
 
 Who starts first gets the port, so this can show up after a restart

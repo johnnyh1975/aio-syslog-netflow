@@ -101,6 +101,39 @@ jobs:
       - name: Run the Home Assistant tests
         run: pytest -c tests_ha/pytest.ini tests_ha -v
 
+  home-assistant-oldest:
+    # The same tests on the oldest Home Assistant hacs.json allows: what
+    # the integration calls must exist there.
+    name: Home Assistant, oldest supported
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install the harness and the library
+        run: |
+          pip install -r tests_ha/requirements-oldest.txt
+          pip install -e .
+          pip install -e ./tools --no-deps
+
+      - name: Check that this is the version hacs.json names
+        run: |
+          python - <<'EOF'
+          import json
+          from homeassistant.const import __version__
+          oldest = json.load(open("hacs.json"))["homeassistant"]
+          assert oldest == __version__, f"hacs.json: {oldest}, installed: {__version__}"
+          EOF
+
+      - name: Run the Home Assistant tests
+        run: pytest -c tests_ha/pytest.ini tests_ha -v
+
   hassfest:
     # Home Assistant's own manifest and translation checks for the diagnose
     # integration in custom_components/.

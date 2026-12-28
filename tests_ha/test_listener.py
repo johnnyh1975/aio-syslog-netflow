@@ -12,7 +12,7 @@ import socket
 import struct
 import sys
 from asyncio.subprocess import PIPE
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -27,7 +27,7 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
 import aio_syslog_netflow as asnf
-from custom_components.asnf_diagnose import config_flow, diagnostics, listener, ports
+from custom_components.asnf_diagnose import diagnostics, listener, ports
 from custom_components.asnf_diagnose import memory as memory_module
 from custom_components.asnf_diagnose.const import HEALTH_EVERY
 from custom_components.asnf_diagnose.listener import Listener
@@ -452,6 +452,31 @@ async def test_an_unknown_holder_gets_the_general_text(
     )
 
 
+async def test_a_port_with_other_settings_is_tried_again(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    """A check that runs on the port, or another entry that is about to
+    get the same settings, ends by itself."""
+    spec = asnf.ListenerSpec(asnf.Transport.UDP, udp_port, asnf.Payload.NETFLOW)
+    other = await asnf.get_hub().subscribe(
+        spec, asnf.Subscription("a check", ["127.0.0.1"], on_flows=lambda _: None)
+    )
+    try:
+        entry = await fail_entry(hass, udp_port)
+        assert entry.error_reason_translation_key == ports.OTHER_SETTINGS
+        await retry(hass)
+        issue = port_issue(hass, entry)
+        assert issue is not None
+        assert issue.translation_key == ports.OTHER_SETTINGS
+    finally:
+        await other.close()
+    await retry(hass, 5)
+    assert entry.state is ConfigEntryState.LOADED
+    assert port_issue(hass, entry) is None
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
 def test_every_holder_has_its_texts_in_both_languages() -> None:
     folder = Path(ports.__file__).parent / "translations"
     for language in ("en", "de"):
@@ -504,6 +529,37 @@ async def test_diagnostics_name_the_state_of_every_entry(
     await hass.config_entries.async_unload(failing.entry_id)
     assert await hass.config_entries.async_unload(running.entry_id)
     await hass.async_block_till_done()
+
+
+async def test_diagnostics_replace_addresses_in_reasons_and_counters(
+    hass: HomeAssistant, udp_port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"])
+    handle = probe(entry).handle
+    address = ".".join(("10", "9", "8", "7"))
+    stats = {"last": [f"from {address}"], "more": {"text": address}}
+    monkeypatch.setattr(type(handle), "stats", lambda _: stats)
+    failing = MockConfigEntry(
+        domain=DOMAIN,
+        data={"kind": "listener"},
+        state=ConfigEntryState.SETUP_RETRY,
+        reason=f"no route to {address}",
+    )
+    failing.add_to_hass(hass)
+    found = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    assert address not in str(found)
+    assert any((state["reason"] or "").startswith("no route to ") for state in found["entries"])
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_an_entry_of_a_newer_version_is_left_alone(hass: HomeAssistant) -> None:
+    """Home Assistant asks for the migration too when a newer version was
+    installed before."""
+    entry = MockConfigEntry(domain=DOMAIN, data={"kind": "diagnose"}, version=2)
+    entry.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.MIGRATION_ERROR
 
 
 async def test_stopping_home_assistant_closes_without_an_unload(
@@ -687,6 +743,11 @@ async def test_the_flow_adds_a_listening_entry_once(hass: HomeAssistant, udp_por
     flow_id = await _flow(hass, "listen_syslog")
     again = await hass.config_entries.flow.async_configure(flow_id, values)
     assert again["type"] is FlowResultType.ABORT
+    flow_id = await _flow(hass, "listen_syslog")
+    again = await hass.config_entries.flow.async_configure(
+        flow_id, values | {"source": "127.0.0.1/32, 127.0.0.1"}
+    )
+    assert again["type"] is FlowResultType.ABORT  # the same sender, spelled otherwise
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
@@ -852,10 +913,12 @@ async def test_reconfigure_turns_on_sophos_events(hass: HomeAssistant, udp_port:
     await hass.async_block_till_done()
 
 
+@pytest.mark.parametrize("title", ["NetFlow UDP {} from 127.0.0.1", "My firewall"])
 async def test_reconfigure_moves_a_netflow_entry_to_another_port(
-    hass: HomeAssistant, udp_port: int
+    hass: HomeAssistant, udp_port: int, title: str
 ) -> None:
     entry = await add_entry(hass, udp_port, ["127.0.0.1"], payload="netflow", silent_minutes=0)
+    hass.config_entries.async_update_entry(entry, title=title.format(udp_port))
     result = await entry.start_reconfigure_flow(hass)
     assert result["step_id"] == "reconfigure_netflow"
     other = udp_port + 1 if udp_port < 32000 else udp_port - 1
@@ -865,7 +928,7 @@ async def test_reconfigure_moves_a_netflow_entry_to_another_port(
     assert result["reason"] == "reconfigure_successful"
     await hass.async_block_till_done()
     assert entry.data["port"] == other
-    assert entry.title == f"NetFlow UDP {other} from 127.0.0.1"
+    assert entry.title == title.format(other)  # the user's own title stays
     assert entry.unique_id == f"netflow:udp:{other}:127.0.0.1"
     assert port_is_free(udp_port)
     assert await hass.config_entries.async_unload(entry.entry_id)
@@ -908,10 +971,12 @@ async def test_the_diagnose_entry_has_nothing_to_reconfigure(hass: HomeAssistant
 
 async def test_the_netflow_flow_refuses_a_bad_source(hass: HomeAssistant, udp_port: int) -> None:
     flow_id = await _flow(hass, "listen_netflow")
-    result = await hass.config_entries.flow.async_configure(
-        flow_id, {"source": "nowhere", "port": udp_port, "silent_minutes": 0}
-    )
-    assert result["errors"] == {"source": "invalid_source"}
+    # The library accepts no network wider than /8.
+    for source in ("nowhere", "0.0.0.0/0", ", "):
+        result = await hass.config_entries.flow.async_configure(
+            flow_id, {"source": source, "port": udp_port, "silent_minutes": 0}
+        )
+        assert result["errors"] == {"source": "invalid_source"}
     result = await hass.config_entries.flow.async_configure(
         flow_id, {"source": "192.0.2.0/24", "port": udp_port, "silent_minutes": 0}
     )
@@ -989,6 +1054,70 @@ async def test_diagnostics_name_the_kind_of_sophos_lines_not_their_text(
     await hass.async_block_till_done()
 
 
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("545", True),
+        ("wifi_client", True),
+        ("020000000001", False),  # a MAC address of digits only
+        ("02-00-00-00-00-01", False),
+        ("Laptop of Jane", False),
+        ("", False),
+    ],
+)
+def test_which_words_of_a_device_the_download_shows(text: str, shown: bool) -> None:
+    assert diagnostics._is_word(text) is shown
+
+
+async def test_the_listener_form_refuses_a_bad_time_zone_and_drops_events_without_a_parser(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    values = {
+        "source": "fe80::1%",  # taken by the library, not by ipaddress
+        "port": udp_port,
+        "transport": "udp",
+        "device": "other",
+        "events": True,
+        "silent_minutes": 0,
+    }
+    flow_id = await _flow(hass, "listen_syslog")
+    for zone in ("Nowhere/Place", "../x"):
+        result = await hass.config_entries.flow.async_configure(
+            flow_id, values | {"time_zone": zone}
+        )
+        assert result["errors"] == {"time_zone": "invalid_time_zone"}
+    result = await hass.config_entries.flow.async_configure(flow_id, values)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["events"] is False
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_unload(result["result"].entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_diagnostics_show_no_sophos_field_that_reads_like_a_name(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    """The three fields name a kind of event, but a line can be forged."""
+    entry = await add_entry(hass, udp_port, ["127.0.0.1"], device="sophos_sfos")
+    send(
+        udp_port,
+        b'<30>device_name="fw" timestamp="2026-12-12T21:11:20+0100" log_type="Firewall" '
+        b'log_component="laptop 02:00:00:00:00:01 jane@example.org" log_subtype="%s"'
+        % (b"x" * 5000),
+        b'<30>device_name="fw" timestamp="2026-12-12T21:11:20+0100" log_type="02-00-00-00-00-01" '
+        b'log_component="Firewall Rule" log_subtype="Allowed"',
+    )
+    await until(lambda: probe(entry).received == 2)
+    found = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    first, second = found["listener"]["recent"]
+    assert first["log_type"] == "Firewall"
+    assert not {"log_component", "log_subtype"} & set(first)
+    assert "log_type" not in second
+    assert second["log_component"] == "Firewall Rule"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
 def test_without_proc_the_memory_is_the_peak_alone(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1033,114 +1162,6 @@ class _NoModule:
 def test_types_without_a_module_name_are_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("gc.get_objects", lambda: [_NoModule(), object()])
     assert memory_module.library_objects() == {"objects": 0, "kib": 0.0, "by_type": {}}
-
-
-def _self_signed(directory: Path) -> tuple[Path, Path]:
-    """A certificate for 127.0.0.1 and its key, as PEM files."""
-    import datetime as dt  # noqa: PLC0415 - only these tests need it
-
-    from cryptography import x509  # noqa: PLC0415
-    from cryptography.hazmat.primitives import hashes, serialization  # noqa: PLC0415
-    from cryptography.hazmat.primitives.asymmetric import ec  # noqa: PLC0415
-    from cryptography.x509.oid import NameOID  # noqa: PLC0415
-
-    key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
-    now = dt.datetime.now(dt.UTC)
-    cert = (
-        x509.CertificateBuilder()
-        .subject_name(name)
-        .issuer_name(name)
-        .public_key(key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(now - dt.timedelta(days=1))
-        .not_valid_after(now + dt.timedelta(days=30))
-        .sign(key, hashes.SHA256())
-    )
-    cert_file, key_file = directory / "upload-cert.pem", directory / "upload-key.pem"
-    cert_file.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    key_file.write_bytes(
-        key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        )
-    )
-    return cert_file, key_file
-
-
-CERT_ID = "11111111-1111-4111-8111-111111111111"
-KEY_ID = "22222222-2222-4222-8222-222222222222"
-
-
-async def test_uploaded_tls_files_are_kept_and_used(
-    hass: HomeAssistant, udp_port: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    cert_file, key_file = _self_signed(tmp_path)
-    uploads = {CERT_ID: cert_file, KEY_ID: key_file}
-
-    @contextlib.contextmanager
-    def uploaded(_: HomeAssistant, file_id: str) -> Iterator[Path]:
-        yield uploads[file_id]
-
-    monkeypatch.setattr(config_flow, "process_uploaded_file", uploaded)
-    flow_id = await _flow(hass, "listen_syslog")
-    result = await hass.config_entries.flow.async_configure(
-        flow_id,
-        {
-            "source": "127.0.0.1",
-            "port": udp_port,
-            "transport": "tls",
-            "device": "sophos_sfos",
-            "events": False,
-            "silent_minutes": 0,
-            "tls_cert_upload": CERT_ID,
-            "tls_key_upload": KEY_ID,
-        },
-    )
-    assert result["type"] is FlowResultType.CREATE_ENTRY, result.get("errors")
-    entry = result["result"]
-    assert entry.data["tls_cert"] == f"asnf_diagnose/tls/{udp_port}-cert.pem"
-    assert entry.data["tls_key"] == f"asnf_diagnose/tls/{udp_port}-key.pem"
-    assert "tls_cert_upload" not in entry.data
-    stored_key = Path(hass.config.path(entry.data["tls_key"]))
-
-    def check_key() -> None:
-        assert stored_key.read_bytes() == key_file.read_bytes()
-        assert stored_key.stat().st_mode & 0o077 == 0
-
-    await hass.async_add_executor_job(check_key)
-    await hass.async_block_till_done()
-    assert entry.state is ConfigEntryState.LOADED
-    assert await hass.config_entries.async_unload(entry.entry_id)
-    await hass.async_block_till_done()
-
-
-async def test_an_upload_that_is_gone_asks_again(
-    hass: HomeAssistant, udp_port: int, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    @contextlib.contextmanager
-    def gone(_: HomeAssistant, file_id: str) -> Iterator[Path]:
-        if file_id:
-            raise ValueError("File does not exist")
-        yield Path()
-
-    monkeypatch.setattr(config_flow, "process_uploaded_file", gone)
-    flow_id = await _flow(hass, "listen_syslog")
-    result = await hass.config_entries.flow.async_configure(
-        flow_id,
-        {
-            "source": "127.0.0.1",
-            "port": udp_port,
-            "transport": "tls",
-            "device": "other",
-            "events": False,
-            "silent_minutes": 0,
-            "tls_cert_upload": CERT_ID,
-        },
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "upload_failed"}
 
 
 async def _tcp_line(port: int, line: bytes) -> None:

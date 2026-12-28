@@ -90,7 +90,7 @@
       "reconfigure_successful": "Gespeichert. Der Eintrag wurde neu geladen."
     },
     "error": {
-      "invalid_source": "Gib eine IP-Adresse oder ein Netz wie 192.0.2.0/24 ein.",
+      "invalid_source": "Gib eine IP-Adresse oder ein Netz wie 192.0.2.0/24 ein, nicht größer als /8 (IPv6: /48).",
       "invalid_time_zone": "Unbekannte Zeitzone. Nutze einen Namen wie Europe/Berlin.",
       "tls_cert_missing": "TLS braucht eine Zertifikatsdatei.",
       "tls_file_missing": "Eine TLS-Datei wurde nicht gefunden.",
@@ -159,7 +159,7 @@
       "netflow": "Hört zu: {count} Flows nach {elapsed} s."
     },
     "error": {
-      "invalid_source": "Gib eine IP-Adresse oder ein Netz wie 192.0.2.0/24 ein.",
+      "invalid_source": "Gib eine IP-Adresse oder ein Netz wie 192.0.2.0/24 ein, nicht größer als /8 (IPv6: /48).",
       "invalid_time_zone": "Unbekannte Zeitzone. Nutze einen Namen wie Europe/Berlin.",
       "tls_cert_missing": "TLS braucht eine Zertifikatsdatei.",
       "tls_file_missing": "Eine TLS-Datei wurde nicht gefunden.",
@@ -167,6 +167,9 @@
       "invalid_listener": "Diese Empfangseinstellungen sind ungültig.",
       "tls_key_encrypted": "Der TLS-Schlüssel ist verschlüsselt, und diese Test-Integration kann sein Passwort nicht speichern. Nimm hier einen Schlüssel ohne Passwort, zum Beispiel eine Kopie mit openssl pkey.",
       "invalid_tls_files": "Die TLS-Dateien lassen sich nicht laden: Passen Zertifikat und Schlüssel zusammen, und sind sie im PEM-Format?"
+    },
+    "abort": {
+      "check_cancelled": "Die Prüfung wurde abgebrochen, weil der Eintrag neu geladen oder entfernt wurde. Starte sie noch einmal."
     }
   },
   "selector": {
@@ -214,6 +217,10 @@
     "port_held": {
       "title": "{title}: der Port ist belegt",
       "description": "{transport}-Port {port} wird auf dieser Maschine schon benutzt. Beende, was ihn benutzt, oder wähle hier und am Gerät einen anderen Port.\n\nDas kann eine andere Integration, eine App (Add-on) oder ein Dienst des Betriebssystems sein.\n\nDer Eintrag versucht es weiter. Der Hinweis verschwindet von selbst, sobald der Port frei ist."
+    },
+    "port_other_settings": {
+      "title": "{title}: der Port wird mit anderen Einstellungen benutzt",
+      "description": "{transport}-Port {port} wird schon mit anderen Einstellungen benutzt, von einem anderen Eintrag, einer laufenden Prüfung oder einer anderen Integration mit derselben Bibliothek. Syslog und NetFlow können sich keinen Port teilen, und TLS-Einträge brauchen dasselbe Zertifikat und denselben Schlüssel. Gleiche die Einstellungen an oder wähle hier und am Gerät einen anderen Port.\n\nDer Eintrag versucht es weiter. Der Hinweis verschwindet von selbst, sobald der Port frei ist oder die Einstellungen übereinstimmen."
     }
   },
   "exceptions": {
@@ -228,6 +235,9 @@
     },
     "port_held": {
       "message": "{transport}-Port {port} wird auf dieser Maschine schon benutzt. Beende, was ihn benutzt, oder wähle hier und am Gerät einen anderen Port."
+    },
+    "port_other_settings": {
+      "message": "{transport}-Port {port} wird schon mit anderen Einstellungen benutzt, von einem anderen Eintrag, einer laufenden Prüfung oder einer anderen Integration mit derselben Bibliothek. Syslog und NetFlow können sich keinen Port teilen, und TLS-Einträge brauchen dasselbe Zertifikat und denselben Schlüssel. Gleiche die Einstellungen an oder wähle hier und am Gerät einen anderen Port."
     }
   }
 }

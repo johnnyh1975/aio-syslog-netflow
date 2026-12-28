@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -280,6 +281,33 @@ async def test_check_this_machine_with_a_listening_entry_on_the_port(
     assert "0 FAILED" in summary
     assert f"used in this program by {DOMAIN}" in summary
     assert await hass.config_entries.async_unload(listening.entry_id)
+
+
+async def test_an_encrypted_tls_key_is_refused_by_name(
+    hass: HomeAssistant, entry: MockConfigEntry, tmp_path: Path, udp_port: int
+) -> None:
+    pem = tmp_path / "syslog.pem"
+    subprocess.run(  # noqa: S603, ASYNC221 -- fixed arguments, a moment
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-passout", "pass:secret"]  # noqa: S607
+        + ["-subj", "/CN=test", "-keyout", str(tmp_path / "syslog.key"), "-out", str(pem)],
+        check=True,
+        capture_output=True,
+    )
+    form = await _choose(hass, entry, "syslog")
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"],
+        {
+            "source": "127.0.0.1",
+            "port": udp_port,
+            "transport": "tls",
+            "minutes": 1,
+            "time_zone": "",
+            "capture": False,
+            "tls_cert": "syslog.pem",
+            "tls_key": "syslog.key",
+        },
+    )
+    assert result["errors"] == {"base": "tls_key_encrypted"}
 
 
 async def test_tls_files_that_do_not_load_are_refused(

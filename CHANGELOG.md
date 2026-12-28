@@ -5,11 +5,35 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `SyslogMessage.maybe_spliced` marks lines of a Sophos firewall over TCP or
+  TLS that may be text from inside another line. SFOS writes a user name into
+  its log as it was typed, line feeds included, so a failed login could put
+  whole lines of its own into the stream. Lines that do not start with the
+  firewall's serial number, and the line before each, are now marked, counted
+  in the listener's `maybe_spliced`, and make events `ambiguous`; before,
+  events from such lines looked certain. This makes forging harder, not
+  impossible: see I11 in [docs/threat-model.md](docs/threat-model.md). UDP is
+  not affected, and the lines of other devices are not checked.
+
 ### Changed
 
+- The last line a Sophos firewall sends over TCP or TLS is delivered up to
+  0.1 s later (1 s if the next one has begun), to see how the next one starts.
+  Its `received_at` stays the time it arrived.
 - docs/unifi.md: the rule behind "Blocked by Firewall" is in
   `UNIFIfirewallPolicy`; `UNIFIpolicyName`, which the docs named, is missing
   from some of these events. A real line of Network 10.6.106 joins the tests.
+
+### Fixed
+
+- A private key of another kind than its certificate (an EC key for an RSA
+  certificate) is reported as one that does not belong to the certificate.
+  Before, an encrypted one was reported as a wrong password.
+- Diagnose integration: an encrypted TLS key is refused with a message that
+  says so. Before, the message named the certificate, and OpenSSL could wait for a
+  password on Home Assistant's terminal.
 
 ## [1.5.1] - 2026-12-27
 

@@ -85,6 +85,13 @@ class SyslogMessage:
     #: logs, such as a user name from a failed login, carry pairs of its
     #: own, so do not act on these fields alone. Empty for most lines.
     fields_repeated: frozenset[str] = frozenset()
+    #: The line came over TCP or TLS and may be, wholly or at its end,
+    #: text from inside another line: it does not start with the serial
+    #: number that the lines of this Sophos firewall start with, or the
+    #: next one does not. A line feed in a user name splits a line that
+    #: way, so anyone who can try to log in may have written it. False
+    #: says only that no such sign was seen.
+    maybe_spliced: bool = False
 
     # Comparable, but not hashable: the mappings inside are not.
     __hash__ = None  # type: ignore[assignment]
@@ -93,7 +100,7 @@ class SyslogMessage:
 
 
 # Messages are built past the frozen dataclass's generated __init__, which
-# sets each of the nineteen fields through object.__setattr__ (about as
+# sets each of the twenty fields through object.__setattr__ (about as
 # costly as reading an RFC 3164 header). The slot descriptors are called
 # directly instead, as FlowRecord's make_record does. The unpacking fails
 # at import if a field is added or removed.
@@ -119,6 +126,7 @@ _SETTERS: Final = tuple(getattr(SyslogMessage, name).__set__ for name in _FIELDS
     _set_fields_partial,
     _set_tls_peer,
     _set_fields_repeated,
+    _set_maybe_spliced,
 ) = _SETTERS
 _new = object.__new__
 
@@ -143,6 +151,7 @@ def make_message(  # noqa: PLR0913 -- one parameter per field
     fields_partial: bool,  # noqa: FBT001 -- positional, as the fields
     tls_peer: TlsPeer | None,
     fields_repeated: frozenset[str] = frozenset(),
+    maybe_spliced: bool = False,  # noqa: FBT001, FBT002
 ) -> SyslogMessage:
     """The same as ``SyslogMessage(...)`` with every field given in order."""
     message: SyslogMessage = _new(SyslogMessage)
@@ -165,6 +174,7 @@ def make_message(  # noqa: PLR0913 -- one parameter per field
     _set_fields_partial(message, fields_partial)
     _set_tls_peer(message, tls_peer)
     _set_fields_repeated(message, fields_repeated)
+    _set_maybe_spliced(message, maybe_spliced)
     return message
 
 
@@ -199,6 +209,7 @@ def with_fields(  # noqa: PLR0913
         fields_partial,
         message.tls_peer,
         fields_repeated,
+        message.maybe_spliced,
     )
 
 
@@ -213,6 +224,7 @@ def decode_syslog(
     legacy_encoding: str | None = None,
     strip_control: bool = False,
     tls_peer: TlsPeer | None = None,
+    maybe_spliced: bool = False,
 ) -> tuple[SyslogMessage, list[Problem]]:
     """Decode one message. Never raises for bad input: problems are returned instead.
 
@@ -300,6 +312,7 @@ def decode_syslog(
                 raw,
                 False,  # noqa: FBT003
                 tls_peer,
+                maybe_spliced=maybe_spliced,
             ), problems
 
     text = text.removeprefix(_BOM)
@@ -308,11 +321,13 @@ def decode_syslog(
         return make_message(
             received_at, source, transport, facility, severity, Format.NONE,
             None, None, None, None, None, _EMPTY_SD, text, _EMPTY, None, raw, False, tls_peer,
+        maybe_spliced=maybe_spliced,
         ), problems  # fmt: skip
     return make_message(
         received_at, source, transport, facility, severity, Format.RFC3164,
         legacy.timestamp, legacy.hostname, legacy.app_name, legacy.procid, None,
         _EMPTY_SD, legacy.msg, _EMPTY, None, raw, False, tls_peer,
+        maybe_spliced=maybe_spliced,
     ), problems  # fmt: skip
 
 

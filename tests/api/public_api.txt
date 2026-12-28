@@ -509,7 +509,8 @@ class SyslogMessage(object)
   field fields_partial: bool
   field tls_peer: TlsPeer | None
   field fields_repeated: frozenset[str]
-  init(received_at: 'float', source: 'str', transport: 'Transport', facility: 'Facility | None', severity: 'Severity | None', format: 'Format', timestamp: 'datetime | None', hostname: 'str | None', app_name: 'str | None', procid: 'str | None', msgid: 'str | None', structured_data: 'StructuredData', msg: 'str', fields: 'Mapping[str, str]' = mappingproxy({}), parser: 'str | None' = None, raw: 'str | None' = None, fields_partial: 'bool' = False, tls_peer: 'TlsPeer | None' = None, fields_repeated: 'frozenset[str]' = frozenset()) -> None
+  field maybe_spliced: bool
+  init(received_at: 'float', source: 'str', transport: 'Transport', facility: 'Facility | None', severity: 'Severity | None', format: 'Format', timestamp: 'datetime | None', hostname: 'str | None', app_name: 'str | None', procid: 'str | None', msgid: 'str | None', structured_data: 'StructuredData', msg: 'str', fields: 'Mapping[str, str]' = mappingproxy({}), parser: 'str | None' = None, raw: 'str | None' = None, fields_partial: 'bool' = False, tls_peer: 'TlsPeer | None' = None, fields_repeated: 'frozenset[str]' = frozenset(), maybe_spliced: 'bool' = False) -> None
   __hash__ = None (not hashable)
 class SyslogSummary(object)
   dataclass(frozen, eq, slots)

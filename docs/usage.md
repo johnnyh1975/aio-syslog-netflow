@@ -352,7 +352,11 @@ than its own field (see `SyslogMessage.fields_repeated`), so such an
 event is a hint to check, never a reason to act alone. Counting the line
 anyway keeps an attacker from hiding a failed login by adding a pair to
 it; counting it apart keeps it from making clean events look certain.
-`trust_repeated=True` counts it with the others, unmarked. `max_per_minute` bounds a rule's events over all its keys:
+The same goes for a line that may be text from inside another one, as a
+line feed in a user name makes them over TCP and TLS
+(`message.maybe_spliced`, for Sophos firewalls; see
+[sophos.md](sophos.md)).
+`trust_repeated=True` counts both with the others, unmarked. `max_per_minute` bounds a rule's events over all its keys:
 a key such as `src_ip` comes from whoever sends the traffic, and a
 thousand sources would otherwise be a thousand events (`limited` counts
 the ones held back). An event held back leaves its group as it was, so

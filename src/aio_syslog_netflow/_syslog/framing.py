@@ -90,7 +90,9 @@ class TcpFramer:
         "_skip",
         "_skip_line",
         "_skip_to_lf",
+        "breaks",
         "cut",
+        "first_by_line",
         "max_message",
         "resyncs",
         "skipped",
@@ -118,6 +120,11 @@ class TcpFramer:
         self.resyncs = 0
         #: Bytes skipped so far: the rest of cut messages and bad frames.
         self.skipped = 0
+        #: Whether the first message was framed by its line end; None before it.
+        self.first_by_line: bool | None = None
+        #: Where the last :meth:`feed` skipped bad frames: after how many
+        #: of the messages it returned.
+        self.breaks: list[int] = []
         # The sender has used octet counting on this connection.
         self._octets = False
         # The sender has framed a message by its line end on this
@@ -138,6 +145,12 @@ class TcpFramer:
     def buffered(self) -> int:
         return len(self._buffer)
 
+    def begun(self) -> bytes | None:
+        """What has come of the next message, if anything."""
+        if self._skip_line or self._skip:
+            return None  # the rest of the last one
+        return bytes(self._buffer).lstrip(_SEPARATORS) or None
+
     def feed(self, data: bytes, limit: int = 0) -> list[bytes]:
         """Messages completed by ``data``, in order. Empty messages are dropped.
 
@@ -154,7 +167,12 @@ class TcpFramer:
         messages: list[bytes] = []
         steps = 0
         max_steps = STEPS_PER_MESSAGE * limit
+        resyncs = self.resyncs
+        self.breaks = []
         while buffer:
+            if self.resyncs != resyncs:
+                resyncs = self.resyncs
+                self.breaks.append(len(messages))
             if limit and (len(messages) >= limit or steps >= max_steps):
                 self._more = True
                 break
@@ -174,7 +192,8 @@ class TcpFramer:
                 found = _NOT_SEPARATOR.search(buffer)
                 del buffer[: len(buffer) if found is None else found.start()]
                 continue
-            if 0x30 <= first <= 0x39:
+            by_line = not 0x30 <= first <= 0x39
+            if not by_line:
                 try:
                     if self._lines:
                         counted = self._looks_counted()
@@ -208,6 +227,10 @@ class TcpFramer:
                 break
             if message:
                 messages.append(message)
+                if self.first_by_line is None:
+                    self.first_by_line = by_line
+        if self.resyncs != resyncs:
+            self.breaks.append(len(messages))
         return messages
 
     def finish(self) -> tuple[bytes | None, bool]:

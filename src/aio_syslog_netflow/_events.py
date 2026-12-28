@@ -72,7 +72,8 @@ class Event:
     group was evicted); otherwise both are ``None``.
 
     ``ambiguous`` is True for an event of lines that repeated a field the
-    rule reads (:attr:`SyslogMessage.fields_repeated`): text the device
+    rule reads (:attr:`SyslogMessage.fields_repeated`), or that may be
+    text from inside another line (:attr:`SyslogMessage.maybe_spliced`): text the device
     logged, such as a user name, may have set the values it was counted
     by. Such lines count apart from the others, so they can neither hide
     an event nor make one look certain: treat the event as a hint, check
@@ -144,7 +145,8 @@ class EventRule:
     A message whose line repeated a field the rule reads (a name in
     ``match``, ``key`` or ``state``; any field when ``key`` or ``state``
     is a function), or whose fields are partial (a line cut short cannot
-    show what its rest repeated), counts with the fields' first values, apart from the
+    show what its rest repeated), or that may be text from inside another
+    line (:attr:`SyslogMessage.maybe_spliced`), counts with the fields' first values, apart from the
     other messages, in events marked :attr:`Event.ambiguous`;
     :attr:`EventDetector.ambiguous` counts such messages (see
     :attr:`SyslogMessage.fields_repeated`). ``trust_repeated=True``
@@ -217,11 +219,12 @@ class EventRule:
     def reads_repeated(self, message: SyslogMessage) -> bool:
         """Whether ``message`` repeated a field this rule reads, or is
         partial (a cut line cannot show that its fields did not repeat
-        further on), so that it counts as ambiguous (unless
+        further on), or may be text from inside another line
+        (:attr:`SyslogMessage.maybe_spliced`), so that it counts as ambiguous (unless
         ``trust_repeated``)."""
         if self.trust_repeated:
             return False
-        if message.fields_partial:
+        if message.fields_partial or message.maybe_spliced:
             return True
         repeated = message.fields_repeated
         if not repeated:
@@ -435,7 +438,7 @@ class EventDetector:
             for rule, state in rules:
                 if rule.matches(message):
                     ambiguous = bool(
-                        message.fields_repeated or message.fields_partial
+                        message.fields_repeated or message.fields_partial or message.maybe_spliced
                     ) and rule.reads_repeated(message)
                     self._ambiguous += ambiguous
                     event = self._count(rule, state, message, ambiguous=ambiguous)

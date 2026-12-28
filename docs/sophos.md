@@ -80,6 +80,24 @@ What the tokenizer accepts:
   such lines apart, in events marked `ambiguous`
   (`EventDetector.ambiguous` counts the lines), unless a rule sets
   `trust_repeated=True`
+- line feeds in a value: SFOS writes a user name as it was typed, line
+  feeds included (measured on SFOS 22.0.1 with logins to its API). A UDP
+  datagram stays one message. A TCP or TLS stream is framed by its line
+  ends, so such a name splits the line, and whole lines of someone
+  else's may stand between its parts. Every line SFOS sends starts with
+  the firewall's serial number, so a line on that connection that does not,
+  and the line before it, have `maybe_spliced` set (counted in the
+  listener's `maybe_spliced`); event rules count them apart, in events marked
+  `ambiguous`. The last line of a read therefore waits up to 0.1 s for
+  the next one (up to 1 s once that has begun).
+  This does not stop someone who knows the serial number, which
+  is no secret, and it is off where the first line does not
+  start as SFOS starts its lines, such as behind a relay that adds a
+  header. (If the first message has no PRI, as the rest of a line that
+  began on an earlier connection, the first one after a second tells
+  instead, and until then all with a `=` are marked.) A relay that sends the lines of several firewalls over one
+  connection without a header has those of all but the first marked. As
+  for repeated fields, act on no single line alone
 - at most 256 fields, keys of 64 and values of 65,536 characters
 
 A line that starts right but breaks a rule further on gives the fields

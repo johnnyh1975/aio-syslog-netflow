@@ -37,6 +37,7 @@ statistics.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import logging
 import re
@@ -44,7 +45,7 @@ import socket
 import ssl
 import time
 from collections import deque
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import tzinfo
 from types import MappingProxyType
@@ -65,6 +66,7 @@ from ._netflow.ipfix import TemplateDecoder
 from ._netflow.sequence import Numbering
 from ._syslog.framing import CutMessage, TcpFramer, strip_datagram
 from ._syslog.message import Format, SyslogMessage, decode_syslog, with_fields
+from ._syslog.splice import LineStart, start_of
 from ._tls import (
     HANDSHAKE_TIMEOUT,
     MAX_REVOKED,
@@ -213,6 +215,7 @@ _COUNTERS = (
     "empty",
     "framing_errors",
     "messages_cut",
+    "maybe_spliced",
     "bytes_skipped",
     "truncated",
     "tls_on_plain_port",
@@ -387,6 +390,8 @@ class _Pending:
     cut: bool = False
     #: ``str(address)``, worked out once per sender, not per message.
     source: str = ""
+    #: May be text from inside another line (see :mod:`._syslog.splice`).
+    spliced: bool = False
 
 
 @dataclass(slots=True, eq=False)
@@ -613,9 +618,12 @@ class Listener:
             # only once it is.
             await self._udp_protocol.lost
         if self._server is not None:
-            self._server.close()
-            for connection in list(self._connections):
-                connection.close()
+            try:
+                await self._stop_accepting(self._server)
+            finally:  # cancelled too: the port must not stay taken
+                self._server.close()
+                for connection in list(self._connections):
+                    connection.close()
             try:
                 await asyncio.wait_for(self._server.wait_closed(), CLOSE_GRACE)
             except TimeoutError:
@@ -639,6 +647,17 @@ class Listener:
             self.spec.transport.upper(),
             self.spec.port,
         )
+
+    async def _stop_accepting(self, server: asyncio.Server) -> None:
+        """Take no new connection, and let asyncio finish the ones it has
+        accepted: it hands each to the server one loop turn later, and an
+        already closed server fails there (an ``AssertionError`` in
+        ``Server._attach``, and the socket stays open until it is freed)."""
+        for sock in server.sockets:
+            # Loops without readers (Windows) take the connection as before.
+            with contextlib.suppress(NotImplementedError):
+                self._loop.remove_reader(sock.fileno())
+        await asyncio.sleep(0)
 
     @property
     def closed(self) -> bool:
@@ -786,16 +805,29 @@ class Listener:
         transport: Transport,
         peer: TlsPeer | None = None,
         source: str | None = None,
+        *,
+        received_at: float | None = None,
+        spliced: bool = False,
     ) -> bool:
         """Queue one framed message; ``False`` if the ring has no room for it.
-        ``source`` is ``str(address)`` if the caller knows it."""
+        ``source`` is ``str(address)`` if the caller knows it, and
+        ``received_at`` when the message came, if that was not just now."""
         if not data and not self._netflow:  # an empty export is malformed
             self._counters["empty"] += 1
             return True
         if source is None:
             source = self.text_of(address)
+        if received_at is None:
+            received_at = self._wall()
         item = _Pending(
-            data, address, transport, self._wall(), peer, type(data) is CutMessage, source
+            data,
+            address,
+            transport,
+            received_at,
+            peer,
+            type(data) is CutMessage,
+            source,
+            spliced,
         )
         # Owned by the text: one sender, one text, and a str hashes in C.
         if not self._ring.push(item, len(data), source):
@@ -860,8 +892,9 @@ class Listener:
         hub closes with :meth:`drain`, which keeps to the budget.
         """
         while not self._closed:
+            self._release_held()
             self._drain_backlogs()
-            if not self._ring and not self._backlogged:
+            if not (self._ring or self._backlogged or any(c.held for c in self._connections)):
                 break
             while self._ring:
                 self._route_safely(self._ring.pop())
@@ -877,15 +910,23 @@ class Listener:
         """
         if self._kernel_inode is not None:
             await self.update_kernel_drops()
+        self._release_held()
+        # Connections that still frame what they had read hold back its last
+        # line when they are done.
+        framing = list(self._backlogged)
         owed = len(self._ring) + sum(c.held for c in self._backlogged)
-        while not self._closed and (self._ring or self._backlogged):
+        while not self._closed and (self._ring or self._backlogged or framing):
             if owed <= 0:
-                if not self._backlogged:
+                if not self._backlogged and not framing:
                     break
                 # A connection still frames what it had read. Every
                 # connection pauses while one is backlogged, so this ends.
                 owed = len(self._ring) + sum(c.held for c in self._backlogged)
             self._drain_backlogs()
+            for connection in [c for c in framing if c not in self._backlogged]:
+                framing.remove(connection)
+                connection.release()
+                owed = max(owed, len(self._ring))
             budget = self._budget
             budget.start()
             while self._ring and owed > 0 and not budget.exhausted:
@@ -893,6 +934,11 @@ class Listener:
                 owed -= 1
             await asyncio.sleep(0)
         self._deliver(force=True)
+
+    def _release_held(self) -> None:
+        """Queue the lines that connections hold back to see what follows."""
+        for connection in list(self._connections):
+            connection.release()
 
     def backlogged(self, connection: _TcpConnection) -> None:
         """``connection`` holds messages the ring had no room for."""
@@ -1045,6 +1091,7 @@ class Listener:
                     legacy_encoding=subscription.legacy_encoding,
                     strip_control=subscription.strip_control,
                     tls_peer=item.peer,
+                    maybe_spliced=item.spliced,
                 )
                 decoded[key] = message
                 if not counted:
@@ -1085,6 +1132,7 @@ class Listener:
             legacy_encoding=subscription.legacy_encoding,
             strip_control=subscription.strip_control,
             tls_peer=item.peer,
+            maybe_spliced=item.spliced,
         )
         for problem in problems:
             self._counters[str(problem)] += 1
@@ -1854,6 +1902,18 @@ def _keep_alive(sock: socket.socket) -> None:
             continue
 
 
+#: Seconds the last line of a Sophos firewall is held to see how the next
+#: one starts. The rest of a split line leaves the firewall in the same
+#: write; it comes apart from it only if TCP cuts the write into segments,
+#: and Linux delays the acknowledgement the second one may wait for by at
+#: most 40 ms (TCP_DELACK_MIN).
+SPLICE_HOLD = 0.1
+#: The same once the next line has begun: a lost segment is sent again
+#: after 200 ms (TCP_RTO_MIN) or more. Also how long a stream that begins
+#: inside a line does not tell how its sender's lines start.
+SPLICE_HOLD_BEGUN = 1.0
+
+
 class _TcpConnection(asyncio.Protocol):
     """One TCP or TLS connection; frames its stream and feeds the listener.
 
@@ -1876,7 +1936,21 @@ class _TcpConnection(asyncio.Protocol):
         # task has the upgraded transport.
         self._handshaking = False
         self._framer = TcpFramer(listener.spec.message_limit)
-        self._backlog: deque[bytes] = deque()
+        # Framed messages, whether each may be spliced, and when it came.
+        self._backlog: deque[tuple[bytes, bool, float]] = deque()
+        # How the lines of the firewall on this connection start, once a
+        # message has told; None before, and if it is no Sophos firewall
+        # that frames by line ends.
+        self._start: LineStart | None = None
+        self._start_known = False
+        # The stream began inside a line: until then its rest, which may
+        # hold a stranger's lines, tells nothing. The first message after
+        # that tells.
+        self._unsure_until: float | None = None
+        # The last such line, until the next one shows whether it was whole.
+        self._last: tuple[bytes, bool, float] | None = None
+        self._last_at = 0.0
+        self._hold_timer: asyncio.TimerHandle | None = None
         self.source: IPAddress | None = None
         self.source_text: str | None = None
         self.last_activity = 0.0
@@ -2033,8 +2107,111 @@ class _TcpConnection(asyncio.Protocol):
         if framed:
             self.messages += len(framed)
             self.last_message = self._listener._clock()
-            self._backlog.extend(framed)
+        self._take(framed, self._framer.breaks)
         self._count_framing()
+
+    def _take(self, framed: list[bytes], breaks: Sequence[int] = ()) -> None:
+        """Put framed messages in the backlog. On the connection of a
+        Sophos firewall that frames by line ends, those that may be text
+        from inside another line are marked (see :mod:`._syslog.splice`).
+        A line's own end is judged by how the next one starts, so the last
+        one is held until that has come, or :data:`SPLICE_HOLD` is over. A
+        bad frame (``breaks``: after how many of the messages) is text that
+        does not start as a line of the firewall either."""
+        now = self._listener._wall()
+        if not self._start_known and not self._learn_start(framed, breaks, now):
+            return
+        start = self._start
+        if start is None:
+            self._backlog.extend([(data, False, now) for data in framed])
+            return
+        last = self._last
+        if last is not None and 0 in breaks:
+            last = (last[0], True, last[2])
+        for number, data in enumerate(framed, 1):
+            foreign = not start.match(data)
+            if last is not None:
+                self._pass_on(last[0], last[1] or foreign, last[2])
+            last = (data, foreign or number in breaks, now)
+        self._last = last
+        if framed:
+            self._last_at = self._listener._loop.time()
+        if last is not None and self._hold_timer is None:
+            self._hold_timer = self._listener._loop.call_later(SPLICE_HOLD, self._hold_over)
+
+    def _learn_start(self, framed: list[bytes], breaks: Sequence[int], now: float) -> bool:
+        """See from the first message how this sender's lines start; False
+        while that cannot be told, and the messages went to the backlog.
+
+        A message without PRI, or one behind a bad frame, may be the rest
+        of a line that began on an earlier connection, and what follows a
+        stranger's. The first message after :data:`SPLICE_HOLD_BEGUN` tells
+        then: the line the stream began in has long ended."""
+        clock = self._listener._loop.time()
+        if self._unsure_until is None and (
+            0 in breaks or (framed and not framed[0].startswith(b"<"))
+        ):
+            self._unsure_until = clock + SPLICE_HOLD_BEGUN
+        if self._unsure_until is not None and clock < self._unsure_until:
+            for data in framed:
+                # Whatever a parser could read a field from.
+                self._pass_on(data, b"=" in data, now)
+            return False
+        if framed:
+            self._start_known = True
+            if self._framer.first_by_line or self._unsure_until is not None:
+                self._start = start_of(framed[0])
+        return True
+
+    def _pass_on(self, data: bytes, spliced: bool, at: float) -> None:  # noqa: FBT001
+        self._backlog.append((data, spliced, at))
+        if not spliced:
+            return
+        listener = self._listener
+        listener.count("maybe_spliced")
+        if listener._throttle.allow("maybe_spliced"):
+            _LOGGER.warning(
+                "Syslog from %s on port %s: a line does not start as the lines of this "
+                "firewall do. It may be text that someone put into a user name or the "
+                "like; it and the line before it are marked maybe_spliced",
+                self.source,
+                listener.spec.port,
+            )
+
+    def _hold_over(self) -> None:
+        """No line has followed the held one for :data:`SPLICE_HOLD` seconds."""
+        self._hold_timer = None
+        if self._last is None:
+            return
+        loop = self._listener._loop
+        waited = loop.time() - self._last_at
+        # What follows may have come, unread or unframed, or be on its way.
+        unread = not self._reading or self._framer.more or bool(self._backlog)
+        begun = self._framer.buffered > 0 and waited < SPLICE_HOLD_BEGUN
+        if unread or begun or waited < SPLICE_HOLD:
+            left = SPLICE_HOLD - waited
+            self._hold_timer = loop.call_later(left if left > 0 else SPLICE_HOLD, self._hold_over)
+            return
+        self.release()
+
+    def release(self) -> None:
+        """Pass on the held line; what the next one is, is told by what
+        has come of it so far."""
+        if self._last is None:
+            return
+        self._settle(self._framer.begun())
+        if not self.drain():
+            self._listener.backlogged(self)
+
+    def _settle(self, rest: bytes | None) -> None:
+        """Move the held line to the backlog. ``rest`` is what came after it."""
+        last, self._last = self._last, None
+        if self._hold_timer is not None:
+            self._hold_timer.cancel()
+            self._hold_timer = None
+        if last is not None and self._start is not None:
+            foreign = rest is not None and not self._start.begins(rest)
+            self._pass_on(last[0], last[1] or foreign, last[2])
 
     def _count_framing(self) -> None:
         """Count what the framer cut or skipped since the last call. The
@@ -2072,8 +2249,15 @@ class _TcpConnection(asyncio.Protocol):
         framed_more = False
         while source is not None:
             while self._backlog:
+                data, spliced, at = self._backlog[0]
                 if not self._listener.offer(
-                    self._backlog[0], source, self._kind, self.peer, self.source_text
+                    data,
+                    source,
+                    self._kind,
+                    self.peer,
+                    self.source_text,
+                    received_at=at,
+                    spliced=spliced,
                 ):
                     return False
                 self._backlog.popleft()
@@ -2138,8 +2322,14 @@ class _TcpConnection(asyncio.Protocol):
             self._listener.count("discarded_on_close")
         elif partial and self._cut_off:
             truncated = True
-        elif partial:
-            self._backlog.append(partial)
+        # The rest of an octet-counted frame that did not come (b"?") is no
+        # line of a Sophos firewall that frames by line ends.
+        rest = partial or (b"?" if truncated and not self._cut_off else None)
+        started = self._start
+        self._settle(rest)
+        if partial and not self._listener.closed and not self._cut_off:
+            foreign = started is not None and not started.begins(partial)
+            self._pass_on(partial, foreign, self._listener._wall())
         if truncated:
             self._listener.count_loss("truncated", self.source)
 
@@ -2147,12 +2337,13 @@ class _TcpConnection(asyncio.Protocol):
     def held(self) -> int:
         """Messages framed and waiting for room in the ring (more may wait
         unframed, see :meth:`drain`)."""
-        return len(self._backlog)
+        return len(self._backlog) + (self._last is not None)
 
     def discard(self) -> int:
         """Drop held messages, framed or not; returns how many."""
-        count = len(self._backlog)
+        count = self.held
         self._backlog.clear()
+        self._last = None
         if self._framer.more:
             count += len(self._framer.feed(b""))
         return count

@@ -352,7 +352,6 @@ class _Store(TemplateStore):
             if self.now < until:
                 return False
             del self.quarantined[key]
-            self.doubted[key] = self.now
         old = self.templates.get(key)
         if old is not None and old != (fields, options):
             if self.previous.get(key) == (fields, options) and self._lately(key, self.changed_at):
@@ -399,12 +398,13 @@ class _Store(TemplateStore):
             gap = self.now - self.seen.get(key, self.now)
             if gap >= CONFIRM_SPACING:
                 self.resend[key] = gap
-                if key not in self.provisional:
-                    self.doubted.pop(key, None)
+                self.doubted.pop(key, None)
         redefined = self.redefined
         changed = cast(bool, super().put(exporter, domain, tid, fields, options))  # type: ignore[no-untyped-call]
         if self.templates.get(key) == (fields, options):
             self.seen[key] = self.now
+            if until is not None:
+                self.doubted[key] = self.now  # the forger may speak first
             if key in self.provisional:
                 # The exporter's own copy of a loaded template that has
                 # decoded nothing yet: a stale copy, not a redefinition.

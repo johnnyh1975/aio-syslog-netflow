@@ -156,6 +156,13 @@ def test_a_stale_template_of_the_same_length_is_dropped_with_the_first_copy() ->
     assert octets(decode(decoder, NOW + 3701 + CHURN_WINDOW, OLD_DATA)) == [10]
 
 
+def test_an_empty_set_says_nothing_about_a_layout() -> None:
+    decoder = using_old()
+    export = decode(decoder, NOW + 1, NEW, a_set(256, b""))
+    assert (export.records, export.missing_template) == ([], 0)
+    assert not decoder.store.held[EXPORTER, 0, 256].contested
+
+
 def test_a_clock_step_moves_what_the_doubts_wait_for() -> None:
     decoder = using_old()
     decode(decoder, NOW + 1, NEW)

@@ -815,8 +815,9 @@ async def test_data_without_a_template_shows_in_health_only_after_the_first_minu
         await until(lambda: any(b.undecoded for b in got.batches))
         assert [dict(b.undecoded) for b in got.batches if b.undecoded] == [{"127.0.0.1": 1}]
         for minute in range(1, 14):
-            after = 60.0 * minute
-            listener._maintain()
+            for moment in (60.0 * minute - 30, 60.0 * minute):
+                after = moment
+                listener._maintain()
             if minute == 6 and later:
                 send_udp(udp_port, ipfix([a_set(256, flow())], sequence=1))
                 await until(lambda: stats(handle)["missing_template"] == 2)

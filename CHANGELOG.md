@@ -5,7 +5,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [1.7.0] - 2026-12-28
+## [1.6.1] - 2026-12-28
 
 ### Added
 
@@ -13,7 +13,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   entry over a restart of Home Assistant, so flows can be read at once.
 - `FlowBatch.undecoded` and `FlowSummary.undecoded` count, per exporter, data
   that came and could not be read; `FlowSummary.incomplete` is true with it.
-  Before, such a window looked complete.
+  Before, such a window looked complete. These fields are new in a patch
+  release because they belong to that correction; they come last and have a
+  default.
 
 ### Changed
 

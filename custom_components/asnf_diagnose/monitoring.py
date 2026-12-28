@@ -312,8 +312,8 @@ def moment(hass: HomeAssistant, monitor: Monitor, at: float) -> str:
             row.append(_answer(minute, "internet"))
             row.append(
                 ", ".join(
-                    f"{_client(hass, mac)} {kilobytes / 1000:.0f} MB"
-                    for mac, _, kilobytes, _ in minute["use"][:2]
+                    f"{_client(hass, mac)} {kilobytes / 1000:.0f} MB{_on(point, wlan, minute)}"
+                    for mac, wlan, kilobytes, _ in minute["use"][:3]
                 )
                 or "-"
             )
@@ -321,6 +321,12 @@ def moment(hass: HomeAssistant, monitor: Monitor, at: float) -> str:
         head += [texts["gateway"], texts["internet"], texts["devices"]]
         lines += _table(head, rows)
     return displayable("\n".join([texts["moment"].format(at=_clock(at)), *lines]))
+
+
+def _on(point: AccessPoint, wlan: str, minute: dict[str, Any]) -> str:
+    """The band a device was on, as far as the minute has that radio."""
+    radio = minute["radio"].get(point.wlans.get(wlan, {}).get("phy", ""))
+    return f" ({band(radio['mhz'])})" if radio else ""
 
 
 def _by_frequency(radios: Iterable[dict[str, Any]]) -> list[tuple[str, str]]:

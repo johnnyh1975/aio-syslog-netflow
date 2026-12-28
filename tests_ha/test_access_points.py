@@ -137,7 +137,7 @@ class Ap:
             send(
                 "client", wlan="phy1-ap0", mac=mac, signal=-signal, rx=self.air[mac],
                 tx=self.air[mac], packets=1, retries=0, failed=0, airtime=self.air[mac],
-                tx_rate=72.2, rx_rate=26, connected=60,
+                tx_rate=72.2, rx_rate=26, connected=self.up,
             )  # fmt: skip
 
 
@@ -371,6 +371,26 @@ def test_what_a_device_sends_takes_airtime_too(monitor: Monitor) -> None:
         point.minute(at, busy=20, tx=2, rx=10, clients={f"{MAC}1": -50})
     # 1 s sent to it, and 1 MB from it at 26 Mbit/s.
     assert monitor.access_points[ONE].minutes[-1]["use"][0][3] == 1308
+
+
+def test_the_first_minute_after_connecting_counts(monitor: Monitor) -> None:
+    Ap(monitor, ONE, "Hall").minute(NOW)
+    here = {"wlan": "phy1-ap0", "mac": f"{MAC}1", "signal": 50, "rx_rate": 26}
+
+    def client(at: float, traffic: int, connected: int) -> None:
+        monitor.feed(record("sys", ONE, at, uptime=1))
+        monitor.feed(
+            record("client", ONE, at, rx=0, tx=traffic, airtime=0, connected=connected, **here)
+        )
+
+    # Home Assistant started later than the device connected; then another
+    # minute; then it connected again, and had more traffic than before.
+    client(NOW + 60, 5_000_000, 4000)
+    client(NOW + 120, 6_000_000, 4060)
+    client(NOW + 180, 9_000_000, 30)
+    client(NOW + 240, 9_500_000, 90)
+    used = [m["use"][0][2] if m["use"] else 0 for m in monitor.access_points[ONE].minutes]
+    assert used == [0, 0, 1000, 9000, 500]
 
 
 async def test_a_name_from_a_device_tracker(hass: HomeAssistant) -> None:
@@ -607,7 +627,7 @@ async def test_from_the_port_to_the_page(hass: HomeAssistant, udp_port: int) -> 
         print(placeholders["summary"])
         assert expected in placeholders["summary"]
         if ago == 3600:
-            assert "Fern?seher (00:00:01) 2 MB" in placeholders["summary"]
+            assert "Fern?seher (00:00:01) 2 MB (2.4 GHz)" in placeholders["summary"]
     result = await hass.config_entries.options.async_init(entry.entry_id)
     for step in ("access_points", "access_points_trend"):
         result = await hass.config_entries.options.async_configure(

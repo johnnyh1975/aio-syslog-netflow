@@ -527,8 +527,15 @@ class Monitor:
             use.ssid = wlan.get("ssid", "")
         signal = -values["signal"]
         one = Use(use.ssid, use.band, 1, signal, signal, signal)
+        connected = values["connected"]
+        # 90 s: a minute, and slack. Longer than that, Home Assistant may
+        # have started in between.
+        since = 90 if before is None else (before[1]["connected"] or 0) + at - before[0] - 10
+        if connected is not None and connected < min(since, LONGEST_STEP):
+            # It connected since the last reading, for the first time or
+            # again: its counters started at zero then.
+            before = (at - max(connected, 60), values | dict.fromkeys(("rx", "tx", "airtime"), 0))
         if before is not None and at - before[0] <= LONGEST_STEP:
-            # A client that connected again starts its counters at zero.
             one.bytes = (_step(before[1], values, "rx") or 0) + (
                 _step(before[1], values, "tx") or 0
             )

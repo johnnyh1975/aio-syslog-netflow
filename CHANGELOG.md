@@ -16,6 +16,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   repair issue when memory or a core is full, a radio crashed, or an access
   point restarted or went silent
   ([docs/access-points.md](docs/access-points.md)).
+
+## [1.6.0] - 2026-12-28
+
+### Added
+
 - `SyslogMessage.maybe_spliced` marks lines of a Sophos firewall over TCP or
   TLS that may be text from inside another line. SFOS writes a user name into
   its log as it was typed, line feeds included, so a failed login could put
@@ -32,7 +37,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   certificate, one of its chain or the revocation list has expired
   (`tls_resumed_refused`, which counts for `handle.health()` like a failed
   handshake). OpenSSL checks none of them again when a session is resumed, so
-  the sender could go on for up to two hours. A sender whose certificate is good goes on as before.
+  the sender could go on for up to two hours. A sender whose certificate is good goes on as
+  before.
 - A sender that keeps asking for TLS 1.3 key updates and reads none of the
   answers is closed (`connections_not_reading`). Before, the answers filled the
   memory for as long as it sent. A flood of key updates still keeps the event

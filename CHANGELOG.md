@@ -5,6 +5,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- docs/unifi.md: the rule behind "Blocked by Firewall" is in
+  `UNIFIfirewallPolicy`; `UNIFIpolicyName`, which the docs named, is missing
+  from some of these events. A real line of Network 10.6.106 joins the tests.
+
 ## [1.5.1] - 2026-12-27
 
 ### Added

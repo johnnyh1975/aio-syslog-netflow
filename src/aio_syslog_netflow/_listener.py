@@ -37,6 +37,7 @@ statistics.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import logging
 import re
@@ -637,9 +638,12 @@ class Listener:
             # only once it is.
             await self._udp_protocol.lost
         if self._server is not None:
-            self._server.close()
-            for connection in list(self._connections):
-                connection.close()
+            try:
+                await self._stop_accepting(self._server)
+            finally:  # cancelled too: the port must not stay taken
+                self._server.close()
+                for connection in list(self._connections):
+                    connection.close()
             try:
                 await asyncio.wait_for(self._server.wait_closed(), CLOSE_GRACE)
             except TimeoutError:
@@ -663,6 +667,17 @@ class Listener:
             self.spec.transport.upper(),
             self.spec.port,
         )
+
+    async def _stop_accepting(self, server: asyncio.Server) -> None:
+        """Take no new connection, and let asyncio finish the ones it has
+        accepted: it hands each to the server one loop turn later, and an
+        already closed server fails there (an ``AssertionError`` in
+        ``Server._attach``, and the socket stays open until it is freed)."""
+        for sock in server.sockets:
+            # Loops without readers (Windows) take the connection as before.
+            with contextlib.suppress(NotImplementedError):
+                self._loop.remove_reader(sock.fileno())
+        await asyncio.sleep(0)
 
     @property
     def closed(self) -> bool:

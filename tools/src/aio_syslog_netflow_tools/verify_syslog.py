@@ -35,7 +35,7 @@ import aio_syslog_netflow as asnf
 
 from ._anonymize import Anonymizer
 from ._cli import ProgressCallback, check_writable, explain_bind_error, listen, listening_for, run
-from ._report import FAILED, OK, SKIPPED, WARN, Report
+from ._report import FAILED, OK, OTHER, SKIPPED, WARN, Report, labels
 from ._sophos import SfosStats, control_characters
 
 OWNER = "asnf-verify-syslog"
@@ -59,6 +59,29 @@ _DIGIT = re.compile(r"\d")
 DIGEST_SLICE = 50
 #: Messages held for analysis at most; more are counted but not analysed.
 MAX_PENDING = 100_000
+
+
+#: Programs whose name a report shows, in lower case. Any other word there
+#: may be the device's own name: some devices leave their host name out
+#: ("Janes-Phone: ..." then reads as a program), and a relay puts another
+#: one in front. The samples of a dump show a stand-in for it.
+_PROGRAMS = frozenset(
+    "audit authpriv avahi-daemon banip cef charon charon-systemd chronyd commit configd cron "
+    "crond dhclient dhcp dhcpcd dhcpd dispatcher.uc dnsmasq dnsmasq-dhcp dockerd dpinger "
+    "dropbear filterlog firewall halt hostapd httpd init ipsec keepalived keepalived_vrrp "
+    "kernel klogd lighttpd logger logread mdnsd miniupnpd mosquitto mwan3track named "
+    "netfilter netifd networkmanager nginx ntpd odhcp6c odhcpd openvpn php-fpm postfix ppp "
+    "pppd procd racoon radvd reboot root rsyslogd shutdown smbd snmpd snort softflowd sshd "
+    "sshd-auth sshd-session stahtd strongswan sudo suricata syslog syslog-ng syslogd system "
+    "systemd systemd-logind systemd-networkd systemd-resolved ubus udhcpc uhttpd unbound user "
+    "vnstatd wevent wireguard wpa_supplicant zabbix_agentd".split()
+)
+
+
+def _program(message: asnf.SyslogMessage) -> str:
+    """The message's program for the report, or :data:`OTHER`."""
+    name = message.app_name or ""
+    return name if name.lower() in _PROGRAMS else OTHER
 
 
 class Capture:
@@ -128,7 +151,7 @@ class Capture:
             SEVERITIES[message.severity] if message.severity is not None else "none"
         ] += 1
         if message.app_name:
-            self.apps[message.app_name] += 1
+            self.apps[_program(message)] += 1
         self.per_second[int(message.received_at)] += 1
         if message.timestamp is not None:
             self.skews.append(message.received_at - message.timestamp.timestamp())
@@ -201,12 +224,20 @@ def _record(anonymizer: Anonymizer, message: asnf.SyslogMessage) -> dict[str, An
         "hostname": anonymizer.host(message.hostname),
         # A sender may put a name in any header field, so they go
         # through the same replacements as the text.
-        "app_name": _text(anonymizer, message.app_name),
+        "app_name": _app_name(anonymizer, message.app_name),
         "procid": _text(anonymizer, message.procid),
         "msgid": _text(anonymizer, message.msgid),
         "msg": anonymizer.text(message.msg),
         "raw": anonymizer.text(message.raw) if message.raw is not None else None,
     }
+
+
+def _app_name(anonymizer: Anonymizer, name: str | None) -> str | None:
+    """A name :data:`_PROGRAMS` lacks may be the device's: it is replaced
+    as one, in the text too."""
+    if name is None or name.lower() in _PROGRAMS:
+        return name
+    return anonymizer.host(name)
 
 
 def _text(anonymizer: Anonymizer, value: str | None) -> str | None:
@@ -286,7 +317,7 @@ def assess(
     )
     report.fact("formats", dict(capture.formats))
     report.fact("severities", dict(capture.severities))
-    report.fact("most frequent app names", dict(capture.apps.most_common(10)))
+    report.fact("most frequent app names", labels(capture.apps, 10))
     report.fact("longest message (bytes)", capture.max_bytes)
     if capture.not_analysed:
         report.fact("messages counted but not analysed (too many at once)", capture.not_analysed)
@@ -417,7 +448,7 @@ def sophos_report(report: Report, sophos: SfosStats) -> None:
     """What the Sophos Firewall lines showed, for the SFOS parser."""
     report.fact("Sophos Firewall lines", sophos.lines)
     report.fact("Sophos formats", dict(sophos.formats))
-    report.fact("Sophos log types / components", dict(sophos.kinds.most_common(15)))
+    report.fact("Sophos log types / components", labels(sophos.kinds, 15))
     report.fact("Sophos fields per line (most)", sophos.max_fields)
     report.fact("Sophos line length (bytes, most)", sophos.max_bytes)
     if sophos.aggregated:
@@ -427,11 +458,11 @@ def sophos_report(report: Report, sophos: SfosStats) -> None:
         )
     shapes: dict[str, object] = {}
     if sophos.duplicate_keys:
-        shapes["repeated keys"] = dict(sophos.duplicate_keys.most_common(10))
+        shapes["repeated keys"] = labels(sophos.duplicate_keys, 10)
     if sophos.escaped_quotes:
         shapes["values with backslash escapes"] = sophos.escaped_quotes
     if sophos.bare_with_spaces:
-        shapes["unquoted values with spaces"] = dict(sophos.bare_with_spaces.most_common(10))
+        shapes["unquoted values with spaces"] = labels(sophos.bare_with_spaces, 10)
     if shapes:
         report.add("Sophos line shape", WARN, f"{shapes}; the SFOS parser has to handle these")
     else:

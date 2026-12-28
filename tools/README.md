@@ -120,10 +120,11 @@ Firewall over TLS see [docs/sophos-tls.md](https://github.com/johnnyh1975/aio-sy
 address the device sends from; repeat it for several, or give a network.
 
 The report says how many messages arrived and how fast (average and peak per
-second), which formats and severities, the most frequent app names, whether
-every header parsed, whether anything was lost, and whether the device's clock
-agrees with this machine's. RFC 3164 time stamps carry no time zone: give the
-device's with `--timezone Europe/Berlin` if it is not this machine's.
+second), which formats and severities, the most frequent app names (well-known
+programs only: a device can send its own name there), whether every header
+parsed, whether anything was lost, and whether the device's clock agrees with
+this machine's. RFC 3164 time stamps carry no time zone: give the device's with
+`--timezone Europe/Berlin` if it is not this machine's.
 
 It also names the longest message and any control characters left inside
 messages: a NUL or a line feed there means the device ends its messages with a

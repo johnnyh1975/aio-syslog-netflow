@@ -11,6 +11,7 @@ import ssl
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import voluptuous as vol
 from aio_syslog_netflow_tools import (
@@ -21,7 +22,6 @@ from aio_syslog_netflow_tools import (
     verify_syslog,
 )
 from aio_syslog_netflow_tools.validate import validate
-from homeassistant.components.file_upload import process_uploaded_file
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
@@ -35,13 +35,10 @@ from homeassistant.util import dt as dt_util
 import aio_syslog_netflow as asnf
 
 from .checks import Outcome, prepare, relative, run_check, stem, summary
-from .const import DEVICE_OTHER, DEVICES, DOMAIN, KIND_DIAGNOSE, KIND_LISTENER
+from .const import DEVICE_OTHER, DEVICES, DOMAIN, KIND_DIAGNOSE, KIND_LISTENER, TLS_FILES
+from .uploads import OPEN_DIALOGS, async_forget_uploads, named_files, store_uploads
 
 CHECKS = ("machine", "throughput", "syslog", "netflow")
-#: The TLS files a syslog listener may have, as named in the form.
-TLS_FILES = ("tls_cert", "tls_key", "tls_client_ca")
-#: Where uploaded TLS files are kept, in the configuration folder.
-UPLOAD_DIR = "asnf_diagnose/tls"
 #: Minutes a device check listens: the tools' defaults are 2 and 5.
 MAX_MINUTES = 30
 #: Sample lines (syslog) and exports (NetFlow) kept for the capture file,
@@ -62,6 +59,19 @@ class DiagnoseConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
     MINOR_VERSION = 2
+
+    def __init__(self) -> None:
+        #: The uploaded files this dialog has stored.
+        self._written: list[str] = []
+        self._removed = False
+
+    @callback
+    def async_remove(self) -> None:
+        """The dialog is done or closed: files no entry took are deleted."""
+        self._removed = True
+        self.hass.data.get(OPEN_DIALOGS, {}).pop(self.flow_id, None)
+        if self._written:
+            self.hass.async_create_task(async_forget_uploads(self.hass, self._written))
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_show_menu(
@@ -123,9 +133,14 @@ class DiagnoseConfigFlow(ConfigFlow, domain=DOMAIN):
                 for other in self._async_current_entries(include_ignore=False):
                     if other.entry_id != entry.entry_id and other.unique_id == unique_id:
                         return self.async_abort(reason="already_configured")
-                return self.async_update_reload_and_abort(
-                    entry, unique_id=unique_id, title=_title(data), data=data
+                before = dict(entry.data)
+                # A title the user gave the entry stays.
+                title = _title(data) if entry.title == _title(before) else entry.title
+                result = self.async_update_reload_and_abort(
+                    entry, unique_id=unique_id, title=title, data=data
                 )
+                await async_forget_uploads(self.hass, named_files(before))
+                return result
         defaults = user_input or _form_values(entry.data)
         schema = (
             _listen_syslog_schema(defaults)
@@ -152,7 +167,7 @@ class DiagnoseConfigFlow(ConfigFlow, domain=DOMAIN):
         """The entry's data, or None with ``errors`` filled in."""
         try:
             sources = _sources(values["source"])
-        except ValueError:
+        except asnf.ConfigError:
             errors["source"] = "invalid_source"
             return None
         data: dict[str, Any] = {
@@ -165,16 +180,19 @@ class DiagnoseConfigFlow(ConfigFlow, domain=DOMAIN):
         if payload == "netflow":
             return data
         zone = values.get("time_zone", "").strip()
-        if zone and await dt_util.async_get_time_zone(zone) is None:
+        if zone and await _time_zone(zone) is None:
             errors["time_zone"] = "invalid_time_zone"
             return None
+        self.hass.data.setdefault(OPEN_DIALOGS, {})[self.flow_id] = self._written
         try:
-            values = await self.hass.async_add_executor_job(store_uploads, self.hass, values)
+            values = await self.hass.async_add_executor_job(
+                store_uploads, self.hass, values, self._written
+            )
+            _, error = await self.hass.async_add_executor_job(syslog_spec, self.hass, values)
         except (ValueError, OSError):
-            errors["base"] = "upload_failed"
-            return None
-        _, error = await self.hass.async_add_executor_job(syslog_spec, self.hass, values)
-        if error:
+            error = "upload_failed"
+        if error or self._removed:
+            await async_forget_uploads(self.hass, self._written)
             errors["base"] = error
             return None
         data |= {
@@ -184,11 +202,7 @@ class DiagnoseConfigFlow(ConfigFlow, domain=DOMAIN):
             # Without a parser there are no rules that could fire.
             "events": bool(values["device"] != DEVICE_OTHER and values["events"]),
         }
-        data |= {
-            key: values[key].strip()
-            for key in ("tls_cert", "tls_key", "tls_client_ca")
-            if values.get(key, "").strip()
-        }
+        data |= {key: values[key].strip() for key in TLS_FILES if values.get(key, "").strip()}
         return data
 
     async def _create_listener(self, data: dict[str, Any]) -> ConfigFlowResult:
@@ -209,11 +223,21 @@ class DiagnoseConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 def _unique_id(data: dict[str, Any]) -> str:
-    sources = ",".join(sorted(data["sources"]))
+    sources = ",".join(sorted({_one_spelling(source) for source in data["sources"]}))
     # TCP and TLS share a socket kind (and conflict on one port); UDP
     # on the same port number is a different socket.
     socket_kind = "udp" if data.get("transport", "udp") == "udp" else "tcp"
     return f"{data['payload']}:{socket_kind}:{data['port']}:{sources}"
+
+
+def _one_spelling(source: str) -> str:
+    """192.0.2.7/24 is the network 192.0.2.0/24, and an address is written
+    without its /32."""
+    try:
+        network = ipaddress.ip_network(source, strict=False)
+    except ValueError:  # an address with a scope (fe80::1%eth0)
+        return source
+    return str(network.network_address if network.num_addresses == 1 else network)
 
 
 def _title(data: dict[str, Any]) -> str:
@@ -230,13 +254,25 @@ def _form_values(data: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _sources(text: str) -> list[str]:
-    """Addresses or networks, separated by commas or spaces."""
-    sources = [part for part in text.replace(",", " ").split() if part]
-    for source in sources:
-        ipaddress.ip_network(source, strict=False)  # ValueError if not one
-    if not sources:
-        raise ValueError("no source")
+    """Addresses or networks, separated by commas or spaces. Raises
+    ConfigError for what the library would refuse, such as 0.0.0.0/0."""
+    sources = list(dict.fromkeys(text.replace(",", " ").split()))
+    asnf.Subscription(DOMAIN, sources, _nothing).validate()
     return sources
+
+
+def _nothing(_: asnf.Batch) -> None:
+    """Stands in for the callback a subscription must have."""
+
+
+async def _time_zone(name: str) -> ZoneInfo | None:
+    """The time zone ``name``. None too for what Home Assistant's helper
+    raises on: a path, or a name too long for one."""
+    try:
+        zone = await dt_util.async_get_time_zone(name)
+    except (ValueError, OSError):
+        return None
+    return zone if isinstance(zone, ZoneInfo) else None
 
 
 def _syslog_schema(defaults: dict[str, Any]) -> vol.Schema:
@@ -313,28 +349,6 @@ def _upload() -> selector.FileSelector:
     return selector.FileSelector(selector.FileSelectorConfig(accept=".pem,.crt,.cer,.key"))
 
 
-def store_uploads(hass: HomeAssistant, values: dict[str, Any]) -> dict[str, Any]:
-    """The form's values with each uploaded TLS file moved into
-    ``asnf_diagnose/tls/`` in the configuration folder and its path in
-    place of the typed one. In a thread: it writes files."""
-    stored = dict(values)
-    for name in TLS_FILES:
-        file_id = stored.pop(f"{name}_upload", None)
-        if not file_id:
-            continue
-        relative = f"{UPLOAD_DIR}/{int(values['port'])}-{name.removeprefix('tls_')}.pem"
-        target = Path(hass.config.path(relative))
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with process_uploaded_file(hass, file_id) as uploaded:
-            data = uploaded.read_bytes()
-        # The key is secret: only Home Assistant's user reads it.
-        target.touch(mode=0o600)
-        target.chmod(0o600)
-        target.write_bytes(data)
-        stored[name] = relative
-    return stored
-
-
 def _listen_netflow_schema(defaults: dict[str, Any]) -> vol.Schema:
     return vol.Schema(
         {
@@ -357,12 +371,16 @@ def syslog_spec(hass: HomeAssistant, data: dict[str, Any]) -> tuple[asnf.Listene
     thread: checking certificate files reads them."""
     transport = asnf.Transport(data["transport"])
     tls = None
-    files = {key: data.get(key, "").strip() for key in ("tls_cert", "tls_key", "tls_client_ca")}
+    files = {key: data.get(key, "").strip() for key in TLS_FILES}
     if transport is asnf.Transport.TLS:
         if not files["tls_cert"]:
             return None, "tls_cert_missing"
         paths = {key: Path(hass.config.path(value)) for key, value in files.items() if value}
-        if not all(path.is_file() for path in paths.values()):
+        try:
+            found = all(path.is_file() for path in paths.values())
+        except OSError:  # a name too long for the file system
+            found = False
+        if not found:
             return None, "tls_file_missing"
         problem = _tls_problem(paths["tls_cert"], paths.get("tls_key"), paths.get("tls_client_ca"))
         if problem:
@@ -432,6 +450,14 @@ class DiagnoseOptionsFlow(OptionsFlow):
         self._task: asyncio.Task[Outcome] | None = None
         self._progress: Progress | None = None
         self._last_refresh = 0.0
+        self._removed = False
+
+    @callback
+    def async_remove(self) -> None:
+        """The dialog is closed: end its check."""
+        self._removed = True
+        if self._task is not None:
+            self._task.cancel()
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         options = list(CHECKS)
@@ -470,10 +496,10 @@ class DiagnoseOptionsFlow(OptionsFlow):
         if user_input is not None:
             try:
                 sources = _sources(user_input["source"])
-            except ValueError:
+            except asnf.ConfigError:
                 errors["source"] = "invalid_source"
             zone_name = user_input.get("time_zone", "").strip() or self.hass.config.time_zone
-            zone = await dt_util.async_get_time_zone(zone_name)
+            zone = await _time_zone(zone_name)
             if zone is None:
                 errors["time_zone"] = "invalid_time_zone"
             spec: asnf.ListenerSpec | None = None
@@ -517,7 +543,7 @@ class DiagnoseOptionsFlow(OptionsFlow):
         if user_input is not None:
             try:
                 sources = _sources(user_input["source"])
-            except ValueError:
+            except asnf.ConfigError:
                 errors["source"] = "invalid_source"
             if not errors:
                 spec = asnf.ListenerSpec(
@@ -550,6 +576,8 @@ class DiagnoseOptionsFlow(OptionsFlow):
 
     async def async_step_result(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         assert self._task is not None  # noqa: S101 - only reached after a check
+        if self._task.cancelled():  # the entry was reloaded meanwhile
+            return self.async_abort(reason="check_cancelled")
         return self._show(self._task.result(), "result", user_input)
 
     async def async_step_latest(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -577,6 +605,9 @@ class DiagnoseOptionsFlow(OptionsFlow):
     def _start(
         self, check: str, title: str, body: Any, dump: Path | None = None, name: str | None = None
     ) -> None:
+        # The form can be sent twice, and the dialog closed while it is read.
+        if self._task is not None or self._removed:
+            return
         # A background task: Home Assistant cancels it early when it stops,
         # and closing the dialog cancels it too; neither leaves files behind.
         self._task = self.config_entry.async_create_background_task(
@@ -586,7 +617,8 @@ class DiagnoseOptionsFlow(OptionsFlow):
         )
 
     def _wait(self, check: str) -> ConfigFlowResult:
-        assert self._task is not None  # noqa: S101 - _start ran
+        if self._task is None:  # the dialog is closed: nobody sees this
+            return self.async_abort(reason="check_cancelled")
         if self._task.done():
             return self.async_show_progress_done(next_step_id="result")
         progress = self._progress

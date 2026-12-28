@@ -250,6 +250,15 @@ class AccessPoint:
         return float(self.minutes[-1]["at"]) if self.minutes else 0.0
 
 
+#: Signal in dBm down to which reception counts as very good, good and
+#: just enough; below that it is weak.
+LEVELS: Final = (-60, -67, -75)
+
+
+def _no_minutes() -> list[int]:
+    return [0] * (len(LEVELS) + 1)
+
+
 @dataclass(slots=True)
 class Use:
     """One client on one Wi-Fi of one access point within an hour."""
@@ -266,6 +275,8 @@ class Use:
     #: as far as one look a minute shows it.
     hops: int = 0
     abilities: int | None = None
+    #: Minutes per level of LEVELS, and below them.
+    levels: list[int] = field(default_factory=_no_minutes)
 
     def add(self, other: Use) -> None:
         self.minutes += other.minutes
@@ -275,6 +286,8 @@ class Use:
         self.bytes += other.bytes
         self.airtime += other.airtime
         self.hops += other.hops
+        # A new list: copies of a Use share theirs.
+        self.levels = [a + b for a, b in zip(self.levels, other.levels, strict=True)]
         if other.abilities is not None:
             self.abilities = other.abilities
 
@@ -554,6 +567,7 @@ class Monitor:
             one.airtime = round(to_client + max(0.0, from_client))
             _name_user(minute["use"], values["mac"], values["wlan"], one)
         one.abilities = values["abilities"]
+        one.levels[sum(signal < level for level in LEVELS)] = 1
         # An access point still lists a client for a while that has gone
         # to another one; the one it is idle on is not where it is.
         if (values["inactive"] or 0) < 60_000:
@@ -563,6 +577,14 @@ class Monitor:
                 one.hops = 1
             _put(self.places, values["mac"], place, MAX_CLIENTS)
         use.add(one)
+
+    def clients(self) -> dict[str, dict[int, dict[tuple[str, str], Use]]]:
+        """MAC -> hour -> access point and interface -> what it did there."""
+        found: dict[str, dict[int, dict[tuple[str, str], Use]]] = {}
+        for hour, uses in sorted(self.hours.items()):
+            for (mac, address, wlan), use in uses.items():
+                found.setdefault(mac, {}).setdefault(hour, {})[address, wlan] = use
+        return found
 
     # --- keeping it over a restart of Home Assistant ----------------------
 

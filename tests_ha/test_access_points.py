@@ -4,6 +4,7 @@ and the store that survives a restart."""
 
 from __future__ import annotations
 
+import json
 import re
 import socket
 import struct
@@ -23,7 +24,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from test_listener import add_entry, until
 
 import aio_syslog_netflow as asnf
-from custom_components.asnf_diagnose import monitoring
+from custom_components.asnf_diagnose import diagnostics, monitoring
 from custom_components.asnf_diagnose.access_points import (
     DOMAIN_ID,
     ENTERPRISE,
@@ -395,6 +396,26 @@ def test_the_first_minute_after_connecting_counts(monitor: Monitor) -> None:
     assert used == [0, 0, 1000, 9000, 500]
 
 
+async def test_a_device_and_how_well_it_was_received(hass: HomeAssistant) -> None:
+    monitor = Monitor()
+    point = Ap(monitor, ONE, "Hall")
+    for left, at in day(40):
+        point.minute(at, clients={f"{MAC}1": -55 if left % 4 else -72})
+    stored = monitor.as_stored()
+    text = "| Hall | 2.4 GHz | 40 | -59 dBm | 75 % | 0 % | 25 % | 0 % |"
+    assert text in monitoring.client(hass, monitor, f"{MAC}1")
+    assert text in monitoring.client(hass, monitor, f"{MAC}1")  # looking changes nothing
+    # A store of an earlier version has no levels, but the signal.
+    for _, uses in stored["hours"]:
+        for use in uses:
+            del use[-1]
+    again = Monitor()
+    again.restore(stored)
+    text = "| Hall | 2.4 GHz | 40 | -59 dBm | - | - | - | - |"
+    assert text in monitoring.client(hass, again, f"{MAC}1")
+    assert "No measurements" in monitoring.client(hass, again, f"{MAC}2")
+
+
 async def test_a_name_from_a_device_tracker(hass: HomeAssistant) -> None:
     mac = "aa:bb:cc:dd:ee:01"
     entry = MockConfigEntry(domain="other")
@@ -639,6 +660,33 @@ async def test_from_the_port_to_the_page(hass: HomeAssistant, udp_port: int) -> 
     assert placeholders is not None
     print(placeholders["summary"])
     assert "| 80 / 80 % | 95 % | 30 % | 10 ms | 1 |" in placeholders["summary"]
+
+    # One device, hour by hour.
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    for step in ("access_points", "access_points_client"):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": step}
+        )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"client": f"{MAC}1"}
+    )
+    placeholders = result["description_placeholders"]
+    assert placeholders is not None
+    print(placeholders["summary"])
+    assert "| Hall | 2.4 GHz | 400 | -80 dBm | 0 % | 0 % | 0 % | 100 % |" in placeholders["summary"]
+    assert "| Hall | 2.4 GHz | 60 | -80 dBm | -80 / -80 | 120 |" in placeholders["summary"]
+
+    # The download holds the figures, and nobody's name or address.
+    found = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    measured = found["access_points"]
+    assert [point["name"] for point in measured["access_points"]] == [
+        "access point 1", "access point 2",
+    ]  # fmt: skip
+    text = json.dumps(measured)
+    for name in (MAC, ONE, "127.0.0.1", "Hall", "Flur", "Home Net", '"N"'):
+        assert name not in text
+    assert "device 1" in text
+    assert "Wi-Fi 1" in text
 
     # Home Assistant stops: the day is written, and read by the next start.
     hass.bus.async_fire("homeassistant_stop")

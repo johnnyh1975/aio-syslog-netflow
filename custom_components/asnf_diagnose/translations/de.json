@@ -156,6 +156,7 @@
         "menu_options": {
           "access_points_now": "Empfehlungen und aktuelle Werte",
           "access_points_moment": "Zeitpunkt nachschlagen",
+          "access_points_client": "Ein Gerät ansehen",
           "access_points_trend": "Verlauf der letzten Wochen"
         }
       },
@@ -172,6 +173,13 @@
         "description": "Zeigt alle Access Points von fünf Minuten vor bis fünf Minuten nach diesem Zeitpunkt. Minutenwerte gibt es für die letzten 24 Stunden.\n\n{summary}",
         "data": {
           "at": "Zeitpunkt"
+        }
+      },
+      "access_points_client": {
+        "title": "Ein Gerät ansehen",
+        "description": "Zeigt je Stunde, an welchem Access Point ein Gerät in den letzten 24 Stunden war und wie gut es dort empfangen wurde.\n\n{summary}",
+        "data": {
+          "client": "Gerät"
         }
       }
     },

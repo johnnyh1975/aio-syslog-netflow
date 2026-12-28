@@ -183,7 +183,7 @@ Sophos Firewall that sends over TLS may not reconnect after Home
 Assistant restarted; saving its syslog server again makes it reconnect.
 
 The diagnose entry's own diagnostics download holds the last result of
-each check.
+each check, and the measurements of access points without their names.
 
 ## The port is in use
 

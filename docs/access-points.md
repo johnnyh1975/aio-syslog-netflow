@@ -77,13 +77,16 @@ airtime, and those parts then stay empty.
 
 *Settings → Devices & services → aio-syslog-netflow Diagnose → Configure*
 on the diagnose entry → *Access points: measurements and recommendations*.
-There are three pages:
+There are four pages:
 
 - **Recommendations and current figures.** Every recommendation carries the
   figures it rests on.
 - **Look up a time.** When it was slow at 20:15, enter that: all access
   points from five minutes before to five minutes after, with the devices
   that used most of each minute.
+- **Look at a device.** For each of the last 24 hours the access points and
+  bands it was on, how well it was received there, and how its minutes
+  spread over good and weak reception.
 - **The last weeks.** A line per day, and for each changed channel, width or
   transmit power the mean airtime of up to a week before and after, once
   both sides have a day.
@@ -120,8 +123,9 @@ network port, and an access point that stopped sending.
 The records hold MAC addresses and Wi-Fi names and travel over your network
 unencrypted, like NetFlow. Home Assistant keeps them for a day (the hourly
 figures of four weeks name no device), and the last scan, in its
-`.storage` folder (written every six hours and when it stops), and they are
-not part of the diagnostics download. Anyone in your network who can forge
+`.storage` folder (written every six hours and when it stops). The
+diagnostics download of the diagnose entry holds the measurements with
+numbers in place of addresses and names. Anyone in your network who can forge
 the address of an access point can forge its figures; nothing acts on them
 but this page and its repair issues.
 

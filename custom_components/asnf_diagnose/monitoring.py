@@ -6,6 +6,7 @@ options of the diagnose entry."""
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import Iterable
 from datetime import timedelta
@@ -21,9 +22,11 @@ from homeassistant.util import dt as dt_util
 
 from .access_points import (
     ENOUGH,
+    LEVELS,
     AccessPoint,
     Finding,
     Monitor,
+    Use,
     acute,
     band,
     changes,
@@ -405,3 +408,103 @@ def trend(hass: HomeAssistant, monitor: Monitor) -> str:
                 line += " " + texts["effect"].format(before=change.before, after=change.after)
             lines.append(f"- {line}")
     return displayable("\n".join(lines))
+
+
+def client_names(hass: HomeAssistant, monitor: Monitor) -> dict[str, str]:
+    """MAC and name of the devices of the last day, sorted by name."""
+    names = {mac: _client(hass, mac) for mac in monitor.clients()}
+    # The ones without a name, which show their MAC, go last.
+    return dict(sorted(names.items(), key=lambda item: (item[1] == item[0], item[1].lower())))
+
+
+def client(hass: HomeAssistant, monitor: Monitor, mac: str) -> str:
+    """Where a device was in the last day and how well it was received."""
+    texts = _texts(hass)
+    hours = monitor.clients().get(mac, {})
+    titles = {p.address: p.title for p in monitor.access_points.values()}
+    places: dict[tuple[str, str], Use] = {}
+    rows = []
+    for hour, uses in hours.items():
+        for (address, wlan), use in sorted(uses.items(), key=lambda item: -item[1].minutes):
+            title = titles.get(address, address)
+            whole = places.setdefault((address, wlan), Use(use.ssid, use.band))
+            whole.add(use)
+            rows.append(
+                [
+                    _clock(hour * 3600, "%d.%m. %H:00"),
+                    title,
+                    use.band,
+                    str(use.minutes),
+                    f"{use.signal} dBm",
+                    f"{use.signal_low} / {use.signal_high}",
+                    f"{use.bytes / 1e6:.0f}",
+                ]  # fmt: skip
+            )
+    lines = [f"**{_client(hass, mac)}** ({mac})"]
+    if not rows:
+        return displayable("\n".join([*lines, "", texts["no_minutes"]]))
+    bounds = [f"≥ {level}" for level in LEVELS] + [f"< {LEVELS[-1]}"]
+    summary = []
+    for (address, _), use in sorted(places.items(), key=lambda item: -item[1].minutes):
+        counted = sum(use.levels)
+        shares = [f"{100 * n / counted:.0f} %" if counted else "-" for n in use.levels]
+        title = titles.get(address, address)
+        summary.append([title, use.band, str(use.minutes), f"{use.signal} dBm", *shares])
+    band_, minutes, mean = texts["band"], texts["minutes"], texts["mean"]
+    lines += ["", texts["levels"]]
+    lines += _table([texts["place"], band_, minutes, mean, *bounds], summary)
+    lines += _table(
+        [texts["hour"], texts["place"], band_, minutes, mean, texts["range"], "MB"], rows
+    )
+    return displayable("\n".join(lines))
+
+
+def shareable(text: str) -> dict[str, Any]:
+    """The measurements for the diagnostics download, which may go into an
+    issue: access points, devices and Wi-Fis have a number for a name, the
+    same one throughout. Minutes and hours are a line of JSON each.
+    ``text`` is what the monitor stores, as JSON."""
+    stored = json.loads(text)
+    names: dict[str, str] = {}
+
+    def number(kind: str, found: Iterable[str]) -> None:
+        new = [name for name in dict.fromkeys(found) if name and name not in names]
+        names.update({name: f"{kind} {n}" for n, name in enumerate(new, 1)})
+
+    points = stored["access_points"]
+    number("access point", (point["address"] for point in points))
+    number("device", (use[0] for _, uses in stored["hours"] for use in uses))
+    # The minutes reach back a little further than the hours.
+    number(
+        "former device",
+        (use[0] for point in points for minute in point["minutes"] for use in minute["use"]),
+    )
+    number("Wi-Fi", (wlan["ssid"] for point in points for wlan in point["wlans"].values()))
+
+    def hidden(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {names.get(key, key): hidden(item) for key, item in value.items()}
+        if isinstance(value, list | tuple):
+            return [hidden(item) for item in value]
+        return names.get(value, value) if isinstance(value, str) else value
+
+    def lines(items: Iterable[Any]) -> list[str]:
+        return [json.dumps(hidden(item), separators=(",", ":")) for item in items]
+
+    return {
+        "access_points": [
+            {
+                "name": names[point["address"]],
+                "firmware": point["firmware"],
+                "starts": point["starts"],
+                "changes": point["changes"],
+                "wlans": hidden(point["wlans"]),
+                # Other people's Wi-Fis: radio, MHz and signal only.
+                "around": [item[:3] for item in point["seen"].values()],
+                "trend": lines(point["trend"]),
+                "minutes": lines(point["minutes"]),
+            }
+            for point in points
+        ],
+        "hours": lines([hour, *use] for hour, uses in stored["hours"] for use in uses),
+    }

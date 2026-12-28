@@ -37,7 +37,7 @@ import aio_syslog_netflow as asnf
 from .access_points import Monitor
 from .checks import Outcome, prepare, relative, run_check, stem, summary
 from .const import DEVICE_OTHER, DEVICES, DOMAIN, KIND_DIAGNOSE, KIND_LISTENER
-from .monitoring import async_get_monitor, moment, overview, trend
+from .monitoring import async_get_monitor, client, client_names, moment, overview, trend
 
 CHECKS = ("machine", "throughput", "syslog", "netflow")
 #: The TLS files a syslog listener may have, as named in the form.
@@ -570,10 +570,15 @@ class DiagnoseOptionsFlow(OptionsFlow):
     async def async_step_access_points(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """What the access points measured: three pages."""
+        """What the access points measured, on pages of their own."""
         return self.async_show_menu(
             step_id="access_points",
-            menu_options=["access_points_now", "access_points_moment", "access_points_trend"],
+            menu_options=[
+                "access_points_now",
+                "access_points_moment",
+                "access_points_client",
+                "access_points_trend",
+            ],  # fmt: skip
         )
 
     async def async_step_access_points_now(
@@ -623,6 +628,32 @@ class DiagnoseOptionsFlow(OptionsFlow):
                 }
             ),
             description_placeholders={"summary": summary_},
+            last_step=False,
+        )
+
+    async def async_step_access_points_client(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Where one device was; the form stays to look at another."""
+        monitor = await async_get_monitor(self.hass)
+        names = client_names(self.hass, monitor)
+        chosen = user_input["client"] if user_input is not None else None
+        options = [selector.SelectOptionDict(value=mac, label=name) for mac, name in names.items()]
+        key = vol.Required("client", default=chosen) if chosen else vol.Required("client")
+        return self.async_show_form(
+            step_id="access_points_client",
+            data_schema=vol.Schema(
+                {
+                    key: selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=options, mode=selector.SelectSelectorMode.DROPDOWN
+                        )
+                    )
+                }
+            ),
+            description_placeholders={
+                "summary": client(self.hass, monitor, chosen) if chosen else ""
+            },
             last_step=False,
         )
 

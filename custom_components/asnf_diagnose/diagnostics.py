@@ -4,6 +4,7 @@ replaced as in the tools' reports, so the file can go into an issue."""
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable
 from typing import Any, Final
@@ -18,6 +19,7 @@ import aio_syslog_netflow as asnf
 from . import DiagnoseConfigEntry
 from .const import DOMAIN
 from .memory import library_objects, process_memory
+from .monitoring import async_get_monitor, shareable
 
 #: How many service ports the download names.
 TOP_PORTS = 10
@@ -37,6 +39,11 @@ async def async_get_config_entry_diagnostics(
     listener = getattr(entry, "runtime_data", None)
     if listener is None:
         data["checks"] = hass.data.get(DOMAIN, {}).get("last", {})
+        monitor = await async_get_monitor(hass)
+        if monitor.access_points:
+            # Copied here, where no measurement comes in between.
+            text = json.dumps(monitor.as_stored())
+            data["access_points"] = await hass.async_add_executor_job(shareable, text)
         return data
     health = listener.handle.health()
     now = dt_util.utcnow()

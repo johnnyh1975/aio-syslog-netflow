@@ -156,6 +156,7 @@
         "menu_options": {
           "access_points_now": "Recommendations and current figures",
           "access_points_moment": "Look up a time",
+          "access_points_client": "Look at a device",
           "access_points_trend": "The last weeks"
         }
       },
@@ -172,6 +173,13 @@
         "description": "Shows all access points from five minutes before to five minutes after this time. Figures by the minute go back 24 hours.\n\n{summary}",
         "data": {
           "at": "Time"
+        }
+      },
+      "access_points_client": {
+        "title": "Look at a device",
+        "description": "Shows for each of the last 24 hours at which access point a device was, and how well it was received there.\n\n{summary}",
+        "data": {
+          "client": "Device"
         }
       }
     },

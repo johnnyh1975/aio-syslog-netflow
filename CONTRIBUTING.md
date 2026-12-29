@@ -27,8 +27,9 @@
 - A test for a fix fails without the fix. Check this before you open the
   pull request.
 - A refactoring and a fix never share a pull request.
-- A broad `except` that neither logs the exception nor raises it again
-  needs `# noqa: BLE001 -- <reason>`; ruff checks this.
+- A broad `except` that neither raises the exception again nor logs it
+  with its traceback (`_LOGGER.exception` or `exc_info=True`) needs
+  `# noqa: BLE001 -- <reason>`; ruff checks this.
 - `ruff check`, `ruff format --check` and `mypy --strict` must pass
   (pinned versions in `.github/workflows/ci.yml`).
 - Sample log lines and flow data must be anonymised: use the

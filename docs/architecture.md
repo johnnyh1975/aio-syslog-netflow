@@ -9,7 +9,7 @@ integration in the [integration guide](integration-guide.md).
 - [The way of a message](#the-way-of-a-message)
 - [The modules](#the-modules)
 - [Rules and their reasons](#rules-and-their-reasons)
-- [Adding a switch or an access point](#adding-a-switch-or-an-access-point)
+- [Adding a network switch or an access point](#adding-a-network-switch-or-an-access-point)
 
 ## The picture
 
@@ -22,7 +22,7 @@ flowchart LR
     subgraph devices["Devices on the network"]
         FW["Sophos Firewall"]
         AP["Access points<br/>(OpenWrt)"]
-        SW["Switches, routers,<br/>other firewalls"]
+        SW["Network switches, routers,<br/>other firewalls"]
     end
 
     subgraph ha["Home Assistant process"]
@@ -128,7 +128,7 @@ package of their own) and the Diagnose integration
 | No runtime dependencies | Nothing that could clash with another integration |
 | Received data is a claim | Over UDP anyone on the network can forge a sender ([threat model](threat-model.md)) |
 
-## Adding a switch or an access point
+## Adding a network switch or an access point
 
 An integration adds a device with one more subscription. The device sends to
 the same port as the others, and nothing changes for them.

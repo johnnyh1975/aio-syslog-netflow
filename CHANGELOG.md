@@ -5,6 +5,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `FlowSummary.without_counts`: how many flows came without a byte or packet
+  count. `FlowAggregator` sums them with 0 for what they lack, and until now
+  nothing showed that.
+
 ## [1.6.1] - 2026-12-28
 
 ### Added

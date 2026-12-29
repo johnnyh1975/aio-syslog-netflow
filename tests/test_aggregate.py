@@ -127,6 +127,19 @@ def test_missing_values_and_addresses() -> None:
     assert summary.unaddressed == asnf.FlowTotals(9, 3, 1)
     assert summary.pairs[0].flows == 1
     assert summary.pairs[0].bytes == 0
+    assert summary.without_counts == 1
+
+
+def test_flows_without_a_count_are_counted() -> None:
+    agg = asnf.FlowAggregator()
+    agg.add([flow(), flow(nbytes=0, packets=0)])  # a count of 0 is a count
+    assert agg.summary().without_counts == 0
+    agg.add([flow(nbytes=None), flow(packets=None), flow(src=None, nbytes=None, packets=None)])
+    summary = agg.rotate()
+    assert summary.without_counts == 3
+    assert summary.total == asnf.FlowTotals(200, 4, 5)
+    assert not summary.incomplete
+    assert agg.rotate().without_counts == 0  # a new window starts at zero
 
 
 def test_sampled_flows_count_for_what_they_stand_for() -> None:

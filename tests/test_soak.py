@@ -8,6 +8,7 @@ import asyncio
 import importlib.util
 import json
 import shutil
+import socket
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -53,6 +54,21 @@ def test_a_short_run_of_every_port_passes(tmp_path: Path) -> None:
         assert streams[name]["delivered"] == streams[name]["sent"]
         assert streams[f"{name}-shared"]["delivered"] == streams[name]["sent"]
         assert streams[f"{name}-stranger"]["delivered"] == 0
+
+
+def test_no_two_ports_of_a_run_are_the_same(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The system may name a port again that no one has bound yet."""
+    soak = _script()
+    named = iter([40951, 40951, 40951, 40952])
+
+    class Probe(socket.socket):
+        def getsockname(self) -> Any:
+            return ("127.0.0.1", next(named))
+
+    monkeypatch.setattr(soak.socket, "socket", Probe)
+    taken: set[int] = set()
+    ports = [soak._free_port(socket.SOCK_DGRAM, taken) for _ in range(2)]
+    assert ports == [40951, 40952]
 
 
 async def test_a_sample_during_a_restart_sees_no_closed_subscription(udp_port: int) -> None:

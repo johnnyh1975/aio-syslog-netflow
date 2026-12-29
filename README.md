@@ -207,6 +207,7 @@ NetFlow v9 or IPFIX. [All device reports](https://github.com/johnnyh1975/aio-sys
 |---|---|
 | [Usage](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/usage.md) | Everything a consumer can call and every counter: syslog, TLS, NetFlow, summaries, history, repeats and event rules |
 | [Integration guide](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/integration-guide.md) | Building it into a Home Assistant integration |
+| [Architecture](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/architecture.md) | How devices, library and integrations fit together, and how to add a network switch or an access point |
 | [Sophos Firewall](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos.md) | The SFOS parser, both formats, its fields and presets |
 | [pfSense and OPNsense](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/pf.md) | The parsers for their firewall log and for gateways, logins, changed settings, VPN and intrusion detection |
 | [UniFi](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/unifi.md) | The parser for UniFi gateways: firewall lines and CEF events, fields and presets |

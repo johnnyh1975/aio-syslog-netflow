@@ -3,6 +3,9 @@
 Read [CONTRIBUTING.md](CONTRIBUTING.md) first; its rules apply to agents
 as to people. In short:
 
+- **Architecture.** Read [docs/architecture.md](docs/architecture.md)
+  before you change how the modules work together, and update it in the
+  same pull request when it no longer fits.
 - **Sources.** Behaviour that follows an outside format or device comes
   from the documents in [docs/references.md](docs/references.md): the
   syslog and NetFlow/IPFIX RFCs, and for Sophos Firewall the syslog

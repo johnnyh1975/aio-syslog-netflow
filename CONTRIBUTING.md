@@ -7,6 +7,9 @@
   scripts/coverage_floors.json) keep 100 % of lines and branches. CI
   checks this for the library only; the tools aim for the same without
   a gate.
+- [docs/architecture.md](docs/architecture.md) shows how the parts fit
+  together, the reasons for the main rules, and how to add a parser. A
+  change to one of these updates the page in the same pull request.
 - Behaviour that follows an outside format or device rests on the
   documents in [docs/references.md](docs/references.md) (RFCs, the
   Sophos syslog guide and API reference of the firmware version); name

@@ -39,7 +39,9 @@ from ._clockstep import window_span
 from ._distinct import Distinct
 from ._frozen import reduce_frozen
 from ._names import protocol_name
+from ._netflow.ipfix import rate_missing
 from ._netflow.record import FlowRecord
+from ._netflow.v5 import VERSION as V5
 from .errors import ConfigError
 
 #: Bounds of ``max_pairs`` and ``max_hosts``.
@@ -321,6 +323,12 @@ class FlowSummary:
     lack as 0, so with any of them the bytes or packets are a lower bound.
     ``incomplete`` stays as it is: nothing was lost, the exporter does not
     send it.
+
+    ``without_rate`` counts the flows that name a sampler whose rate is not
+    known, as after a restart until the exporter's next options record. They
+    are in the sums unscaled, so with any of them the bytes and packets are
+    a lower bound too, possibly far too low. An exporter that samples and
+    does not say so in the flow cannot be noticed.
     """
 
     start: float
@@ -347,6 +355,7 @@ class FlowSummary:
     other_ports: FlowTotals = FlowTotals(0, 0, 0)
     undecoded: Mapping[str, int] = _NOTHING
     without_counts: int = 0
+    without_rate: int = 0
     # Built on the first top_peers(): source -> {destination: sums}.
     _peers_by_source: dict[str, dict[str, list[int]]] | None = field(
         default=None, init=False, compare=False, repr=False
@@ -677,6 +686,7 @@ class FlowAggregator:
         self._unaddressed = [0, 0, 0]
         self._totals_skipped = 0
         self._without_counts = 0
+        self._without_rate = 0
         # outbound, inbound, internal, external: [bytes, packets, flows]
         self._directions = [[0, 0, 0] for _ in range(4)]
         # name -> [bytes_out, packets_out, flows_out, bytes_in, packets_in, flows_in]
@@ -831,6 +841,9 @@ class FlowAggregator:
                 added_flows += 1
                 if flow.bytes is None or flow.packets is None:
                     self._without_counts += 1
+                # A version 5 record cannot name a sampler.
+                if rate is None and flow.version != V5 and rate_missing(flow):
+                    self._without_rate += 1
         finally:
             total[0] += added_bytes
             total[1] += added_packets
@@ -998,6 +1011,7 @@ class FlowAggregator:
             other_ports=FlowTotals(*self._other_ports),
             undecoded=MappingProxyType(dict(self._reported[5])),
             without_counts=self._without_counts,
+            without_rate=self._without_rate,
         )
 
     def _fan_out_of(self, values: list[Any]) -> tuple[int | None, int | None, bool]:

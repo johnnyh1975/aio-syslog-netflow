@@ -10,6 +10,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `FlowSummary.without_counts`: how many flows came without a byte or packet
   count. `FlowAggregator` sums them with 0 for what they lack, and until now
   nothing showed that.
+- `FlowSummary.without_rate`: how many flows name a sampler whose rate is not
+  known, as after a restart until the exporter's next options records.
+  `FlowAggregator` sums them unscaled, and until now nothing showed that.
+
+### Fixed
+
+- `FlowHistory`: a host, network or protocol whose flows all came without a
+  byte count has unknown bytes (`None`) in that window, no longer 0, and
+  `top()` leaves it out.
 
 ## [1.6.1] - 2026-12-28
 

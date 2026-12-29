@@ -706,7 +706,10 @@ long flow's bytes again with every update. `FlowAggregator` leaves them
 out and counts them in `summary.totals_skipped`. A flow whose record has no
 byte or packet count (`flow.bytes` or `flow.packets` is `None`) is summed as
 a flow with 0 for what it lacks; `summary.without_counts` says how many there
-were, and with any of them the sums are a lower bound.
+were, and with any of them the sums are a lower bound. A flow that names a
+sampler whose rate is not known (after a restart, until the exporter's next
+options records) is summed unscaled, and `summary.without_rate` counts it:
+with 1:100 sampling its bytes are 100 times too low.
 
 So that flows can be read right after a restart, keep the templates:
 `handle.export_templates()` gives those of the exporters the subscription
@@ -908,6 +911,7 @@ Keys are a kind and a name: `("total", None)`, `("host", address)`,
 `("network", name)` and `("protocol", number)`. A host outside a
 window's largest is unknown there (`None`), not zero, unless the window
 had no more hosts than that. A network is unknown in a window whose aggregator
-had no `networks` (a window without addressed flows reads zero). `change()` compares the current window's
+had no `networks` (a window without addressed flows reads zero). The bytes
+of a key whose flows all came without a byte count are unknown too. `change()` compares the current window's
 rate with the mean of the windows before it that know the key. Baselines
 over days and anomaly scores stay with the integration.

@@ -8,6 +8,7 @@ import json
 import re
 import socket
 import struct
+import threading
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -20,7 +21,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 from test_listener import add_entry, until
 
 import aio_syslog_netflow as asnf
@@ -430,8 +431,10 @@ async def test_a_device_and_how_well_it_was_received(hass: HomeAssistant) -> Non
         point.minute(at, clients={f"{MAC}1": -55 if left % 4 else -72})
     stored = monitor.as_stored()
     text = "| Hall | 2.4 GHz | 40 | -59 dBm | 75 % | 0 % | 25 % | 0 % |"
-    assert text in monitoring.client(hass, monitor, f"{MAC}1")
-    assert text in monitoring.client(hass, monitor, f"{MAC}1")  # looking changes nothing
+    assert text in monitoring.client(monitoring.view(hass, monitor), f"{MAC}1")
+    assert text in monitoring.client(
+        monitoring.view(hass, monitor), f"{MAC}1"
+    )  # looking changes nothing
     # A store of an earlier version has no levels, but the signal.
     for _, uses in stored["hours"]:
         for use in uses:
@@ -439,8 +442,8 @@ async def test_a_device_and_how_well_it_was_received(hass: HomeAssistant) -> Non
     again = Monitor()
     again.restore(stored)
     text = "| Hall | 2.4 GHz | 40 | -59 dBm | - | - | - | - |"
-    assert text in monitoring.client(hass, again, f"{MAC}1")
-    assert "No measurements" in monitoring.client(hass, again, f"{MAC}2")
+    assert text in monitoring.client(monitoring.view(hass, again), f"{MAC}1")
+    assert "No measurements" in monitoring.client(monitoring.view(hass, again), f"{MAC}2")
 
 
 async def test_a_name_from_a_device_tracker(hass: HomeAssistant) -> None:
@@ -452,10 +455,12 @@ async def test_a_name_from_a_device_tracker(hass: HomeAssistant) -> None:
         connections={(dr.CONNECTION_NETWORK_MAC, mac)},
         name=mac.upper(),
     )
-    finding = Finding("memory", {"client": mac}, True, ONE)
-    assert monitoring._shown(hass, finding.values) == {"client": mac}
+    monitor = Monitor()
+    for at in (NOW, NOW + 60):
+        Ap(monitor, ONE, "Hall").minute(at, clients={mac: -50})
+    assert monitoring.client_names(monitoring.view(hass, monitor)) == {mac: mac}
     hass.states.async_set("device_tracker.tv", "home", {"mac": mac.upper(), "host_name": "tv"})
-    assert monitoring._shown(hass, finding.values) == {"client": "tv (dd:ee:01)"}
+    assert monitoring.client_names(monitoring.view(hass, monitor)) == {mac: "tv (dd:ee:01)"}
 
 
 def test_who_filled_the_channel_is_named(monitor: Monitor) -> None:
@@ -506,7 +511,7 @@ def test_a_scan_replaces_the_one_before(monitor: Monitor) -> None:
     assert len(monitor.access_points[ONE].seen) == 2
 
 
-def test_records_and_a_store_of_the_first_script_are_read(monitor: Monitor) -> None:
+def test_records_of_the_first_script_are_read(monitor: Monitor) -> None:
     """It knew neither the later kinds nor the later elements."""
     later = {"temperature", "fast", "rx_packets", "rx_dropped", "inactive", "streams", "abilities"}
     feed = monitor.feed
@@ -523,17 +528,6 @@ def test_records_and_a_store_of_the_first_script_are_read(monitor: Monitor) -> N
     for _, at in day(100):
         point.minute(at, clients={f"{MAC}9": -78})
     assert keys(recommendations(monitor, NOW)) == ["client_weak"]
-    stored = monitor.as_stored()
-    for item in stored["access_points"]:
-        for name in ("firmware", "trend", "changes", "seen"):
-            del item[name]
-        for minute in item["minutes"]:
-            for name in ("answer", "link", "faults", "top", "use"):
-                del minute[name]
-    again = Monitor()
-    again.restore(stored)
-    assert keys(recommendations(again, NOW)) == ["client_weak"]
-    assert again.access_points[ONE].trend
 
 
 def test_what_is_wrong_now(monitor: Monitor) -> None:
@@ -547,7 +541,14 @@ def test_what_is_wrong_now(monitor: Monitor) -> None:
     assert found["restart"]["count"] == 1
     assert found["restart"]["at"] == NOW - 41 * 60
     assert keys(acute(monitor, NOW + 3600)) == ["silent"]
-    monitor.forget(NOW + 2 * 86400)
+    # Off for a day: no fault any more, but what is known of it stays as
+    # long as its trend.
+    later = NOW + 2 * 86400
+    monitor.forget(later)
+    assert acute(monitor, later) == []
+    kept = monitor.access_points[ONE]
+    assert (len(kept.minutes), len(kept.trend), monitor.hours) == (1, 1, {})
+    monitor.forget(NOW + 29 * 86400)
     assert monitor.access_points == {}
 
 
@@ -781,12 +782,12 @@ async def test_what_is_not_known_is_not_shown_as_zero(hass: HomeAssistant) -> No
     assert minute["link"]["lan"] == [None] * 4
     assert minute["answer"] == {}
     assert recommendations(monitor, now) == []
-    page = monitoring.overview(hass, monitor)
+    page = monitoring.overview(monitoring.view(hass, monitor))
     assert "50 % busy, ? % by its own Wi-Fi" in page
     assert "? devices" in page
     assert "LAN port" not in page
-    assert "? %" in monitoring.moment(hass, monitor, now)
-    assert "| ? % | ? % |" in monitoring.trend(hass, monitor)
+    assert "? %" in monitoring.moment(monitoring.view(hass, monitor), now)
+    assert "| ? % | ? % |" in monitoring.trend(monitoring.view(hass, monitor))
 
 
 def test_a_fault_count_that_was_not_read_is_no_new_fault(monitor: Monitor) -> None:
@@ -797,3 +798,272 @@ def test_a_fault_count_that_was_not_read_is_no_new_fault(monitor: Monitor) -> No
     assert [m["faults"] for m in monitor.access_points[ONE].minutes] == [{}, {}]
     hall.minute(NOW, faults=(5, 0))
     assert monitor.access_points[ONE].minutes[-1]["faults"] == {"crashes": 1}
+
+
+# --- what an independent review found -------------------------------------
+
+
+async def test_what_is_gone_has_no_name_in_the_download(monitor: Monitor) -> None:
+    """The hours still hold a Wi-Fi's old name and access points that are
+    forgotten."""
+    one, two = Ap(monitor, ONE, "Hall"), Ap(monitor, TWO, "Attic")
+    for at in (NOW - 120, NOW - 60):
+        one.minute(at, clients={f"{MAC}1": -50})
+        two.minute(at, clients={f"{MAC}2": -50})
+    monitor.feed(record("sys", ONE, NOW, uptime=9000))
+    monitor.feed(record("wlan", ONE, NOW, wlan="phy1-ap0", phy="phy1", ssid="New Net"))
+    del monitor.access_points[TWO]
+    text = json.dumps(monitoring.shareable(monitor))
+    for private in ("Home Net", "New Net", ONE, TWO, MAC, "Hall", "Attic"):
+        assert private not in text
+    assert "former Wi-Fi 1" in text
+    assert "former access point 1" in text
+
+
+def test_records_that_come_twice_count_once(monitor: Monitor) -> None:
+    """Two NetFlow entries that list the same access point."""
+    feed = monitor.feed
+
+    def twice(flow: asnf.FlowRecord) -> None:
+        feed(flow)
+        feed(flow)
+
+    once = Monitor()
+    monitor.feed = twice  # type: ignore[method-assign]
+    for to in (monitor, once):
+        point = Ap(to, ONE, "Hall")
+        for left, at in day(10):
+            point.minute(at, clients={f"{MAC}1": -50}, link=(1000, left, 100 - left))
+    assert monitor.as_stored() == once.as_stored()
+    assert len(monitor.access_points[ONE].minutes) == 10
+
+
+def test_a_flood_of_minutes_does_not_push_out_the_day(monitor: Monitor) -> None:
+    Ap(monitor, ONE, "Hall").minute(NOW)
+    for n in range(100):
+        monitor.feed(record("sys", ONE, NOW + n / 10, uptime=9000))
+    assert len(monitor.access_points[ONE].minutes) == 1
+
+
+def test_broken_records_are_left_out(monitor: Monitor) -> None:
+    Ap(monitor, ONE, "Hall").minute(NOW)
+    assert decode(record("radio", ONE, NOW, phy="phy1", active=5, busy=1)) is None
+    assert decode(record("answer", ONE, NOW, target="gateway", sent=0, lost=0)) is None
+    assert decode(record("cpu", ONE, NOW, busy=1)) is None
+    # Longer than the element is: such numbers cannot be stored.
+    flow = record("sys", ONE, NOW, uptime=1)
+    extra = dict(flow.extra)
+    extra[f"e{ENTERPRISE}.10"] = 1 << 200
+    extra[f"e{ENTERPRISE}.17"] = (b"x" * 5000).hex()
+    found = decode(replace(flow, _extra=extra))
+    assert found is not None
+    assert (found[1]["uptime"], found[1]["name"]) == (None, "x" * 32)
+
+
+def test_faulty_packets_are_not_counted_twice(monitor: Monitor) -> None:
+    """The kernel counts a wrong checksum in rx_errors as well."""
+    for n in (0, 1):
+        at = NOW + 60 * n
+        monitor.feed(record("sys", ONE, at, uptime=9000 + 60 * n))
+        monitor.feed(
+            record("link", ONE, at, port="lan", rx_errors=60 * n, tx_errors=0, crc_errors=60 * n)
+        )
+    assert monitor.access_points[ONE].minutes[-1]["link"]["lan"][3] == 60
+
+
+def test_one_move_is_one_hop(monitor: Monitor) -> None:
+    """The access point a device left still lists it for minutes, and
+    reports before or after the new one."""
+    for name in (ONE, TWO):
+        Ap(monitor, name, name).minute(NOW - 600)
+
+    def look(address: str, at: float, heard: float) -> None:
+        monitor.feed(record("sys", address, at, uptime=9000))
+        monitor.feed(
+            record(
+                "client", address, at, wlan="phy1-ap0", mac=f"{MAC}1", signal=50,
+                inactive=round(1000 * (at - heard)), connected=600,
+            )
+        )  # fmt: skip
+
+    look(ONE, NOW, NOW - 1)
+    # It moves right after that.
+    for n in range(1, 6):
+        look(TWO, NOW + 60 * n - 20, NOW + 60 * n - 21)
+        look(ONE, NOW + 60 * n, NOW + 5)
+    uses = {key[1]: use for hour in monitor.hours.values() for key, use in hour.items()}
+    assert (uses[ONE].hops, uses[TWO].hops) == (0, 1)
+    assert (uses[ONE].minutes, uses[TWO].minutes) == (2, 5)
+
+
+def test_pings_that_were_all_lost_have_no_time(monitor: Monitor) -> None:
+    point = Ap(monitor, ONE, "Hall")
+    for left, at in day(100):
+        point.minute(at, answers={"internet": (5, None)} if left <= 20 else None)
+    [found] = recommendations(monitor, NOW)
+    assert (found.key, found.values["mean"], found.values["lost"]) == ("internet_slow", "?", 100)
+
+
+def test_a_gateway_that_answers_no_pings_hides_nothing(monitor: Monitor) -> None:
+    point = Ap(monitor, ONE, "Hall")
+    for left, at in day(100):
+        internet = 500.0 if left <= 20 else 10.0
+        point.minute(at, answers={"gateway": (5, None), "internet": (0, internet)})
+    assert keys(recommendations(monitor, NOW)) == ["internet_slow"]
+
+
+def test_a_single_core_cannot_share_its_work(monitor: Monitor) -> None:
+    point = Ap(monitor, ONE, "Hall")
+    for _, at in day(10):
+        point.minute(at, cores=(95,))
+    assert keys(recommendations(monitor, NOW)) == ["core_alone"]
+
+
+def test_a_clock_that_is_set_is_no_restart(monitor: Monitor) -> None:
+    point = Ap(monitor, ONE, "Hall")
+    point.up = 90_000
+    point.minute(NOW, faults=(5, 0))
+    point.minute(NOW + 7200, faults=(5, 0))
+    assert acute(monitor, NOW + 7200) == []
+    # Off and on again while Home Assistant did not listen.
+    point.up = 100_000
+    point.minute(NOW + 200_000)
+    assert list(monitor.access_points[ONE].starts) == [NOW + 200_000 - point.up]
+
+
+def test_two_access_points_with_the_same_name(monitor: Monitor) -> None:
+    one, two = Ap(monitor, ONE, "OpenWrt"), Ap(monitor, TWO, "OpenWrt", 2462)
+    for left, at in day(60):
+        one.minute(at, answers={"internet": (5, None)} if left <= 20 else None)
+        two.minute(at, answers={"internet": (5, None)} if left <= 12 else None)
+    [found] = recommendations(monitor, NOW)
+    assert (found.values["names"], found.values["minutes"]) == ("OpenWrt, OpenWrt", 20)
+
+
+def test_a_copy_is_left_alone(monitor: Monitor) -> None:
+    point = Ap(monitor, ONE, "Hall")
+    point.minute(NOW, clients={f"{MAC}1": -50})
+    monitor.feed(record("sys", ONE, NOW + 60, uptime=9000))
+    twin = monitor.copy()
+    before = json.dumps(twin.as_stored())
+    assert before == json.dumps(monitor.as_stored())
+    for n in range(2, 5):
+        point.minute(NOW + 60 * n, busy=50, clients={f"{MAC}1": -70, f"{MAC}2": -50})
+    monitor.feed(record("cpu", ONE, NOW + 240, core=9, busy=9))
+    assert json.dumps(twin.as_stored()) == before
+
+
+NETFLOW = {"payload": "netflow", "transport": "udp", "device": "other"}
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {"version": 1, "data": {"access_points": 5}},
+        {"version": 1, "data": {"access_points": [{"address": ONE, "name": "x"}], "hours": []}},
+        {"version": 99, "data": {}},
+        {
+            "version": 1,
+            "data": {
+                "access_points": [
+                    {"address": ONE, "name": "", "minutes": [{"at": 1}], "wlans": {}, "starts": []}
+                    | {"firmware": "", "trend": [], "changes": [], "seen": {}}
+                ],
+                "hours": [],
+            },
+        },
+    ],
+)
+async def test_an_entry_starts_whatever_the_store_holds(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    udp_port: int,
+    stored: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    hass_storage[monitoring.STORE_KEY] = {"minor_version": 1, "key": monitoring.STORE_KEY} | stored
+    await add_entry(hass, udp_port, ["127.0.0.1"], **NETFLOW)
+    assert (await monitoring.async_get_monitor(hass)).access_points == {}
+    assert "cannot be used" in caplog.text
+
+
+async def test_the_measurements_go_with_the_last_netflow_entry(
+    hass: HomeAssistant, hass_storage: dict[str, Any], udp_port: int, freezer: Any
+) -> None:
+    entries = [
+        await add_entry(hass, udp_port, [address], **NETFLOW) for address in ("127.0.0.1", ONE)
+    ]
+    monitor = await monitoring.async_get_monitor(hass)
+    Ap(monitor, ONE, "Hall").minute(dt_util.utcnow().timestamp())
+    issue = f"access_point_silent_{ONE}"
+
+    def reported() -> bool:
+        return ir.async_get(hass).async_get_issue("asnf_diagnose", issue) is not None
+
+    async def later(minutes: int) -> None:
+        for _ in range(minutes // 10):
+            freezer.tick(600)
+            async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    await later(60)
+    assert reported()
+    # One entry left: it goes on.
+    assert await hass.config_entries.async_remove(entries[0].entry_id)
+    assert reported()
+    assert hass_storage.get(monitoring.STORE_KEY) is None
+    # None runs: nothing is silent, and what was measured is kept.
+    assert await hass.config_entries.async_unload(entries[1].entry_id)
+    await hass.async_block_till_done()
+    assert not reported()
+    await later(60)
+    assert not reported()
+    assert hass_storage[monitoring.STORE_KEY]["data"]["access_points"][0]["name"] == "Hall"
+    assert await hass.config_entries.async_setup(entries[1].entry_id)
+    # Not before the access points had time to be heard.
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert not reported()
+    await later(10)
+    assert reported()
+    # None is left.
+    assert await hass.config_entries.async_remove(entries[1].entry_id)
+    await hass.async_block_till_done()
+    assert not reported()
+    assert monitoring.STORE_KEY not in hass_storage
+    assert (await monitoring.async_get_monitor(hass)).access_points == {}
+
+
+async def test_a_device_is_named_once_for_all_pages(hass: HomeAssistant) -> None:
+    """The names are asked for in the event loop, the page is made outside
+    it; both from what was there at one moment."""
+    monitor = await monitoring.async_get_monitor(hass)
+    now = dt_util.utcnow().timestamp()
+    point = Ap(monitor, ONE, "Hall")
+    for at in (now - 120, now - 60):
+        point.minute(at, clients={f"{MAC}1": -50})
+    seen = threading.get_ident()
+
+    def page(view: monitoring.View, name: str) -> str:
+        assert threading.get_ident() != seen
+        return monitoring.client(view, name)
+
+    assert "| Hall | 2.4 GHz | 2 |" in await monitoring.async_page(hass, page, f"{MAC}1")
+
+
+async def test_an_unknown_vlan_is_shown_as_such(hass: HomeAssistant, monitor: Monitor) -> None:
+    now = dt_util.utcnow().timestamp()
+    point = Ap(monitor, ONE, "Hall")
+    for at in (now - 120, now - 60):
+        point.minute(at)
+    monitor.feed(record("sys", ONE, now, uptime=9000))
+    monitor.feed(record("wlan", ONE, now, wlan="phy1-ap0", phy="phy1", ssid="Home Net"))
+    assert "Home Net (VLAN ?)" in monitoring.overview(monitoring.view(hass, monitor))
+
+
+async def test_the_hour_of_a_zone_with_half_hours(hass: HomeAssistant, monitor: Monitor) -> None:
+    await hass.config.async_set_time_zone("Asia/Kolkata")
+    Ap(monitor, ONE, "Hall").minute(NOW, clients={f"{MAC}1": -50})
+    page = monitoring.client(monitoring.view(hass, monitor), f"{MAC}1")
+    assert "| 15.01. 13:30 |" in page

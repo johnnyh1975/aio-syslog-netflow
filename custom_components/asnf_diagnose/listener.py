@@ -32,7 +32,7 @@ from . import templates
 from .access_points import is_measurement
 from .const import DOMAIN, EVENT, HEALTH_EVERY, PARSERS
 from .memory import sample
-from .monitoring import async_get_monitor
+from .monitoring import async_get_monitor, async_unwatch, async_watch
 from .ports import OTHER_SETTINGS, find_holder, port_texts, report_free, report_held
 
 _LOGGER = logging.getLogger(__name__)
@@ -194,9 +194,11 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
     if parser is not None and data.get("events"):
         detector = asnf.EventDetector(parser.rules)
 
+    monitor = await async_get_monitor(hass) if data["payload"] == "netflow" else None
+
     # Both run in the event loop: count, buffer, never block.
     def on_flows(batch: asnf.FlowBatch) -> None:
-        if listener is None:
+        if listener is None or monitor is None:
             return
         listener.received += len(batch.flows)
         count_kinds(listener, batch.flows)
@@ -235,7 +237,6 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
             )
 
     syslog = data["payload"] == "syslog"
-    monitor = await async_get_monitor(hass)
     zone = None
     if syslog:
         zone = await dt_util.async_get_time_zone(data.get("time_zone") or hass.config.time_zone)
@@ -288,6 +289,8 @@ async def async_setup_listener(hass: HomeAssistant, entry: ConfigEntry) -> Liste
     listener = Listener(handle, data["payload"], detector=detector)
     if not syslog:
         templates.use(kept, handle)
+        assert monitor is not None  # noqa: S101 - a NetFlow entry has it
+        async_watch(hass, monitor, entry.entry_id)
 
         async def keep_templates(_: Any = None) -> None:
             await templates.async_save(hass, entry.entry_id, handle)
@@ -402,4 +405,6 @@ async def async_unload_listener(
     if listener.payload == "netflow":
         await templates.async_save(hass, entry.entry_id, listener.handle)
     await listener.handle.close()
+    if listener.payload == "netflow":
+        await async_unwatch(hass, entry.entry_id)
     ir.async_delete_issue(hass, DOMAIN, issue_id(entry))

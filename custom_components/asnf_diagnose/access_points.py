@@ -18,7 +18,8 @@ from __future__ import annotations
 import re
 from collections import deque
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from copy import copy, deepcopy
+from dataclasses import dataclass, field, replace
 from typing import Any, Final
 
 import aio_syslog_netflow as asnf
@@ -145,10 +146,18 @@ KEEP_TREND: Final = 28 * 24
 #: Clients named per minute with what they used, and Wi-Fis of a scan.
 KEEP_USERS: Final = 6
 MAX_SEEN: Final = 200
-#: Bounds against forged records.
+#: Bounds against forged records: access points, the parts of one (cores,
+#: Wi-Fis), its radios, its ports or targets of a ping, its clients, and
+#: the clients of all in an hour. A text is at most 32 bytes long.
 MAX_ACCESS_POINTS: Final = 32
 MAX_PARTS: Final = 32
-MAX_CLIENTS: Final = 2000
+MAX_RADIOS: Final = 8
+MAX_PORTS: Final = 4
+MAX_CLIENTS: Final = 500
+MAX_USES: Final = 2000
+MAX_TEXT: Final = 32
+#: Seconds between two measurements; ap-monitor sends one a minute.
+SHORTEST_STEP: Final = 30.0
 
 #: Minutes of data before recommendations on radio and clients are given:
 #: before that the picture is one of the moment.
@@ -168,16 +177,36 @@ WEAK: Final = -75
 _UNSAFE = re.compile(r"[^\w .:+-]|(?<=www)\.", re.IGNORECASE)
 
 
+#: Per kind what a record is worth nothing without (0 counts as well,
+#: except for a core), and what tells two of one minute apart.
+_NEEDED: Final = {"radio": "mhz", "answer": "sent", "client": "mac", "seen": "bssid"}
+_PART: Final = {
+    "cpu": ("core",),
+    "port": ("port",),
+    "radio": ("phy",),
+    "wlan": ("wlan",),
+    "client": ("wlan", "mac"),
+    "link": ("port",),
+    "answer": ("target",),
+}
+
+
 def is_measurement(flow: asnf.FlowRecord) -> bool:
     return flow.version == 10 and flow.observation_domain in (DOMAIN_ID, SCAN_DOMAIN_ID)
 
 
 def decode(flow: asnf.FlowRecord) -> tuple[str, dict[str, Any]] | None:
-    """The kind of a record and its values; None for anything else."""
+    """The kind of a record and its values; None for anything else, and
+    for a record without what the rest of it is about."""
     extra = flow.extra
     for kind, keys in _KEYS.items():
         if keys[0][0] in extra:
-            return kind, {name: _value(extra.get(key), how) for key, name, how in keys}
+            values = {name: _value(extra.get(key), how) for key, name, how in keys}
+            if kind in _NEEDED and not values[_NEEDED[kind]]:
+                return None
+            if kind == "cpu" and values["core"] is None:
+                return None
+            return kind, values
     return None
 
 
@@ -189,18 +218,20 @@ def clean(text: str) -> str:
 def _value(raw: int | float | str | None, how: int | float | str) -> Any:
     if how == "text":
         try:
-            text = bytes.fromhex(str(raw)).rstrip(b"\0").decode("utf-8", "replace")
+            text = bytes.fromhex(str(raw)[: 2 * MAX_TEXT]).rstrip(b"\0").decode("utf-8", "replace")
         except ValueError:
             return ""
         return clean(text)
     if not isinstance(raw, int) or raw < 0:
         return None
+    size = 6 if how == "mac" else 4 if isinstance(how, float) else int(how)
+    # All bits set: the access point does not know it. More than fits is
+    # not from its script.
+    if raw >= (1 << (8 * size)) - 1:
+        return None
     if how == "mac":
         digits = f"{raw:012x}"
         return ":".join(digits[k : k + 2] for k in range(0, 12, 2))
-    size = 4 if isinstance(how, float) else int(how)
-    if raw == (1 << (8 * size)) - 1:  # the access point does not know it
-        return None
     return raw / how if isinstance(how, float) else raw
 
 
@@ -240,6 +271,28 @@ class AccessPoint:
     #: The Wi-Fis around from the last scan: address -> radio, MHz, signal,
     #: name, time.
     seen: dict[str, list[Any]] = field(default_factory=dict)
+    #: The parts of the minute that have arrived. Two NetFlow entries that
+    #: listen to this access point hand over every record twice.
+    arrived: set[tuple[Any, ...]] = field(default_factory=set)
+
+    def copy(self) -> AccessPoint:
+        """One that later records leave alone. Only the last minute and
+        hour are changed in place, so the others are shared."""
+        twin = replace(
+            self,
+            minutes=deque(self.minutes, KEEP_MINUTES),
+            wlans=dict(self.wlans),
+            starts=self.starts.copy(),
+            trend=dict(self.trend),
+            changes=self.changes.copy(),
+            seen=dict(self.seen),
+        )
+        if twin.minutes:
+            twin.minutes[-1] = deepcopy(twin.minutes[-1])
+        if twin.trend:
+            hour = next(reversed(twin.trend))
+            twin.trend[hour] = deepcopy(twin.trend[hour])
+        return twin
 
     @property
     def title(self) -> str:
@@ -307,13 +360,33 @@ class Monitor:
         self.access_points: dict[str, AccessPoint] = {}
         #: Hour (seconds since the epoch / 3600) -> clients in it.
         self.hours: dict[int, dict[UseKey, Use]] = {}
-        #: Where a client was last: MAC -> access point, interface.
-        self.places: dict[str, tuple[str, str]] = {}
+        #: Where a client was last heard: MAC -> access point, interface,
+        #: time.
+        self.places: dict[str, tuple[str, str, float]] = {}
+
+    def copy(self) -> Monitor:
+        """One that later records leave alone (see AccessPoint.copy)."""
+        twin = Monitor()
+        twin.access_points = {a: p.copy() for a, p in self.access_points.items()}
+        twin.hours = {hour: dict(uses) for hour, uses in self.hours.items()}
+        if twin.hours:
+            hour = next(reversed(twin.hours))
+            twin.hours[hour] = {key: copy(use) for key, use in twin.hours[hour].items()}
+        return twin
 
     def forget(self, now: float) -> None:
-        """Drop access points not heard for a day: taken out of service."""
-        for address in [a for a, p in self.access_points.items() if p.last < now - 86400]:
+        """Drop what is older than it is kept for. An access point stays
+        as long as its trend, with its last minute: one that is off for a
+        while continues where it was."""
+        for address in [
+            a for a, p in self.access_points.items() if p.last < now - KEEP_TREND * 3600
+        ]:
             del self.access_points[address]
+        for point in self.access_points.values():
+            while len(point.minutes) > 1 and point.minutes[0]["at"] < now - 86400:
+                point.minutes.popleft()
+        for hour in [h for h in self.hours if h <= now // 3600 - KEEP_HOURS]:
+            del self.hours[hour]
 
     def feed(self, flow: asnf.FlowRecord) -> None:
         found = decode(flow)
@@ -326,6 +399,16 @@ class Monitor:
                 return
             point = self.access_points[flow.exporter] = AccessPoint(flow.exporter)
         at = flow.received_at
+        # Before anything is changed: twice the same must not count twice.
+        if kind == "sys":
+            if point.minutes and abs(at - point.last) < SHORTEST_STEP:
+                return
+            point.arrived.clear()
+        elif kind != "seen":
+            part = (kind, *(values[name] for name in _PART.get(kind, ())))
+            if part in point.arrived or len(point.arrived) >= 2 * MAX_CLIENTS:
+                return
+            point.arrived.add(part)
         if kind == "seen":
             self._seen(point, at, values)
             return
@@ -338,7 +421,7 @@ class Monitor:
         if kind == "cpu":
             _put(minute["cpu"], str(values["core"]), [values["busy"], values["peak"]])
         elif kind == "port":
-            _put(minute["port"], values["port"], [values["rx_peak"], values["tx_peak"]])
+            _put(minute["port"], values["port"], [values["rx_peak"], values["tx_peak"]], MAX_PORTS)
         elif kind == "radio":
             self._radio(point, minute, at, values)
         elif kind == "wlan":
@@ -349,11 +432,12 @@ class Monitor:
         elif kind == "link":
             self._link(point, minute, at, values)
         elif kind == "answer":
-            if None not in (values["sent"], values["lost"]):
+            if values["lost"] is not None:
                 _put(
                     minute["answer"],
                     values["target"],
                     [values["sent"], values["lost"], values["mean"], values["worst"]],
+                    MAX_PORTS,
                 )
         elif kind == "faults":
             self._faults(point, minute, values)
@@ -369,9 +453,10 @@ class Monitor:
         uptime = values["uptime"]
         if point.minutes and uptime is not None:
             before = point.minutes[-1]
-            # Two minutes of slack: the clock of the access point and the
-            # time a datagram takes are not exact.
-            if before["up"] is not None and uptime + 120 < before["up"] + (at - before["at"]):
+            # It runs for less long than before, or than the time since. The
+            # clock here alone says nothing: it may have been set. Two
+            # minutes of slack, as the times are not exact.
+            if uptime < (before["up"] or 0) or uptime + 120 < at - before["at"]:
                 point.starts.append(at - uptime)
                 # The kernel log starts empty: what is in it now is new.
                 point.faults = {name: 0 for _, name, _ in FIELDS["faults"]}
@@ -381,21 +466,9 @@ class Monitor:
         if values["total"] and values["available"] is not None:
             used = round(100 * (1 - values["available"] / values["total"]))
         point.minutes.append(
-            {
-                "at": at,
-                "up": uptime,
-                "memory": used,
-                "flowd": values["flowd"],
-                "cpu": {},
-                "port": {},
-                "radio": {},
-                "wlan": {},
-                "answer": {},
-                "link": {},
-                "faults": {},
-                "top": None,
-                "use": [],
-            }
+            {"at": at, "up": uptime, "memory": used, "flowd": values["flowd"], "top": None}
+            | {part: {} for part in _TABLES}
+            | {"use": []}
         )
         # Clients gone for longer than a step can be are forgotten.
         point.clients = {k: v for k, v in point.clients.items() if at - v[0] < LONGEST_STEP}
@@ -405,7 +478,7 @@ class Monitor:
     ) -> None:
         phy = values["phy"]
         before = point.radios.get(phy)
-        _put(point.radios, phy, (at, values))
+        _put(point.radios, phy, (at, values), MAX_RADIOS)
         # After a restart of Home Assistant the last minute that is kept.
         settings = (
             before[1]
@@ -420,7 +493,7 @@ class Monitor:
             return
         steps = {name: _step(before[1], values, name) for name in ("active", "busy", "tx", "rx")}
         active, busy = steps["active"], steps["busy"]
-        if not active or busy is None or busy > active or at - before[0] > LONGEST_STEP:
+        if not active or busy is None or busy > active or not _step_fits(at - before[0]):
             return
         # Not every driver counts these; what is not known stays None.
         sent = None if steps["tx"] is None else min(busy, steps["tx"])
@@ -447,6 +520,7 @@ class Monitor:
                 "tx": None if sent is None else round(100 * sent / active, 1),
                 "counts_all": counts_all,
             },
+            MAX_RADIOS,
         )
 
     def _link(
@@ -454,14 +528,13 @@ class Monitor:
     ) -> None:
         port = values["port"]
         before = point.links.get(port)
-        _put(point.links, port, (at, values))
+        _put(point.links, port, (at, values), MAX_PORTS)
         steps: list[float | None] = [None, None]
         if before is not None:
-            errors = _known(
-                _step(before[1], values, name) for name in ("rx_errors", "tx_errors", "crc_errors")
-            )
+            # Without crc_errors: the kernel counts those in rx_errors too.
+            errors = _known(_step(before[1], values, name) for name in ("rx_errors", "tx_errors"))
             steps = [_step(before[1], values, "changes"), sum(errors) if errors else None]
-        _put(minute["link"], port, [values["speed"], values["up"], *steps])
+        _put(minute["link"], port, [values["speed"], values["up"], *steps], MAX_PORTS)
 
     def _faults(self, point: AccessPoint, minute: dict[str, Any], values: dict[str, Any]) -> None:
         """New ones since the last reading. The log keeps only so many lines:
@@ -479,7 +552,7 @@ class Monitor:
     def _seen(self, point: AccessPoint, at: float, values: dict[str, Any]) -> None:
         # A scan replaces the one before it.
         point.seen = {k: v for k, v in point.seen.items() if at - v[4] < LONGEST_STEP}
-        if None in (values["bssid"], values["mhz"], values["signal"]):
+        if not values["mhz"] or values["signal"] is None:
             return
         if len(point.seen) < MAX_SEEN:
             point.seen[values["bssid"]] = [
@@ -528,7 +601,13 @@ class Monitor:
         if before is None and len(point.clients) >= MAX_CLIENTS:
             return
         point.clients[key] = (at, values)
-        if values["signal"] is None or values["mac"] is None:
+        if values["signal"] is None:
+            return
+        # An access point still lists a client for a while that has gone to
+        # another one, with the signal it had: what counts is when it heard
+        # it last.
+        idle = (values["inactive"] or 0) / 1000
+        if idle > (60 if before is None else max(60.0, at - before[0])):
             return
         hour = int(at // 3600)
         if hour not in self.hours:
@@ -541,7 +620,7 @@ class Monitor:
         use_key = (values["mac"], point.address, values["wlan"])
         use = uses.get(use_key)
         if use is None:
-            if len(uses) >= MAX_CLIENTS:
+            if len(uses) >= MAX_USES:
                 return
             wlan = point.wlans.get(values["wlan"], {})
             radio = point.radios.get(wlan.get("phy", ""))
@@ -561,7 +640,7 @@ class Monitor:
             # It connected since the last reading, for the first time or
             # again: its counters started at zero then.
             before = (at - max(connected, 60), values | dict.fromkeys(("rx", "tx", "airtime"), 0))
-        if before is not None and at - before[0] <= LONGEST_STEP:
+        if before is not None and _step_fits(at - before[0]):
             one.bytes = (_step(before[1], values, "rx") or 0) + (
                 _step(before[1], values, "tx") or 0
             )
@@ -585,14 +664,11 @@ class Monitor:
             _name_user(minute["use"], values["mac"], values["wlan"], one)
         one.abilities = values["abilities"]
         one.levels[sum(signal < level for level in LEVELS)] = 1
-        # An access point still lists a client for a while that has gone
-        # to another one; the one it is idle on is not where it is.
-        if (values["inactive"] or 0) < 60_000:
-            place = (point.address, values["wlan"])
-            last = self.places.get(values["mac"])
-            if last is not None and last != place:
+        heard, last = at - idle, self.places.get(values["mac"])
+        if last is None or heard > last[2]:
+            if last is not None and last[:2] != (point.address, values["wlan"]):
                 one.hops = 1
-            _put(self.places, values["mac"], place, MAX_CLIENTS)
+            _put(self.places, values["mac"], (point.address, values["wlan"], heard), MAX_USES)
         use.add(one)
 
     def clients(self) -> dict[str, dict[int, dict[tuple[str, str], Use]]]:
@@ -633,23 +709,34 @@ class Monitor:
             point.minutes.extend(item["minutes"])
             point.wlans.update(item["wlans"])
             point.starts.extend(item["starts"])
-            # Not in a file of the first test version, whose minutes lack
-            # the later parts as well.
-            for minute in point.minutes:
-                for name in ("answer", "link", "faults"):
-                    minute.setdefault(name, {})
-                minute.setdefault("top", None)
-                minute.setdefault("use", [])
-            point.firmware = item.get("firmware", "")
-            point.trend.update(dict(item.get("trend", [])))
-            point.changes.extend(item.get("changes", []))
-            point.seen.update(item.get("seen", {}))
-            if not point.trend:
-                for minute in point.minutes:
-                    self._trend(point, minute)
+            point.firmware = item["firmware"]
+            point.trend.update(dict(item["trend"]))
+            point.changes.extend(item["changes"])
+            point.seen.update(item["seen"])
+            if not all(_is_minute(minute) for minute in point.minutes):
+                raise ValueError(f"a minute of {point.address} lacks a part")
             self.access_points[point.address] = point
         for hour, uses in stored["hours"]:
             self.hours[hour] = {(u[0], u[1], u[2]): Use(*u[3:]) for u in uses}
+
+
+#: The parts of a minute that are a table.
+_TABLES: Final = ("cpu", "port", "radio", "wlan", "answer", "link", "faults")
+
+
+def _is_minute(minute: Any) -> bool:
+    return (
+        isinstance(minute, dict)
+        and isinstance(minute["at"], int | float)
+        and all(isinstance(minute[part], dict) for part in _TABLES)
+        and isinstance(minute["use"], list)
+        and {"up", "memory", "flowd", "top"} <= minute.keys()
+    )
+
+
+def _step_fits(seconds: float) -> bool:
+    """Whether two readings are far enough apart, and not too far."""
+    return 0 < seconds <= LONGEST_STEP
 
 
 def _fields(use: Use) -> list[Any]:
@@ -713,6 +800,9 @@ def acute(monitor: Monitor, now: float) -> list[Finding]:
     """What is wrong now, one access point at a time."""
     found = []
     for point in monitor.access_points.values():
+        # Off for a day is no longer a fault: taken out of service.
+        if point.last < now - 86400:
+            continue
         name = {"name": point.title}
         recent = [m for m in point.minutes if m["at"] > now - SILENT]
         if not recent:
@@ -771,11 +861,15 @@ def _processor(point: AccessPoint, now: float) -> list[Finding]:
     core, minutes = max(full.items(), key=lambda item: len(item[1]))
     if len(minutes) < 5:
         return []
-    others = _mean(
-        _known(busy for m in minutes for other, (busy, _) in m["cpu"].items() if other != core)
-    )
+    known = _known(busy for m in minutes for other, (busy, _) in m["cpu"].items() if other != core)
+    others = _mean(known)
     flowd = _mean(_known(m["flowd"] for m in minutes))
-    key = "core_flowd" if flowd >= 30 else "core_one" if others < 50 else "core_all"
+    if flowd >= 30:
+        key = "core_flowd"
+    elif not known:  # a single one: nothing to share its work with
+        key = "core_alone"
+    else:
+        key = "core_one" if others < 50 else "core_all"
     return [
         Finding(
             key,
@@ -828,31 +922,43 @@ def _slow(minute: dict[str, Any], target: str) -> bool | None:
     return bool(lost * 5 >= sent * 2 or (mean is not None and mean >= SLOW[target]))
 
 
+def _mute(point: AccessPoint, target: str, now: float) -> bool:
+    """Whether a target has answered no ping of the last day, at least an
+    hour of them: it does not answer pings, which says nothing about how
+    fast it is."""
+    asked = [m["answer"][target] for m in _day(point, now) if target in m["answer"]]
+    return len(asked) >= 60 and all(lost >= sent for sent, lost, _, _ in asked)
+
+
 def _answers(points: list[AccessPoint], now: float) -> list[Finding]:
     """Slow answers over the cable, which no Wi-Fi setting changes: of the
     gateway (network), or of the internet or DNS while the gateway is fast."""
     found = []
     for target, least in (("gateway", 10), ("internet", 10), ("dns", 3)):
-        slow = {}
+        slow = []
         for point in points:
+            # A DNS server is asked for a name, not with a ping.
+            if target != "dns" and _mute(point, target, now):
+                continue
             minutes = [m for m in _day(point, now) if _slow(m, target)]
-            if target != "gateway":
+            if target != "gateway" and not _mute(point, "gateway", now):
                 minutes = [m for m in minutes if _slow(m, "gateway") is False]
             if len(minutes) >= least:
-                slow[point.title] = minutes
+                slow.append((point.title, minutes))
         if not slow:
             continue
-        name, minutes = max(slow.items(), key=lambda item: len(item[1]))
+        name, minutes = max(slow, key=lambda item: len(item[1]))
         answers = [m["answer"][target] for m in minutes]
+        means = _known(mean for _, _, mean, _ in answers)
         found.append(
             Finding(
                 f"{target}_slow",
                 {
-                    "names": ", ".join(sorted(slow)),
+                    "names": ", ".join(sorted(title for title, _ in slow)),
                     "name": name,
                     "minutes": len(minutes),
                     "at": minutes[-1]["at"],
-                    "mean": round(_mean(a[2] for a in answers if a[2] is not None)),
+                    "mean": round(_mean(means)) if means else "?",
                     "lost": round(100 * sum(a[1] for a in answers) / sum(a[0] for a in answers)),
                 },
             )

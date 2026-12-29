@@ -34,10 +34,19 @@ from homeassistant.util import dt as dt_util
 
 import aio_syslog_netflow as asnf
 
-from .access_points import Monitor
 from .checks import Outcome, prepare, relative, run_check, stem, summary
 from .const import DEVICE_OTHER, DEVICES, DOMAIN, KIND_DIAGNOSE, KIND_LISTENER, TLS_FILES
-from .monitoring import async_get_monitor, client, client_names, moment, overview, trend
+from .monitoring import (
+    View,
+    async_get_monitor,
+    async_page,
+    client,
+    client_names,
+    moment,
+    overview,
+    trend,
+    view,
+)
 from .uploads import OPEN_DIALOGS, async_forget_uploads, named_files, store_uploads
 
 CHECKS = ("machine", "throughput", "syslog", "netflow")
@@ -632,16 +641,15 @@ class DiagnoseOptionsFlow(OptionsFlow):
     async def _page(
         self,
         step_id: str,
-        page: Callable[[HomeAssistant, Monitor], str],
+        page: Callable[[View], str],
         user_input: dict[str, Any] | None,
     ) -> ConfigFlowResult:
         if user_input is not None:
             return self.async_create_entry(data=dict(self.config_entry.options))
-        monitor = await async_get_monitor(self.hass)
         return self.async_show_form(
             step_id=step_id,
             data_schema=vol.Schema({}),
-            description_placeholders={"summary": page(self.hass, monitor)},
+            description_placeholders={"summary": await async_page(self.hass, page)},
         )
 
     async def async_step_access_points_moment(
@@ -654,8 +662,7 @@ class DiagnoseOptionsFlow(OptionsFlow):
             chosen = dt_util.parse_datetime(user_input["at"])
             if chosen is not None:
                 at = dt_util.as_local(chosen)  # without a zone: the local one
-                monitor = await async_get_monitor(self.hass)
-                summary_ = moment(self.hass, monitor, at.timestamp())
+                summary_ = await async_page(self.hass, moment, at.timestamp())
         return self.async_show_form(
             step_id="access_points_moment",
             data_schema=vol.Schema(
@@ -674,7 +681,7 @@ class DiagnoseOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Where one device was; the form stays to look at another."""
         monitor = await async_get_monitor(self.hass)
-        names = client_names(self.hass, monitor)
+        names = client_names(view(self.hass, monitor))
         chosen = user_input["client"] if user_input is not None else None
         options = [selector.SelectOptionDict(value=mac, label=name) for mac, name in names.items()]
         key = vol.Required("client", default=chosen) if chosen else vol.Required("client")
@@ -690,7 +697,7 @@ class DiagnoseOptionsFlow(OptionsFlow):
                 }
             ),
             description_placeholders={
-                "summary": client(self.hass, monitor, chosen) if chosen else ""
+                "summary": await async_page(self.hass, client, chosen) if chosen else ""
             },
             last_step=False,
         )

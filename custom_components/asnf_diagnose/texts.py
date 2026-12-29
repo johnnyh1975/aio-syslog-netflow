@@ -42,6 +42,10 @@ TEXTS: Final[dict[str, dict[str, str]]] = {
             "**{name}**: move devices to another access point. All cores were busy for {minutes} "
             "minutes, last at {at} (core {core} full, the others {others} %)."
         ),
+        "core_alone": (
+            "**{name}**: move devices to another access point. Core {core}, the only one, was full "
+            "for {minutes} minutes, last at {at}."
+        ),
         "air_others": (
             "**{name}**, {band}: try another channel. Channel {channel} was full for {minutes} "
             "minutes, last at {at}: {busy} % busy, {other} % of it by others, {own} % by this "
@@ -110,7 +114,7 @@ TEXTS: Final[dict[str, dict[str, str]]] = {
         "link_slow": "**{name}**: check the cable. The LAN port runs at {speed} Mbit/s instead of 1000.",
         "link_errors": "**{name}**: check cable and switch port. {errors} faulty packets and {changes} changes of the link on the LAN port in 24 hours, last at {at}.",
         "gateway_slow": "**{names}**: look at cable, switch and firewall, not at the Wi-Fi. The gateway answered slowly or not at all over the cable, on {name} for {minutes} minutes, last at {at} ({mean} ms on average, {lost} % lost).",
-        "internet_slow": "Internet, not Wi-Fi: seen from **{names}**, the internet answered slowly or not at all over the cable while the gateway was fast, on {name} for {minutes} minutes, last at {at} ({mean} ms on average, {lost} % lost).",
+        "internet_slow": "Internet, not Wi-Fi: seen from **{names}**, the internet answered slowly or not at all over the cable, on {name} for {minutes} minutes, last at {at} ({mean} ms on average, {lost} % lost).",
         "dns_slow": "DNS, not Wi-Fi: seen from **{names}**, the DNS server answered slowly or not at all, on {name} {minutes} times, last at {at} ({mean} ms on average, {lost} % lost).",
         "client_hops": "Device **{client}** ({ssid}) keeps changing its place: {count} times in {hours} hours between {names} ({airtime} minutes of airtime). Less transmit power on 2.4 GHz or a test without 802.11r can help.",
         "band": "Band",
@@ -119,7 +123,7 @@ TEXTS: Final[dict[str, dict[str, str]]] = {
         "place": "Access point",
         "hour": "Hour from",
         "range": "Weakest / strongest",
-        "levels": "Share of the minutes per signal in dBm, as the access point receives the device: -60 or better is very good, -67 good, -75 just enough. Counted since this version.",
+        "levels": "Share of the minutes per signal in dBm, as the access point receives the device: -60 or better is very good, -67 good, -75 just enough.",
     },
     "de": {
         "recommendations": "Empfehlungen",
@@ -154,6 +158,10 @@ TEXTS: Final[dict[str, dict[str, str]]] = {
         "core_all": (
             "**{name}**: Geräte auf einen anderen Access Point verteilen. Alle Kerne waren {minutes} "
             "Minuten stark ausgelastet, zuletzt um {at} (Kern {core} voll, die übrigen {others} %)."
+        ),
+        "core_alone": (
+            "**{name}**: Geräte auf einen anderen Access Point verteilen. Kern {core}, der einzige, "
+            "war {minutes} Minuten lang voll, zuletzt um {at}."
         ),
         "air_others": (
             "**{name}**, {band}: anderen Kanal testen. Kanal {channel} war {minutes} Minuten voll, "
@@ -202,7 +210,7 @@ TEXTS: Final[dict[str, dict[str, str]]] = {
         "top": "Aktivster Prozess: {busiest} ({busy} %), größter: {largest} ({megabytes} MB).",
         "speed": "Verbindung {speed} Mbit/s",
         "answers": "Antwortzeit",
-        "gateway": "Firewall",
+        "gateway": "Gateway",
         "internet": "Internet",
         "around": "Andere WLANs in der Umgebung (Suche von {at}): {parts}.",
         "seen": "Kanal {channel}: {count}, stärkstes {signal} dBm",
@@ -222,8 +230,8 @@ TEXTS: Final[dict[str, dict[str, str]]] = {
         "driver": "**{name}**: {crashes} Abstürze eines Funkteils und {timeouts} Netzwerk-Aussetzer in 24 Stunden, zuletzt um {at}. Häufen sie sich, 30 Sekunden vom Strom nehmen.",
         "link_slow": "**{name}**: Kabel prüfen. Der LAN-Port läuft mit {speed} statt 1000 Mbit/s.",
         "link_errors": "**{name}**: Kabel und Switch-Port prüfen. {errors} fehlerhafte Pakete und {changes} Wechsel der Verbindung am LAN-Port in 24 Stunden, zuletzt um {at}.",
-        "gateway_slow": "**{names}**: Kabel, Switch und Firewall ansehen, nicht das WLAN. Die Firewall antwortete über das Kabel langsam oder gar nicht, an {name} {minutes} Minuten lang, zuletzt um {at} (im Mittel {mean} ms, {lost} % verloren).",
-        "internet_slow": "Internet, nicht WLAN: Von **{names}** aus antwortete das Internet über das Kabel langsam oder gar nicht, während die Firewall schnell war, an {name} {minutes} Minuten lang, zuletzt um {at} (im Mittel {mean} ms, {lost} % verloren).",
+        "gateway_slow": "**{names}**: Kabel, Switch und Firewall ansehen, nicht das WLAN. Das Gateway antwortete über das Kabel langsam oder gar nicht, an {name} {minutes} Minuten lang, zuletzt um {at} (im Mittel {mean} ms, {lost} % verloren).",
+        "internet_slow": "Internet, nicht WLAN: Von **{names}** aus antwortete das Internet über das Kabel langsam oder gar nicht, an {name} {minutes} Minuten lang, zuletzt um {at} (im Mittel {mean} ms, {lost} % verloren).",
         "dns_slow": "DNS, nicht WLAN: Von **{names}** aus antwortete der DNS-Server langsam oder gar nicht, an {name} {minutes}-mal, zuletzt um {at} (im Mittel {mean} ms, {lost} % verloren).",
         "client_hops": "Gerät **{client}** ({ssid}) wechselt ständig den Platz: {count}-mal in {hours} Stunden zwischen {names} ({airtime} Minuten Funkzeit). Weniger Sendeleistung auf 2,4 GHz oder ein Test ohne 802.11r kann helfen.",
         "band": "Band",
@@ -232,6 +240,6 @@ TEXTS: Final[dict[str, dict[str, str]]] = {
         "place": "Access Point",
         "hour": "Stunde ab",
         "range": "Schwächster / stärkster",
-        "levels": "Anteil der Minuten je Empfang in dBm, wie der Access Point das Gerät hört: -60 oder besser ist sehr gut, -67 gut, -75 gerade ausreichend. Wird erst seit dieser Version gezählt.",
+        "levels": "Anteil der Minuten je Empfang in dBm, wie der Access Point das Gerät hört: -60 oder besser ist sehr gut, -67 gut, -75 gerade ausreichend.",
     },
 }

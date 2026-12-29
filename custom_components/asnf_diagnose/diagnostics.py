@@ -4,7 +4,6 @@ replaced as in the tools' reports, so the file can go into an issue."""
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Callable
 from typing import Any, Final
@@ -42,8 +41,7 @@ async def async_get_config_entry_diagnostics(
         monitor = await async_get_monitor(hass)
         if monitor.access_points:
             # Copied here, where no measurement comes in between.
-            text = json.dumps(monitor.as_stored())
-            data["access_points"] = await hass.async_add_executor_job(shareable, text)
+            data["access_points"] = await hass.async_add_executor_job(shareable, monitor.copy())
         return data
     health = listener.handle.health()
     now = dt_util.utcnow()

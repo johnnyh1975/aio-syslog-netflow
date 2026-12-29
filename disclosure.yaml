@@ -99,6 +99,7 @@ generated_files:
       One day of measurements of OpenWrt access points that send them, with the
       MAC addresses of Wi-Fi devices and Wi-Fi names, four weeks of hourly
       figures without devices, and the Wi-Fis around from the last scan.
+      Deleted with the last NetFlow entry.
     x-contains: [device_metrics, mac_addresses]
   - path: asnf_diagnose/tls/
     note: Certificate, private key and client CA uploaded in the form, readable by Home Assistant's user only.

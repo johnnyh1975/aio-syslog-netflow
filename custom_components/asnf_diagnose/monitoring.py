@@ -8,12 +8,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from datetime import timedelta
+from inspect import signature
 from typing import Any, Final
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_track_time_interval
@@ -44,7 +46,7 @@ _LOGGER = logging.getLogger(__name__)
 
 STORE_KEY = f"{DOMAIN}.access_points"
 STORE_VERSION = 1
-#: The file holds a day of measurements (a few MB for five access points):
+#: The file holds a day of measurements (some 20 MB for five access points):
 #: written when Home Assistant stops, and rarely in between.
 SAVE_EVERY = timedelta(hours=6)
 CHECK_EVERY = timedelta(minutes=1)
@@ -61,41 +63,100 @@ async def async_get_monitor(hass: HomeAssistant) -> Monitor:
     return monitor
 
 
+def _store(hass: HomeAssistant) -> Store[dict[str, Any]]:
+    # Home Assistant turns the data into JSON in the event loop unless it
+    # is told not to; versions without the option never do.
+    options: dict[str, Any] = {}
+    if "serialize_in_event_loop" in signature(Store.__init__).parameters:
+        options["serialize_in_event_loop"] = False
+    return Store(hass, STORE_VERSION, STORE_KEY, private=True, **options)
+
+
 async def _load(hass: HomeAssistant) -> Monitor:
+    """Nothing here stops an entry: it starts empty instead."""
     monitor = Monitor()
-    store: Store[dict[str, Any]] = Store(hass, STORE_VERSION, STORE_KEY, private=True)
     try:
-        if stored := await store.async_load():
-            monitor.restore(stored)
-    except (KeyError, IndexError, TypeError, ValueError) as err:
-        _LOGGER.warning("The stored access point measurements could not be read: %s", err)
-        monitor = Monitor()
+        if stored := await _store(hass).async_load():
+            await hass.async_add_executor_job(monitor.restore, stored)
+    except Exception:  # damaged, or of a newer version
+        _LOGGER.warning(
+            "The stored access point measurements cannot be used; starting without", exc_info=True
+        )
+        return Monitor()
+    return monitor
+
+
+async def async_save(hass: HomeAssistant) -> None:
+    """Write the measurements, or delete the file without any. No error
+    reaches the caller, who has more to stop."""
+    monitor = await async_get_monitor(hass)
+    try:
+        if monitor.access_points:
+            # Put together from a copy, outside the event loop: the file of
+            # five access points has some 20 MB.
+            stored = await hass.async_add_executor_job(monitor.copy().as_stored)
+            await _store(hass).async_save(stored)
+        else:
+            await _store(hass).async_remove()
+    except Exception:  # a full disk, say
+        _LOGGER.warning("The access point measurements cannot be kept", exc_info=True)
+
+
+@callback
+def async_watch(hass: HomeAssistant, monitor: Monitor, entry_id: str) -> None:
+    """Save and check regularly while at least one NetFlow entry runs."""
+    data = hass.data[DOMAIN]
+    watchers: set[str] = data.setdefault("watchers", set())
+    watchers.add(entry_id)
+    if "stop_watching" in data:
+        return
     started = dt_util.utcnow().timestamp()
     reported: set[str] = set()
 
     async def save(_: Any = None) -> None:
-        if monitor.access_points:
-            await store.async_save(monitor.as_stored())
+        await async_save(hass)
 
     @callback
     def check(_: Any = None) -> None:
         now = dt_util.utcnow().timestamp()
-        monitor.forget(now)
+        # Before that an access point may be old only because nobody
+        # listened.
         if now >= started + SETTLE:
+            monitor.forget(now)
             report(hass, acute(monitor, now), reported)
 
-    timers = [
+    ends = [
         async_track_time_interval(hass, save, SAVE_EVERY, cancel_on_shutdown=True),
         async_track_time_interval(hass, check, CHECK_EVERY, cancel_on_shutdown=True),
+        # Home Assistant does not unload entries when it stops.
+        hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, save),
     ]
 
-    async def stop(_: Event) -> None:
-        for cancel in timers:
-            cancel()
-        await save()
+    @callback
+    def stop() -> None:
+        for end in ends:
+            end()
+        report(hass, [], reported)
 
-    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop)
-    return monitor
+    data["stop_watching"] = stop
+
+
+async def async_unwatch(hass: HomeAssistant, entry_id: str) -> None:
+    """The entry stops. With the last one the checks end, or they would
+    report every access point as silent."""
+    data = hass.data.get(DOMAIN, {})
+    watchers: set[str] = data.get("watchers", set())
+    watchers.discard(entry_id)
+    if watchers or "stop_watching" not in data:
+        return
+    data.pop("stop_watching")()
+    await async_save(hass)
+
+
+async def async_forget(hass: HomeAssistant) -> None:
+    """The last NetFlow entry is removed: so are the measurements."""
+    hass.data.get(DOMAIN, {}).pop("monitor", None)
+    await _store(hass).async_remove()
 
 
 @callback
@@ -114,7 +175,7 @@ def report(hass: HomeAssistant, findings: list[Finding], reported: set[str]) -> 
             is_persistent=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key=f"access_point_{finding.key}",
-            translation_placeholders=_shown(hass, finding.values),
+            translation_placeholders=_shown({}, finding.values),
             learn_more_url="https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/access-points.md",
         )
     for issue in reported - now:
@@ -126,7 +187,34 @@ def report(hass: HomeAssistant, findings: list[Finding], reported: set[str]) -> 
 type Texts = dict[str, str]
 
 
-def _shown(hass: HomeAssistant, values: dict[str, Any]) -> dict[str, str]:
+type Names = dict[str, str]
+
+
+@dataclass(frozen=True, slots=True)
+class View:
+    """What a page is made from: a copy of the measurements, and what only
+    the event loop may ask Home Assistant for."""
+
+    monitor: Monitor
+    texts: Texts
+    #: MAC -> the name Home Assistant knows the device by.
+    names: Names
+
+
+@callback
+def view(hass: HomeAssistant, monitor: Monitor) -> View:
+    language = "de" if hass.config.language.startswith("de") else "en"
+    return View(monitor.copy(), TEXTS[language], _names(hass, monitor))
+
+
+async def async_page(hass: HomeAssistant, page: Callable[..., str], *args: Any) -> str:
+    """A page, made outside the event loop: a day of five access points
+    takes some tenths of a second."""
+    seen = view(hass, await async_get_monitor(hass))
+    return await hass.async_add_executor_job(page, seen, *args)
+
+
+def _shown(names: Names, values: dict[str, Any]) -> dict[str, str]:
     """The figures as text: a time in the local zone, a client by the name
     Home Assistant knows it by."""
     shown = {}
@@ -134,34 +222,42 @@ def _shown(hass: HomeAssistant, values: dict[str, Any]) -> dict[str, str]:
         if key == "at":
             shown[key] = _clock(value)
         elif key == "client":
-            shown[key] = _client(hass, value)
+            shown[key] = names.get(value, value)
         elif key == "users":
-            shown[key] = ", ".join(f"{_client(hass, mac)} ({mb} MB)" for mac, mb in value)
+            shown[key] = ", ".join(f"{names.get(mac, mac)} ({mb} MB)" for mac, mb in value)
         else:
             shown[key] = str(value)
     return shown
 
 
-def _client(hass: HomeAssistant, mac: str) -> str:
-    device = dr.async_get(hass).async_get_device(connections={(dr.CONNECTION_NETWORK_MAC, mac)})
-    names = [device.name_by_user, device.name] if device is not None else []
+def _names(hass: HomeAssistant, monitor: Monitor) -> Names:
+    """The names of the clients of the last day, without those that have
+    none."""
     # Another integration may know the name, or have only the MAC for one.
+    tracked: dict[str, list[Any]] = {}
     for state in hass.states.async_all("device_tracker"):
         known = state.attributes.get("mac") or state.attributes.get("mac_address")
-        if isinstance(known, str) and dr.format_mac(known) == mac:
-            names += [state.attributes.get("host_name"), state.attributes.get("friendly_name")]
-    for name in names:
-        if isinstance(name, str) and name.strip() and mac not in dr.format_mac(name.strip()):
-            return f"{clean(name.strip())} ({short(mac)})"
-    return mac
+        if isinstance(known, str):
+            tracked.setdefault(dr.format_mac(known), []).extend(
+                (state.attributes.get("host_name"), state.attributes.get("friendly_name"))
+            )
+    registry = dr.async_get(hass)
+    macs = {mac for uses in monitor.hours.values() for mac, _, _ in uses}
+    # The minutes reach back a little further than the hours.
+    macs |= {u[0] for p in monitor.access_points.values() for m in p.minutes for u in m["use"]}
+    names = {}
+    for mac in macs:
+        device = registry.async_get_device(connections={(dr.CONNECTION_NETWORK_MAC, mac)})
+        found = [device.name_by_user, device.name] if device is not None else []
+        for name in (*found, *tracked.get(mac, ())):
+            if isinstance(name, str) and name.strip() and mac not in dr.format_mac(name.strip()):
+                names[mac] = f"{clean(name.strip())} ({short(mac)})"
+                break
+    return names
 
 
 def _clock(at: float, form: str = "%d.%m. %H:%M") -> str:
     return dt_util.as_local(dt_util.utc_from_timestamp(at)).strftime(form)
-
-
-def _texts(hass: HomeAssistant) -> Texts:
-    return TEXTS["de" if hass.config.language.startswith("de") else "en"]
 
 
 def _sorted(monitor: Monitor) -> list[AccessPoint]:
@@ -173,14 +269,14 @@ def _table(head: list[str], rows: list[list[str]]) -> list[str]:
     return ["", *("| " + " | ".join(line) + " |" for line in lines), ""]
 
 
-def overview(hass: HomeAssistant, monitor: Monitor) -> str:
+def overview(seen: View) -> str:
     """Recommendations and the figures of now, as Markdown."""
-    texts = _texts(hass)
+    monitor, texts = seen.monitor, seen.texts
     now = dt_util.utcnow().timestamp()
     findings = acute(monitor, now) + recommendations(monitor, now)
     lines = [f"### {texts['recommendations']}", ""]
     for finding in findings:
-        shown = _shown(hass, finding.values)
+        shown = _shown(seen.names, finding.values)
         line = f"- {texts[finding.key].format(**shown)}"
         if shown.get("users"):
             line += " " + texts["users"].format(users=shown["users"])
@@ -188,7 +284,7 @@ def overview(hass: HomeAssistant, monitor: Monitor) -> str:
     if not findings:
         lines.append(f"- {texts['nothing']}")
     points = _sorted(monitor)
-    shortest = min((len(p.minutes) for p in points), default=0)
+    shortest = min((len(p.minutes) for p in points if p.last > now - 86400), default=0)
     if shortest < ENOUGH:
         lines += ["", texts["early"].format(hours=f"{shortest / 60:.1f}", enough=ENOUGH // 60)]
     lines += ["", f"### {texts['measured']}"]
@@ -236,7 +332,7 @@ def _point(point: AccessPoint, texts: Texts) -> list[str]:
         wlans = ", ".join(
             texts["wlan"].format(
                 ssid=wlan["ssid"],
-                vlan=wlan["vlan"],
+                vlan=_or_unknown(wlan["vlan"]),
                 clients=_or_unknown(last["wlan"].get(name)),
             )
             for name, wlan in sorted(point.wlans.items())
@@ -298,11 +394,11 @@ def _around(point: AccessPoint, texts: Texts) -> str:
 AROUND: Final = 5
 
 
-def moment(hass: HomeAssistant, monitor: Monitor, at: float) -> str:
+def moment(seen: View, at: float) -> str:
     """All access points in the minutes around a time, as Markdown."""
-    texts = _texts(hass)
+    texts, names = seen.texts, seen.names
     lines: list[str] = []
-    for point in _sorted(monitor):
+    for point in _sorted(seen.monitor):
         minutes = [m for m in point.minutes if abs(m["at"] - at) <= AROUND * 60 + 30]
         lines += ["", f"**{point.title}**"]
         if not minutes:
@@ -321,7 +417,7 @@ def moment(hass: HomeAssistant, monitor: Monitor, at: float) -> str:
             row.append(_answer(minute, "internet"))
             row.append(
                 ", ".join(
-                    f"{_client(hass, mac)} {kilobytes / 1000:.0f} MB{_on(point, wlan, minute)}"
+                    f"{names.get(mac, mac)} {kilobytes / 1000:.0f} MB{_on(point, wlan, minute)}"
                     for mac, wlan, kilobytes, _ in minute["use"][:3]
                 )
                 or "-"
@@ -357,7 +453,7 @@ def _answer(minute: dict[str, Any], target: str) -> str:
     if target not in minute["answer"]:
         return "-"
     sent, lost, mean, _ = minute["answer"][target]
-    text = "-" if mean is None else f"{mean:.0f} ms"
+    text = "?" if mean is None else f"{mean:.0f} ms"
     return f"{text}, {lost}/{sent} ✗" if lost else text
 
 
@@ -365,11 +461,11 @@ def _answer(minute: dict[str, Any], target: str) -> str:
 TREND_DAYS: Final = 14
 
 
-def trend(hass: HomeAssistant, monitor: Monitor) -> str:
+def trend(seen: View) -> str:
     """Per access point a line a day, and what its changed settings did."""
-    texts = _texts(hass)
+    texts = seen.texts
     lines = [texts["trend"]]
-    for point in _sorted(monitor):
+    for point in _sorted(seen.monitor):
         days: dict[str, list[dict[str, Any]]] = {}
         for hour, kept in sorted(point.trend.items()):
             days.setdefault(_clock(hour * 3600, "%d.%m."), []).append(kept)
@@ -423,16 +519,16 @@ def trend(hass: HomeAssistant, monitor: Monitor) -> str:
     return displayable("\n".join(lines))
 
 
-def client_names(hass: HomeAssistant, monitor: Monitor) -> dict[str, str]:
+def client_names(seen: View) -> dict[str, str]:
     """MAC and name of the devices of the last day, sorted by name."""
-    names = {mac: _client(hass, mac) for mac in monitor.clients()}
+    names = {mac: seen.names.get(mac, mac) for mac in seen.monitor.clients()}
     # The ones without a name, which show their MAC, go last.
     return dict(sorted(names.items(), key=lambda item: (item[1] == item[0], item[1].lower())))
 
 
-def client(hass: HomeAssistant, monitor: Monitor, mac: str) -> str:
+def client(seen: View, mac: str) -> str:
     """Where a device was in the last day and how well it was received."""
-    texts = _texts(hass)
+    monitor, texts = seen.monitor, seen.texts
     hours = monitor.clients().get(mac, {})
     titles = {p.address: p.title for p in monitor.access_points.values()}
     places: dict[tuple[str, str], Use] = {}
@@ -444,7 +540,7 @@ def client(hass: HomeAssistant, monitor: Monitor, mac: str) -> str:
             whole.add(use)
             rows.append(
                 [
-                    _clock(hour * 3600, "%d.%m. %H:00"),
+                    _clock(hour * 3600, "%d.%m. %H:%M"),
                     title,
                     use.band,
                     str(use.minutes),
@@ -453,7 +549,7 @@ def client(hass: HomeAssistant, monitor: Monitor, mac: str) -> str:
                     f"{use.bytes / 1e6:.0f}",
                 ]  # fmt: skip
             )
-    lines = [f"**{_client(hass, mac)}** ({mac})"]
+    lines = [f"**{seen.names.get(mac, mac)}** ({mac})"]
     if not rows:
         return displayable("\n".join([*lines, "", texts["no_minutes"]]))
     bounds = [f"≥ {level}" for level in LEVELS] + [f"< {LEVELS[-1]}"]
@@ -472,12 +568,11 @@ def client(hass: HomeAssistant, monitor: Monitor, mac: str) -> str:
     return displayable("\n".join(lines))
 
 
-def shareable(text: str) -> dict[str, Any]:
+def shareable(monitor: Monitor) -> dict[str, Any]:
     """The measurements for the diagnostics download, which may go into an
     issue: access points, devices and Wi-Fis have a number for a name, the
-    same one throughout. Minutes and hours are a line of JSON each.
-    ``text`` is what the monitor stores, as JSON."""
-    stored = json.loads(text)
+    same one throughout. Minutes and hours are a line of JSON each."""
+    stored = monitor.as_stored()
     names: dict[str, str] = {}
 
     def number(kind: str, found: Iterable[str]) -> None:
@@ -485,14 +580,19 @@ def shareable(text: str) -> dict[str, Any]:
         names.update({name: f"{kind} {n}" for n, name in enumerate(new, 1)})
 
     points = stored["access_points"]
+    # The hours also name access points that are gone, and Wi-Fis that had
+    # another name then.
+    uses = [use for _, uses in stored["hours"] for use in uses]
     number("access point", (point["address"] for point in points))
-    number("device", (use[0] for _, uses in stored["hours"] for use in uses))
+    number("former access point", (use[1] for use in uses))
+    number("device", (use[0] for use in uses))
     # The minutes reach back a little further than the hours.
     number(
         "former device",
         (use[0] for point in points for minute in point["minutes"] for use in minute["use"]),
     )
     number("Wi-Fi", (wlan["ssid"] for point in points for wlan in point["wlans"].values()))
+    number("former Wi-Fi", (use[3] for use in uses))
 
     def hidden(value: Any) -> Any:
         if isinstance(value, dict):

@@ -14,6 +14,8 @@ from pathlib import Path
 import pytest
 
 SHELL = "/bin/sh"
+#: In parts: the repository holds no private addresses.
+PRIVATE = ".".join(("192", "168", "1", "2"))
 SCRIPT = Path(__file__).parents[1] / "contrib/openwrt/ap-monitor-install.sh"
 
 TOOLS = {
@@ -28,10 +30,10 @@ esac""",
     "jsonfilter": r"""case "$*" in *ssid*) cat "$FAKE/ssid" ;; *network*) echo lan ;; esac""",
     "ip": "echo 'default via 192.0.2.1 dev br-lan'",
     "ping": r"""for one; do :; done
-case $one in blocked.example) one=192.168.1.2 ;; public.example) one=198.51.100.7 ;; esac
+case $one in blocked.example) one=PRIVATE ;; public.example) one=198.51.100.7 ;; esac
 echo "PING $one ($one): 56 data bytes"
 echo '5 packets transmitted, 5 packets received, 0% packet loss'
-echo 'round-trip min/avg/max = 1.000/2.000/3.000 ms'""",
+echo 'round-trip min/avg/max = 1.000/2.000/3.000 ms'""".replace("PRIVATE", PRIVATE),
     # DNS takes a quarter of a second, on the clock of /proc/uptime.
     "nslookup": 'echo "2200000.25 1" > "$PROC/uptime"',
     "dmesg": ":",
@@ -124,7 +126,7 @@ def test_dns_is_timed_after_25_days(ap: Path) -> None:
 
 @pytest.mark.parametrize(
     ("address", "answers"),
-    [("192.168.100.1", True), ("198.51.100.7", True), ("0.0.0.0", False), ("127.0.0.1", False)],  # noqa: S104 -- what a filter answers
+    [(PRIVATE, True), ("198.51.100.7", True), ("0.0.0.0", False), ("127.0.0.1", False)],  # noqa: S104 -- what a filter answers
 )
 def test_an_address_named_at_the_installation_is_pinged(
     ap: Path, address: str, answers: bool

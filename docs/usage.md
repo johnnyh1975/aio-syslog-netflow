@@ -703,7 +703,10 @@ of counters (delta, total, post-observation delta or total, initiator),
 the first the record has. When that pair holds running totals since the
 flow began, `flow.totals` is True: adding such records up would count a
 long flow's bytes again with every update. `FlowAggregator` leaves them
-out and counts them in `summary.totals_skipped`.
+out and counts them in `summary.totals_skipped`. A flow whose record has no
+byte or packet count (`flow.bytes` or `flow.packets` is `None`) is summed as
+a flow with 0 for what it lacks; `summary.without_counts` says how many there
+were, and with any of them the sums are a lower bound.
 
 So that flows can be read right after a restart, keep the templates:
 `handle.export_templates()` gives those of the exporters the subscription

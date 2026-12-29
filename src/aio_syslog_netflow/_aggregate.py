@@ -315,6 +315,12 @@ class FlowSummary:
     ``totals_skipped`` counts flows left out because their exporter sent
     running totals (:attr:`FlowRecord.totals`): added up, every update of
     a long flow would count its bytes again.
+
+    ``without_counts`` counts the flows whose record had no byte count or no
+    packet count (``None``). They are in the sums as flows, and what they
+    lack as 0, so with any of them the bytes or packets are a lower bound.
+    ``incomplete`` stays as it is: nothing was lost, the exporter does not
+    send it.
     """
 
     start: float
@@ -340,6 +346,7 @@ class FlowSummary:
     ports: tuple[PortTotals, ...] = ()
     other_ports: FlowTotals = FlowTotals(0, 0, 0)
     undecoded: Mapping[str, int] = _NOTHING
+    without_counts: int = 0
     # Built on the first top_peers(): source -> {destination: sums}.
     _peers_by_source: dict[str, dict[str, list[int]]] | None = field(
         default=None, init=False, compare=False, repr=False
@@ -669,6 +676,7 @@ class FlowAggregator:
         self._other_hosts = [0, 0, 0]
         self._unaddressed = [0, 0, 0]
         self._totals_skipped = 0
+        self._without_counts = 0
         # outbound, inbound, internal, external: [bytes, packets, flows]
         self._directions = [[0, 0, 0] for _ in range(4)]
         # name -> [bytes_out, packets_out, flows_out, bytes_in, packets_in, flows_in]
@@ -821,6 +829,8 @@ class FlowAggregator:
                 added_bytes += octets
                 added_packets += packets
                 added_flows += 1
+                if flow.bytes is None or flow.packets is None:
+                    self._without_counts += 1
         finally:
             total[0] += added_bytes
             total[1] += added_packets
@@ -987,6 +997,7 @@ class FlowAggregator:
             ports=self._by_port(),
             other_ports=FlowTotals(*self._other_ports),
             undecoded=MappingProxyType(dict(self._reported[5])),
+            without_counts=self._without_counts,
         )
 
     def _fan_out_of(self, values: list[Any]) -> tuple[int | None, int | None, bool]:

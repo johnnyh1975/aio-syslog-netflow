@@ -86,8 +86,9 @@ extend-exclude = ["src/aio_syslog_netflow/_vendor/netflume", "tests/vendor_netfl
 [tool.ruff.lint]
 # As in roombapy-prime: F = pyflakes, B = bugbear, C4 = comprehensions,
 # UP = pyupgrade; plus S = bandit (this library parses untrusted network
-# input), ASYNC (blocking calls in coroutines), PT (pytest style).
-select = ["F", "B", "C4", "UP", "S", "ASYNC", "PT", "E", "W", "I"]
+# input), ASYNC (blocking calls in coroutines), PT (pytest style), BLE (a
+# broad except that neither logs nor raises again needs a reason).
+select = ["F", "B", "BLE", "C4", "UP", "S", "ASYNC", "PT", "E", "W", "I"]
 
 [tool.ruff.lint.per-file-ignores]
 # assert is how pytest checks; binding 0.0.0.0/:: in tests is the point.

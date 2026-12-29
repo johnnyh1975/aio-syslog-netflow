@@ -10,6 +10,12 @@ as to people. In short:
   source in the test or the doc; a Sophos preset counts as checked only
   once real lines confirmed it. Do not write expectations from the
   code's own output.
+- **Unknown is not zero.** Keep unknown, missing and zero apart, from
+  the received data to the result.
+- **One place.** Do not copy a rule or a calculation; use the existing
+  function.
+- **Fixes.** The test for a fix fails without it; run it against the old
+  code. Never mix a refactoring and a fix in one pull request.
 - **Private data.** Test data uses the documentation address ranges
   (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32) and
   MACs `02:00:00:00:00:NN`.

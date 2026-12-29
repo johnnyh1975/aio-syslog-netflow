@@ -1352,6 +1352,17 @@ def _sampler(record: dict[str, object]) -> int | None:
     return _int(record.get("selectorId")) if sampler is None else sampler
 
 
+def rate_missing(flow: FlowRecord) -> bool:
+    """Whether a flow names its sampler but nothing gave a rate: its
+    counts stand for more traffic, and nobody knows how much. The usual
+    case is a restart before the exporter's next options record. Sampler
+    0 is the exporter saying that the flow was not sampled."""
+    extra = flow._extra  # noqa: SLF001 -- the proxy costs more, per flow
+    if "samplerId" not in extra and "selectorId" not in extra:  # most
+        return False
+    return flow.sampling_rate is None and bool(_sampler(cast("dict[str, object]", extra)))
+
+
 #: Every element _rate and _sampler read: a record with none of them
 #: (most) takes its exporting process's rate after one set operation.
 _SAMPLING_ELEMENTS: Final = frozenset(

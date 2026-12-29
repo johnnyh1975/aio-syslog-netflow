@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import pickle
+import struct
 from typing import Any
 
 import pytest
@@ -13,6 +14,7 @@ from hypothesis import strategies as st
 
 import aio_syslog_netflow as asnf
 from aio_syslog_netflow._aggregate import FOLD_SHARE, MAX_ENTRIES, MIN_ENTRIES
+from aio_syslog_netflow._netflow.decoder import Export, NetflowDecoder
 
 
 def flow(
@@ -27,12 +29,14 @@ def flow(
     exporter: str = "192.0.2.254",
     input_if: int | None = None,
     output_if: int | None = None,
+    version: int = 5,
+    extra: dict[str, Any] | None = None,
 ) -> asnf.FlowRecord:
     values: dict[str, Any] = {
         "received_at": 0.0,
         "exporter": exporter,
         "observation_domain": 0,
-        "version": 5,
+        "version": version,
         "src": src,
         "dst": dst,
         "src_port": 40000,
@@ -47,6 +51,7 @@ def flow(
         "tcp_flags": None,
         "tos": None,
         "sampling_rate": sampling_rate,
+        "extra": extra or {},
     }
     return asnf.FlowRecord(**values)
 
@@ -146,6 +151,56 @@ def test_sampled_flows_count_for_what_they_stand_for() -> None:
     agg = asnf.FlowAggregator()
     agg.add([flow(sampling_rate=10), flow(sampling_rate=1), flow(sampling_rate=0)])
     assert agg.rotate().total == asnf.FlowTotals(1200, 24, 3)
+
+
+def test_flows_of_a_sampler_without_a_rate_are_counted() -> None:
+    agg = asnf.FlowAggregator()
+    agg.add(
+        [
+            flow(version=9, extra={"samplerId": 7}),
+            flow(version=10, extra={"selectorId": 7}),
+            flow(version=9, extra={"samplerId": 7}, sampling_rate=10),
+            flow(version=9, extra={"samplerId": 0}),  # says it was not sampled
+            flow(version=9),
+            flow(),
+        ]
+    )
+    summary = agg.rotate()
+    assert summary.without_rate == 2
+    assert summary.total == asnf.FlowTotals(1500, 30, 6)
+    assert not summary.incomplete
+    assert agg.rotate().without_rate == 0  # a new window starts at zero
+
+
+def test_a_restart_before_the_options_shows_in_the_summary() -> None:
+    """From the datagrams to the sum: the rate comes in an options record,
+    and the flows before it are not worth what they say."""
+
+    def export(sequence: int, *sets: tuple[int, bytes]) -> asnf.FlowSummary:
+        body = b"".join(
+            struct.pack("!HH", number, len(data) + 4 + -len(data) % 4)
+            + data
+            + bytes(-len(data) % 4)
+            for number, data in sets
+        )
+        header = struct.pack("!HHIIII", 9, len(sets), 60_000, 1_800_000_000, sequence, 1)
+        got = decoder.decode(header + body, exporter="192.0.2.254", received_at=1.8e9)
+        assert isinstance(got, Export)
+        agg.add(got.records)
+        return agg.rotate()
+
+    decoder = NetflowDecoder()
+    agg = asnf.FlowAggregator()
+    # IPV4_SRC_ADDR, IPV4_DST_ADDR, IN_BYTES, IN_PKTS, FLOW_SAMPLER_ID
+    template = struct.pack("!12H", 256, 5, 8, 4, 12, 4, 1, 4, 2, 4, 48, 2)
+    data = bytes((192, 0, 2, 1, 198, 51, 100, 1)) + struct.pack("!IIH", 1000, 10, 7)
+    before = export(1, (0, template), (256, data))
+    assert (before.total, before.without_rate) == (asnf.FlowTotals(1000, 10, 1), 1)
+    # Scope system; FLOW_SAMPLER_ID, FLOW_SAMPLER_RANDOM_INTERVAL
+    options = struct.pack("!9H", 257, 4, 8, 1, 4, 48, 2, 50, 4)
+    export(2, (1, options), (257, struct.pack("!IHI", 0, 7, 100)))
+    after = export(3, (256, data))
+    assert (after.total, after.without_rate) == (asnf.FlowTotals(100_000, 1000, 1), 0)
 
 
 def test_a_full_table_folds_its_smallest_tenth_into_other() -> None:

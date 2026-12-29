@@ -53,6 +53,27 @@ def test_a_host_absent_from_a_complete_window_is_zero() -> None:
     assert change == asnf.FlowChange(0.0, 8.0, 0.0)
 
 
+def test_flows_without_a_byte_count_have_unknown_bytes() -> None:
+    clock = Clock()
+    history = asnf.FlowHistory()
+    lan = {"192.0.2.0/31": "no counts"}
+    flows = [flow(A, "192.0.2.0", nbytes=None, protocol=17), flow(B, R, nbytes=50)]
+    history.add(window(clock, flows, networks=lan))
+    for kind, name in (("host", A), ("network", "no counts"), ("protocol", 17)):
+        (point,) = history.series(kind, name)  # type: ignore[arg-type]
+        assert point.bytes is None
+        assert point.bits_per_second is None
+        assert point.flows
+    assert history.series("total")[0].bytes == 50
+    assert ranks(history.top(5)) == ((B, 4.0), (R, 4.0))
+    # A count of 0 is a count.
+    history.add(window(clock, [flow(A, R, nbytes=0)]))
+    assert history.series("host", A)[-1].bytes == 0
+    history.add(window(clock, [flow(A, R, nbytes=None)]))
+    assert history.series("total")[-1].bytes is None
+    assert history.change("total") is None
+
+
 def test_a_host_outside_max_hosts_is_unknown() -> None:
     clock = Clock()
     history = asnf.FlowHistory(max_hosts=MIN_HOSTS)

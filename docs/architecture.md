@@ -253,12 +253,12 @@ Parsers are part of the library: a subscription refuses one made elsewhere.
    the README, in [API stability](api-stability.md) and in the changelog.
    `rules_checked` names only rules that real lines have confirmed.
 
-### And in the Sophos integration?
+### In the Sophos integration
 
-It takes data from its own firewall only, by address. Switches and access
-points belong to other integrations, which can use the same UDP ports next to
-it. A syslog port over TLS is different: the integration opens it with a
-certificate made for its firewall alone, so nobody else can share it.
-
-Planned, not built: NetFlow of access points as a second source for the
-integration's network picture, next to the firewall's and never added to it.
+Planned, not built yet: for its network picture, the Sophos integration will
+also take syslog and NetFlow of network switches and access points through this
+library, with one subscription per device as above. The firewall stays the main
+source. The others add what it cannot see, such as traffic within one network
+and which device is on which access point. The library decodes and sums, the
+integration matches addresses to devices, zones and rules. In development so far
+is only the firewall's own syslog and NetFlow.

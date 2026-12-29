@@ -15,7 +15,8 @@ integration in the [integration guide](integration-guide.md).
 
 Everything on the right runs in one Home Assistant process. The library is
 the box in the middle: it opens each port once and hands every integration
-only what its own devices sent.
+what the devices it lists have sent. Several integrations can list the same
+device, and each gets all of its data.
 
 ```mermaid
 flowchart LR
@@ -35,7 +36,7 @@ flowchart LR
         end
         SOPHOS["Sophos integration<br/>sophos_firewall"]
         DIAG["Diagnose integration<br/>asnf_diagnose"]
-        OTHER["Any other integration"]
+        OTHER["Integrations of access points,<br/>switches and others"]
     end
 
     FW -- "syslog" --> SYS
@@ -262,3 +263,22 @@ source. The others add what it cannot see, such as traffic within one network
 and which device is on which access point. The library decodes and sums, the
 integration matches addresses to devices, zones and rules. In development so far
 is only the firewall's own syslog and NetFlow.
+
+### Several integrations, one device
+
+The integration of an access point or a switch can use the library too and
+see the same data at the same time: the Sophos integration for its network
+picture, the device's own integration for its entities. The device sends once,
+to one address and port.
+
+- Each subscribes for itself, with its own parser, filters and callback. None
+  sees or disturbs the other, and one that is removed takes nothing away.
+- Both need the same `ListenerSpec`: port, transport, bind address and limits.
+  With the defaults only the port has to match. Otherwise the second gets a
+  `ListenerConflictError` that names the first.
+- Over TLS the certificate files belong to the `ListenerSpec`, so only
+  integrations that use the same files can share the port.
+- Both run with the one version of the library that Home Assistant has
+  installed. So ask for a range, not an exact version
+  ([API stability](api-stability.md#depending-on-it)).
+- An integration that opens the port by other means cannot share it.

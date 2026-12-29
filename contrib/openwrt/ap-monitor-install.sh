@@ -13,17 +13,31 @@
 TARGET=$1
 PORT=${2:-2055}
 INTERNET=$3
-echo "##### $(uci -q get system.@system[0].hostname)"
-case "$TARGET" in
-  remove | *.*.*.*) ;;
-  *) echo "Say where to send: sh -s HOME_ASSISTANT_IP [PORT [PING_ADDRESS]], or: sh -s remove"; exit 1 ;;
-esac
-if [ -x /etc/init.d/ap-monitor ]; then
+usage() {
+  echo "$1"
+  echo "Use: sh -s HOME_ASSISTANT_IP [PORT [PING_ADDRESS]], or: sh -s remove"
+  echo "Nothing was changed."
+  exit 1
+}
+stop_service() {
+  [ -x /etc/init.d/ap-monitor ] || return
   echo "Stopping the measurement that runs now ..."
   /etc/init.d/ap-monitor stop </dev/null
   /etc/init.d/ap-monitor disable </dev/null
-fi
+}
+echo "##### $(uci -q get system.@system[0].hostname)"
+# Everything is checked before the service that may run now is stopped.
+case "$TARGET" in
+  remove) ;;
+  *[!0-9.]* | *.*.*.*.*) usage "'$TARGET' is no IPv4 address." ;;
+  [0-9]*.[0-9]*.[0-9]*.[0-9]*) ;;
+  *) usage "Say where to send." ;;
+esac
+case "$PORT" in *[!0-9]* | ??????*) usage "'$PORT' is no port." ;; esac
+{ [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ]; } || usage "'$PORT' is no port."
+case "$INTERNET" in *[!A-Za-z0-9.-]* | -*) usage "'$INTERNET' is no address or name to ping." ;; esac
 if [ "$TARGET" = remove ]; then
+  stop_service
   rm -f /usr/bin/ap-monitor /usr/bin/ap-monitor-send /etc/init.d/ap-monitor
   rm -rf /tmp/ap-monitor
   echo "Removed. The package stays; to remove it too: apk del ucode-mod-socket"
@@ -33,14 +47,19 @@ fi
 echo "1/4 Package ucode-mod-socket"
 if [ -e /usr/lib/ucode/socket.so ]; then
   echo "  already there"
+elif ! command -v apk >/dev/null; then
+  echo "FAILED: this OpenWrt has no apk (it came with 25.12). Install the package"
+  echo "ucode-mod-socket yourself, if there is one, and start again. Nothing was changed."
+  exit 1
 else
   { apk update && apk add ucode-mod-socket; } </dev/null || {
-    echo "FAILED: the package could not be installed. Nothing else was changed."
+    echo "FAILED: the package could not be installed. Nothing was changed."
     exit 1
   }
 fi
 
 echo "2/4 Writing the scripts"
+stop_service
 cat > /usr/bin/ap-monitor <<'MEASURE'
 #!/bin/sh
 # Measures once a minute and hands the lines to ap-monitor-send.
@@ -60,7 +79,7 @@ cat > /usr/bin/ap-monitor <<'MEASURE'
 #  faults  radio_crashes transmit_timeouts kernel_warnings radar out_of_memory   (in the kernel log)
 #  top     version busiest_% busiest_name largest_MB largest_name firmware
 #  seen    phy bssid MHz signal_-dBm ssid               (only from a scan)
-VERSION=3
+VERSION=4
 CONFIG=/etc/init.d/ap-monitor
 if [ "$1" = scan ]; then
   ONLY=$2 SCAN=1
@@ -69,6 +88,7 @@ if [ "$1" = scan ]; then
 fi
 HOST=$1 PORT=${2:-2055}
 INTERNET=${3:-one.one.one.one dns.google}
+CHOSEN=$3
 DNS_NAME=${DNS_NAME:-openwrt.org}
 DIR=${DIR:-/tmp/ap-monitor}
 STEP=${STEP:-10}
@@ -88,13 +108,13 @@ map_wlans() {
   local status name phy net ssid vlan fast
   status=$(ubus call network.wireless status 2>/dev/null)
   wlans | while read -r name phy; do
-    net=$(echo "$status" | jsonfilter -e "@.*.interfaces[@.ifname='$name'].config.network[0]" 2>/dev/null)
-    ssid=$(echo "$status" | jsonfilter -e "@.*.interfaces[@.ifname='$name'].config.ssid" 2>/dev/null)
-    fast=$(echo "$status" | jsonfilter -e "@.*.interfaces[@.ifname='$name'].config.ieee80211r" 2>/dev/null)
+    net=$(printf '%s' "$status" | jsonfilter -e "@.*.interfaces[@.ifname='$name'].config.network[0]" 2>/dev/null)
+    ssid=$(printf '%s' "$status" | jsonfilter -e "@.*.interfaces[@.ifname='$name'].config.ssid" 2>/dev/null | tr -d '\000-\037')
+    fast=$(printf '%s' "$status" | jsonfilter -e "@.*.interfaces[@.ifname='$name'].config.ieee80211r" 2>/dev/null)
     case "$fast" in true | 1) fast=1 ;; *) fast=0 ;; esac
     vlan=$(uci -q get "network.$net.device")
-    case "$vlan" in *.*) vlan=${vlan##*.} ;; *) vlan=1 ;; esac
-    echo "$name $phy $vlan $fast ${ssid:--}"
+    case "$vlan" in "") vlan=- ;; *.*) vlan=${vlan##*.} ;; *) vlan=1 ;; esac
+    printf '%s\n' "$name $phy $vlan $fast ${ssid:--}"
   done
 }
 
@@ -152,10 +172,12 @@ answers() { # round
   # slow or gone does not count as a slow internet.
   # A filter such as Pi-hole answers 0.0.0.0 or an address of its own for a
   # name it blocks; that is not the internet, so the next name is tried.
+  # An address chosen at the installation may be a private one.
   if [ ! -s "$DIR/internet" ] || [ $(($1 % 60)) -eq 0 ]; then
     for one in $INTERNET; do
       address=$(ping -4 -c 1 -w 5 "$one" 2>/dev/null | sed -n 's/^PING [^(]*(\([0-9.]*\)).*/\1/p')
-      case "$address" in
+      case "${CHOSEN:+chosen }$address" in
+        "chosen " | "chosen 0."* | "chosen 127."*) ;;
         "" | 0.* | 127.* | 10.* | 192.168.* | 169.254.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].*) ;;
         *) echo "$address" > "$DIR/internet"; break ;;
       esac
@@ -171,10 +193,11 @@ answers() { # round
   # shellcheck disable=SC2086
   server=$(cat ${RESOLV:-/tmp/resolv.conf.d/resolv.conf.auto /etc/resolv.conf} 2>/dev/null | awk '/^nameserver/{print $2; exit}')
   [ -n "$server" ] || return
-  start=$(awk '{printf "%d", $1*1000}' "$PROC/uptime")
+  start=$(cut -d' ' -f1 "$PROC/uptime")
   nslookup "$DNS_NAME" "$server" >/dev/null 2>&1
   code=$?
-  awk -v s="$start" -v c="$code" '{t=$1*1000-s; if(c) print "answer dns 1 1 - -"; else printf "answer dns 1 0 %d %d\n", t, t}' "$PROC/uptime"
+  # Subtracted first: %d in this awk ends at 2^31, 24.8 days in ms.
+  awk -v s="$start" -v c="$code" '{t=($1-s)*1000; if(c) print "answer dns 1 1 - -"; else printf "answer dns 1 0 %.0f %.0f\n", t, t}' "$PROC/uptime"
 }
 
 links() {
@@ -261,19 +284,19 @@ clients() { # interface phy vlan 802.11r ssid
   {
     abilities "$1"
     iw dev "$1" station dump 2>/dev/null
-  } | awk -v i="$1" -v p="$2" -v v="$3" -v q="$4" -v s="$5" '
+  } | SSID="$5" awk -v i="$1" -v p="$2" -v v="$3" -v q="$4" '
     function out() {if(mac!="") all=all "client " i " " mac " " g " " rb " " tb " " tp " " w " " e " " d " " tr " " rr " " c \
       " " rp " " rd " " ia " " st " " (mac in able ? able[mac] : "-") "\n"}
     /^[0-9a-f][0-9a-f]:/ && NF==2 {able[$1]=$2; next}
     /^Station/ {out(); mac=$2; z++; g=rb=tb=tp=w=e=d=tr=rr=c=rp=rd=ia="-"; st=1}
-    /signal:/ {g=-$2} /rx bytes:/ {rb=$3} /tx bytes:/ {tb=$3} /tx packets:/ {tp=$3}
+    /^[ \t]*signal:/ {g=-$2} /rx bytes:/ {rb=$3} /tx bytes:/ {tb=$3} /tx packets:/ {tp=$3}
     /tx retries:/ {w=$3} /tx failed:/ {e=$3} /tx duration:/ {d=$3}
     /tx bitrate:/ {tr=$3} /rx bitrate:/ {rr=$3} /connected time:/ {c=$3}
     /rx packets:/ {rp=$3} /rx drop misc:/ {rd=$4} /inactive time:/ {ia=$3}
     /bitrate:/ {for(k=4;k<=NF;k++) {
       if($k ~ /-NSS$/ && $(k+1)>st) st=$(k+1)
       if($k=="MCS" && int($(k+1)/8)+1>st) st=int($(k+1)/8)+1}}
-    END {out(); print "wlan", i, p, v, z+0, q, s; printf "%s", all}'
+    END {out(); print "wlan", i, p, v, z+0, q, ENVIRON["SSID"]; printf "%s", all}'
 }
 
 scan() {
@@ -388,7 +411,8 @@ function encode(text, type) {
 		while (length(out) < size) out += chr(0);
 		return out;
 	}
-	if (text == '-' || text == null) return number(-1, size);
+	// Anything that is no number is not known either.
+	if (text == null || !match(text, /^-?[0-9]+(\.[0-9]*)?$/)) return number(-1, size);
 	const factor = type == 'x10' ? 10 : type == 'x100' ? 100 : 1;
 	const value = factor == 1 ? int(text) : int(+text * factor + 0.5);
 	const most = size == 8 ? 0x7fffffffffffffff : (1 << (8 * size)) - 2;
@@ -428,6 +452,9 @@ while (length(line = fs.stdin.read('line'))) {
 	if (!spec) continue;
 	const last = length(spec[1]) - 1;
 	const words = split(rtrim(line, '\n'), ' ', last + 2);	// a name may hold spaces
+	// iw writes what is not plain ASCII in a name as \xc3\xa4.
+	if (spec[0] == 310 && words[last + 1])
+		words[last + 1] = replace(words[last + 1], /\\x([0-9a-f][0-9a-f])/g, (all, code) => chr(hex(code)));
 	let record = '';
 	for (let k, field in spec[1])
 		record += encode(words[k + 1], field[1]);

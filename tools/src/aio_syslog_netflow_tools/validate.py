@@ -763,7 +763,7 @@ CHECKS: tuple[Callable[[Report], Awaitable[None]], ...] = (
 async def _guarded(report: Report, name: str, check: Callable[[Report], Awaitable[None]]) -> None:
     try:
         await check(report)
-    except Exception as err:  # a check that crashes is a finding, not the end
+    except Exception as err:  # noqa: BLE001 -- a check that crashes is a finding, not the end
         report.add(name.removeprefix("check_"), FAILED, f"{type(err).__name__}: {err}")
 
 

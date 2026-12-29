@@ -14,6 +14,18 @@
 - A parser change comes with a property test (tests/test_properties.py)
   or a corpus case (tests/corpus/syslog/) whose expectation is written by
   hand from the format's documentation, never copied from the output.
+- New and changed code keeps unknown, missing and zero apart, from the
+  received data to the result: a value the sender left out is `None`, or
+  is counted as missing, and never becomes a 0.
+- A rule or a calculation lives in one place. Use the existing function
+  instead of copying it.
+- Test with anonymised recordings of real devices where they exist, and
+  check the final result, not only the step in between.
+- A test for a fix fails without the fix. Check this before you open the
+  pull request.
+- A refactoring and a fix never share a pull request.
+- A broad `except` that neither logs the exception nor raises it again
+  needs `# noqa: BLE001 -- <reason>`; ruff checks this.
 - `ruff check`, `ruff format --check` and `mypy --strict` must pass
   (pinned versions in `.github/workflows/ci.yml`).
 - Sample log lines and flow data must be anonymised: use the

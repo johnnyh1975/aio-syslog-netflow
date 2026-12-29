@@ -16,6 +16,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   repair issue when memory or a core is full, a radio crashed, or an access
   point restarted or went silent
   ([docs/access-points.md](docs/access-points.md)).
+- `FlowSummary.without_counts`: how many flows came without a byte or packet
+  count. `FlowAggregator` sums them with 0 for what they lack, and until now
+  nothing showed that.
 
 ## [1.6.1] - 2026-12-28
 

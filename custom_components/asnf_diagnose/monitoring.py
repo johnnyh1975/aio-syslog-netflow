@@ -32,6 +32,7 @@ from .access_points import (
     changes,
     channel,
     clean,
+    highest,
     recommendations,
     short,
 )
@@ -207,16 +208,19 @@ def _point(point: AccessPoint, texts: Texts) -> list[str]:
     firmware = f", {point.firmware}" if point.firmware else ""
     lines = [f"**{point.title}** ({_clock(last['at'])}{firmware})", ""]
     cores = [
-        (busy or 0, core, m["at"]) for m in point.minutes for core, (busy, _) in m["cpu"].items()
+        (busy, core, m["at"])
+        for m in point.minutes
+        for core, (busy, _) in m["cpu"].items()
+        if busy is not None
     ]
     if cores and last["cpu"]:
         busy, core, at = max(cores)
         line = texts["processor"].format(
-            now=max(b or 0 for b, _ in last["cpu"].values()),
+            now=_or_unknown(highest(b for b, _ in last["cpu"].values())),
             highest=busy,
             core=core,
             at=_clock(at),
-            memory="?" if last["memory"] is None else last["memory"],
+            memory=_or_unknown(last["memory"]),
         )
         if last["top"]:
             line += " " + texts["top"].format(
@@ -225,13 +229,15 @@ def _point(point: AccessPoint, texts: Texts) -> list[str]:
             )  # fmt: skip
         lines.append(f"- {line}")
     for phy, radio in sorted(last["radio"].items(), key=lambda item: item[1]["mhz"]):
-        highest = max(
+        most = max(
             (m["radio"][phy] | {"at": m["at"]} for m in point.minutes if phy in m["radio"]),
             key=lambda r: r["busy"],
         )
         wlans = ", ".join(
             texts["wlan"].format(
-                ssid=wlan["ssid"], vlan=wlan["vlan"], clients=last["wlan"].get(name, 0)
+                ssid=wlan["ssid"],
+                vlan=wlan["vlan"],
+                clients=_or_unknown(last["wlan"].get(name)),
             )
             for name, wlan in sorted(point.wlans.items())
             if wlan["phy"] == phy
@@ -240,10 +246,10 @@ def _point(point: AccessPoint, texts: Texts) -> list[str]:
             band=band(radio["mhz"]),
             channel=channel(radio["mhz"]),
             busy=round(radio["busy"]),
-            own=round(radio["own"]),
-            highest=round(highest["busy"]),
-            highest_own=round(highest["own"]),
-            at=_clock(highest["at"]),
+            own=_or_unknown(radio["own"]),
+            highest=round(most["busy"]),
+            highest_own=_or_unknown(most["own"]),
+            at=_clock(most["at"]),
             wlans=wlans,
         )
         if radio.get("temperature") is not None:
@@ -251,9 +257,9 @@ def _point(point: AccessPoint, texts: Texts) -> list[str]:
         lines.append(f"- {line}")
     for port in ("lan", "wan"):
         seen = [
-            (max(v or 0 for v in m["port"][port]), m["at"])
+            (rate, m["at"])
             for m in point.minutes
-            if port in m["port"]
+            if port in m["port"] and (rate := highest(m["port"][port])) is not None
         ]
         if seen and max(seen)[0]:
             line = texts["port"].format(
@@ -307,10 +313,10 @@ def moment(hass: HomeAssistant, monitor: Monitor, at: float) -> str:
         rows = []
         for minute in minutes:
             row = [_clock(minute["at"], "%H:%M")]
-            row.append(f"{max((b or 0 for b, _ in minute['cpu'].values()), default=0)} %")
+            row.append(f"{_or_unknown(highest(b for b, _ in minute['cpu'].values()))} %")
             for phy, _ in phys:
                 radio = minute["radio"].get(phy)
-                row.append(f"{radio['busy']:.0f} % ({radio['own']:.0f})" if radio else "-")
+                row.append(f"{radio['busy']:.0f} % ({_or_unknown(radio['own'])})" if radio else "-")
             row.append(_answer(minute, "gateway"))
             row.append(_answer(minute, "internet"))
             row.append(
@@ -324,6 +330,10 @@ def moment(hass: HomeAssistant, monitor: Monitor, at: float) -> str:
         head += [texts["gateway"], texts["internet"], texts["devices"]]
         lines += _table(head, rows)
     return displayable("\n".join([texts["moment"].format(at=_clock(at)), *lines]))
+
+
+def _or_unknown(value: float | None) -> str:
+    return "?" if value is None else str(round(value))
 
 
 def _on(point: AccessPoint, wlan: str, minute: dict[str, Any]) -> str:
@@ -384,11 +394,14 @@ def trend(hass: HomeAssistant, monitor: Monitor) -> str:
                     if count
                     else "-"
                 )
-            row += [f"{max(kept[what] for kept in hours)} %" for what in ("core", "memory")]
+            row += [
+                f"{_or_unknown(highest(kept[what] for kept in hours))} %"
+                for what in ("core", "memory")
+            ]
             answered = sum(kept["answer"][0] for kept in hours)
             total = sum(kept["answer"][1] for kept in hours)
             row.append(f"{total / answered:.0f} ms" if answered else "-")
-            row.append(str(max(kept["clients"] for kept in hours)))
+            row.append(_or_unknown(highest(kept["clients"] for kept in hours)))
             rows.append(row)
         head = [
             texts["day"], *(label for _, label in phys), texts["core"], texts["memory_short"],

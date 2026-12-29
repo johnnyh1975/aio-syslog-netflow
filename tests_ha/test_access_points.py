@@ -750,3 +750,50 @@ def test_a_name_from_the_network_makes_no_link(name: str) -> None:
     text = access_points.clean(name).lower()
     for active in ("www.", "](", "://"):
         assert active not in text
+
+
+KEYS: dict[str, dict[str, Any]] = {
+    "sys": {"uptime": 5000, "name": "Hall"},
+    "cpu": {"core": 0},
+    "port": {"port": "lan"},
+    "link": {"port": "lan"},
+    "wlan": {"wlan": "phy1-ap0", "phy": "phy1", "ssid": "Home Net"},
+    "answer": {"target": "internet"},
+    "faults": {},
+}
+
+
+async def test_what_is_not_known_is_not_shown_as_zero(hass: HomeAssistant) -> None:
+    """A driver without counters of its own traffic, and values that the
+    access point could not read."""
+    monitor = Monitor()
+    now = dt_util.utcnow().timestamp()
+    for left in range(3, 0, -1):
+        at = now - 60 * left
+        for kind, values in KEYS.items():
+            monitor.feed(record(kind, ONE, at, **values))
+        count = 60_000 * (10 - left)
+        monitor.feed(record("radio", ONE, at, phy="phy1", mhz=2437, active=count, busy=count // 2))
+    [point] = monitor.access_points.values()
+    minute = point.minutes[-1]
+    assert (minute["radio"]["phy1"]["own"], minute["radio"]["phy1"]["tx"]) == (None, None)
+    assert minute["wlan"] == {"phy1-ap0": None}
+    assert minute["link"]["lan"] == [None] * 4
+    assert minute["answer"] == {}
+    assert recommendations(monitor, now) == []
+    page = monitoring.overview(hass, monitor)
+    assert "50 % busy, ? % by its own Wi-Fi" in page
+    assert "? devices" in page
+    assert "LAN port" not in page
+    assert "? %" in monitoring.moment(hass, monitor, now)
+    assert "| ? % | ? % |" in monitoring.trend(hass, monitor)
+
+
+def test_a_fault_count_that_was_not_read_is_no_new_fault(monitor: Monitor) -> None:
+    hall = Ap(monitor, ONE, "Hall")
+    hall.minute(NOW - 180, faults=(4, 0))
+    monitor.feed(record("faults", ONE, NOW - 120))
+    hall.minute(NOW - 60, faults=(4, 0))
+    assert [m["faults"] for m in monitor.access_points[ONE].minutes] == [{}, {}]
+    hall.minute(NOW, faults=(5, 0))
+    assert monitor.access_points[ONE].minutes[-1]["faults"] == {"crashes": 1}

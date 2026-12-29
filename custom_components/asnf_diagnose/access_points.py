@@ -343,17 +343,18 @@ class Monitor:
             self._radio(point, minute, at, values)
         elif kind == "wlan":
             _put(point.wlans, values["wlan"], values)
-            _put(minute["wlan"], values["wlan"], values["clients"] or 0)
+            _put(minute["wlan"], values["wlan"], values["clients"])
         elif kind == "client":
             self._client(point, minute, at, values)
         elif kind == "link":
             self._link(point, minute, at, values)
         elif kind == "answer":
-            _put(
-                minute["answer"],
-                values["target"],
-                [values["sent"] or 0, values["lost"] or 0, values["mean"], values["worst"]],
-            )
+            if None not in (values["sent"], values["lost"]):
+                _put(
+                    minute["answer"],
+                    values["target"],
+                    [values["sent"], values["lost"], values["mean"], values["worst"]],
+                )
         elif kind == "faults":
             self._faults(point, minute, values)
         else:
@@ -373,7 +374,7 @@ class Monitor:
             if before["up"] is not None and uptime + 120 < before["up"] + (at - before["at"]):
                 point.starts.append(at - uptime)
                 # The kernel log starts empty: what is in it now is new.
-                point.faults = {}
+                point.faults = {name: 0 for _, name, _ in FIELDS["faults"]}
         if point.minutes:
             self._trend(point, point.minutes[-1])
         used = None
@@ -421,13 +422,14 @@ class Monitor:
         active, busy = steps["active"], steps["busy"]
         if not active or busy is None or busy > active or at - before[0] > LONGEST_STEP:
             return
-        sent = min(busy, steps["tx"] or 0)
-        own = min(busy, sent + (steps["rx"] or 0))
+        # Not every driver counts these; what is not known stays None.
+        sent = None if steps["tx"] is None else min(busy, steps["tx"])
+        own = None if sent is None else min(busy, sent + (steps["rx"] or 0))
         # ath10k counts as received what is for the access point, and for
         # hours at a time everything it hears. A channel without any other
         # Wi-Fi or noise is not a thing, so then only what it sent is known
         # to be its own; _client adds what its devices sent.
-        counts_all = own >= busy * 0.99
+        counts_all = own is not None and (steps["rx"] is None or own >= busy * 0.99)
         if counts_all:
             own = sent
         _put(
@@ -435,13 +437,14 @@ class Monitor:
             phy,
             {
                 "mhz": values["mhz"],
+                # Unknown: the least it can be.
                 "width": values["width"] or 20,
                 "center": values["center"] or values["mhz"],
                 "power": values["power"],
                 "temperature": values["temperature"],
                 "busy": round(100 * busy / active, 1),
-                "own": round(100 * own / active, 1),
-                "tx": round(100 * sent / active, 1),
+                "own": None if own is None else round(100 * own / active, 1),
+                "tx": None if sent is None else round(100 * sent / active, 1),
                 "counts_all": counts_all,
             },
         )
@@ -452,28 +455,26 @@ class Monitor:
         port = values["port"]
         before = point.links.get(port)
         _put(point.links, port, (at, values))
-        steps = [0, 0]
+        steps: list[float | None] = [None, None]
         if before is not None:
-            steps = [
-                _step(before[1], values, "changes") or 0,
-                sum(
-                    _step(before[1], values, name) or 0
-                    for name in ("rx_errors", "tx_errors", "crc_errors")
-                ),
-            ]
+            errors = _known(
+                _step(before[1], values, name) for name in ("rx_errors", "tx_errors", "crc_errors")
+            )
+            steps = [_step(before[1], values, "changes"), sum(errors) if errors else None]
         _put(minute["link"], port, [values["speed"], values["up"], *steps])
 
     def _faults(self, point: AccessPoint, minute: dict[str, Any], values: dict[str, Any]) -> None:
         """New ones since the last reading. The log keeps only so many lines:
         a count that fell means that old ones dropped out of it."""
         before = point.faults
-        point.faults = {name: count or 0 for name, count in values.items()}
+        known = {name: count for name, count in values.items() if count is not None}
+        # A count that is not known now is compared with the last known one.
+        point.faults = (before or {}) | known
         if before is None:
             return
-        for name, count in point.faults.items():
-            new = count - before.get(name, 0)
-            if new > 0:
-                minute["faults"][name] = new
+        for name, count in known.items():
+            if name in before and count > before[name]:
+                minute["faults"][name] = count - before[name]
 
     def _seen(self, point: AccessPoint, at: float, values: dict[str, Any]) -> None:
         # A scan replaces the one before it.
@@ -492,7 +493,8 @@ class Monitor:
         hour = int(minute["at"] // 3600)
         if hour not in point.trend:
             point.trend[hour] = {
-                "radio": {}, "core": 0, "memory": 0, "clients": 0, "answer": [0, 0.0, 0, 0],
+                "radio": {}, "core": None, "memory": None, "clients": None,
+                "answer": [0, 0.0, 0, 0],
             }  # fmt: skip
             for old in [h for h in point.trend if h <= hour - KEEP_TREND]:
                 del point.trend[old]
@@ -503,10 +505,12 @@ class Monitor:
             sums[1] += 1
             sums[2] = round(sums[2] + radio["busy"], 1)
             sums[3] = max(sums[3], radio["busy"])
-            sums[4] = round(sums[4] + radio["own"], 1)
-        kept["core"] = max([kept["core"], *(busy or 0 for busy, _ in minute["cpu"].values())])
-        kept["memory"] = max(kept["memory"], minute["memory"] or 0)
-        kept["clients"] = max(kept["clients"], sum(minute["wlan"].values()))
+            if radio["own"] is not None:
+                sums[4] = round(sums[4] + radio["own"], 1)
+        kept["core"] = highest([kept["core"], *(busy for busy, _ in minute["cpu"].values())])
+        kept["memory"] = highest([kept["memory"], minute["memory"]])
+        if clients := _known(minute["wlan"].values()):
+            kept["clients"] = highest([kept["clients"], sum(clients)])
         if internet := minute["answer"].get("internet"):
             sent, lost, mean, _ = internet
             answer = kept["answer"]
@@ -568,8 +572,8 @@ class Monitor:
             # Also seen with ath10k: more airtime for a client than its
             # radio sent in all. The radio's own figures are the limit.
             phy = point.wlans.get(values["wlan"], {}).get("phy", "")
-            if phy in minute["radio"]:
-                radio = minute["radio"][phy]
+            radio = minute["radio"].get(phy)
+            if radio is not None and radio["tx"] is not None:
                 percent = (at - before[0]) * 1e4  # in microseconds
                 to_client = min(to_client, radio["tx"] * percent)
                 if radio["counts_all"]:
@@ -670,6 +674,15 @@ def _name_user(users: list[list[Any]], mac: str, wlan: str, use: Use) -> None:
         users.remove(next(u for u in reversed(users) if u is not most))
 
 
+def _known(values: Iterable[float | None]) -> list[float]:
+    return [value for value in values if value is not None]
+
+
+def highest(values: Iterable[float | None]) -> float | None:
+    """The highest of the values that are known; None without any."""
+    return max(_known(values), default=None)
+
+
 def _step(before: dict[str, Any], now: dict[str, Any], name: str) -> int | None:
     if before[name] is None or now[name] is None or now[name] < before[name]:
         return None
@@ -710,7 +723,7 @@ def acute(monitor: Monitor, now: float) -> list[Finding]:
             found.append(Finding("memory", name | {"used": memory[-1]}, True, point.address))
         latest = recent[-10:]
         for core in latest[-1]["cpu"]:
-            busy = [m["cpu"].get(core, [0])[0] or 0 for m in latest]
+            busy = _known(m["cpu"].get(core, [None])[0] for m in latest)
             if len(busy) == 10 and min(busy) >= BUSY_CORE:
                 found.append(
                     Finding(
@@ -751,7 +764,7 @@ def _processor(point: AccessPoint, now: float) -> list[Finding]:
     full: dict[str, list[dict[str, Any]]] = {}
     for minute in _day(point, now):
         for core, (busy, _) in minute["cpu"].items():
-            if (busy or 0) >= BUSY_CORE:
+            if busy is not None and busy >= BUSY_CORE:
                 full.setdefault(core, []).append(minute)
     if not full:
         return []
@@ -759,9 +772,9 @@ def _processor(point: AccessPoint, now: float) -> list[Finding]:
     if len(minutes) < 5:
         return []
     others = _mean(
-        busy or 0 for m in minutes for other, (busy, _) in m["cpu"].items() if other != core
+        _known(busy for m in minutes for other, (busy, _) in m["cpu"].items() if other != core)
     )
-    flowd = _mean(m["flowd"] or 0 for m in minutes)
+    flowd = _mean(_known(m["flowd"] for m in minutes))
     key = "core_flowd" if flowd >= 30 else "core_one" if others < 50 else "core_all"
     return [
         Finding(
@@ -795,7 +808,7 @@ def _cable(point: AccessPoint, now: float) -> list[Finding]:
     speed = looks[-1][1][0]
     if speed is not None and 0 < speed < 1000:
         found.append(Finding("link_slow", {"name": point.title, "speed": speed}))
-    changes, errors = (sum(look[k] for _, look in looks) for k in (2, 3))
+    changes, errors = (sum(_known(look[k] for _, look in looks)) for k in (2, 3))
     if errors >= 100 or changes >= 3:
         at = max(at for at, look in looks if look[2] or look[3])
         values = {"name": point.title, "errors": errors, "changes": changes, "at": at}
@@ -879,7 +892,8 @@ def _airtime(points: list[AccessPoint], now: float) -> list[Finding]:
     radios = {p.address: _radio_minutes(p, now) for p in points}
     for point in points:
         for phy, minutes in radios[point.address].items():
-            full = [m for m in minutes if m["busy"] >= BUSY_AIR]
+            # Whose traffic it is decides what to do, so it must be known.
+            full = [m for m in minutes if m["busy"] >= BUSY_AIR and m["own"] is not None]
             if len(minutes) < ENOUGH or len(full) < 15:
                 continue
             own, other = _mean(m["own"] for m in full), _mean(m["busy"] - m["own"] for m in full)
@@ -936,7 +950,11 @@ def _same_channel(points: list[AccessPoint], now: float) -> list[Finding]:
     """Two access points on overlapping channels that fill up together,
     where one hears the other: what it hears of others rises with what the
     other sends."""
-    radios = [(p, minutes) for p in points for minutes in _radio_minutes(p, now).values()]
+    radios = [
+        (p, [m for m in minutes if m["own"] is not None])
+        for p in points
+        for minutes in _radio_minutes(p, now).values()
+    ]
     found = []
     for k, (one, ones) in enumerate(radios):
         for two, twos in radios[k + 1 :]:

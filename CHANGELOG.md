@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `parsers.PROXMOX` reads what a Proxmox VE host logs: logins to the web
+  interface and by SSH, tasks and who started them, changed settings, failed
+  backups and the packets of its firewall, with event rules. The Diagnose
+  integration offers the device. Read from Proxmox's source, not checked on a
+  host yet; [docs/proxmox.md](docs/proxmox.md) also says how to send the lines.
 - `FlowSummary.without_counts`: how many flows came without a byte or packet
   count. `FlowAggregator` sums them with 0 for what they lack, and until now
   nothing showed that.

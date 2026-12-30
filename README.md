@@ -54,8 +54,9 @@ integrations.
   CEF events of UniFi gateways, and what OpenWrt logs about Wi-Fi
   clients, DHCP, SSH, interfaces and dropped packets, and the log of
   MikroTik's RouterOS, and the packets that EdgeRouter, VyOS, DD-WRT and
-  other Linux firewalls log; of these only OpenWrt's Wi-Fi lines, web and
-  SSH logins are checked on a device yet. Other
+  other Linux firewalls log, and logins, tasks and firewall of a Proxmox VE
+  host; of these only OpenWrt's Wi-Fi lines, web and SSH logins are
+  checked on a device yet. Other
   messages arrive as RFC 5424, RFC 3164 or plain text. RFC 3164 also in
   the forms real devices send: Cisco sequence numbers, years and
   fractions, RFC 3339 times (rsyslog forwarding), any-case months,
@@ -214,6 +215,7 @@ NetFlow v9 or IPFIX. [All device reports](https://github.com/johnnyh1975/aio-sys
 | [OpenWrt](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/openwrt.md) | The parser for OpenWrt routers and access points: Wi-Fi clients, DHCP, SSH, interfaces and the firewall |
 | [MikroTik](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/mikrotik.md) | The parser for RouterOS: firewall lines, logins, changed settings, DHCP, links and Wi-Fi clients |
 | [Linux firewalls](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/linux-firewall.md) | The parser for the packets EdgeRouter, VyOS, DD-WRT, ufw, firewalld and other Linux firewalls log, and for SSH logins, VPN and links there |
+| [Proxmox VE](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/proxmox.md) | The parser for a Proxmox VE host: logins, tasks, backups and its firewall, and how to send them |
 | [Sophos Firewall over TLS](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-tls.md) | Certificates and firewall settings, step by step |
 | [Sophos Firewall: which logs to send](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/sophos-log-settings.md) | Which rows of the log settings to tick, what each gives and costs |
 | [API stability](https://github.com/johnnyh1975/aio-syslog-netflow/blob/main/docs/api-stability.md) | What stays stable from 1.0, and what is not promised |

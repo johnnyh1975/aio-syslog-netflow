@@ -9,6 +9,7 @@
     "src/aio_syslog_netflow/_cef.py",
     "src/aio_syslog_netflow/_linux/*.py",
     "src/aio_syslog_netflow/_linux_kernel.py",
+    "src/aio_syslog_netflow/_proxmox/*.py",
     "src/aio_syslog_netflow/_mikrotik/*.py",
     "src/aio_syslog_netflow/_netfilter.py",
     "src/aio_syslog_netflow/_openwrt/*.py",

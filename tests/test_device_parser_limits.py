@@ -735,6 +735,20 @@ RULES = {
         "ha_status": (1, 0, 30, 60),
         "out_of_memory": (1, 0, 300, 10),
     },
+    "proxmox": {
+        "denied_traffic": DENIED,
+        "ssh_login": (1, 0, 300, 10),
+        "ssh_login_failed": (1, 0, 300, 10),
+        "web_login": (1, 0, 300, 10),
+        "web_login_failed": (1, 0, 300, 10),
+        "config_change": (1, 0, 60, 10),
+        "password_change": (1, 0, 60, 10),
+        "guest_deleted": (1, 0, 60, 10),
+        "console_opened": (1, 0, 300, 10),
+        "backup_failed": (1, 0, 300, 20),
+        "interface_status": (1, 0, 30, 60),
+        "out_of_memory": (1, 0, 300, 10),
+    },
 }
 PACKET_NUMBERS = {"ip_id", "flow_label", "tcp_seq", "tcp_ack", "tcp_window", "icmp_seq"}
 IGNORED = {
@@ -745,6 +759,7 @@ IGNORED = {
     "pf_filterlog": PACKET_NUMBERS,
     "pf_firewall": PACKET_NUMBERS,
     "linux_firewall": PACKET_NUMBERS,
+    "proxmox": PACKET_NUMBERS,
 }
 SUMMARY = {
     "unifi": "event_id action chain rule_id in_interface protocol",
@@ -753,6 +768,7 @@ SUMMARY = {
     "pf_filterlog": "action direction interface rule_id protocol_id",
     "pf_firewall": "event action direction interface rule_id protocol_id signature gateway",
     "linux_firewall": "event action rule_description in_interface protocol",
+    "proxmox": "event action task guest_id chain protocol",
 }
 PARSERS = {
     one.name: one
@@ -763,6 +779,7 @@ PARSERS = {
         parsers.PF_FILTERLOG,
         parsers.PF_FIREWALL,
         parsers.LINUX_FIREWALL,
+        parsers.PROXMOX,
     )
 }
 
@@ -800,6 +817,10 @@ WORDS = {
     ],
     ("openwrt", "denied_traffic", "action"): ["block", "reject"],
     ("linux_firewall", "denied_traffic", "action"): ["block", "reject"],
+    ("proxmox", "denied_traffic", "action"): ["block", "reject"],
+    ("proxmox", "guest_deleted", "task"): ["qmdestroy", "vzdestroy"],
+    ("proxmox", "console_opened", "task"): ["vncproxy", "vncshell", "spiceproxy", "spiceshell"],
+    ("proxmox", "interface_status", "event"): ["link_up", "link_down"],
     ("openwrt", "wifi_client", "event"): ["AP-STA-CONNECTED", "AP-STA-DISCONNECTED"],
     ("openwrt", "interface_status", "event"): [
         "interface_up",

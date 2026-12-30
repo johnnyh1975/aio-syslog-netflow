@@ -37,6 +37,7 @@ PARSERS = (
     parsers.PF_FILTERLOG,
     parsers.PF_FIREWALL,
     parsers.LINUX_FIREWALL,
+    parsers.PROXMOX,
 )
 
 # --- what devices write ---------------------------------------------------------------
@@ -376,7 +377,7 @@ _ONE_LINE = (_CHOSEN | _ANY_TEXT).map(lambda text: "".join(text.splitlines()))
 
 @pytest.mark.parametrize(
     "parser",
-    [parsers.UNIFI, parsers.OPENWRT, parsers.LINUX_FIREWALL, parsers.PF_FIREWALL],
+    [parsers.UNIFI, parsers.OPENWRT, parsers.LINUX_FIREWALL, parsers.PF_FIREWALL, parsers.PROXMOX],
     ids=lambda one: one.name,
 )
 @given(

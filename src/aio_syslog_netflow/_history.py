@@ -40,7 +40,8 @@ _KINDS: Final = ("total", "host", "network", "protocol")
 class HistoryPoint:
     """One window of one key: its bytes and flows from ``start`` to
     ``end``. ``bytes`` and ``flows`` are ``None`` where the window does
-    not know them: a host outside that window's ``max_hosts``. A key
+    not know them: a host outside that window's ``max_hosts``. ``bytes``
+    alone is ``None`` where the key's flows came without a byte count. A key
     absent from a window that lists all of its kind counts 0."""
 
     start: float
@@ -93,16 +94,23 @@ class _Window:
     def __init__(self, summary: FlowSummary, max_hosts: int) -> None:
         self.start = summary.start
         self.end = summary.end
-        self.total = (summary.total.bytes, summary.total.flows)
+        # Flows without a byte count are summed as 0: in a window that had
+        # any, flows that come to 0 bytes have an unknown sum.
+        gaps = bool(summary.without_counts)
+
+        def known(octets: int, flows: int) -> tuple[int | None, int]:
+            return (None if gaps and flows and not octets else octets), flows
+
+        self.total = known(summary.total.bytes, summary.total.flows)
         # Hosts are sorted by bytes already; the rest is unknown.
-        self.hosts: dict[str | int | None, tuple[int, int]] = {
-            host.address: (host.bytes, host.flows_out + host.flows_in)
+        self.hosts: dict[str | int | None, tuple[int | None, int]] = {
+            host.address: known(host.bytes, host.flows_out + host.flows_in)
             for host in summary.hosts[:max_hosts]
         }
         # Every host of the window is here: one absent had no traffic.
         self.hosts_complete = len(summary.hosts) <= max_hosts and not summary.other_hosts.flows
-        self.networks: dict[str | int | None, tuple[int, int]] = {
-            network.name: (network.bytes, network.flows_out + network.flows_in)
+        self.networks: dict[str | int | None, tuple[int | None, int]] = {
+            network.name: known(network.bytes, network.flows_out + network.flows_in)
             for network in summary.networks
         }
         # An aggregator without ``networks`` sums none: a network is
@@ -110,8 +118,9 @@ class _Window:
         self.networks_known = bool(summary.networks) or (
             summary.total.flows == summary.unaddressed.flows
         )
-        self.protocols: dict[str | int | None, tuple[int, int]] = {
-            protocol.protocol: (protocol.bytes, protocol.flows) for protocol in summary.protocols
+        self.protocols: dict[str | int | None, tuple[int | None, int]] = {
+            protocol.protocol: known(protocol.bytes, protocol.flows)
+            for protocol in summary.protocols
         }
 
 
@@ -202,6 +211,8 @@ class FlowHistory:
             if seconds <= 0:
                 continue
             for name, (octets, _flows) in _table(window, kind).items():
+                if octets is None:
+                    continue
                 rate = octets * 8 / seconds
                 if rate > best.get(name, -1.0):
                     best[name] = rate
@@ -209,7 +220,7 @@ class FlowHistory:
         return tuple(HistoryRank(name, rate) for name, rate in ranked[:count])
 
 
-def _table(window: _Window, kind: str) -> dict[str | int | None, tuple[int, int]]:
+def _table(window: _Window, kind: str) -> dict[str | int | None, tuple[int | None, int]]:
     if kind == "total":
         return {None: window.total}
     if kind == "host":

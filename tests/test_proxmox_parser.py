@@ -1,7 +1,7 @@
 """parsers.PROXMOX: what a Proxmox VE host logs.
 
 The lines follow the source that writes them (docs/references.md, Proxmox VE);
-none comes from a host yet."""
+those of real hosts are in test_proxmox_host_lines.py."""
 
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ def fired(*texts: str) -> list[tuple[str, str | None]]:
         ),
         (
             "pvedaemon[9]: <root@pam> successful auth for user 'admin@pve'",
-            {"event": "web_login", "user": "admin@pve"},
+            {"event": "web_session", "user": "admin@pve"},
         ),
         (
             "pvedaemon[9]: <root@pam> successful openid auth for user 'admin@sso'",
@@ -239,17 +239,21 @@ def test_a_time_that_does_not_exist_leaves_the_header_s(when: str) -> None:
     assert message.timestamp == datetime(2026, 12, 30, 9, 0, 0, 123456, tzinfo=CET)
 
 
-def test_the_address_of_a_web_session() -> None:
+@pytest.mark.parametrize(
+    ("path", "event"),
+    [
+        ("extjs/access/ticket", "web_login_form"),
+        ("extjs/access/openid/login", "web_login_form"),
+        ("json/access/ticket", "web_session"),
+    ],
+)
+def test_the_address_of_a_login_form_and_of_a_session(path: str, event: str) -> None:
     line = (
         "pveproxy-access: ::ffff:192.0.2.7 - - [30/12/2026:08:59:58 +0100] "
-        '"POST /api2/extjs/access/ticket HTTP/1.1" 200 748'
+        f'"POST /api2/{path} HTTP/1.1" 200 748'
     )
     message = read(line)
-    assert dict(message.fields) == {
-        "event": "web_session",
-        "src_ip": "192.0.2.7",
-        "http_status": "200",
-    }
+    assert dict(message.fields) == {"event": event, "src_ip": "192.0.2.7", "http_status": "200"}
     assert message.timestamp == datetime(2026, 12, 30, 8, 59, 58, tzinfo=CET)
 
 
@@ -293,6 +297,12 @@ def test_the_events() -> None:
     task = f"{UPID}:{{}}:{{}}:root@pam:"
     assert fired(
         "pvedaemon[9]: <root@pam> successful auth for user 'admin@pve'",
+        "pvedaemon[9]: <root@pam> successful auth for user 'admin@pve'",
+        "pvedaemon[9]: <root@pam> successful openid auth for user 'admin@sso'",
+        "pveproxy-access: 192.0.2.7 - - [30/12/2026:08:59:58 +0100] "
+        '"POST /api2/extjs/access/ticket HTTP/1.1" 200 748',
+        "pveproxy-access: 192.0.2.7 - - [30/12/2026:08:59:58 +0100] "
+        '"POST /api2/json/access/ticket HTTP/1.1" 200 748',
         "pvedaemon[9]: authentication failure; rhost=192.0.2.7 user=root@pam msg=x",
         "pvedaemon[9]: <root@pam> update VM 101: -memory 1",
         "pvedaemon[9]: <root@pam> changed password for user 'admin@pve'",
@@ -309,7 +319,9 @@ def test_the_events() -> None:
         "kernel: igc 0000:02:00.0 enp2s0: NIC Link is Down",
         "kernel: Out of memory: Killed process 12 (kvm) total-vm:1kB",
     ) == [
-        ("web_login", "192.0.2.1/pve/admin@pve"),
+        ("web_session", "192.0.2.1/pve/admin@pve"),
+        ("web_login", "192.0.2.1/pve/admin@sso"),
+        ("web_login_form", "192.0.2.7"),
         ("web_login_failed", "192.0.2.7"),
         ("config_change", "192.0.2.1/pve/root@pam"),
         ("password_change", "192.0.2.1/pve/admin@pve"),
@@ -331,7 +343,3 @@ def test_blocked_packets_make_one_event_also_for_a_guest_that_may_not_send() -> 
     assert fired(*[line] * 20) == [("denied_traffic", "192.0.2.7")]
     allowed = f"pve-firewall: 101 6 tap101i0-OUT {WHEN} ACCEPT: {PACKET}"
     assert fired(*[allowed] * 40) == []
-
-
-def test_no_rule_claims_a_real_host_yet() -> None:
-    assert PROXMOX.rules_checked == frozenset()

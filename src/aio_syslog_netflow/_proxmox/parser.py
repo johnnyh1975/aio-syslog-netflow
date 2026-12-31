@@ -67,8 +67,9 @@ _REFUSED_OPENID: Final = re.compile(
 )
 #: Cluster.pm, log_msg(): who did it stands first.
 _ACTOR: Final = re.compile(r"<(?P<user>[^\s<>]{1,128})> ", re.ASCII)
+#: AccessControl.pm: also when an open page renews its session. OpenId.pm: a login.
 _ACCEPTED: Final = re.compile(
-    r"successful (?:openid )?auth for user '(?P<user>[^\s']{1,128})'", re.ASCII
+    r"successful (?P<openid>openid )?auth for user '(?P<user>[^\s']{1,128})'", re.ASCII
 )
 _PASSWORD: Final = re.compile(
     r"changed password for user '(?P<target_user>[^\s']{1,128})'", re.ASCII
@@ -111,11 +112,14 @@ _MONTHS: Final = {
     )
 }
 
-#: The web server's log of a login, or of a session renewed by the same call.
+#: AnyEvent.pm, log_request(), of the calls that begin or renew a session. Only
+#: the login form asks in the format "extjs" (LoginWindow.js), and then the
+#: status is 200 also when refused (Standard.pm). An open page renews its session
+#: in "json" (Workspace.js), in which other programs sign in, too.
 _ACCESS: Final = re.compile(
     rf"(?P<src_ip>{_IP}) - \S{{1,256}} "
     r"\[(?P<time>\d\d/\d\d/\d{4}:\d\d:\d\d:\d\d [+-]\d{4})\] "
-    r'"POST /api2/[a-z]{1,16}/access/(?:ticket|openid/login) HTTP/[\d.]{1,3}" '
+    r'"POST /api2/(?P<format>[a-z]{1,16})/access/(?:ticket|openid/login) HTTP/[\d.]{1,3}" '
     r"(?P<http_status>\d{3}) (?:\d{1,20}|-)",
     re.ASCII,
 )
@@ -176,21 +180,29 @@ def _daemon(text: str) -> DeviceLine | None:
     if actor is not None:
         text = text[actor.end() :]
         if (found := _ACCEPTED.fullmatch(text)) is not None:
-            return _event("web_login", user=found["user"])
+            return _event("web_login" if found["openid"] else "web_session", user=found["user"])
         if (found := _PASSWORD.fullmatch(text)) is not None:
             return _event("password_change", target_user=found["target_user"])
         if (found := _UPDATE.fullmatch(text)) is not None:
             return _event("config_change", user=actor["user"], guest_id=found["guest_id"])
-    return _task(text)
+    return _task(text, named=actor is not None)
 
 
-def _task(text: str) -> DeviceLine | None:
+def _task(text: str, *, named: bool) -> DeviceLine | None:
     found = _TASK.fullmatch(text)
-    if found is None or (found["what"] == "end") != (found["status"] is not None):
+    if found is None:
         return None
     status = found["status"]
-    if status is None:
+    if found["what"] == "starting":
+        if status is not None:
+            return None
         event = "task_started"
+    elif status is None:
+        # Nodes.pm, stopping or moving all guests: the task is over, and
+        # nothing says how it went. Only there nobody is named.
+        if named:
+            return None
+        event = "task_ended"
     elif status == "OK" or _WARNINGS.fullmatch(status):
         event = "task_ended"
     else:
@@ -238,7 +250,7 @@ def _access(text: str) -> DeviceLine | None:
     if found is None:
         return None
     pairs = Pairs()
-    pairs.add("event", "web_session")
+    pairs.add("event", "web_login_form" if found["format"] == "extjs" else "web_session")
     pairs.add("src_ip", _address(found["src_ip"]))
     pairs.add("http_status", found["http_status"])
     return pairs.line(partial=False, timestamp=_time(found["time"]))

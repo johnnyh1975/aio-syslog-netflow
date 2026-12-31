@@ -3,8 +3,13 @@
 What a Proxmox VE host logs about logins, tasks, changed settings, backups
 and its firewall, and what `parsers.PROXMOX` makes of it.
 
-**Not checked on a host yet.** The formats are read from Proxmox's source
-([references](references.md#proxmox-ve)), of December 2026.
+The formats are read from Proxmox's source of December 2026
+([references](references.md#proxmox-ve)). **Checked with lines of two hosts
+with Proxmox VE 9.3.1**: tasks, consoles, a deleted container, a backup that
+succeeded, the login form and the renewed sessions, SSH logins and network
+cards. Those lines came from the journal, not by syslog. Not checked on a host:
+refused logins to the web interface, OpenID, changed settings and passwords,
+failed backups and tasks, and packets of the firewall.
 
 ## Use
 
@@ -28,8 +33,8 @@ subscription = asnf.Subscription(
 Proxmox VE has no setting for a syslog server. It logs to the journal, which
 Debian's `rsyslog` forwards. Two logs are files of their own, which
 `rsyslog` has to read: the firewall's, and the web server's, the only
-one with the address of a login that succeeded. **The parser knows them by the
-names `pve-firewall` and `pveproxy-access`**, set here in
+one that tells a login from a renewed session, and its address. **The
+parser knows them by the names `pve-firewall` and `pveproxy-access`**, set here in
 `/etc/rsyslog.d/10-forward.conf`:
 
 ```
@@ -73,19 +78,22 @@ mean that something is wrong.
 
 | `event` | Program | Fields |
 |---|---|---|
-| `web_login` | `pvedaemon` | `user` (`root@pam`). The line does not say from where, see `web_session` |
+| `web_session` | `pvedaemon` | `user` (`root@pam`). Somebody signed in, **or an open page renewed its session**, which it does every 15 minutes. With a second factor the line comes for the password alone, too |
 | `web_login_failed` | `pvedaemon` | `src_ip`, `user`, `reason`. **Whoever tries chooses the name.** Where it makes the line ambiguous, `user` and `reason` are missing. A login by OpenID names no user |
-| `web_session` | `pveproxy-access` | `src_ip`, `http_status`. The call behind a login, successful with `200`. An open page renews its session by the same call every few minutes, so it is not always a new login |
+| `web_login` | `pvedaemon` | `user`, who signed in through OpenID |
+| `web_login_form` | `pveproxy-access` | `src_ip`, `http_status`. Somebody sent the login form, **successfully or not**: the status is `200` either way. A refused one also gives `web_login_failed` |
+| `web_session` | `pveproxy-access` | `src_ip`, `http_status`. A session renewed by an open page, or another program that signed in with a password. Refused with `401` |
 | `task_started` | `pvedaemon`, `pvescheduler`, `qm`, `pct`, `vzdump` and others | `task` (`qmstart`, `vzdestroy`, `vncproxy`, ...), `user`, `guest_id`, or `task_target` for what is no guest, and `upid`, the same at the start and the end |
-| `task_ended`, `task_failed` | the same | and `status`: `OK` or `WARNINGS: 2` for the first, the error for the second |
+| `task_ended`, `task_failed` | the same | and `status`: `OK` or `WARNINGS: 2` for the first, the error for the second. Where all guests are stopped or moved at once, `status` is missing: Proxmox does not log how it went |
 | `config_change` | `pvedaemon` and others | `user`, `guest_id`. What was changed is only in the text, as it may hold secrets. Proxmox logs it for virtual machines; for containers only a resized disk |
 | `password_change` | the same | `target_user`, whose password it is. Not who changed it |
 | `backup_finished`, `backup_failed` | `pvescheduler`, `pvedaemon`, `vzdump` | `guest_id`, `duration` or `reason`. A whole job that failed has no `guest_id` |
 | `login`, `login_failed`, `login_aborted` | `sshd` | as on [any Linux](linux-firewall.md#the-other-lines) |
 | `link_up`, `link_down`, `out_of_memory` | `kernel` | as on [any Linux](linux-firewall.md#the-other-lines) |
 
-**Proxmox does not log everything.** No line says that somebody changed users,
-groups, roles or permissions.
+**Proxmox does not log everything.** No line says that a login with a password
+succeeded: a sent login form without a refusal is the closest. No line says
+that somebody changed users, groups, roles or permissions.
 
 A packet of the firewall has no `event`:
 
@@ -107,7 +115,7 @@ pve-firewall: 101 6 tap101i0-IN 30/Dec/2026:09:00:00 +0100 policy DROP: IN=fwbr1
 
 `parsers.PROXMOX` carries settings like the Sophos parser
 ([sophos.md](sophos.md#presets-summaries-repeats-and-events)). `rules_checked`
-is empty until lines of a real host have confirmed a rule.
+names the rules that lines of a real host have confirmed.
 
 - `summary_fields` for `SyslogAggregator`: `event`, `action`, `task`,
   `guest_id`, `chain`, `protocol`
@@ -118,7 +126,9 @@ is empty until lines of a real host have confirmed a rule.
 | Rule | Event |
 |---|---|
 | `denied_traffic` | 20 dropped or rejected packets from one address within a minute, then quiet for ten minutes. Also what a guest may not send |
-| `web_login` | A login to the web interface, key `<sender>/<host name>/<user>`, then quiet for five minutes |
+| `web_login_form` | Somebody sent the login form, per address, then quiet for five minutes |
+| `web_session` | A user has a session, key `<sender>/<host name>/<user>`, then quiet for a day, as an open page repeats the line |
+| `web_login` | A login through OpenID, same key, then quiet for five minutes |
 | `web_login_failed` | A refused one, per address, then quiet for five minutes |
 | `ssh_login`, `ssh_login_failed` | As for [Linux firewalls](linux-firewall.md#presets) |
 | `config_change` | Changed settings of a guest, per device and user, then quiet for a minute |

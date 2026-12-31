@@ -55,8 +55,8 @@ integrations.
   clients, DHCP, SSH, interfaces and dropped packets, and the log of
   MikroTik's RouterOS, and the packets that EdgeRouter, VyOS, DD-WRT and
   other Linux firewalls log, and logins, tasks and firewall of a Proxmox VE
-  host; of these only OpenWrt's Wi-Fi lines, web and SSH logins are
-  checked on a device yet. Other
+  host; of these only OpenWrt's Wi-Fi lines, web and SSH logins, and
+  tasks, sessions and SSH logins of Proxmox VE are checked on a device yet. Other
   messages arrive as RFC 5424, RFC 3164 or plain text. RFC 3164 also in
   the forms real devices send: Cisco sequence numbers, years and
   fractions, RFC 3339 times (rsyslog forwarding), any-case months,

@@ -275,8 +275,8 @@ LINUX_FIREWALL = Parser(
 #: A Proxmox VE host: logins to the web interface and by SSH, tasks and who
 #: started them, changed settings, failed backups, and the packets of the
 #: Proxmox firewall; docs/proxmox.md lists the fields and how to send the
-#: lines. Read from Proxmox's source, not checked on a host yet, so
-#: ``rules_checked`` is empty.
+#: lines. Read from Proxmox's source and partly checked on two hosts;
+#: ``rules_checked`` names the rules.
 PROXMOX = Parser(
     "proxmox",
     parse_proxmox,
@@ -286,6 +286,7 @@ PROXMOX = Parser(
     summary_fields=_proxmox_presets.FIELDS,
     repeat_ignore=_proxmox_presets.REPEAT_IGNORE,
     rules=_proxmox_presets.RULES,
+    rules_checked=_proxmox_presets.CHECKED,
 )
 
 #: Every parser, by name; also what pickling refers to.

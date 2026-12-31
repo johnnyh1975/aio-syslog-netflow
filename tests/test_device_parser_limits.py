@@ -739,6 +739,8 @@ RULES = {
         "denied_traffic": DENIED,
         "ssh_login": (1, 0, 300, 10),
         "ssh_login_failed": (1, 0, 300, 10),
+        "web_login_form": (1, 0, 300, 10),
+        "web_session": (1, 0, 86400, 10),
         "web_login": (1, 0, 300, 10),
         "web_login_failed": (1, 0, 300, 10),
         "config_change": (1, 0, 60, 10),

@@ -1,6 +1,7 @@
 """Ready-made settings for what a Proxmox VE host logs: fields worth summing
 per window, fields that differ on every repeat, and event rules.
-They follow Proxmox's source; none was checked on a host here yet.
+They follow Proxmox's source; ``CHECKED`` names those that lines of real hosts
+confirmed (tests/corpus/proxmox).
 """
 
 from __future__ import annotations
@@ -55,8 +56,25 @@ RULES: Final = (
         max_per_minute=10,
     ),
     *SSH_RULES,
-    # Somebody signed in to the web interface, per device and user: the line
-    # does not say from where.
+    # Somebody sent the login form of the web interface, per address. The line
+    # does not say who, nor whether it was refused.
+    EventRule(
+        "web_login_form",
+        match={"event": "web_login_form"},
+        key="src_ip",
+        cooldown=300,
+        max_per_minute=10,
+    ),
+    # Somebody has a session there, once a day per device and user: an open
+    # page logs the same line every 15 minutes.
+    EventRule(
+        "web_session",
+        match={"event": "web_session", "user": re.compile(r"\S")},
+        key=device_user,
+        cooldown=86400,
+        max_per_minute=10,
+    ),
+    # Somebody signed in through OpenID, per device and user.
     EventRule(
         "web_login",
         match={"event": "web_login"},
@@ -123,4 +141,16 @@ RULES: Final = (
         max_per_minute=60,
     ),
     MEMORY_RULE,
+)
+
+#: The rules whose lines real hosts sent, with Proxmox VE 9.3.
+CHECKED: Final = frozenset(
+    {
+        "console_opened",
+        "guest_deleted",
+        "interface_status",
+        "ssh_login",
+        "web_login_form",
+        "web_session",
+    }
 )

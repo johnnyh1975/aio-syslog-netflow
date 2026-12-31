@@ -138,7 +138,7 @@ the same port as the others, and nothing changes for them.
 
 | Device sends | Today |
 |---|---|
-| Syslog, and there is a parser: OpenWrt, MikroTik, Linux firewalls, UniFi gateways, pfSense, OPNsense, Proxmox VE, Sophos Firewall | Read into fields, with ready-made event rules. Checked on real devices: Sophos Firewall, and OpenWrt in part. The others follow documentation and published lines |
+| Syslog, and there is a parser: OpenWrt, MikroTik, Linux firewalls, UniFi gateways, pfSense, OPNsense, Proxmox VE, Sophos Firewall | Read into fields, with ready-made event rules. Checked on real devices: Sophos Firewall, OpenWrt and Proxmox VE in part. The others follow documentation and published lines |
 | Syslog without a parser: most switches, UniFi access points and switches | Arrives with time, host name, program, severity and text. Rules of your own can look into the text |
 | NetFlow v5, v9 or IPFIX, from any device | Read into flows. Checked with Sophos Firewall (v5) and softflowd on OpenWrt (v9, IPFIX) |
 | sFlow, which many switches send instead of NetFlow | **Not read** |

@@ -214,6 +214,7 @@
         "pf_firewall": "pfSense / OPNsense",
         "pf_filterlog": "pfSense / OPNsense (nur Firewall-Log)",
         "linux_firewall": "Linux-Firewall (EdgeRouter, VyOS, DD-WRT, ...)",
+        "proxmox": "Proxmox VE",
         "other": "Anderes Gerät"
       }
     },

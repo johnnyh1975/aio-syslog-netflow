@@ -10,7 +10,7 @@ from typing import Final, Protocol
 #: Parsers (by name) that name the fields themselves: the line has the
 #: values, but not as pairs under those names.
 OWN_NAMES: Final = frozenset(
-    {"linux_firewall", "mikrotik", "openwrt", "pf_filterlog", "pf_firewall", "unifi"}
+    {"linux_firewall", "mikrotik", "openwrt", "pf_filterlog", "pf_firewall", "proxmox", "unifi"}
 )
 
 #: More pairs than any line holds (the longest real one has about 50);

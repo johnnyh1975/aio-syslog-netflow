@@ -33,6 +33,8 @@ from ._pf import presets as _pf_presets
 from ._pf import system_presets as _pf_system_presets
 from ._pf.parser import parse_filterlog
 from ._pf.system import parse_pf_system
+from ._proxmox import presets as _proxmox_presets
+from ._proxmox.parser import parse_proxmox
 from ._sophos import presets as _sfos_presets
 from ._sophos.gateway import SfosGateway, sfos_gateway
 from ._sophos.parser import SfosFormat, parse_sfos, sfos_kind
@@ -45,6 +47,7 @@ __all__ = [
     "OPENWRT",
     "PF_FILTERLOG",
     "PF_FIREWALL",
+    "PROXMOX",
     "SOPHOS_SFOS",
     "UNIFI",
     "Parser",
@@ -269,6 +272,23 @@ LINUX_FIREWALL = Parser(
     rules=_linux_presets.RULES,
 )
 
+#: A Proxmox VE host: logins to the web interface and by SSH, tasks and who
+#: started them, changed settings, failed backups, and the packets of the
+#: Proxmox firewall; docs/proxmox.md lists the fields and how to send the
+#: lines. Read from Proxmox's source and partly checked on two hosts;
+#: ``rules_checked`` names the rules.
+PROXMOX = Parser(
+    "proxmox",
+    parse_proxmox,
+    _key=_BUILTIN,
+    header=True,
+    whole=True,
+    summary_fields=_proxmox_presets.FIELDS,
+    repeat_ignore=_proxmox_presets.REPEAT_IGNORE,
+    rules=_proxmox_presets.RULES,
+    rules_checked=_proxmox_presets.CHECKED,
+)
+
 #: Every parser, by name; also what pickling refers to.
 _NAMES = {
     "sophos_sfos": "SOPHOS_SFOS",
@@ -278,6 +298,7 @@ _NAMES = {
     "openwrt": "OPENWRT",
     "mikrotik": "MIKROTIK",
     "linux_firewall": "LINUX_FIREWALL",
+    "proxmox": "PROXMOX",
 }
 _PARSERS: tuple[Parser, ...] = (
     SOPHOS_SFOS,
@@ -287,6 +308,7 @@ _PARSERS: tuple[Parser, ...] = (
     OPENWRT,
     MIKROTIK,
     LINUX_FIREWALL,
+    PROXMOX,
 )
 
 

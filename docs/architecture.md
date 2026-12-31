@@ -107,7 +107,7 @@ All under `src/aio_syslog_netflow/`. Names with an underscore are internal
 | `_netflow/` | NetFlow v5, templates of v9 and IPFIX, sequence numbers |
 | `_vendor/netflume/` | The embedded decoder for v9 and IPFIX, changed only through patches |
 | `parsers.py` | The device parsers a subscription can name |
-| `_sophos/`, `_openwrt/`, `_unifi/`, `_mikrotik/`, `_pf/`, `_linux/` | One device family each: `parser.py` reads lines, the presets hold its summary fields and event rules |
+| `_sophos/`, `_openwrt/`, `_unifi/`, `_mikrotik/`, `_pf/`, `_linux/`, `_proxmox/` | One device family each: `parser.py` reads lines, the presets hold its summary fields and event rules |
 | `_events.py`, `_repeats.py`, `_syslog_aggregate.py`, `_aggregate.py`, `_history.py` | The helpers for the integration |
 | `_health.py`, `_exporters.py` | Health of a subscription, what is known of each NetFlow exporter |
 
@@ -138,7 +138,7 @@ the same port as the others, and nothing changes for them.
 
 | Device sends | Today |
 |---|---|
-| Syslog, and there is a parser: OpenWrt, MikroTik, Linux firewalls, UniFi gateways, pfSense, OPNsense, Sophos Firewall | Read into fields, with ready-made event rules. Checked on real devices: Sophos Firewall, and OpenWrt in part. The others follow documentation and published lines |
+| Syslog, and there is a parser: OpenWrt, MikroTik, Linux firewalls, UniFi gateways, pfSense, OPNsense, Proxmox VE, Sophos Firewall | Read into fields, with ready-made event rules. Checked on real devices: Sophos Firewall, OpenWrt and Proxmox VE in part. The others follow documentation and published lines |
 | Syslog without a parser: most switches, UniFi access points and switches | Arrives with time, host name, program, severity and text. Rules of your own can look into the text |
 | NetFlow v5, v9 or IPFIX, from any device | Read into flows. Checked with Sophos Firewall (v5) and softflowd on OpenWrt (v9, IPFIX) |
 | sFlow, which many switches send instead of NetFlow | **Not read** |

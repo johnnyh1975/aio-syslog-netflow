@@ -1,7 +1,7 @@
 """What a Proxmox VE host logs: logins to its web interface, tasks and who
-started them, changed settings, backups and the packets of its firewall. SSH
-logins (:mod:`.._sshd`), links and programs killed for want of memory
-(:mod:`.._linux_kernel`) are those of any Linux.
+started them, changed settings, backups and the packets of its firewall. Disks
+that fail (:mod:`.disks`), SSH logins (:mod:`.._sshd`), links and programs
+killed for want of memory (:mod:`.._linux_kernel`) are those of any Linux.
 
 The daemons write to the journal, which rsyslog forwards::
 
@@ -31,6 +31,7 @@ from .. import _linux_kernel, _sshd
 from .._netfilter import read_packet
 from .._parsed import DeviceLine, Pairs
 from ..errors import ParseError
+from . import disks
 
 #: Daemons and commands that start tasks, all through one function.
 _TASKS: Final = (
@@ -45,7 +46,7 @@ _TASKS: Final = (
     "vzdump",
 )
 _PROGRAM: Final = re.compile(
-    r"\A(?P<name>kernel|sshd(?:-session|-auth)?|pve-firewall|pveproxy-access|"
+    r"\A(?P<name>kernel|sshd(?:-session|-auth)?|pve-firewall|pveproxy-access|smartd|zed|"
     + "|".join(_TASKS)
     + r")(?:\[\d{1,10}\])?: ",
     re.ASCII,
@@ -268,6 +269,8 @@ _READERS: Final[dict[str, tuple[Callable[[str], DeviceLine | None], ...]]] = {
     "pvedaemon": (_refused_login, _daemon, _backup),
     "pve-firewall": (_firewall,),
     "pveproxy-access": (_access,),
+    "smartd": (disks.read_smartd,),
+    "zed": (disks.read_zed,),
     "kernel": (_linux_kernel.read_link, _linux_kernel.read_memory),
     **dict.fromkeys(_sshd.NAMES, (_sshd.read_login,)),
 }

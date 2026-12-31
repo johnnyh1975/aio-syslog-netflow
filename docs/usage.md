@@ -126,8 +126,8 @@ not checked on a device yet.
 
 `parser=asnf.parsers.PROXMOX` reads what a Proxmox VE host logs: logins to
 the web interface and by SSH, tasks and who started them, changed settings,
-backups and the packets of its firewall. See [proxmox.md](proxmox.md), also
-for how to send them; checked in part with lines of two hosts.
+backups, failing disks and the packets of its firewall. See
+[proxmox.md](proxmox.md), also for how to send them; checked in part with lines of two hosts.
 
 Batches reach a subscription at most ten times a second, earlier when
 1,000 messages or 1 MiB are waiting. The callback must be a plain

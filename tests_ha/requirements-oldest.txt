@@ -1,4 +1,4 @@
 # The oldest Home Assistant hacs.json allows, 2025.3.0.
 pytest-homeassistant-custom-component==0.13.221
 # The version it pins was yanked from PyPI: only an exact pin installs it.
-aiohttp==3.11.13
+aiohttp==3.14.5

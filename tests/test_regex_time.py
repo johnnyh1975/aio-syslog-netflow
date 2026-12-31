@@ -268,6 +268,13 @@ _LEADS = {
         "pve-firewall: 1 6 tap1i0-IN 30/Dec/2026:09:00:00 +0100 policy DROP: ",
         "pveproxy-access: ",
         "pveproxy-access: 192.0.2.1 - ",
+        "smartd[1]: Device: ",
+        "smartd[1]: Device: /dev/sda, SMART Failure: ",
+        "smartd[1]: Device: /dev/sda, NVMe error count increased from 1 to 2 (1 new, ",
+        "zed: eid=1 class=",
+        "zed: eid=1 class=io pool='",
+        "zed: eid=1 class=io pool='a' vdev=",
+        "zed: eid=1 class=io pool='a' vdev=a size=",
     ),
     "mikrotik": (
         "system,info ",

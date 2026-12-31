@@ -748,6 +748,8 @@ RULES = {
         "guest_deleted": (1, 0, 60, 10),
         "console_opened": (1, 0, 300, 10),
         "backup_failed": (1, 0, 300, 20),
+        "disk_problem": (1, 0, 86400, 20),
+        "zfs_status": (1, 0, 3600, 60),
         "interface_status": (1, 0, 30, 60),
         "out_of_memory": (1, 0, 300, 10),
     },

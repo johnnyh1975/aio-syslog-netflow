@@ -118,7 +118,7 @@ Linux hosts. All read December 2026.
 
 ## Proxmox VE
 
-[proxmox.md](proxmox.md). All read December 2026, in Proxmox's own mirrors.
+[proxmox.md](proxmox.md). All read December 2026, Proxmox's in its own mirrors.
 
 | Document | Used for |
 |---|---|
@@ -129,7 +129,9 @@ Linux hosts. All read December 2026.
 | [`pve-manager`](https://github.com/proxmox/pve-manager) (`VZDump.pm`), [`pve-guest-common`](https://github.com/proxmox/pve-guest-common) (`VZDump/Plugin.pm`) | Backups |
 | [`pve-firewall`](https://github.com/proxmox/pve-firewall) (`pvefw-logger.c`, `Firewall.pm`) | The firewall's log |
 | [`pve-http-server`](https://github.com/proxmox/pve-http-server) (`APIServer/AnyEvent.pm`, `APIServer/Formatter/Standard.pm`), `pve-manager` (`www/manager6/window/LoginWindow.js`, `Workspace.js`) | The web server's log, and what tells the login form from a renewed session |
-| Lines of two hosts with Proxmox VE 9.3.1, December 2026, names and addresses replaced (`tests/corpus/proxmox/`) | Tests: tasks, sessions, SSH logins, network cards |
+| [smartmontools](https://github.com/smartmontools/smartmontools) (`smartd.cpp`) | What `smartd` says about disks that fail |
+| [OpenZFS](https://github.com/openzfs/zfs/blob/master/cmd/zed/zed.d/all-syslog.sh) (`cmd/zed/zed.d/all-syslog.sh`) | The events of ZFS pools |
+| Lines of two hosts with Proxmox VE 9.3.1, December 2026, names and addresses replaced (`tests/corpus/proxmox/`) | Tests: tasks, sessions, SSH logins, network cards, a disk with unreadable sectors |
 | Proxmox forum, [Proxmox Audit logins?](https://forum.proxmox.com/threads/proxmox-audit-logins.79462/) | The web server's line of a login |
 | rsyslog, [`omfwd`](https://www.rsyslog.com/doc/configuration/modules/omfwd.html) | How to send |
 

@@ -54,8 +54,8 @@ integrations.
   CEF events of UniFi gateways, and what OpenWrt logs about Wi-Fi
   clients, DHCP, SSH, interfaces and dropped packets, and the log of
   MikroTik's RouterOS, and the packets that EdgeRouter, VyOS, DD-WRT and
-  other Linux firewalls log, and logins, tasks and firewall of a Proxmox VE
-  host; of these only OpenWrt's Wi-Fi lines, web and SSH logins, and
+  other Linux firewalls log, and logins, tasks, failing disks and firewall
+  of a Proxmox VE host; of these only OpenWrt's Wi-Fi lines, web and SSH logins, and
   tasks, sessions and SSH logins of Proxmox VE are checked on a device yet. Other
   messages arrive as RFC 5424, RFC 3164 or plain text. RFC 3164 also in
   the forms real devices send: Cisco sequence numbers, years and

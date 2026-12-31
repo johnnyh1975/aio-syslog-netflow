@@ -1,15 +1,16 @@
 # Proxmox VE
 
-What a Proxmox VE host logs about logins, tasks, changed settings, backups
-and its firewall, and what `parsers.PROXMOX` makes of it.
+What a Proxmox VE host logs about logins, tasks, changed settings, backups,
+failing disks and its firewall, and what `parsers.PROXMOX` makes of it.
 
-The formats are read from Proxmox's source of December 2026
-([references](references.md#proxmox-ve)). **Checked with lines of two hosts
+The formats are read from the source of Proxmox, smartmontools and OpenZFS of
+December 2026 ([references](references.md#proxmox-ve)). **Checked with lines of two hosts
 with Proxmox VE 9.3.1**: tasks, consoles, a deleted container, a backup that
-succeeded, the login form and the renewed sessions, SSH logins and network
-cards. Those lines came from the journal, not by syslog. Not checked on a host:
+succeeded, the login form and the renewed sessions, SSH logins, network
+cards, and a disk with unreadable sectors. Those lines came from the journal, not by syslog. Not checked on a host:
 refused logins to the web interface, OpenID, changed settings and passwords,
-failed backups and tasks, and packets of the firewall.
+failed backups and tasks, other problems of disks, the events of ZFS, and
+packets of the firewall.
 
 ## Use
 
@@ -88,12 +89,39 @@ mean that something is wrong.
 | `config_change` | `pvedaemon` and others | `user`, `guest_id`. What was changed is only in the text, as it may hold secrets. Proxmox logs it for virtual machines; for containers only a resized disk |
 | `password_change` | the same | `target_user`, whose password it is. Not who changed it |
 | `backup_finished`, `backup_failed` | `pvescheduler`, `pvedaemon`, `vzdump` | `guest_id`, `duration` or `reason`. A whole job that failed has no `guest_id` |
+| `disk_problem` | `smartd` | `disk` (`/dev/sdc`), `problem`, and `count` or `reason` where the line has one, see [below](#disks) |
+| `zfs_disk_state` | `zed` | `pool`, `disk`, `disk_state`: `ONLINE`, `DEGRADED`, `FAULTED`, `OFFLINE`, `REMOVED`, `UNAVAIL` |
+| `zfs_error` | `zed` | `pool`, `disk`, `problem`: the class of the ZFS event, such as `checksum`, `io`, `data` or `vdev.open_failed` |
 | `login`, `login_failed`, `login_aborted` | `sshd` | as on [any Linux](linux-firewall.md#the-other-lines) |
 | `link_up`, `link_down`, `out_of_memory` | `kernel` | as on [any Linux](linux-firewall.md#the-other-lines) |
 
 **Proxmox does not log everything.** No line says that a login with a password
 succeeded: a sent login form without a refusal is the closest. No line says
 that somebody changed users, groups, roles or permissions.
+
+### Disks
+
+`smartd` asks each disk about its health, every half hour if nothing else is
+set, and `zed` logs what happens to ZFS pools. **Without these two services
+running, no line comes, and no event does not mean that the disks are fine.**
+
+| `problem` of `disk_problem` | Meaning |
+|---|---|
+| `pending_sectors` | Sectors the disk could not read, `count` of them. Repeated at every check |
+| `uncorrectable_sectors` | The same, found by the disk's own test |
+| `smart_failed` | The disk itself says that it fails |
+| `attribute_failed` | A value is below the maker's limit, named in `reason` |
+| `self_test_failed` | A self-test found an error |
+| `errors_logged` | The disk's error log has grown, to `count` |
+| `too_hot` | The limit set in `smartd.conf` is reached |
+| `not_readable` | `smartd` could not open the disk or read its values |
+
+What `smartd` says about healthy disks, and slow disks (`delay`), scrubs and
+other events of ZFS, are not read. `disk` is the name the host uses. After a
+restart `/dev/sdc` can be another disk, and in a ZFS pool the name often holds
+the disk's serial number.
+
+### Packets
 
 A packet of the firewall has no `event`:
 
@@ -136,5 +164,7 @@ names the rules that lines of a real host have confirmed.
 | `guest_deleted` | A virtual machine or container was deleted, key `<sender>/<host name>/<guest>` |
 | `console_opened` | The console of a guest or the shell of the host, key `<sender>/<host name>/<user>/<guest>`, then quiet for five minutes |
 | `backup_failed` | Per device and guest, then quiet for five minutes |
+| `disk_problem` | A disk fails or is about to, key `<sender>/<host name>/<disk>/<problem>`: at once when `count` changes, otherwise once a day |
+| `zfs_status` | The state of a disk in a ZFS pool, or errors on it, key `<sender>/<host name>/<pool>/<disk>`: every change of state at once, errors and repeats at most once an hour |
 | `interface_status` | `up` or `down` per network card, key `<sender>/<host name>/<interface>`: every change, at most 60 a minute |
 | `out_of_memory` | Per device, then quiet for five minutes |

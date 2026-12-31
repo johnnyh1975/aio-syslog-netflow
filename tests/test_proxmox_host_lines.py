@@ -93,3 +93,14 @@ def test_the_events_confirm_the_rules() -> None:
             ]
             assert [event.rule for event in events].count("web_session") == 1
     assert fired == parsers.PROXMOX.rules_checked
+
+
+def test_a_disk_that_fails() -> None:
+    assert _fields(1, "disk_problem") == []
+    problems = {
+        (line["disk"], line["problem"], line["count"]) for line in _fields(2, "disk_problem")
+    }
+    assert problems == {
+        ("/dev/sdc", "pending_sectors", "560"),
+        ("/dev/sdc", "uncorrectable_sectors", "560"),
+    }

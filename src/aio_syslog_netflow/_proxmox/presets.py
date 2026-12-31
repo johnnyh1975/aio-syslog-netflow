@@ -36,6 +36,18 @@ def console(message: SyslogMessage) -> str:
     return f"{device_user(message)}/{message.fields.get('guest_id', '')}"
 
 
+def disk_problem(message: SyslogMessage) -> str:
+    """``<sender>/<host name>/<disk>/<problem>``."""
+    fields = message.fields
+    return f"{device(message)}/{fields['disk']}/{fields['problem']}"
+
+
+def pool_disk(message: SyslogMessage) -> str:
+    """``<sender>/<host name>/<pool>/<disk>``."""
+    fields = message.fields
+    return f"{device(message)}/{fields.get('pool', '')}/{fields.get('disk', '')}"
+
+
 #: For :class:`SyslogAggregator`: what happened, and where.
 FIELDS: Final = ("event", "action", "task", "guest_id", "chain", "protocol")
 
@@ -131,6 +143,26 @@ RULES: Final = (
         cooldown=300,
         max_per_minute=20,
     ),
+    # A disk fails or is about to. The host says it again at every check, so
+    # once a day per disk and problem, but at once when the number changes.
+    EventRule(
+        "disk_problem",
+        match={"event": "disk_problem"},
+        key=disk_problem,
+        state="count",
+        cooldown=86400,
+        max_per_minute=20,
+    ),
+    # A disk of a ZFS pool going or coming back, or errors on it. Errors come
+    # as many lines at once and have no state, so they wait for the cooldown.
+    EventRule(
+        "zfs_status",
+        match={"event": re.compile(r"\Azfs_(?:disk_state|error)\Z")},
+        key=pool_disk,
+        state="disk_state",
+        cooldown=3600,
+        max_per_minute=60,
+    ),
     # A network card losing its cable or getting it back.
     EventRule(
         "interface_status",
@@ -147,6 +179,7 @@ RULES: Final = (
 CHECKED: Final = frozenset(
     {
         "console_opened",
+        "disk_problem",
         "guest_deleted",
         "interface_status",
         "ssh_login",

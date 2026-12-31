@@ -27,6 +27,7 @@ PARSERS: Final = {
         asnf.parsers.PF_FIREWALL,
         asnf.parsers.PF_FILTERLOG,
         asnf.parsers.LINUX_FIREWALL,
+        asnf.parsers.PROXMOX,
     )
 }
 DEVICES: Final = (*PARSERS, DEVICE_OTHER)

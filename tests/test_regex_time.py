@@ -120,6 +120,7 @@ def _patterns() -> list[tuple[str, re.Pattern[Any]]]:
         "OPENWRT",
         "MIKROTIK",
         "LINUX_FIREWALL",
+        "PROXMOX",
     ):
         parser = getattr(aio_syslog_netflow.parsers, parser_name)
         for rule in parser.rules:
@@ -250,6 +251,23 @@ _LEADS = {
         "charon[1]: 01[IKE] <a|1> IKE_SA a[1] established between 192.0.2.1[",
         "Keepalived_vrrp[1]: (",
         "commit: Successful change to active configuration by user ",
+    ),
+    "proxmox": (
+        "pvedaemon[1]: ",
+        "pvedaemon[1]: authentication failure; rhost=",
+        "pvedaemon[1]: authentication failure; rhost=192.0.2.1 user=",
+        "pvedaemon[1]: authentication failure; rhost=192.0.2.1 user=a msg=",
+        "pvedaemon[1]: openid authentication failure; rhost=",
+        "pvedaemon[1]: <",
+        "pvedaemon[1]: <a@pam> successful auth for user '",
+        "pvedaemon[1]: <a@pam> update VM 1: ",
+        "pvedaemon[1]: <a@pam> end task UPID:",
+        "pvedaemon[1]: <a@pam> end task UPID:a:00000001:00000001:00000001:qmstart:1:a@pam: ",
+        "vzdump[1]: ERROR: Backup of VM 1 failed - ",
+        "pve-firewall: 1 6 ",
+        "pve-firewall: 1 6 tap1i0-IN 30/Dec/2026:09:00:00 +0100 policy DROP: ",
+        "pveproxy-access: ",
+        "pveproxy-access: 192.0.2.1 - ",
     ),
     "mikrotik": (
         "system,info ",

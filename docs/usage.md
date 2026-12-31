@@ -124,6 +124,11 @@ links and high availability there. The verdict on a packet comes from the
 rule's log prefix. See [linux-firewall.md](linux-firewall.md);
 not checked on a device yet.
 
+`parser=asnf.parsers.PROXMOX` reads what a Proxmox VE host logs: logins to
+the web interface and by SSH, tasks and who started them, changed settings,
+backups and the packets of its firewall. See [proxmox.md](proxmox.md), also
+for how to send them; checked in part with lines of two hosts.
+
 Batches reach a subscription at most ten times a second, earlier when
 1,000 messages or 1 MiB are waiting. The callback must be a plain
 function: it runs in the event loop and is never awaited, so a coroutine
@@ -284,7 +289,7 @@ For lines a parser read into fields, the text counts less the
 `name=value` pairs named in `ignore_fields`: a Sophos line carries its
 own time and a repeat count (`timestamp`, `log_occurrence`), which
 differ on every repeat; its `log_id` names the kind of event and stays.
-A pfSense, OPNsense, UniFi, OpenWrt, MikroTik or Linux firewall line has no
+A pfSense, OPNsense, UniFi, OpenWrt, MikroTik, Linux firewall or Proxmox VE line has no
 pairs under those names. If it has an ignored field, it is compared by its other
 fields and by the names in `fields_repeated`, otherwise by its text.
 Times are the messages' `received_at`, so the result does not depend on

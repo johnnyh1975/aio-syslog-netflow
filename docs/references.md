@@ -116,6 +116,23 @@ Linux hosts. All read December 2026.
 | VyOS, [`vyatta-cfg`](https://github.com/vyos/vyatta-cfg/blob/current/scripts/vyatta-log-commit.pl) (`scripts/vyatta-log-commit.pl`) | A committed change. For OpenSSH, OpenVPN and strongSwan see [above](#pfsense-and-opnsense) |
 | Test lines of [Wazuh](https://github.com/wazuh/wazuh/tree/v4.14.0/ruleset/testing/tests) (`sshd.ini`, `iptables.ini`, `dropbear.ini`) and [CrowdSec's hub](https://github.com/crowdsecurity/hub) (`.tests/sshd-logs`, `charon-ipsec-logs`), read only | Compared with what the parsers read; not copied |
 
+## Proxmox VE
+
+[proxmox.md](proxmox.md). All read December 2026, in Proxmox's own mirrors.
+
+| Document | Used for |
+|---|---|
+| [`pve-access-control`](https://github.com/proxmox/pve-access-control) (`API2/AccessControl.pm`, `API2/OpenId.pm`) | Logins to the web interface, changed passwords |
+| [`pve-cluster`](https://github.com/proxmox/pve-cluster) (`Cluster.pm`, `log_msg`) | Who did it, in front of the text |
+| [`pve-common`](https://github.com/proxmox/pve-common) (`RESTEnvironment.pm`, `UPID.pm`) | The start and end of a task, and what its ID holds |
+| [`qemu-server`](https://github.com/proxmox/qemu-server) (`API2/Qemu.pm`), [`pve-container`](https://github.com/proxmox/pve-container) (`API2/LXC.pm`), [`pve-manager`](https://github.com/proxmox/pve-manager) (`API2/Nodes.pm`) | Changed settings, and the names of tasks |
+| [`pve-manager`](https://github.com/proxmox/pve-manager) (`VZDump.pm`), [`pve-guest-common`](https://github.com/proxmox/pve-guest-common) (`VZDump/Plugin.pm`) | Backups |
+| [`pve-firewall`](https://github.com/proxmox/pve-firewall) (`pvefw-logger.c`, `Firewall.pm`) | The firewall's log |
+| [`pve-http-server`](https://github.com/proxmox/pve-http-server) (`APIServer/AnyEvent.pm`, `APIServer/Formatter/Standard.pm`), `pve-manager` (`www/manager6/window/LoginWindow.js`, `Workspace.js`) | The web server's log, and what tells the login form from a renewed session |
+| Lines of two hosts with Proxmox VE 9.3.1, December 2026, names and addresses replaced (`tests/corpus/proxmox/`) | Tests: tasks, sessions, SSH logins, network cards |
+| Proxmox forum, [Proxmox Audit logins?](https://forum.proxmox.com/threads/proxmox-audit-logins.79462/) | The web server's line of a login |
+| rsyslog, [`omfwd`](https://www.rsyslog.com/doc/configuration/modules/omfwd.html) | How to send |
+
 ## Syslog
 
 | RFC | Title | Used for |

@@ -949,8 +949,8 @@ async def test_other_entries_from_before_the_device_choice_stay_as_they_are(
 
 #: One line of each device the form offers besides Sophos, and the event
 #: it makes. OpenWrt's is from an access point (tests/corpus/openwrt-device),
-#: the others follow docs/unifi.md, docs/mikrotik.md, docs/pf.md and
-#: docs/linux-firewall.md.
+#: the others follow docs/unifi.md, docs/mikrotik.md, docs/pf.md,
+#: docs/linux-firewall.md and docs/proxmox.md.
 DEVICE_LINES = {
     "openwrt": (
         b"<30>Dec 22 12:41:52 ap-1 hostapd: phy2-ap0: AP-STA-CONNECTED 02:00:00:00:00:01",
@@ -983,6 +983,11 @@ DEVICE_LINES = {
         b"TOS=0x00 PREC=0x00 TTL=64 ID=4711 DF PROTO=TCP SPT=49724 DPT=22 WINDOW=64240 "
         b"RES=0x00 SYN URGP=0",
         "denied_traffic",
+    ),
+    "proxmox": (
+        b"<27>Dec 30 09:00:00 pve pvedaemon[4711]: authentication failure; "
+        b"rhost=::ffff:192.0.2.7 user=root@pam msg=Authentication failure",
+        "web_login_failed",
     ),
 }
 

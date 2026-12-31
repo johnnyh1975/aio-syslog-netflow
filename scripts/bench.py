@@ -62,6 +62,7 @@ WORKLOADS = (
     "parse_pf_filterlog",
     "parse_pf_firewall",
     "parse_linux_firewall",
+    "parse_proxmox",
     "flow_aggregate",
     "flow_aggregate_churn",
     "flow_aggregate_fan_out",
@@ -103,6 +104,9 @@ _FIREWALL_LINES = {
         "Attempted Information Leak] [Priority: 2] {TCP} 192.0.2.10:50123 -> 198.51.100.5:443"
     ),
     "LINUX_FIREWALL": f"kernel: [ipv4-INP-filter-default-D]{_PACKET}",
+    "PROXMOX": (
+        f"pve-firewall: 101 6 tap101i0-IN 30/Dec/2026:09:00:00 +0100 policy DROP: {_PACKET}"
+    ),
 }
 
 
@@ -326,6 +330,7 @@ def _workloads() -> dict[str, tuple[int, Callable[[], object]]]:
         "parse_pf_filterlog": (1, device("PF_FILTERLOG")),
         "parse_pf_firewall": (1, device("PF_FIREWALL")),
         "parse_linux_firewall": (1, device("LINUX_FIREWALL")),
+        "parse_proxmox": (1, device("PROXMOX")),
         "flow_aggregate": (len(flows), flow_aggregate),
         "flow_aggregate_churn": (len(churn), flow_aggregate_churn),
         "flow_aggregate_fan_out": (len(flows), flow_aggregate_fan_out),

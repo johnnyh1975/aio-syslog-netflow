@@ -1,6 +1,6 @@
 # How aio-syslog-netflow compares
 
-As of **23 December 2026**. aio-syslog-netflow **1.4.1** is compared
+As of **2 January 2027**. aio-syslog-netflow **1.6.1** is compared
 with every library, Home Assistant integration and collector looked at
 while it was designed. Each project is rated on the same criteria, at
 its latest release on that date.
@@ -20,10 +20,12 @@ please open an issue.
    parser-only packages, syslog-rfc5424-parser (last release 2019) and
    syslogmp (2021), are named in the list but not rated: they have no
    receiving side, so most criteria do not apply.
-2. **Which version.** The latest release on 23 December 2026, from PyPI
+2. **Which version.** The latest release on 2 January 2027, from PyPI
    or the project's git tags. Its source was read at that tag; for
-   Vector, Fluent Bit and Telegraf, rated before at the previous
-   release, the changes since then were read.
+   Vector, Fluent Bit and Telegraf, rated before at an earlier
+   release, the changes since then were read. Since the page of
+   23 December 2026 only Fluent Bit and this library had a new
+   release; no rating of Fluent Bit changed with it.
 3. **Which criteria.** The fixed catalogue below, the same for every
    project. A criterion that does not apply to a project (a TLS
    question for a UDP-only server) is marked "—".
@@ -49,7 +51,7 @@ as patch files (`scripts/netflume-patches/`).
 
 | Short name | Project | Kind | Language | Licence | Version rated |
 | --- | --- | --- | --- | --- | --- |
-| **asnf** | aio-syslog-netflow | Library: syslog and NetFlow receiver for asyncio | Python | MIT | 1.4.1 (2026-12-22) |
+| **asnf** | aio-syslog-netflow | Library: syslog and NetFlow receiver for asyncio | Python | MIT | 1.6.1 (2026-12-28) |
 | netflume | [mjaksn/netflume](https://github.com/mjaksn/netflume) | Library: NetFlow decoder and small collector | Python | MIT | 0.6.0 (2026-09-11) |
 | netflow | [bitkeks/python-netflow-v9-softflowd](https://github.com/bitkeks/python-netflow-v9-softflowd) | Library and threaded collector | Python | MIT | 0.12.2 (2023-08-20) |
 | aiosyslogd | [cwt/aiosyslogd](https://github.com/cwt/aiosyslogd) | Syslog server with storage and web UI | Python | MIT | 1.6.0 (PyPI has 1.5.0) |
@@ -58,7 +60,7 @@ as patch files (`scripts/netflume-patches/`).
 | GoFlow2 | [netsampler/goflow2](https://github.com/netsampler/goflow2) | Flow collector and decoders | Go | BSD-3-Clause | 2.2.7 |
 | Akvorado | [akvorado/akvorado](https://github.com/akvorado/akvorado) | Flow analytics with database and console | Go | AGPL-3.0 | 2026.12.0 |
 | Vector | [vectordotdev/vector](https://github.com/vectordotdev/vector), syslog source | Observability pipeline | Rust | MPL-2.0 | 0.64.0 |
-| Fluent Bit | [fluent/fluent-bit](https://github.com/fluent/fluent-bit), syslog input | Log pipeline | C | Apache-2.0 | 5.2.2 |
+| Fluent Bit | [fluent/fluent-bit](https://github.com/fluent/fluent-bit), syslog input | Log pipeline | C | Apache-2.0 | 5.2.3 |
 | rsyslog | [rsyslog/rsyslog](https://github.com/rsyslog/rsyslog) | Syslog daemon | C | Apache-2.0, LGPL-3.0 | 8.2612.1 |
 | syslog-ng | [syslog-ng/syslog-ng](https://github.com/syslog-ng/syslog-ng) | Syslog daemon | C | GPL-2.0, LGPL-2.1 | 4.13.1 |
 | Telegraf | [influxdata/telegraf](https://github.com/influxdata/telegraf), syslog and netflow inputs | Metrics agent | Go | MIT | 1.41.0 |
@@ -138,7 +140,7 @@ receive, not only pass it on. New with 0.6.0.
 | **S5** Framing | LF, octet counting, NUL; per frame | LF | one message per datagram | LF, octet counting; per frame | LF or NUL, or octet counting; fixed per listener | LF, octet counting; per frame | LF, octet counting; per connection | LF or NUL, or octet counting; fixed per listener | LF or NUL, or octet counting; fixed per receiver |
 | **S6** Largest message | 8 KiB (2–64 KiB) | 64 KiB (asyncio's limit) | one datagram | 100 KiB (TCP; set) | 32 KiB (set) | 8 KiB (set) | 64 KiB (set) | 8 KiB for octet frames (set) | 1 MiB (set) |
 | **S7** Over the limit | dropped and counted, connection kept | not settled | — | LF: skipped, connection kept; octet: skipped, then closed | connection closed | split into several messages | cut, or handed on in pieces | octet: error | connection ends (scanner error) |
-| **S8** Formats | RFC 5424, RFC 3164, Sophos SFOS, OpenWrt, UniFi (with CEF), MikroTik, pfSense/OPNsense `filterlog`, Linux firewalls (EdgeRouter, VyOS, DD-WRT); only Sophos and part of OpenWrt checked on a device | PRI only | RFC 5424 regex; RFC 3164 rewritten to 5424; FortiOS | RFC 5424, RFC 3164 | regex parsers (RFC 5424, RFC 3164) | RFC 5424, RFC 3164, many parser modules | RFC 5424, RFC 3164, many parsers | RFC 5424 or RFC 3164 (one per listener) | RFC 5424 or RFC 3164 (one per receiver) |
+| **S8** Formats | RFC 5424, RFC 3164, Sophos SFOS, OpenWrt, UniFi (with CEF), MikroTik, pfSense/OPNsense (`filterlog` and their other programs), Linux firewalls (EdgeRouter, VyOS, DD-WRT); only Sophos and part of OpenWrt checked on a device | PRI only | RFC 5424 regex; RFC 3164 rewritten to 5424; FortiOS | RFC 5424, RFC 3164 | regex parsers (RFC 5424, RFC 3164) | RFC 5424, RFC 3164, many parser modules | RFC 5424, RFC 3164, many parsers | RFC 5424 or RFC 3164 (one per listener) | RFC 5424 or RFC 3164 (one per receiver) |
 | **S9** Unparsed line | delivered, marked with the problem | delivered | stored as message; non-UTF-8 dropped | dropped | dropped | delivered | delivered, tagged | dropped, error reported | delivered (`on_error: send`), error logged |
 | **S10** RFC 3164 year | latest year at most 31 days ahead, in a set time zone | — | this year, or last year if that would be in the future; host time zone | inferred one way, by UTC month; host time zone | not settled | year of receipt | December/January rule | year of receipt | year of receipt |
 | **S11** Senders allowed | by network, UDP and TCP, before decoding | exact addresses | ✗ | TCP only (`permit_origin`) | ✗ | ✓ (`AllowedSender`, by network) | ✗ (filters after receipt) | exact addresses, UDP only | ✗ |

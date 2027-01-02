@@ -115,7 +115,7 @@ def summary(outcome: Outcome) -> str:
         lines.extend(
             f"- {name}: {_plain(report.hide(_fact(value)))}" for name, value in report.facts.items()
         )
-    return _displayable("\n".join(lines))
+    return displayable("\n".join(lines))
 
 
 #: The frontend shows these characters of a placeholder as entities
@@ -133,7 +133,7 @@ def _plain(text: str) -> str:
     return _MARKDOWN.sub(r"\\\1", text)
 
 
-def _displayable(text: str) -> str:
+def displayable(text: str) -> str:
     return text.replace("->", "\u2192").translate(_LOOK_ALIKES)
 
 

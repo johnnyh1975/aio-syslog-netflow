@@ -219,3 +219,9 @@ header the key is `<sender>/<interface>`. Changes beyond these limits are held b
 - **strongSwan has to name its tunnels for that.** The line of a lost tunnel says
   which one only with `ike_name = yes` in strongSwan's `syslog` settings (OpenWrt's `/etc/init.d/swanctl` does not set it);
   without it that line is not read, and there is no `down`.
+
+## How busy the access points are
+
+The Diagnose integration can also measure airtime, processor load and signal
+on several access points and compare them:
+[Performance of OpenWrt access points](access-points.md).

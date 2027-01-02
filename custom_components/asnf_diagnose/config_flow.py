@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import ssl
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -36,6 +36,17 @@ import aio_syslog_netflow as asnf
 
 from .checks import Outcome, prepare, relative, run_check, stem, summary
 from .const import DEVICE_OTHER, DEVICES, DOMAIN, KIND_DIAGNOSE, KIND_LISTENER, TLS_FILES
+from .monitoring import (
+    View,
+    async_get_monitor,
+    async_page,
+    client,
+    client_names,
+    moment,
+    overview,
+    trend,
+    view,
+)
 from .uploads import OPEN_DIALOGS, async_forget_uploads, named_files, store_uploads
 
 CHECKS = ("machine", "throughput", "syslog", "netflow")
@@ -461,6 +472,9 @@ class DiagnoseOptionsFlow(OptionsFlow):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         options = list(CHECKS)
+        monitor = await async_get_monitor(self.hass)
+        if monitor.access_points:
+            options.append("access_points")
         if self.hass.data.get(DOMAIN, {}).get("latest") is not None:
             options.append("latest")
         return self.async_show_menu(step_id="init", menu_options=options)
@@ -598,6 +612,94 @@ class DiagnoseOptionsFlow(OptionsFlow):
                 "report": relative(self.hass, outcome.path),
                 "capture": relative(self.hass, outcome.dump),
             },
+        )
+
+    async def async_step_access_points(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """What the access points measured, on pages of their own."""
+        return self.async_show_menu(
+            step_id="access_points",
+            menu_options=[
+                "access_points_now",
+                "access_points_moment",
+                "access_points_client",
+                "access_points_trend",
+            ],  # fmt: skip
+        )
+
+    async def async_step_access_points_now(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return await self._page("access_points_now", overview, user_input)
+
+    async def async_step_access_points_trend(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return await self._page("access_points_trend", trend, user_input)
+
+    async def _page(
+        self,
+        step_id: str,
+        page: Callable[[View], str],
+        user_input: dict[str, Any] | None,
+    ) -> ConfigFlowResult:
+        if user_input is not None:
+            return self.async_create_entry(data=dict(self.config_entry.options))
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=vol.Schema({}),
+            description_placeholders={"summary": await async_page(self.hass, page)},
+        )
+
+    async def async_step_access_points_moment(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """The minutes around a time; the form stays to look up another."""
+        summary_ = ""
+        at = dt_util.now()
+        if user_input is not None:
+            chosen = dt_util.parse_datetime(user_input["at"])
+            if chosen is not None:
+                at = dt_util.as_local(chosen)  # without a zone: the local one
+                summary_ = await async_page(self.hass, moment, at.timestamp())
+        return self.async_show_form(
+            step_id="access_points_moment",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        "at", default=at.strftime("%Y-%m-%d %H:%M:%S")
+                    ): selector.DateTimeSelector()
+                }
+            ),
+            description_placeholders={"summary": summary_},
+            last_step=False,
+        )
+
+    async def async_step_access_points_client(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Where one device was; the form stays to look at another."""
+        monitor = await async_get_monitor(self.hass)
+        names = client_names(view(self.hass, monitor))
+        chosen = user_input["client"] if user_input is not None else None
+        options = [selector.SelectOptionDict(value=mac, label=name) for mac, name in names.items()]
+        key = vol.Required("client", default=chosen) if chosen else vol.Required("client")
+        return self.async_show_form(
+            step_id="access_points_client",
+            data_schema=vol.Schema(
+                {
+                    key: selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=options, mode=selector.SelectSelectorMode.DROPDOWN
+                        )
+                    )
+                }
+            ),
+            description_placeholders={
+                "summary": await async_page(self.hass, client, chosen) if chosen else ""
+            },
+            last_step=False,
         )
 
     # --- helpers ----------------------------------------------------------

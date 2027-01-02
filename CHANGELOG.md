@@ -20,6 +20,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   known, as after a restart until the exporter's next options records.
   `FlowAggregator` sums them unscaled, and until now nothing showed that.
 
+### Changed
+
+- docs/comparison.md: as of 2 January 2027, with 1.6.1 of this library and
+  Fluent Bit 5.2.3.
+
 ### Fixed
 
 - `FlowHistory`: a host, network or protocol whose flows all came without a
